@@ -562,9 +562,7 @@ impl Permissions<'_, '_, '_> {
         else {
             return None;
         };
-        if !effects.is_empty()
-            || (structural_arguments.is_empty() && *write_effect != ProviderWriteEffect::None)
-        {
+        if structural_arguments.is_empty() && *write_effect != ProviderWriteEffect::None {
             return None;
         }
         let header = self.module.boundary_machine(*boundary)?;
@@ -594,6 +592,14 @@ impl Permissions<'_, '_, '_> {
                         || (bounded_core_service && bounded_core_reach(&ceiling.service_reach)))
                     && !ceiling.suspends
             });
+        let has_bounded_ref_outputs = !bounded_core_service
+            && has_closed_envelope
+            && !header.reference_outputs.is_empty()
+            && self.reference_outputs_bounded_by_inputs(header, effects);
+        if (!effects.is_empty() || !header.reference_outputs.is_empty()) && !has_bounded_ref_outputs
+        {
+            return None;
+        }
         let types = self.analysis.type_index();
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
             || (declaration.source.published_may_block && !has_closed_envelope)
@@ -624,7 +630,6 @@ impl Permissions<'_, '_, '_> {
                 .any(|requirement| has_operation_rules(self.module, requirement.domain))
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
-            || !header.reference_outputs.is_empty()
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
@@ -711,6 +716,30 @@ impl Permissions<'_, '_, '_> {
                         != crate::SharedMutation::None,
                     None,
                 ),
+                StructuralTypeShape::Record {
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                    ..
+                } if has_closed_envelope
+                    && matches!(
+                        formal.access,
+                        terminal_psi::StructuralAccess::SharedBorrow
+                            | terminal_psi::StructuralAccess::MutableBorrow
+                    ) =>
+                {
+                    let container_mutable =
+                        formal.access == terminal_psi::StructuralAccess::MutableBorrow;
+                    if !self.push_packed_record_borrow_accesses(
+                        types,
+                        formal.structural_type,
+                        query.clone()?,
+                        container_mutable,
+                        4,
+                        &mut accesses,
+                    ) {
+                        return None;
+                    }
+                    continue;
+                }
                 _ => return None,
             };
             use terminal_psi::StructuralAccess;
@@ -769,11 +798,14 @@ impl Permissions<'_, '_, '_> {
         else {
             return None;
         };
-        if !effects.is_empty() {
-            return None;
-        }
         let header = self.module.boundary_machine(*boundary)?;
         let declaration = header.declaration.as_ref()?;
+        let has_bounded_ref_outputs = !header.reference_outputs.is_empty()
+            && self.reference_outputs_bounded_by_inputs(header, effects);
+        if (!effects.is_empty() || !header.reference_outputs.is_empty()) && !has_bounded_ref_outputs
+        {
+            return None;
+        }
         let has_unsafe_service = |services: &[semantic_vocabulary::ServiceId]| {
             [
                 RawMemoryRead,
@@ -817,7 +849,6 @@ impl Permissions<'_, '_, '_> {
                 .any(|requirement| has_operation_rules(self.module, requirement.domain))
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
-            || !header.reference_outputs.is_empty()
             || !header.program_local_root_introductions.is_empty()
             || arguments.len() != header.scalar_parameters.len()
             || header.structural_parameters.len() != structural_arguments.len()
@@ -897,7 +928,7 @@ impl Permissions<'_, '_, '_> {
             if formal.access == terminal_psi::StructuralAccess::MutableBorrow {
                 // Each view lends its entire backing. Check both reads and
                 // writes there, including through helpers and subslices.
-                let (query, bytes) = match types.find(formal.structural_type)?.shape {
+                match &types.find(formal.structural_type)?.shape {
                     StructuralTypeShape::ByteSequence(
                         terminal_psi::ByteSequenceCarrier::BorrowedView {
                             access: None | Some(terminal_psi::StructuralAccess::MutableBorrow),
@@ -905,19 +936,48 @@ impl Permissions<'_, '_, '_> {
                     ) if formal.multiplicity
                         == terminal_psi::StructuralMultiplicity::Unrestricted =>
                     {
-                        (query.clone()?, Some(ByteSequenceAccess::Bytes))
+                        accesses.push(BoundaryAccess {
+                            operation: AccessOperation::CompoundMutation,
+                            query: query.clone()?,
+                            bytes: Some(ByteSequenceAccess::Bytes),
+                        });
+                        continue;
                     }
-                    _ => (
-                        inline_view_elements(types, formal, query.as_ref(), formal.access)?,
-                        None,
-                    ),
-                };
-                accesses.push(BoundaryAccess {
-                    operation: AccessOperation::CompoundMutation,
-                    query,
-                    bytes,
-                });
-                continue;
+                    _ if inline_data(types, formal.structural_type) => {
+                        accesses.push(BoundaryAccess {
+                            operation: AccessOperation::CompoundMutation,
+                            query: query.clone()?,
+                            bytes: None,
+                        });
+                        continue;
+                    }
+                    StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::Packed,
+                        ..
+                    } => {
+                        if !self.push_packed_record_borrow_accesses(
+                            types,
+                            formal.structural_type,
+                            query.clone()?,
+                            true,
+                            4,
+                            &mut accesses,
+                        ) {
+                            return None;
+                        }
+                        continue;
+                    }
+                    _ => {
+                        let elements =
+                            inline_view_elements(types, formal, query.as_ref(), formal.access)?;
+                        accesses.push(BoundaryAccess {
+                            operation: AccessOperation::CompoundMutation,
+                            query: elements,
+                            bytes: None,
+                        });
+                        continue;
+                    }
+                }
             }
             if has_mutable_input && !inline_data(types, formal.structural_type) {
                 return None;
@@ -955,6 +1015,251 @@ impl Permissions<'_, '_, '_> {
             });
         }
         Some(accesses)
+    }
+
+    /// Reference outputs on a closed, non-unsafe provider are bounded by the
+    /// call's own arguments when every output writes only into a field path of
+    /// a `MutableBorrow` packed-record parameter and every lifetime dependency
+    /// originates from an input parameter of the same call (without upgrading
+    /// a shared borrow into a mutable one).
+    fn reference_outputs_bounded_by_inputs(
+        &self,
+        header: &terminal_psi::BoundaryMachineDeclaration,
+        effects: &[crate::descriptor_results::DescriptorStoredEffect],
+    ) -> bool {
+        use terminal_psi::{
+            BoundaryLifetimeDependency, BoundaryReferenceDestination, StructuralAccess,
+            StructuralRecordStorage,
+        };
+
+        let types = self.analysis.type_index();
+        let param_is_mutable_packed_record = |param_index: usize| {
+            header
+                .structural_parameters
+                .get(param_index)
+                .is_some_and(|formal| {
+                    formal.access == StructuralAccess::MutableBorrow
+                        && types.find(formal.structural_type).is_some_and(|decl| {
+                            matches!(
+                                decl.shape,
+                                StructuralTypeShape::Record {
+                                    storage: StructuralRecordStorage::Packed,
+                                    ..
+                                }
+                            )
+                        })
+                })
+        };
+        if !effects
+            .iter()
+            .all(|effect| param_is_mutable_packed_record(effect.parameter))
+        {
+            return false;
+        }
+        header.reference_outputs.iter().all(|output| {
+            let BoundaryReferenceDestination::Parameter(pos) = output.destination;
+            let Ok(param_index) = usize::try_from(pos) else {
+                return false;
+            };
+            if output.path.is_empty() || !param_is_mutable_packed_record(param_index) {
+                return false;
+            }
+            output.dependencies.iter().all(|dep| {
+                let (arg_index, dep_access) = match dep {
+                    BoundaryLifetimeDependency::Referent {
+                        argument_index,
+                        access,
+                    }
+                    | BoundaryLifetimeDependency::Stored {
+                        argument_index,
+                        access,
+                        ..
+                    } => (*argument_index, *access),
+                };
+                let Ok(dep_idx) = usize::try_from(arg_index) else {
+                    return false;
+                };
+                header.structural_parameters.get(dep_idx).is_some()
+                    && (output.access != StructuralAccess::MutableBorrow
+                        || dep_access == StructuralAccess::MutableBorrow)
+            })
+        })
+    }
+
+    /// Account for a packed record passed by borrow to a closed non-unsafe
+    /// provider when its fields are inline data and/or borrowed byte or
+    /// inline-element views. Checks the record storage itself and projects
+    /// every borrowed view field so caller access policies still apply to
+    /// every backing slice.
+    fn push_packed_record_borrow_accesses(
+        &self,
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        record_type: StructuralTypeId,
+        root_query: DescriptorContentsQuery,
+        container_mutable: bool,
+        depth: usize,
+        accesses: &mut Vec<BoundaryAccess>,
+    ) -> bool {
+        use crate::descriptor_lifetimes::DescriptorPathSegment;
+        use terminal_psi::{
+            ByteSequenceCarrier, StructuralAccess, StructuralFieldType, StructuralRecordStorage,
+        };
+
+        if self.governed_scalars.contains(record_type) {
+            return false;
+        }
+        let Some(declaration) = types.find(record_type) else {
+            return false;
+        };
+        let StructuralTypeShape::Record {
+            fields,
+            storage: StructuralRecordStorage::Packed,
+        } = &declaration.shape
+        else {
+            return false;
+        };
+        let root_shared_mut =
+            crate::shared_mutation_indexed(types, record_type, &[]) != crate::SharedMutation::None;
+        let root_op = if container_mutable || root_shared_mut {
+            AccessOperation::CompoundMutation
+        } else {
+            AccessOperation::Read
+        };
+        accesses.push(BoundaryAccess {
+            operation: root_op,
+            query: root_query.clone(),
+            bytes: None,
+        });
+
+        let push_byte_view = |carrier: ByteSequenceCarrier,
+                              field_id: semantic_vocabulary::StructuralFieldId,
+                              accesses: &mut Vec<BoundaryAccess>|
+         -> bool {
+            if !carrier.is_borrowed() {
+                return matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. });
+            }
+            let op = match carrier {
+                ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                } if container_mutable => AccessOperation::CompoundMutation,
+                ByteSequenceCarrier::BorrowedView { access: None } if container_mutable => {
+                    AccessOperation::CompoundMutation
+                }
+                _ if carrier.is_shared_readable_view() => AccessOperation::Read,
+                _ => return false,
+            };
+            let mut field_query = root_query.clone();
+            field_query.steps.push(DescriptorContentsStep::Address(
+                DescriptorPathSegment::Field(field_id),
+            ));
+            accesses.push(BoundaryAccess {
+                operation: op,
+                query: field_query,
+                bytes: Some(ByteSequenceAccess::Bytes),
+            });
+            true
+        };
+
+        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+            if field.storage.is_some() {
+                return false;
+            }
+            match &field.field_type {
+                StructuralFieldType::ByteSequence(carrier) => {
+                    if !push_byte_view(*carrier, field.id, accesses) {
+                        return false;
+                    }
+                }
+                StructuralFieldType::Structural(child) => {
+                    if self.governed_scalars.contains(*child) {
+                        return false;
+                    }
+                    if inline_data(types, *child) {
+                        if !container_mutable
+                            && crate::shared_mutation_indexed(types, *child, &[])
+                                != crate::SharedMutation::None
+                        {
+                            return false;
+                        }
+                        continue;
+                    }
+                    let Some(child_decl) = types.find(*child) else {
+                        return false;
+                    };
+                    match &child_decl.shape {
+                        StructuralTypeShape::ByteSequence(carrier) => {
+                            if !push_byte_view(*carrier, field.id, accesses) {
+                                return false;
+                            }
+                        }
+                        StructuralTypeShape::ElementView {
+                            element,
+                            access: view_access,
+                        } => {
+                            if self.governed_scalars.contains(*element)
+                                || !inline_data(types, *element)
+                                || crate::shared_mutation_indexed(types, *element, &[])
+                                    != crate::SharedMutation::None
+                            {
+                                return false;
+                            }
+                            let op = match view_access {
+                                Some(StructuralAccess::MutableBorrow) if container_mutable => {
+                                    AccessOperation::CompoundMutation
+                                }
+                                None | Some(StructuralAccess::SharedBorrow) => {
+                                    AccessOperation::Read
+                                }
+                                _ => return false,
+                            };
+                            let mut elem_query = root_query.clone();
+                            elem_query.steps.push(DescriptorContentsStep::Address(
+                                DescriptorPathSegment::Field(field.id),
+                            ));
+                            elem_query.steps.push(DescriptorContentsStep::Element {
+                                element: *element,
+                                selector: None,
+                            });
+                            accesses.push(BoundaryAccess {
+                                operation: op,
+                                query: elem_query,
+                                bytes: None,
+                            });
+                        }
+                        StructuralTypeShape::Record {
+                            storage: StructuralRecordStorage::Packed,
+                            ..
+                        } if depth > 0 => {
+                            let mut field_query = root_query.clone();
+                            field_query.steps.push(DescriptorContentsStep::Address(
+                                DescriptorPathSegment::Field(field.id),
+                            ));
+                            if !self.push_packed_record_borrow_accesses(
+                                types,
+                                *child,
+                                field_query,
+                                container_mutable,
+                                depth - 1,
+                                accesses,
+                            ) {
+                                return false;
+                            }
+                        }
+                        _ => return false,
+                    }
+                }
+                _ => {
+                    if !field
+                        .field_type
+                        .scalar_type()
+                        .is_some_and(non_address_scalar)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 }
 

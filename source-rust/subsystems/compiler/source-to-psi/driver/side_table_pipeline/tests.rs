@@ -9776,3 +9776,112 @@ fn selected_decoder_preserves_the_proved_payload_field() {
         }
     }
 }
+
+#[test]
+fn closed_provider_checks_borrowed_slice_fields_of_mutable_packed_record() {
+    let positive = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data Token {
+    id: u64;
+}
+public domain Token::Locked access ReadOnly;
+ReadOnly satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data FastBus<'m> {
+    wram: @'m mutable [u8];
+    rom: @'m [u8];
+    writes: u64;
+}
+public boundary trait BlockProvider {
+    machine run<'m>(bus: @mutable FastBus<'m>) -> u64 reaches none;
+}
+
+machine dispatch<'m>(wram: @'m mutable [u8], rom: @'m [u8]) -> u64 reaches none {
+    mutable bus: FastBus<'m> = FastBus { wram: wram, rom: rom, writes: 0u64 };
+    BlockProvider::run(@mutable bus)
+}
+
+public machine main() -> u64 reaches none {
+    mutable open: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let rom: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    let token: Token in Token::Locked = Token { id: 9u64 } as +Token::Locked;
+    dispatch(@mutable open[..], @rom[..]) ^ token.id
+}
+"#;
+    let negative = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data Token {
+    id: u64;
+}
+public domain Token::Locked access ReadOnly;
+ReadOnly satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data LockedBus<'m> {
+    wram: @'m mutable [u8];
+    token: @'m mutable Token in Token::Locked;
+}
+public boundary trait BlockProvider {
+    machine run_locked<'m>(bus: @mutable LockedBus<'m>) -> u64 reaches none;
+}
+
+machine dispatch<'m>(wram: @'m mutable [u8], token: @'m mutable Token in Token::Locked) -> u64 reaches none {
+    mutable bus: LockedBus<'m> = LockedBus { wram: wram, token: token };
+    BlockProvider::run_locked(@mutable bus)
+}
+
+public machine main() -> u64 reaches none {
+    mutable open: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    mutable token: Token in Token::Locked = Token { id: 9u64 } as +Token::Locked;
+    dispatch(@mutable open[..], @mutable token)
+}
+"#;
+    let check_with_stdlib = |name: &str, text: &str| {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("omega_packed_rec_prov_{name}_{unique}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let entry = dir.join("main.omg");
+        std::fs::write(&entry, text).expect("write temp entry");
+        let library_root = repo_root().join("source/library");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+        let req = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        );
+        let verdict = req.and_then(check_syntax_via_side_tables);
+        let _ = std::fs::remove_dir_all(&dir);
+        verdict
+    };
+
+    check_with_stdlib("pos", positive).expect(
+        "closed provider taking packed record with ungoverned mutable/immutable slices must pass under a governed root",
+    );
+
+    let err = check_with_stdlib("neg", negative)
+        .err()
+        .expect("passing a write-restricted governed borrow inside a mutable packed record to an unauthorized provider must be refused");
+    assert!(
+        !err.is_empty(),
+        "expected refusal for governed borrow inside packed record passed to unauthorized provider"
+    );
+}
