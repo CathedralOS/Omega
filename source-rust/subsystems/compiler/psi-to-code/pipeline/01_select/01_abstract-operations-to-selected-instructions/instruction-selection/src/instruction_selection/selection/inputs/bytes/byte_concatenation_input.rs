@@ -17,17 +17,16 @@ pub(crate) fn owned_type(
 ) -> Option<StructuralTypeId> {
     let signature = function.structural.as_ref()?;
     let mut matching = function.instructions().filter_map(|row| {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-        )]
-        let result = match &row.kind {
-            LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
-                result, ..
-            } => result,
-            LegalizedScalarInstructionKind::Call(call) => call_result(function, call)?.0,
-            _ => return None,
-        };
+        let result =
+            if let Some(LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
+                result,
+                ..
+            }) = row.structural()
+            {
+                result
+            } else {
+                call_result(function, row.call()?)?.0
+            };
         (result.place == place
             && result.multiplicity == StructuralMultiplicity::Unrestricted
             && result.projected_qualifications.is_empty()

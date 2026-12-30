@@ -165,6 +165,8 @@ pub(crate) fn validate(
     let operands = call.binding.operand_placements();
     // The compiler's worker adapter exchanges Omega values in their native
     // storage layout, including tagged results such as Ready or Rejected.
+    // Reuse the concrete foreign ABI resolver for all arguments and the result.
+    let physical = std::cell::LazyCell::new(|| source.geometry().physical());
     let call_value_shape = |ty, storage| {
         if matches!(
             &call.binding.mechanism,
@@ -172,7 +174,7 @@ pub(crate) fn validate(
         ) {
             Ok(storage)
         } else {
-            calling_conventions::classified_boundary_shape(ty, source.geometry(), plan.call.policy)
+            calling_conventions::classified_boundary_shape(ty, &physical, plan.call.policy)
                 .map_err(|_| invalid!())
         }
     };
@@ -618,7 +620,7 @@ pub(crate) fn validate(
             source.structural.as_ref().ok_or_else(|| invalid!())?;
             let storage = home
                 .layout
-                .checked_shape(result.structural_type, source.geometry())
+                .checked_shape(result.structural_type, &physical)
                 .ok_or_else(|| invalid!())?;
             let expected_codec =
                 TargetBoundaryResult::declared_reference_codec(result.structural_type, |id| {

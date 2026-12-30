@@ -6,11 +6,12 @@ use crate::instruction_selection::selection::aggregate_result_input::home;
 use crate::instruction_selection::selection::primitive_local_input::read_parameter;
 use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
 
-pub(crate) fn projected_view(
+pub(crate) fn projected_view<'op>(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     access: A,
 ) -> Option<()> {
+    let row = row.into();
     let I::StructuralLeafCopy {
         result,
         source,
@@ -18,7 +19,7 @@ pub(crate) fn projected_view(
         byte_offset,
         shape,
         indices,
-    } = &row.kind
+    } = row.structural()?
     else {
         return None;
     };

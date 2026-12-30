@@ -488,7 +488,10 @@ fn backing_index_for_view<'a>(
 ) -> Result<
     (
         VirtualRegisterId,
-        Option<(Option<&'a LegalizedScalarInstruction>, ValueId)>,
+        Option<(
+            Option<legalized_operations::native_geometry::NativeRow<'a>>,
+            ValueId,
+        )>,
     ),
     SelectedInstructionError,
 > {

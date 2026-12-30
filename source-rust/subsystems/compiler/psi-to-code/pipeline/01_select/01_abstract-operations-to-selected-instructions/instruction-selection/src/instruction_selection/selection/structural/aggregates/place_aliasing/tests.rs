@@ -1357,9 +1357,9 @@ ownership: Vec::new().into(),
         }
     };
 
-    let admits = |inst: &LegalizedScalarInstruction, target: PlaceId| {
+    let admits = |inst: legalized_operations::native_geometry::NativeRow<'_>, target: PlaceId| {
         matches!(
-            &inst.kind,
+            &*inst.kind(),
             Kind::PackedIntegerBinary {
                 result,
                 right,

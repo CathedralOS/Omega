@@ -315,19 +315,34 @@ pub fn parameter_shape<'declaration>(
     declarations: &NativeGeometry<'_>,
 ) -> Option<ValueShape> {
     let parameter = parameter.into();
-    calling_conventions::terminal_layout::structural_parameter_shape(
-        parameter.structural_type,
+    use terminal_psi::StructuralAccess;
+    let root = parameter.structural_type;
+    if parameter.access == StructuralAccess::Owned {
+        return declarations.shape(root).ok();
+    }
+    if !matches!(
+        (parameter.access, parameter.multiplicity),
+        (
+            StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow,
+            terminal_psi::nonlinear_multiplicity_pair_pattern!()
+        )
+    ) {
+        return None;
+    }
+    calling_conventions::terminal_layout::opaque_borrow_transport(
+        &declarations.declaration(root).ok()?.shape,
         parameter.access,
-        parameter.multiplicity,
-        declarations,
     )
+    .or_else(|| declarations.internal_borrow_shape(root))
 }
 
 pub fn internal_borrow_shape(
     structural_type: StructuralTypeId,
     declarations: &NativeGeometry<'_>,
 ) -> Option<ValueShape> {
-    calling_conventions::terminal_layout::internal_borrow_shape(structural_type, declarations)
+    declarations.internal_borrow_shape(structural_type)
 }
 
 pub fn owned_storage_shape(

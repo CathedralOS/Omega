@@ -294,18 +294,20 @@ fn vector_window_fits(spec: VectorSsaSpec, offset: u32, bytes: u32) -> bool {
         )
 }
 
-fn vector_record_sources(
+fn vector_record_sources<'op>(
     source: &NativeFunction<'_>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     spec: VectorSsaSpec,
 ) -> Option<std::rc::Rc<[PlaceId]>> {
+    let row = row.into();
+    let kind = row.kind();
     if spec.chunk_count() < u8::BITS as usize {
         let (sources, count) = multi_field_vector_record_sources(source, row, spec)?;
         return Some(std::rc::Rc::from(&sources[..count]));
     }
     // A full eight-row record has no spare bit for the admission helper's
     // (1 << count) sentinel. Validate its exact cover by slot instead.
-    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &row.kind else {
+    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &*kind else {
         return None;
     };
     let layout = crate::instruction_selection::selection::record_input::fields(source, row)?;
@@ -664,7 +666,7 @@ impl VectorSsaPlan {
             for parameter in &block.parameters {
                 next_value_raw = next_value_raw.max(parameter.value.get().saturating_add(1));
             }
-            for instruction in &block.instructions {
+            for instruction in block.instructions.iter() {
                 if let Some(result) = instruction.result {
                     next_value_raw = next_value_raw.max(result.value.get().saturating_add(1));
                 }
@@ -785,8 +787,8 @@ impl VectorSsaPlan {
                     return proved;
                 }
                 let mut features = proved;
-                for instruction in &block.instructions {
-                    if let Some(feature) = packed_transport_feature(&instruction.kind) {
+                for instruction in block.instructions.iter() {
+                    if let Some(feature) = packed_transport_feature(&instruction.kind()) {
                         features =
                             features.union(X86FeatureSet::from_feature(feature).with_implied());
                         if feature == X86TargetFeature::Avx2 {
@@ -831,8 +833,8 @@ impl VectorSsaPlan {
         // also permits register transport, but never requires field-width
         // chunks when a single wider transfer can carry multiple rows.
         for block in &source.blocks {
-            for row in &block.instructions {
-                match &row.kind {
+            for row in block.instructions.iter() {
+                match &*row.kind() {
                     LegalizedScalarInstructionKind::PackedIntegerUnary {
                         result,
                         source: input,
@@ -1423,8 +1425,8 @@ impl VectorSsaPlan {
                 }
             }
 
-            for row in &block.instructions {
-                match &row.kind {
+            for row in block.instructions.iter() {
+                match &*row.kind() {
                     LegalizedScalarInstructionKind::PackedIntegerUnary { result, .. }
                     | LegalizedScalarInstructionKind::PackedIntegerBinary { result, .. }
                     | LegalizedScalarInstructionKind::PackedIntegerTernary { result, .. }
@@ -1456,20 +1458,20 @@ impl VectorSsaPlan {
                         }
                         if constraints.packed_load_256.is_none()
                             && (matches!(
-                                row.kind,
+                                *row.kind(),
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
                                     ..
                                 }
                             ) || (matches!(
-                                row.kind,
+                                *row.kind(),
                                 LegalizedScalarInstructionKind::PackedIntegerBinary {
                                     operation: semantic_vocabulary::PackedIntegerBinaryOperation::PermuteVarI32x8,
                                     ..
                                 }
                             ) && constraints.for_semantic(MachineSemanticKind::PackedTableLookup2U8x16Reg).is_none())
                              || (matches!(
-                                row.kind,
+                                *row.kind(),
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
                                     ..
@@ -1487,7 +1489,7 @@ impl VectorSsaPlan {
                         let planes = if let LegalizedScalarInstructionKind::PackedIntegerUnary {
                             operation,
                             ..
-                        } = row.kind
+                        } = *row.kind()
                         {
                             deinterleave_spec(
                                 operation,
@@ -1500,13 +1502,16 @@ impl VectorSsaPlan {
                         } else {
                             None
                         };
-                        if !is_int256_op(&row.kind) && !is_f32x8_op(&row.kind) && planes.is_none() {
+                        if !is_int256_op(&row.kind())
+                            && !is_f32x8_op(&row.kind())
+                            && planes.is_none()
+                        {
                             // The generic register path produces one XMM/NEON value.
                             if shape.byte_size != 16
                                 || !super::scalars::packed_primitive_map::packed_register_path_supported(
                                     target_env,
                                     proved_block_features[block_index],
-                                    &row.kind,
+                                    &row.kind(),
                                 )
                             {
                                 record_rejection(
@@ -1517,7 +1522,7 @@ impl VectorSsaPlan {
                             }
                         }
                         let prefer_zmm = shape.byte_size == 64
-                            && packed_op_uses_zmm(&row.kind, block_features[block_index]);
+                            && packed_op_uses_zmm(&row.kind(), block_features[block_index]);
                         let spec = planes
                             .or_else(|| choose_spec(shape.byte_size, block_index, prefer_zmm));
                         if let Some(spec) = spec {
@@ -2630,8 +2635,9 @@ impl VectorSsaPlan {
                             }
                             continue;
                         }
-                        let instruction =
-                            &source.blocks[block_index].instructions[inst_u32 as usize];
+                        let instruction = source.blocks[block_index]
+                            .instructions
+                            .at(inst_u32 as usize);
                         if is_defining_mention(
                             kind.clone(),
                             instruction.operation,
@@ -2656,7 +2662,7 @@ impl VectorSsaPlan {
                         ) && !(reason == VectorMemoryReason::UnsupportedPackedOperation
                             && admits_wide_vector_operand(
                                 source,
-                                &instruction.kind,
+                                &instruction.kind(),
                                 place,
                                 spec,
                                 block_features[block_index],
@@ -3103,7 +3109,11 @@ mod chunk_tests {
             Some((224, 32))
         );
         let aliasing = PlaceAliasingFacts::analyze(&source, true);
-        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &aliasing,
+            None,
+        );
         let analyze = |escapes_address| {
             VectorSsaPlan::analyze(
                 &source,

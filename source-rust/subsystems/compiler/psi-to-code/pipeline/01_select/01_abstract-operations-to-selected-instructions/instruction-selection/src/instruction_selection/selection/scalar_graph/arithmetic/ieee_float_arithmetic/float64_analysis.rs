@@ -11,13 +11,11 @@ use super::{
 use crate::instruction_selection::selection::value_transport::{
     RequiredValues, is_dead_elidable_scalar,
 };
-use legalized_operations::{
-    LegalizedScalarFunction, LegalizedScalarInstructionKind, LegalizedScalarTerminator,
-};
+use legalized_operations::{LegalizedScalarInstructionKind, LegalizedScalarTerminator};
 use semantic_vocabulary::ValueId;
 
 pub(super) fn function_clobbers_all_xmm(
-    source: &LegalizedScalarFunction,
+    source: &legalized_operations::native_geometry::NativeBody<'_>,
     target: target::NativeTarget,
 ) -> bool {
     let win64 = target.object_format == target::ObjectFormat::Coff;
@@ -30,17 +28,17 @@ pub(super) fn function_clobbers_all_xmm(
             )
             || block.instructions.iter().any(|instruction| {
                 matches!(
-                    &instruction.kind,
+                    &*instruction.kind(),
                     LegalizedScalarInstructionKind::Call(call)
                         if !win64
                             || call.call_plan.policy
                                 != calling_conventions::CallingPolicy::MicrosoftX64
                 ) || matches!(
-                    instruction.kind,
+                    *instruction.kind(),
                     LegalizedScalarInstructionKind::NormalizedForeignCall(_)
                         if !win64
                 ) || matches!(
-                    instruction.kind,
+                    *instruction.kind(),
                     LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                         | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
                         | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
@@ -59,7 +57,7 @@ enum Float64Origin {
 }
 
 pub(super) fn analyze_float64_values(
-    source: &LegalizedScalarFunction,
+    source: &legalized_operations::native_geometry::NativeBody<'_>,
     target: target::NativeTarget,
     required_values: &RequiredValues,
     pinned_values: &[ValueId],
@@ -130,7 +128,7 @@ pub(super) fn analyze_float64_values(
                 Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
             );
             let is_call_candidate = matches!(
-                &instruction.kind,
+                &*instruction.kind(),
                 LegalizedScalarInstructionKind::Call(call)
                     if call.structural_result.is_none()
                         && call
@@ -181,21 +179,14 @@ pub(super) fn analyze_float64_values(
             }
             let inst_u32 = index as u32;
             let is_supported_fp = classify_supported_float_op(instruction, target).is_some();
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-            )]
-            let call_ref = match &instruction.kind {
-                LegalizedScalarInstructionKind::Call(call) => Some(call),
-                _ => None,
-            };
+            let call_ref = instruction.call();
             let is_supported_float_store = matches!(
-                instruction.kind,
+                *instruction.kind(),
                 LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
                     | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
             );
             let is_supported_gpr_store = matches!(
-                instruction.kind,
+                *instruction.kind(),
                 LegalizedScalarInstructionKind::EstablishRecord { .. }
                     | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
                     | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }

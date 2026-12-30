@@ -6,8 +6,7 @@ use crate::instruction_selection::selection::value_transport::{
 };
 use calling_conventions::{ValueClass, ValueLocation, ValuePlacement};
 use legalized_operations::{
-    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarFunction,
-    LegalizedScalarInstruction, LegalizedScalarTerminator,
+    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarTerminator,
 };
 use operation_evidence::provenance::ValueDefinitionSite;
 use register_model::{RegisterClassId, RegisterConstraintKey};
@@ -326,12 +325,13 @@ pub(super) fn is_scalar_ieee_float(scalar_type: ClosedScalarType) -> bool {
     )
 }
 
-pub(crate) fn encodable_float_constant(
-    instruction: &LegalizedScalarInstruction,
+pub(crate) fn encodable_float_constant<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     architecture: target::Architecture,
 ) -> Option<(IeeeFloatFormat, u64)> {
+    let instruction = instruction.into();
     let LegalizedScalarInstructionKind::Constant(semantic_vocabulary::IntegerValue::Unsigned(bits)) =
-        instruction.kind
+        *instruction.kind()
     else {
         return None;
     };
@@ -390,15 +390,16 @@ pub(super) enum SupportedFloatOp {
     Compare,
 }
 
-pub(super) fn classify_supported_float_op(
-    instruction: &LegalizedScalarInstruction,
+pub(super) fn classify_supported_float_op<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     target: target::NativeTarget,
 ) -> Option<SupportedFloatOp> {
+    let instruction = instruction.into();
     let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic {
         realization,
         arguments,
         ..
-    } = &instruction.kind
+    } = &*instruction.kind()
     else {
         return None;
     };
@@ -447,9 +448,12 @@ pub(super) fn classify_supported_float_op(
 
 /// Instructions that cannot clobber allocatable vector/FP registers or break
 /// straight-line per-block FP register residency.
-pub(crate) fn is_float_vec_barrier(instruction: &LegalizedScalarInstruction) -> bool {
+pub(crate) fn is_float_vec_barrier<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+) -> bool {
+    let instruction = instruction.into();
     !matches!(
-        instruction.kind,
+        *instruction.kind(),
         LegalizedScalarInstructionKind::Constant(_)
             | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
             | LegalizedScalarInstructionKind::BooleanNot { .. }
@@ -504,7 +508,7 @@ impl ScalarFloatPlan {
     }
 
     pub(crate) fn analyze(
-        source: &LegalizedScalarFunction,
+        source: &legalized_operations::native_geometry::NativeBody<'_>,
         target: target::NativeTarget,
         keys: &SelectedConstraintKeys,
         catalog: &register_model::PreparedRegisterConstraintCatalog,
@@ -606,7 +610,7 @@ impl ScalarFloatPlan {
                     Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
                 );
                 let is_call_candidate = matches!(
-                    &instruction.kind,
+                    &*instruction.kind(),
                     LegalizedScalarInstructionKind::Call(call)
                         if call.structural_result.is_none()
                             && call
@@ -779,14 +783,7 @@ impl ScalarFloatPlan {
                 } else {
                     0
                 };
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-                )]
-                let call_ref = match &instruction.kind {
-                    LegalizedScalarInstructionKind::Call(call) => Some(call),
-                    _ => None,
-                };
+                let call_ref = instruction.call();
                 instruction.visit_scalar_operands(|value| {
                     if let Ok(slot) =
                         candidates.binary_search_by_key(&value, |candidate| candidate.value)

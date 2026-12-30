@@ -11,8 +11,8 @@ use super::successor_edges::successor_with_known_condition;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::row;
 use legalized_operations::{
-    LegalizedScalarBlock, LegalizedScalarComparison as Comparison, LegalizedScalarReturnValue,
-    LegalizedScalarSuccessor, LegalizedScalarTerminator,
+    LegalizedScalarComparison as Comparison, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
+    LegalizedScalarTerminator,
 };
 use selected_instructions::SelectedTerminator;
 
@@ -20,7 +20,7 @@ pub(crate) fn build(
     branch: &BranchPlan<'_>,
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    block: &LegalizedScalarBlock,
+    block: &legalized_operations::native_geometry::NativeBlock<'_>,
     selected_positions: &[usize],
     builder: &mut Builder<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
@@ -458,7 +458,7 @@ pub(crate) fn build(
                     predicate,
                     operand_type,
                     ..
-                } = row.kind
+                } = *row.kind()
             {
                 if let Some((decided, compare_provenance)) = builder.static_branch_result.take() {
                     let taken = decided ^ inverted;
@@ -851,7 +851,7 @@ impl BranchUseSummary {
 
     pub(crate) fn analyze_into(
         &mut self,
-        source: &legalized_operations::LegalizedScalarFunction,
+        source: &legalized_operations::native_geometry::NativeBody<'_>,
         is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
     ) {
         self.by_value.clear();
@@ -882,7 +882,7 @@ impl BranchUseSummary {
 
     #[cfg(test)]
     pub(crate) fn analyze(
-        source: &legalized_operations::LegalizedScalarFunction,
+        source: &legalized_operations::native_geometry::NativeBody<'_>,
         is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
     ) -> Self {
         let mut summary = Self::default();
@@ -1116,7 +1116,7 @@ fn visit_terminator_required_values(
 #[cfg(test)]
 pub(crate) fn branch_suffix_start(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    block: &LegalizedScalarBlock,
+    block: &legalized_operations::native_geometry::NativeBlock<'_>,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> usize {
     plan_branch(
@@ -1139,15 +1139,15 @@ pub(crate) struct BranchPlan<'a> {
     pub(crate) materialized_compare: Option<usize>, // Last live `Compare(LessOrEqual)` before `start` whose flags can still be reused.
     base: Option<semantic_vocabulary::ValueId>, // Underlying Boolean value tested after stripping `guards`.
     inverted: bool, // Accumulated polarity flip from absorbed `BooleanNot` / `BooleanGuard` rows.
-    comparison: Option<&'a legalized_operations::LegalizedScalarInstruction>, // Fused integer or float comparison at `start`, if any.
-    guards: Vec<&'a legalized_operations::LegalizedScalarInstruction>, // Absorbed `BooleanNot` / `BooleanGuard` rows in source order.
+    comparison: Option<legalized_operations::native_geometry::NativeRow<'a>>, // Fused integer or float comparison at `start`, if any.
+    guards: Box<[legalized_operations::native_geometry::NativeRow<'a>]>, // Absorbed `BooleanNot` / `BooleanGuard` rows in source order.
 }
 
 #[cfg(test)]
 pub(crate) fn plan_branch<'a>(
     guards: &BooleanGuards,
-    source: &legalized_operations::LegalizedScalarFunction,
-    block: &'a LegalizedScalarBlock,
+    source: &legalized_operations::native_geometry::NativeBody<'_>,
+    block: &legalized_operations::native_geometry::NativeBlock<'a>,
     float_branch_target: Option<target::NativeTarget>,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
     absorbed_constants: &mut Vec<semantic_vocabulary::OperationId>,
@@ -1175,11 +1175,12 @@ pub(crate) fn plan_branch<'a>(
 pub(crate) fn plan_branch_with_uses<'a>(
     guards: &BooleanGuards,
     uses: &BranchUseSummary,
-    block: &'a LegalizedScalarBlock,
+    block: &legalized_operations::native_geometry::NativeBlock<'a>,
     float_branch_target: Option<target::NativeTarget>,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
     absorbed_constants: &mut Vec<semantic_vocabulary::OperationId>,
 ) -> BranchPlan<'a> {
+    let mut absorbed_guards = Vec::new();
     let mut plan = BranchPlan {
         start: block.instructions.len(),
         ..Default::default()
@@ -1259,7 +1260,7 @@ pub(crate) fn plan_branch_with_uses<'a>(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            match &row.kind {
+            match &*row.kind() {
                 LegalizedScalarInstructionKind::Compare {
                     operand_type,
                     right_operand_type,
@@ -1307,13 +1308,12 @@ pub(crate) fn plan_branch_with_uses<'a>(
             break;
         };
         plan.inverted ^= invert;
-        plan.guards.push(row);
+        absorbed_guards.push(row);
         next_live_position = position;
         required = operand;
     }
-    if plan.guards.len() > 1 {
-        plan.guards.reverse();
-    }
+    absorbed_guards.reverse();
+    plan.guards = absorbed_guards.into_boxed_slice();
     plan.base = Some(required);
     if plan.comparison.is_none() {
         plan.materialized_compare = materialized_branch_compare_index(
@@ -1330,13 +1330,15 @@ pub(crate) fn plan_branch_with_uses<'a>(
 /// The last live operation before the selected suffix may already leave
 /// reusable comparison flags, even when the result has another live use.
 fn materialized_branch_compare_index(
-    block: &LegalizedScalarBlock,
+    block: &legalized_operations::native_geometry::NativeBlock<'_>,
     suffix_start: usize,
     base: semantic_vocabulary::ValueId,
     absorbed_constants: &[semantic_vocabulary::OperationId],
     is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> Option<usize> {
-    let (index, row) = block.instructions[..suffix_start]
+    let (index, row) = block
+        .instructions
+        .slice(0..suffix_start)
         .iter()
         .enumerate()
         .rev()
@@ -1350,7 +1352,7 @@ fn materialized_branch_compare_index(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match row.kind {
+    match *row.kind() {
         LegalizedScalarInstructionKind::Compare {
             predicate: Comparison::LessOrEqual,
             operand_type,

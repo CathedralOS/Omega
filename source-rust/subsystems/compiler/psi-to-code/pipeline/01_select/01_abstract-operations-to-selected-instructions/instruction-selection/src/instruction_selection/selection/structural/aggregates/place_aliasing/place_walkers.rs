@@ -1,9 +1,7 @@
 // Instruction, terminator, call, and return place walkers plus disjointness and geometry queries.
 
 use crate::instruction_selection::native_geometry::NativeFunction;
-use legalized_operations::{
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator,
-};
+use legalized_operations::{LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator};
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::RecordFieldValue;
 
@@ -77,10 +75,10 @@ pub(super) fn for_each_successor_place(
 // for all places touched by a `LegalizedScalarInstruction`; `instruction_mentions_place`
 // delegates directly to it with zero wildcard or opaque fallbacks.
 pub(super) fn for_each_instruction_place(
-    row: &LegalizedScalarInstruction,
+    row: legalized_operations::native_geometry::NativeRow<'_>,
     mut visit: impl FnMut(PlaceId),
 ) {
-    match &row.kind {
+    match &*row.kind() {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
             visit(source.place);
@@ -525,13 +523,13 @@ pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, type_id: Structura
 /// or `PrimitiveScalarRead`) with no runtime indices and no pointer indirections.
 pub(crate) fn direct_fragment_scalar_read_geometry(
     source: &NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<(PlaceId, u32, u32)> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let expected_place = match &row.kind {
+    let expected_place = match &*row.kind() {
         Kind::StructuralScalarFieldRead {
             source: argument,
             case: None,
@@ -646,7 +644,7 @@ pub(super) fn return_placement_fragment_compatible(
 
 // :PlaceMentionParity
 pub(super) fn instruction_mentions_place(
-    row: &LegalizedScalarInstruction,
+    row: legalized_operations::native_geometry::NativeRow<'_>,
     target: PlaceId,
 ) -> bool {
     let mut mentioned = false;
@@ -661,8 +659,10 @@ pub(super) fn instruction_mentions_place(
 /// Conservative check for whether `row` can write to pre-existing memory or invoke
 /// a callee that may mutate pre-existing memory. Exhaustive over `Kind` so newly
 /// added instructions must be explicitly classified.
-pub(super) fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> bool {
-    match &row.kind {
+pub(super) fn instruction_may_mutate_existing_memory(
+    row: legalized_operations::native_geometry::NativeRow<'_>,
+) -> bool {
+    match &*row.kind() {
         // Pure scalar operations and read-only queries never write memory.
         Kind::ProgramImageAddress { .. }
         | Kind::MachineAddress { .. }

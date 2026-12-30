@@ -33,8 +33,7 @@ pub(crate) use queries::{BooleanGuard, BooleanGuards};
 
 use legalized_operations::{
     LegalizedExactIntegerOperator, LegalizedSaturatingOperator, LegalizedScalarComparison,
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    LegalizedScalarTerminator,
+    LegalizedScalarInstructionKind, LegalizedScalarTerminator,
 };
 use operation_evidence::value_ranges::{MachineValueRanges, ProvedValueRanges, ValueRange};
 use semantic_vocabulary::{
@@ -89,16 +88,21 @@ pub(crate) struct ScopedValueRanges {
 impl ScopedValueRanges {
     #[cfg(test)]
     pub(crate) fn analyze(
-        source: &LegalizedScalarFunction,
+        source: &legalized_operations::LegalizedScalarFunction,
         machine_ranges: Option<&MachineValueRanges>,
         all_proved_ranges: Option<&ProvedValueRanges>,
     ) -> Self {
         let mut scratch = ScopedRangesScratch::default();
-        Self::analyze_with_scratch(source, machine_ranges, all_proved_ranges, &mut scratch)
+        Self::analyze_with_scratch(
+            &legalized_operations::native_geometry::NativeBody::new(source),
+            machine_ranges,
+            all_proved_ranges,
+            &mut scratch,
+        )
     }
 
     pub(crate) fn analyze_with_scratch(
-        source: &LegalizedScalarFunction,
+        source: &legalized_operations::native_geometry::NativeBody<'_>,
         machine_ranges: Option<&MachineValueRanges>,
         all_proved_ranges: Option<&ProvedValueRanges>,
         scratch: &mut ScopedRangesScratch,
@@ -169,7 +173,7 @@ impl ScopedValueRanges {
                     && let Some(decision) = access.observe(
                         source.machine,
                         sealed_orders,
-                        &instructions[..position],
+                        instructions.slice(0..position),
                         inst,
                     )
                 {
@@ -184,7 +188,7 @@ impl ScopedValueRanges {
                 if result.scalar_type != ClosedScalarType::Boolean {
                     continue;
                 }
-                match inst.kind {
+                match *inst.kind() {
                     LegalizedScalarInstructionKind::Compare {
                         predicate,
                         operand_type,
@@ -416,7 +420,7 @@ impl ScopedValueRanges {
                 entry: entry_u32,
             }
             .decisions(&analysis, cond_defs);
-            for inst in &source.blocks[entry_idx].instructions {
+            for inst in source.blocks[entry_idx].instructions.iter() {
                 transfer_instruction(
                     inst,
                     &[],
@@ -656,7 +660,7 @@ impl ScopedValueRanges {
                 } else {
                     &[]
                 };
-                for inst in &block.instructions {
+                for inst in block.instructions.iter() {
                     transfer_instruction(
                         inst,
                         block_ref_slice,
@@ -753,7 +757,7 @@ impl ScopedValueRanges {
                 } else {
                     &[]
                 };
-                for inst in &block.instructions {
+                for inst in block.instructions.iter() {
                     if let Some(updated_slot) = transfer_instruction(
                         inst,
                         block_ref_slice,
@@ -851,7 +855,7 @@ impl ScopedValueRanges {
                         } else {
                             &[]
                         };
-                        for inst in &block.instructions {
+                        for inst in block.instructions.iter() {
                             if let Some(updated_slot) = transfer_instruction(
                                 inst,
                                 block_ref_slice,
@@ -962,7 +966,7 @@ impl ScopedValueRanges {
                 } else {
                     &[]
                 };
-                for inst in &block.instructions {
+                for inst in block.instructions.iter() {
                     transfer_instruction(
                         inst,
                         block_ref_slice,
@@ -1051,7 +1055,7 @@ impl ScopedValueRanges {
                     } else {
                         &[]
                     };
-                    for inst in &block.instructions {
+                    for inst in block.instructions.iter() {
                         if let Some(updated_slot) = transfer_instruction(
                             inst,
                             block_ref_slice,
@@ -1142,7 +1146,7 @@ impl ScopedValueRanges {
                     if !entries.is_empty() {
                         refinement_entries.extend_from_slice(entries);
                         let block_u32 = block_index as u32;
-                        for inst in &block.instructions {
+                        for inst in block.instructions.iter() {
                             op_blocks.push((inst.operation, block_u32));
                         }
                     }
@@ -1384,7 +1388,7 @@ struct RangeEdgeGraph<'a> {
 
 impl SlotUserBlocks {
     fn build(
-        source: &LegalizedScalarFunction,
+        source: &legalized_operations::native_geometry::NativeBody<'_>,
         rpo: &[u32],
         graph: RangeEdgeGraph<'_>,
         value_slots: &ValueSlotTable,
@@ -1477,7 +1481,7 @@ impl SlotUserBlocks {
 }
 
 fn visit_block_value_reads(
-    source: &LegalizedScalarFunction,
+    source: &legalized_operations::native_geometry::NativeBody<'_>,
     block_index: usize,
     outgoing_offsets: &[u32],
     outgoing_edges: &[OutgoingEdge],
@@ -1485,11 +1489,11 @@ fn visit_block_value_reads(
     guards: &GuardComparisons,
     on_value: &mut impl FnMut(ValueId),
 ) {
-    for instruction in &source.blocks[block_index].instructions {
+    for instruction in source.blocks[block_index].instructions.iter() {
         if instruction.result.is_none() {
             continue;
         }
-        match &instruction.kind {
+        match &*instruction.kind() {
             LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. }
             | LegalizedScalarInstructionKind::BooleanNot { operand } => on_value(*operand),
@@ -1781,7 +1785,7 @@ fn update_outgoing_edges(
 }
 
 fn next_successor_block(
-    source: &LegalizedScalarFunction,
+    source: &legalized_operations::native_geometry::NativeBody<'_>,
     block_index: usize,
     edge_cursor: &mut u32,
 ) -> Option<usize> {
@@ -1850,7 +1854,7 @@ pub(crate) struct ScopedRangesScratch {
 }
 
 fn compute_cfg_order_into(
-    source: &LegalizedScalarFunction,
+    source: &legalized_operations::native_geometry::NativeBody<'_>,
     entry_index: usize,
     scratch: &mut ScopedRangesScratch,
 ) {
@@ -2095,7 +2099,7 @@ fn join_block_entry(
 }
 
 fn transfer_instruction(
-    instruction: &LegalizedScalarInstruction,
+    instruction: legalized_operations::native_geometry::NativeRow<'_>,
     refinements: &[(ValueId, ValueRange)],
     value_slots: &ValueSlotTable,
     value_entries: &mut [ValueSlotEntry],
@@ -2112,7 +2116,7 @@ fn transfer_instruction(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let computed = match &instruction.kind {
+    let computed = match &*instruction.kind() {
         LegalizedScalarInstructionKind::Constant(constant) => ValueRange::from_constant(*constant)
             .and_then(|range| range.intersect(carrier))
             .unwrap_or(carrier),

@@ -248,8 +248,8 @@ impl PlaceAliasingFacts {
 
         // 3. Scan every instruction and terminator exhaustively.
         for block in &source.blocks {
-            for row in &block.instructions {
-                match &row.kind {
+            for row in block.instructions.iter() {
+                match &*row.kind() {
                     Kind::PackedIntegerUnary {
                         source: source_place,
                         result,
@@ -1053,7 +1053,8 @@ impl PlaceAliasingFacts {
             let mut walk_stamp: u32 = 0;
             for (start_block, block) in source.blocks.iter().enumerate() {
                 for (inst_index, row) in block.instructions.iter().enumerate() {
-                    let (result, dest_shape) = match &row.kind {
+                    let kind = row.kind();
+                    let (result, dest_shape) = match &*kind {
                         Kind::EstablishStructuralLocal { result, shape }
                         | Kind::EstablishZeroedStructural { result, shape } => (result, *shape),
                         Kind::InstallStaticInterrupt { .. }
@@ -1185,7 +1186,11 @@ impl PlaceAliasingFacts {
                     let mut start_index = inst_index + 1;
                     let mut crossed_jump = false;
                     'walk: loop {
-                        for later in &source.blocks[cur_block].instructions[start_index..] {
+                        for later in source.blocks[cur_block]
+                            .instructions
+                            .iter()
+                            .skip(start_index)
+                        {
                             if let Kind::StoreStructuralField {
                                 streaming,
                                 destination,
@@ -1195,7 +1200,7 @@ impl PlaceAliasingFacts {
                                 byte_offset,
                                 shape: store_shape,
                                 indices,
-                            } = &later.kind
+                            } = &*later.kind()
                                 && destination.place() == dest
                             {
                                 let is_full_overwrite = matches!(
@@ -1391,10 +1396,11 @@ impl PlaceAliasingFacts {
             for (block_idx, block) in source.blocks.iter().enumerate() {
                 let block_u32 = block_idx as u32;
                 for (inst_idx, row) in block.instructions.iter().enumerate() {
+                    let kind = row.kind();
                     let (result, zero_shape) = if let Kind::EstablishZeroedStructural {
                         result,
                         shape,
-                    } = &row.kind
+                    } = &*kind
                     {
                         if crate::instruction_selection::selection::zeroed_structural_input::home(
                             source, row,
@@ -1409,7 +1415,7 @@ impl PlaceAliasingFacts {
                         fields,
                         shape,
                         ..
-                    } = &row.kind
+                    } = &*kind
                     {
                         if !fields.is_empty() || source.structural.is_none() {
                             continue;
@@ -1479,14 +1485,14 @@ impl PlaceAliasingFacts {
                     let Some(store_idx) = sole_store_index else {
                         continue;
                     };
-                    let store_row = &block.instructions[store_idx];
+                    let store_row = block.instructions.at(store_idx);
                     if let Kind::StoreStructuralField {
                         streaming: false,
                         destination,
                         value,
                         shape: store_shape,
                         ..
-                    } = &store_row.kind
+                    } = &*store_row.kind()
                         && *value == zeroed_place
                         && destination.place() != zeroed_place
                         && store_shape.byte_size == zero_shape.byte_size
@@ -1529,12 +1535,13 @@ impl PlaceAliasingFacts {
                     continue;
                 };
                 let owner_block_u32 = block_idx as u32;
-                for row in &block.instructions {
+                for row in block.instructions.iter() {
+                    let kind = row.kind();
                     let (result, shape) = if let Kind::EstablishRecord { result, shape, .. } =
-                        &row.kind
+                        &*kind
                     {
                         (result, *shape)
-                    } else if let Kind::EstablishZeroedStructural { result, shape } = &row.kind {
+                    } else if let Kind::EstablishZeroedStructural { result, shape } = &*kind {
                         if crate::instruction_selection::selection::zeroed_structural_input::home(
                             source, row,
                         )
@@ -1581,8 +1588,9 @@ impl PlaceAliasingFacts {
                                 }
                                 continue;
                             }
-                            let check_row = &source.blocks[mention_block as usize].instructions
-                                [mention_inst as usize];
+                            let check_row = source.blocks[mention_block as usize]
+                                .instructions
+                                .at(mention_inst as usize);
                             if check_row.operation == current_producer
                                 || check_row.operation == current_store_op
                             {
@@ -1594,7 +1602,7 @@ impl PlaceAliasingFacts {
                             }
                             if let Kind::StoreStructuralField {
                                 destination, value, ..
-                            } = &check_row.kind
+                            } = &*check_row.kind()
                                 && *value == current_place
                                 && let Ok(entry_index) = deferred_locals
                                     .binary_search_by_key(&destination.place(), |entry| entry.dest)
@@ -1656,7 +1664,7 @@ impl PlaceAliasingFacts {
                         shape,
                         path,
                         ..
-                    } = &row.kind
+                    } = &*row.kind()
                     else {
                         continue;
                     };
@@ -1701,17 +1709,18 @@ impl PlaceAliasingFacts {
                     let Some(last_use) = last_use else {
                         continue;
                     };
-                    let intervening_mutation = block.instructions
-                        [(def_instruction_index + 1)..last_use]
+                    let intervening_mutation = block
+                        .instructions
+                        .slice((def_instruction_index + 1)..last_use)
                         .iter()
                         .any(instruction_may_mutate_existing_memory);
                     if intervening_mutation {
                         continue;
                     }
-                    let last_row = &block.instructions[last_use];
+                    let last_row = block.instructions.at(last_use);
                     let last_use_safe = if !instruction_may_mutate_existing_memory(last_row) {
                         true
-                    } else if let Kind::Call(call) = &last_row.kind {
+                    } else if let Kind::Call(call) = &*last_row.kind() {
                         // `Owned` call arguments are copied into outgoing call storage
                         // or registers before the call executes, so aliasing `result`
                         // to `copy_src` remains valid even if the callee mutates memory.

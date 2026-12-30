@@ -7,7 +7,7 @@ use crate::instruction_selection::selection::scalar_graph::{
     structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
 };
 use legalized_operations::{
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturnValue,
+    LegalizedScalarInstructionKind, LegalizedScalarReturnValue,
     LegalizedScalarTerminator as Terminator,
 };
 use semantic_vocabulary::{ClosedScalarType, ValueId};
@@ -78,7 +78,10 @@ impl RequiredValues {
 /// scalar register. When their single result value is never demanded by a live
 /// root, skipping them preserves observable execution while allowing upstream
 /// comparisons to fuse into conditional branches.
-pub(crate) fn is_elidable_pure_scalar(instruction: &LegalizedScalarInstruction) -> bool {
+pub(crate) fn is_elidable_pure_scalar<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+) -> bool {
+    let instruction = instruction.into();
     if !instruction.ownership.is_empty() {
         return false;
     }
@@ -89,7 +92,7 @@ pub(crate) fn is_elidable_pure_scalar(instruction: &LegalizedScalarInstruction) 
         return false;
     }
     matches!(
-        instruction.kind,
+        *instruction.kind(),
         LegalizedScalarInstructionKind::BooleanNot { .. }
             | LegalizedScalarInstructionKind::Compare { .. }
             | LegalizedScalarInstructionKind::Constant(_)
@@ -110,10 +113,11 @@ pub(crate) fn is_elidable_pure_scalar(instruction: &LegalizedScalarInstruction) 
 }
 
 #[inline]
-pub(crate) fn is_dead_elidable_scalar_with(
-    instruction: &LegalizedScalarInstruction,
+pub(crate) fn is_dead_elidable_scalar_with<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     is_required: impl Fn(ValueId) -> bool,
 ) -> bool {
+    let instruction = instruction.into();
     is_elidable_pure_scalar(instruction)
         && instruction
             .result
@@ -121,19 +125,21 @@ pub(crate) fn is_dead_elidable_scalar_with(
 }
 
 #[inline]
-pub(crate) fn is_dead_elidable_scalar(
-    instruction: &LegalizedScalarInstruction,
+pub(crate) fn is_dead_elidable_scalar<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     required: &RequiredValues,
 ) -> bool {
+    let instruction = instruction.into();
     is_dead_elidable_scalar_with(instruction, |value| required.contains(&value))
 }
 
-pub(crate) fn is_pooled_scalar_array(
-    instruction: &LegalizedScalarInstruction,
+pub(crate) fn is_pooled_scalar_array<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     publication: Option<&target_vocabulary::NativeFunctionPublication>,
 ) -> bool {
+    let instruction = instruction.into();
     matches!(
-        instruction.kind,
+        *instruction.kind(),
         LegalizedScalarInstructionKind::EstablishScalarArray { .. }
             | LegalizedScalarInstructionKind::EstablishRecord { .. }
             | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
@@ -204,7 +210,7 @@ impl Extend<ValueId> for Worklist {
 }
 
 pub(crate) fn required_values(
-    function: &legalized_operations::LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
     pinned: &[ValueId],
     inputs: DemandInputs<'_>,
 ) -> RequiredValues {
@@ -221,7 +227,7 @@ pub(crate) fn required_values(
         // A cleanup edge can require a real comparison. Boolean comparisons
         // may also turn into branch polarity changes that still use an input.
         let can_fold = block.terminator.cleanup_calls().next().is_none();
-        for instruction in &block.instructions {
+        for instruction in block.instructions.iter() {
             if is_pooled_scalar_array(instruction, publication)
                 || byte_slice_aliases
                     .is_some_and(|plan| plan.is_aliased_array(instruction.operation))
@@ -239,7 +245,7 @@ pub(crate) fn required_values(
                 if allow_scalar_cleanup
                     && can_fold
                     && matches!(
-                        instruction.kind,
+                        *instruction.kind(),
                         LegalizedScalarInstructionKind::Compare {
                             operand_type: ClosedScalarType::Integer(_),
                             right_operand_type: ClosedScalarType::Integer(_),
@@ -536,7 +542,11 @@ mod tests {
                 ownership: Vec::new().into(),
             },
         );
-        let invoke_req = required_values(&invoke_fn, &[], Default::default());
+        let invoke_req = required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&invoke_fn),
+            &[],
+            Default::default(),
+        );
         assert!(
             invoke_req.contains(&selector_val),
             "InvokeNoNormal callable selector must be demanded as a live value"
@@ -581,7 +591,11 @@ mod tests {
                 .into(),
             },
         );
-        let cleanup_req = required_values(&cleanup_fn, &[], Default::default());
+        let cleanup_req = required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&cleanup_fn),
+            &[],
+            Default::default(),
+        );
         assert!(
             cleanup_req.contains(&cleanup_argument),
             "ReturnCleanup cleanup-call scalar argument must be demanded"

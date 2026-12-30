@@ -6,7 +6,7 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
     PointerSlot, RuntimeElement, borrowed_projection_geometry_at, projected_scalar_codec_at,
     reference_formation_geometry_at, reference_projection, scalar_storage_type,
 };
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::{
     StructuralAccess, StructuralMultiplicity, StructuralPathSegment, StructuralTypeShape,
@@ -282,19 +282,20 @@ pub(crate) fn validate_scalar_foreign_export(
 /// additionally carry its canonical codec into reads, writes and foreign calls.
 pub(crate) fn native_address<'row>(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &'row LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
 ) -> Option<(
     &'row terminal_psi::StructuralOperationResult,
     semantic_vocabulary::ValueId,
     Option<semantic_vocabulary::ValueId>,
     Option<runtime_abi::ScalarStorageCodec>,
 )> {
+    let row = row.into();
     let LegalizedScalarInstructionKind::BorrowAt {
         result,
         address,
         element_count,
         shape,
-    } = &row.kind
+    } = row.structural()?
     else {
         return None;
     };
@@ -329,15 +330,16 @@ pub(crate) fn native_address<'row>(
     Some((result, *address, *element_count, codec))
 }
 
-pub(crate) fn establishment(
+pub(crate) fn establishment<'op>(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
 ) -> Option<ReferenceAddress> {
+    let row = row.into();
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (result, source, storage, indices, shape, placed) = match &row.kind {
+    let (result, source, storage, indices, shape, placed) = match row.structural()? {
         LegalizedScalarInstructionKind::EstablishReference {
             result,
             source,
@@ -386,7 +388,7 @@ pub(crate) fn establishment(
     if source.access == StructuralAccess::Owned
         || !(access == source.access
             || matches!(
-                row.kind,
+                *row.kind(),
                 LegalizedScalarInstructionKind::UpgradeMutability { .. }
             ) && access == StructuralAccess::MutableBorrow
                 && source.access == StructuralAccess::SharedBorrow

@@ -5,7 +5,7 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
     case_layout, primitive_geometry, projected_byte_field, runtime_projection, scalar_shape,
 };
 use calling_conventions::ValueShape;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, ScalarType, StructuralCaseId, StructuralFieldId,
 };
@@ -13,9 +13,11 @@ use terminal_psi::{StructuralOperationResult, StructuralPathSegment, StructuralT
 
 pub(crate) fn home<'a>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &'a LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'a>>,
 ) -> Option<(&'a StructuralOperationResult, ValueShape)> {
-    let LegalizedScalarInstructionKind::EstablishZeroedStructural { result, shape } = &row.kind
+    let row = row.into();
+    let LegalizedScalarInstructionKind::EstablishZeroedStructural { result, shape } =
+        row.structural()?
     else {
         return None;
     };

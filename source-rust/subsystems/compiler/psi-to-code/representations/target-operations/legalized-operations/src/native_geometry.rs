@@ -6,7 +6,10 @@
 // concrete target carriers without re-deriving layouts on each call.
 // `NativeGeometries` deduplicates identical `(declarations, StorageLayoutInputs)`
 // pairs across a plan's functions by slice pointer/length identity, preparing
-// each distinct catalog once. `NativeInput` / `NativeFunction` bundle a
+// each distinct catalog once. For selection, `FrozenNativeGeometries` records
+// the results and errors of those queries before workers start. Recursive
+// resolver scratch is local to preparation and concrete ABI queries.
+// `NativeInput` / `NativeFunction` bundle a
 // legalized function with its prepared `NativeGeometry` and a lazily built
 // `PlaceId`-sorted index of structural-result producers.
 
@@ -28,7 +31,10 @@ use terminal_semantics::{ReferenceStorageRegion, StorageGeometryError};
 /// storage-view judgment. A declaration slice alone cannot supply sum tags or
 /// distinguish physical reference and sequence carriers from source layouts.
 pub struct NativeGeometry<'a> {
-    physical: PhysicalGeometry<'a>,
+    declarations: &'a [StructuralTypeDeclaration],
+    inputs: StorageLayoutInputs<'a>,
+    frozen: Option<&'a FrozenLayout>,
+    physical: Option<PhysicalGeometry<'a>>,
     carriers: TargetCarrierLayout,
 }
 
@@ -46,15 +52,237 @@ impl<'a> NativeGeometry<'a> {
         target: NativeTarget,
     ) -> Result<Self, NonDenseIdentities> {
         Ok(Self {
-            physical: PhysicalGeometry::with_storage_inputs(declarations, inputs)?,
+            declarations,
+            inputs,
+            frozen: None,
+            physical: Some(PhysicalGeometry::with_storage_inputs(declarations, inputs)?),
             carriers: runtime_abi::target_carrier_layout(target),
         })
     }
 
+    pub fn declaration(
+        &self,
+        id: StructuralTypeId,
+    ) -> Result<&'a StructuralTypeDeclaration, TerminalLayoutError> {
+        if let Some(layout) = self.frozen {
+            let row = layout
+                .rows
+                .get(id)
+                .ok_or(TerminalLayoutError::UnknownStructuralType(id))?;
+            return Ok(&self.declarations[row.position]);
+        }
+        self.physical().declaration(id)
+    }
+
+    pub fn shape(
+        &self,
+        id: StructuralTypeId,
+    ) -> Result<calling_conventions::ValueShape, TerminalLayoutError> {
+        if let Some(layout) = self.frozen {
+            return layout
+                .rows
+                .get(id)
+                .ok_or(TerminalLayoutError::UnknownStructuralType(id))?
+                .shape;
+        }
+        self.physical().shape(id)
+    }
+
+    pub fn internal_borrow_shape(&self, root: StructuralTypeId) -> Option<ValueShape> {
+        if let Some(layout) = self.frozen {
+            return layout.rows.get(root)?.internal;
+        }
+        calling_conventions::terminal_layout::internal_borrow_shape(root, &self.physical())
+    }
+    pub fn owned_sequence(
+        &self,
+        root: StructuralTypeId,
+    ) -> Result<OwnedSequenceLayout, TerminalLayoutError> {
+        if let Some(layout) = self.frozen {
+            return layout
+                .rows
+                .get(root)
+                .ok_or(TerminalLayoutError::UnknownStructuralType(root))?
+                .sequence;
+        }
+        self.physical().owned_sequence(root)
+    }
+    pub fn scalar_storage_type(&self, root: StructuralTypeId) -> Option<ScalarType> {
+        if let Some(layout) = self.frozen {
+            return layout.rows.get(root)?.scalar;
+        }
+        self.physical().scalar_storage_type(root)
+    }
+    pub fn formal_storage_shape(
+        &self,
+        root: StructuralTypeId,
+        access: terminal_psi::StructuralAccess,
+    ) -> Result<ValueShape, TerminalLayoutError> {
+        if let Some(layout) = self.frozen {
+            let row = layout
+                .rows
+                .get(root)
+                .ok_or(TerminalLayoutError::UnknownStructuralType(root))?;
+            return if access == terminal_psi::StructuralAccess::Owned {
+                row.shape
+            } else {
+                row.borrowed
+            };
+        }
+        self.physical().formal_storage_shape(root, access)
+    }
+    pub fn internal_owned_value_shape(
+        &self,
+        root: StructuralTypeId,
+        policy: calling_conventions::CallingPolicy,
+        referent: ValueShape,
+    ) -> ValueShape {
+        if self.frozen.is_none() {
+            return self
+                .physical()
+                .internal_owned_value_shape(root, policy, referent);
+        }
+        let allowed = calling_conventions::terminal_layout::supports_internal_vector128(policy)
+            && !(policy == calling_conventions::CallingPolicy::SystemVAMD64
+                && self.inputs.disable_x86_64_internal_vector128);
+        if allowed && referent.byte_size == 16 && self.is_internal_vector128_type(root) {
+            ValueShape::vector128(referent.alignment)
+        } else {
+            referent
+        }
+    }
+    pub fn sum_layout(
+        &self,
+        root: StructuralTypeId,
+    ) -> Result<calling_conventions::ConventionalSumLayout, TerminalLayoutError> {
+        if let Some(layout) = self.frozen {
+            let row = layout
+                .rows
+                .get(root)
+                .ok_or(TerminalLayoutError::UnknownStructuralType(root))?;
+            let index = row
+                .sum
+                .ok_or(TerminalLayoutError::UnsupportedStructuralSum(root))?;
+            return Ok(layout.sums[index].as_ref().map_err(|error| *error)?.clone());
+        }
+        self.physical().sum_layout(root)
+    }
+
+    fn authored_field(
+        &self,
+        owner: StructuralTypeId,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&FrozenField> {
+        let layout = self.frozen?;
+        let range = layout.rows.get(owner)?.authored.clone();
+        layout.fields[range]
+            .iter()
+            .find(|entry| entry.address == std::ptr::from_ref(field) as usize)
+    }
+    pub fn field_placement(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+        owner: StructuralTypeId,
+        conventional_offset: u32,
+    ) -> Result<calling_conventions::terminal_layout::NativeFieldPlacement, TerminalLayoutError>
+    {
+        if self.frozen.is_some() && field.storage.is_none() {
+            use calling_conventions::terminal_layout::{
+                NativeFieldPlacement, checked_align_up_u32,
+            };
+            let shape = self.field_shape(&field.field_type, owner)?;
+            let invalid = TerminalLayoutError::InvalidStorageGeometry(owner);
+            let byte_offset = checked_align_up_u32(conventional_offset, u32::from(shape.alignment))
+                .ok_or(invalid)?;
+            if byte_offset.checked_add(shape.byte_size).ok_or(invalid)?
+                > self.shape(owner)?.byte_size
+            {
+                return Err(invalid);
+            }
+            return Ok(NativeFieldPlacement {
+                shape,
+                byte_offset,
+                element_stride: None,
+            });
+        }
+        if let Some(entry) = self.authored_field(owner, field) {
+            return entry.placement;
+        }
+        self.physical()
+            .field_placement(field, owner, conventional_offset)
+    }
+    pub fn field_storage_shape(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+        owner: StructuralTypeId,
+    ) -> Result<calling_conventions::ValueShape, TerminalLayoutError> {
+        if field.storage.is_none() {
+            return self.field_shape(&field.field_type, owner);
+        }
+        if let Some(entry) = self.authored_field(owner, field) {
+            return entry.storage;
+        }
+        self.physical().field_storage_shape(field, owner)
+    }
+    pub fn is_internal_vector128_type(&self, root: StructuralTypeId) -> bool {
+        if let Some(layout) = self.frozen {
+            return layout.rows.get(root).is_some_and(|row| row.vector);
+        }
+        self.physical().is_internal_vector128_type(root)
+    }
+    pub fn package_reference_field(
+        &self,
+        public: &StructuralFieldType,
+        actual: &StructuralFieldType,
+    ) -> Option<bool> {
+        let terminal_psi::StructuralTypeShape::Reference { referent, access } =
+            self.declaration(public.as_structural()?).ok()?.shape
+        else {
+            return None;
+        };
+        self.inputs.is_package_witness(referent).then(||actual.as_structural().and_then(|id|self.declaration(id).ok()).is_some_and(|declaration|matches!(declaration.shape,terminal_psi::StructuralTypeShape::Reference{access:supplied,..} if supplied==access)))
+    }
+    pub fn storage_inputs(&self) -> StorageLayoutInputs<'a> {
+        self.inputs
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'a, StructuralTypeDeclaration> {
+        self.declarations.iter()
+    }
+
+    // Some ABI queries require the concrete calling-conventions resolver.
+    // Its recursive scratch is thread-local to this borrow, never shared.
+    pub fn physical(&self) -> PhysicalInput<'_, 'a> {
+        match &self.physical {
+            Some(physical) => PhysicalInput::Borrowed(physical),
+            None => PhysicalInput::Owned(
+                PhysicalGeometry::with_storage_inputs(self.declarations, self.inputs)
+                    .expect("validated native catalog"),
+            ),
+        }
+    }
+
+    pub fn field_shape(
+        &self,
+        field: &StructuralFieldType,
+        owner: StructuralTypeId,
+    ) -> Result<calling_conventions::ValueShape, TerminalLayoutError> {
+        if let StructuralFieldType::Structural(id) = field {
+            return self.shape(*id);
+        }
+        // Scalar fields cannot follow declaration handles.
+        thread_local! {static SCALARS:PhysicalGeometry<'static>=PhysicalGeometry::new(&[]).expect("empty scalar catalog");}
+        SCALARS.with(|scalar| scalar.field_shape(field, owner))
+    }
+
     /// Native layout construction rejects duplicate IDs. Projection walks can
     /// therefore resolve each path segment through the same dense table.
-    pub const fn indexed(&self) -> NativeDeclarations<'_> {
-        NativeDeclarations(self)
+    pub fn indexed(&self) -> NativeDeclarations<'_> {
+        NativeDeclarations {
+            declarations: self.declarations,
+            frozen: self.frozen,
+            physical: self.physical.as_ref(),
+        }
     }
 
     fn storage_geometry(
@@ -111,9 +339,22 @@ impl<'a> NativeGeometry<'a> {
 }
 
 impl<'a> std::ops::Deref for NativeGeometry<'a> {
+    type Target = [StructuralTypeDeclaration];
+    fn deref(&self) -> &Self::Target {
+        self.declarations
+    }
+}
+pub enum PhysicalInput<'borrow, 'a> {
+    Borrowed(&'borrow PhysicalGeometry<'a>),
+    Owned(PhysicalGeometry<'a>),
+}
+impl<'a> std::ops::Deref for PhysicalInput<'_, 'a> {
     type Target = PhysicalGeometry<'a>;
     fn deref(&self) -> &Self::Target {
-        &self.physical
+        match self {
+            Self::Borrowed(layout) => layout,
+            Self::Owned(layout) => layout,
+        }
     }
 }
 
@@ -123,7 +364,7 @@ impl terminal_semantics::RecordStorageResolver for &NativeGeometry<'_> {
         owner: StructuralTypeId,
         carrier: &StructuralFieldType,
     ) -> Result<Option<(u64, u64)>, StorageGeometryError> {
-        let shape = self.physical.field_shape(carrier, owner).map_err(|error| {
+        let shape = self.field_shape(carrier, owner).map_err(|error| {
             use calling_conventions::terminal_layout::TerminalLayoutError as Native;
             match error {
                 Native::UnknownStructuralType(id) => StorageGeometryError::MissingType(id),
@@ -163,6 +404,138 @@ impl terminal_semantics::RecordStorageResolver for &NativeGeometry<'_> {
 
 fn unresolved_extent(application: ScalarApplicationId) -> Result<u64, StorageGeometryError> {
     Err(StorageGeometryError::UnresolvedExtent(application))
+}
+
+use calling_conventions::{
+    ValueShape,
+    terminal_layout::{OwnedSequenceLayout, TerminalLayoutError},
+};
+
+struct FrozenRow {
+    position: usize,
+    shape: Result<ValueShape, TerminalLayoutError>,
+    borrowed: Result<ValueShape, TerminalLayoutError>,
+    internal: Option<ValueShape>,
+    scalar: Option<ScalarType>,
+    vector: bool,
+    sequence: Result<OwnedSequenceLayout, TerminalLayoutError>,
+    sum: Option<usize>,
+    authored: std::ops::Range<usize>,
+}
+
+// Authored offsets never depend on the traversal's conventional offset.
+struct FrozenField {
+    address: usize,
+    storage: Result<ValueShape, TerminalLayoutError>,
+    placement:
+        Result<calling_conventions::terminal_layout::NativeFieldPlacement, TerminalLayoutError>,
+}
+
+type CatalogKey = ([(usize, usize); 4], bool);
+
+struct FrozenLayout {
+    key: CatalogKey,
+    rows: arena::IdTable<StructuralTypeId, FrozenRow>,
+    fields: Box<[FrozenField]>,
+    sums: Box<[Result<calling_conventions::ConventionalSumLayout, TerminalLayoutError>]>,
+}
+
+/// The selection session keeps the catalogs alive. Store positions instead
+/// of references so moving the session cannot invalidate its layout tables.
+pub struct FrozenNativeGeometries {
+    layouts: Box<[FrozenLayout]>,
+    carriers: TargetCarrierLayout,
+}
+
+impl FrozenNativeGeometries {
+    pub fn new<'a>(
+        catalogs: impl Iterator<Item = (&'a [StructuralTypeDeclaration], StorageLayoutInputs<'a>)>,
+        target: NativeTarget,
+    ) -> Result<Self, NonDenseIdentities> {
+        let mut catalogs: Vec<_> = catalogs.collect();
+        catalogs.sort_unstable_by_key(|(declarations, inputs)| {
+            NativeGeometries::key(declarations, *inputs)
+        });
+        catalogs
+            .dedup_by_key(|(declarations, inputs)| NativeGeometries::key(declarations, *inputs));
+        let layouts = catalogs
+            .into_iter()
+            .map(|(declarations, inputs)| {
+                let physical = PhysicalGeometry::with_storage_inputs(declarations, inputs)?;
+                let mut sums = Vec::new();
+                let mut fields = Vec::new();
+                let rows = arena::IdTable::from_rows(declarations.iter().enumerate().map(
+                    |(position, row)| {
+                        let id = row.id;
+                        let start = fields.len();
+                        fields.extend(
+                            row.shape
+                                .fields()
+                                .filter(|field| field.storage.is_some())
+                                .map(|field| FrozenField {
+                                    address: std::ptr::from_ref(field) as usize,
+                                    storage: physical.field_storage_shape(field, id),
+                                    placement: physical.field_placement(field, id, 0),
+                                }),
+                        );
+                        let sum = row.shape.sum_members().is_some().then(|| {
+                            sums.push(physical.sum_layout(id));
+                            sums.len() - 1
+                        });
+                        (
+                            id,
+                            FrozenRow {
+                                position,
+                                authored: start..fields.len(),
+                                shape: physical.shape(id),
+                                borrowed: physical.formal_storage_shape(
+                                    id,
+                                    terminal_psi::StructuralAccess::SharedBorrow,
+                                ),
+                                internal:
+                                    calling_conventions::terminal_layout::internal_borrow_shape(
+                                        id, &physical,
+                                    ),
+                                scalar: physical.scalar_storage_type(id),
+                                vector: physical.is_internal_vector128_type(id),
+                                sequence: physical.owned_sequence(id),
+                                sum,
+                            },
+                        )
+                    },
+                ))?;
+                Ok(FrozenLayout {
+                    key: NativeGeometries::key(declarations, inputs),
+                    rows,
+                    fields: fields.into_boxed_slice(),
+                    sums: sums.into_boxed_slice(),
+                })
+            })
+            .collect::<Result<_, NonDenseIdentities>>()?;
+        Ok(Self {
+            layouts,
+            carriers: runtime_abi::target_carrier_layout(target),
+        })
+    }
+
+    pub fn get<'a>(
+        &'a self,
+        declarations: &'a [StructuralTypeDeclaration],
+        inputs: StorageLayoutInputs<'a>,
+    ) -> Option<NativeGeometry<'a>> {
+        let key = NativeGeometries::key(declarations, inputs);
+        let slot = self
+            .layouts
+            .binary_search_by_key(&key, |layout| layout.key)
+            .ok()?;
+        Some(NativeGeometry {
+            declarations,
+            inputs,
+            frozen: Some(&self.layouts[slot]),
+            physical: None,
+            carriers: self.carriers,
+        })
+    }
 }
 
 /// Function contracts normally borrow one shared catalog. Prepare that catalog
@@ -254,12 +627,12 @@ impl<'a> NativeGeometries<'a> {
     ) -> Option<&NativeGeometry<'a>> {
         let key = Self::key(declarations, inputs);
         if let [only] = self.catalogs.as_slice() {
-            return (Self::key(only, only.storage_inputs()) == key).then_some(only);
+            return (Self::key(only.declarations, only.storage_inputs()) == key).then_some(only);
         }
         let position = self
             .catalogs
             .binary_search_by_key(&key, |geometry| {
-                Self::key(geometry, geometry.storage_inputs())
+                Self::key(geometry.declarations, geometry.storage_inputs())
             })
             .ok()?;
         self.catalogs.get(position)
@@ -282,8 +655,71 @@ pub fn exact_cast_has_native_carriers(
 /// A plan input together with the layouts prepared for its structural
 /// declarations. It carries no type membership: every scalar a consumer
 /// needs is already closed on the value, parameter or operation it types.
-pub struct NativeInput<'a, T> {
-    source: &'a T,
+pub use crate::control_flow::slab::{EmissionScratch, NativeRow, NativeRows};
+
+pub struct NativeBlock<'a> {
+    header: &'a crate::LegalizedScalarBlock,
+    pub instructions: NativeRows<'a>,
+}
+impl<'a> NativeBlock<'a> {
+    pub fn new(header: &'a crate::LegalizedScalarBlock) -> Self {
+        Self {
+            header,
+            instructions: NativeRows::Source(&header.instructions),
+        }
+    }
+}
+impl std::ops::Deref for NativeBlock<'_> {
+    type Target = crate::LegalizedScalarBlock;
+    fn deref(&self) -> &Self::Target {
+        self.header
+    }
+}
+
+pub struct NativeBody<'a> {
+    header: &'a crate::LegalizedScalarFunction,
+    pub blocks: Box<[NativeBlock<'a>]>,
+}
+impl std::ops::Deref for NativeBody<'_> {
+    type Target = crate::LegalizedScalarFunction;
+    fn deref(&self) -> &Self::Target {
+        self.header
+    }
+}
+impl<'a> NativeBody<'a> {
+    pub fn new(header: &'a crate::LegalizedScalarFunction) -> Self {
+        Self {
+            header,
+            blocks: header.blocks.iter().map(NativeBlock::new).collect(),
+        }
+    }
+    pub fn from_slab(slab: &'a crate::LegalizedSlab) -> Self {
+        let header = slab.header();
+        Self {
+            header,
+            blocks: header
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(index, block)| NativeBlock {
+                    header: block,
+                    instructions: NativeRows::Slab(slab, slab.block_ops(index)),
+                })
+                .collect(),
+        }
+    }
+    pub fn instructions(&self) -> impl Iterator<Item = NativeRow<'a>> + '_ {
+        self.blocks
+            .iter()
+            .flat_map(|block| block.instructions.iter())
+    }
+    pub fn block(&self, id: semantic_vocabulary::BlockId) -> Option<&NativeBlock<'a>> {
+        self.block_index(id).map(|index| &self.blocks[index])
+    }
+}
+
+pub struct NativeInput<'a> {
+    source: NativeBody<'a>,
     geometry: &'a NativeGeometry<'a>,
     structural_results: std::sync::OnceLock<KeyedMultiIndex<BlockPosition>>, // Lazily populated on first `structural_result_instructions` call.
     operation_index: std::sync::OnceLock<KeyedMultiIndex<BlockPosition>>, // Lazily populated on first `instructions_by_operation` call.
@@ -347,8 +783,14 @@ struct StructuralParamSlot {
     position: u32,
 }
 
-impl<'a, T> NativeInput<'a, T> {
-    pub fn new(source: &'a T, geometry: &'a NativeGeometry<'a>) -> Self {
+impl<'a> NativeFunction<'a> {
+    pub fn new(
+        source: &'a crate::LegalizedScalarFunction,
+        geometry: &'a NativeGeometry<'a>,
+    ) -> Self {
+        Self::with_body(NativeBody::new(source), geometry)
+    }
+    pub fn with_body(source: NativeBody<'a>, geometry: &'a NativeGeometry<'a>) -> Self {
         Self {
             source,
             geometry,
@@ -364,33 +806,33 @@ impl<'a, T> NativeInput<'a, T> {
         self.geometry
     }
 
-    pub const fn declarations(&self) -> NativeDeclarations<'a> {
+    pub fn declarations(&self) -> NativeDeclarations<'a> {
         self.geometry.indexed()
     }
 }
 
-impl<T> std::ops::Deref for NativeInput<'_, T> {
-    type Target = T;
+impl<'a> std::ops::Deref for NativeInput<'a> {
+    type Target = NativeBody<'a>;
 
     fn deref(&self) -> &Self::Target {
-        self.source
+        &self.source
     }
 }
 
-pub type NativeFunction<'a> = NativeInput<'a, crate::LegalizedScalarFunction>;
+pub type NativeFunction<'a> = NativeInput<'a>;
 
 impl<'a> NativeFunction<'a> {
     /// Every producer for this place, including duplicates in malformed inputs.
     pub fn structural_result_instructions(
         &self,
         place: semantic_vocabulary::PlaceId,
-    ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
+    ) -> impl Iterator<Item = NativeRow<'a>> + '_ {
         let index = self.structural_results.get_or_init(|| {
             let mut rows = Vec::new();
             for (block, body) in self.source.blocks.iter().enumerate() {
                 let block = u32::try_from(block).expect("block count fits in u32");
                 for (position, row) in body.instructions.iter().enumerate() {
-                    if let Some(result) = row.kind.get_structural_result() {
+                    if let Some(result) = row.structural_result() {
                         rows.push((
                             result.place.get(),
                             BlockPosition {
@@ -404,18 +846,19 @@ impl<'a> NativeFunction<'a> {
             }
             KeyedMultiIndex::from_pairs(rows)
         });
-        let source = self.source;
-        index
-            .get(place.get())
-            .iter()
-            .map(move |row| &source.blocks[row.block as usize].instructions[row.position as usize])
+        let source = &self.source;
+        index.get(place.get()).iter().map(move |row| {
+            source.blocks[row.block as usize]
+                .instructions
+                .at(row.position as usize)
+        })
     }
 
     /// Every instruction with this `OperationId`, in block/instruction order, including duplicates.
     pub fn instructions_by_operation(
         &self,
         operation: semantic_vocabulary::OperationId,
-    ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
+    ) -> impl Iterator<Item = NativeRow<'a>> + '_ {
         let index = self.operation_index.get_or_init(|| {
             let mut rows = Vec::new();
             for (block, body) in self.source.blocks.iter().enumerate() {
@@ -433,11 +876,12 @@ impl<'a> NativeFunction<'a> {
             }
             KeyedMultiIndex::from_pairs(rows)
         });
-        let source = self.source;
-        index
-            .get(operation.get())
-            .iter()
-            .map(move |row| &source.blocks[row.block as usize].instructions[row.position as usize])
+        let source = &self.source;
+        index.get(operation.get()).iter().map(move |row| {
+            source.blocks[row.block as usize]
+                .instructions
+                .at(row.position as usize)
+        })
     }
 
     /// Every `StructuralPlaceDeclaration` for `place`, preserving duplicates for fail-closed checks.
@@ -462,7 +906,7 @@ impl<'a> NativeFunction<'a> {
                 .collect();
             KeyedMultiIndex::from_pairs(rows)
         });
-        let structural = self.source.structural.as_ref();
+        let structural = self.source.header.structural.as_ref();
         index
             .get(place.get())
             .iter()
@@ -509,7 +953,7 @@ impl<'a> NativeFunction<'a> {
             }
             KeyedMultiIndex::from_pairs(rows)
         });
-        let source = self.source;
+        let source = self.source.header;
         index.get(place.get()).iter().filter_map(move |entry| {
             match entry.block_plus_one.checked_sub(1) {
                 None => source
@@ -590,8 +1034,8 @@ impl<'a> NativeFunction<'a> {
                     | crate::LegalizedScalarTerminator::ExternalCompletion { .. }
                     | crate::LegalizedScalarTerminator::StructuralCase { .. } => {}
                 }
-                for row in &block.instructions {
-                    match &row.kind {
+                for row in block.instructions.iter() {
+                    match &*row.kind() {
                         crate::LegalizedScalarInstructionKind::Call(call) => {
                             for argument in call.arguments.iter() {
                                 push_arg(&mut out, argument);
@@ -853,11 +1297,30 @@ impl<'a> NativeFunction<'a> {
 
 /// O(1) `StructuralDeclarations` adapter backed by `NativeGeometry::declaration`.
 #[derive(Clone, Copy)]
-pub struct NativeDeclarations<'a>(pub &'a NativeGeometry<'a>);
+pub struct NativeDeclarations<'a> {
+    declarations: &'a [StructuralTypeDeclaration],
+    frozen: Option<&'a FrozenLayout>,
+    physical: Option<&'a PhysicalGeometry<'a>>,
+}
+impl<'a> NativeDeclarations<'a> {
+    fn declaration(
+        &self,
+        id: StructuralTypeId,
+    ) -> Result<&'a StructuralTypeDeclaration, TerminalLayoutError> {
+        if let Some(layout) = self.frozen {
+            return layout
+                .rows
+                .get(id)
+                .map(|row| &self.declarations[row.position])
+                .ok_or(TerminalLayoutError::UnknownStructuralType(id));
+        }
+        self.physical.expect("prepared geometry").declaration(id)
+    }
+}
 
 impl<'a> terminal_semantics::StructuralDeclarations<'a> for NativeDeclarations<'a> {
     fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
-        self.0.declaration(id).ok()
+        self.declaration(id).ok()
     }
 
     fn any_with_id(
@@ -865,11 +1328,11 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for NativeDeclarations<'
         id: StructuralTypeId,
         predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
     ) -> bool {
-        self.0.declaration(id).ok().is_some_and(predicate)
+        self.declaration(id).ok().is_some_and(predicate)
     }
 
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
-        self.0.declaration(id).ok()
+        self.declaration(id).ok()
     }
 
     fn representation_view(
@@ -877,7 +1340,7 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for NativeDeclarations<'
         view: StructuralTypeId,
         stored: Option<ScalarType>,
     ) -> Option<&'a StructuralTypeDeclaration> {
-        let declaration = self.0.declaration(view).ok()?;
+        let declaration = self.declaration(view).ok()?;
         terminal_semantics::representation_view_declaration(
             std::iter::once(declaration),
             view,
@@ -892,7 +1355,7 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for NativeDeclarations<'
         if field.relevance.is_erased() {
             return None;
         }
-        let carrier = self.0.declaration(field.inline_carrier?).ok()?;
+        let carrier = self.declaration(field.inline_carrier?).ok()?;
         terminal_semantics::inline_carrier_declaration(std::iter::once(carrier), field)
     }
 
@@ -901,9 +1364,9 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for NativeDeclarations<'
         field_type: &StructuralFieldType,
     ) -> Option<&'a StructuralTypeDeclaration> {
         if let StructuralFieldType::Structural(id) = field_type {
-            return self.0.declaration(*id).ok();
+            return self.declaration(*id).ok();
         }
-        field_type.leaf_declaration(self.0.iter())
+        field_type.leaf_declaration(self.declarations.iter())
     }
 }
 

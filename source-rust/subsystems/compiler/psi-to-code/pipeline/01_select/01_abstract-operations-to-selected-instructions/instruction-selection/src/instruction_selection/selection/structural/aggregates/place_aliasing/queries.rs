@@ -5,9 +5,7 @@ use super::{
     direct_fragment_scalar_read_geometry, is_view_descriptor,
 };
 use crate::instruction_selection::native_geometry::NativeFunction;
-use legalized_operations::{
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator,
-};
+use legalized_operations::{LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator};
 use semantic_vocabulary::{OperationId, PlaceId};
 use terminal_psi::{RecordFieldValue, StructuralAccess};
 
@@ -81,8 +79,9 @@ impl PlaceAliasingFacts {
             if inst_index == TERMINATOR_MENTION_SITE {
                 return false;
             }
-            let instruction =
-                &source.blocks[block_index as usize].instructions[inst_index as usize];
+            let instruction = source.blocks[block_index as usize]
+                .instructions
+                .at(inst_index as usize);
             if instruction.operation == def_op {
                 def_block = Some(block_index);
             } else if instruction.operation != entry.store_op {
@@ -96,8 +95,9 @@ impl PlaceAliasingFacts {
             if inst_index == TERMINATOR_MENTION_SITE || block_index != def_block {
                 return false;
             }
-            let instruction =
-                &source.blocks[block_index as usize].instructions[inst_index as usize];
+            let instruction = source.blocks[block_index as usize]
+                .instructions
+                .at(inst_index as usize);
             if instruction.operation == entry.establish_op
                 || instruction.operation == entry.store_op
             {
@@ -279,7 +279,7 @@ impl PlaceAliasingFacts {
                     }
                     continue;
                 }
-                let row = &block.instructions[mention_inst as usize];
+                let row = block.instructions.at(mention_inst as usize);
                 if row.operation == current_producer
                     || self.is_deferred_establish(row.operation, current)
                 {
@@ -292,7 +292,7 @@ impl PlaceAliasingFacts {
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match &row.kind {
+                match &*row.kind() {
                     Kind::StoreStructuralField {
                         destination, value, ..
                     } if *value == current
@@ -421,7 +421,7 @@ impl PlaceAliasingFacts {
         source: &NativeFunction<'_>,
         producer_op: OperationId,
         result_place: PlaceId,
-        consumer_admits: impl Fn(&LegalizedScalarInstruction, PlaceId) -> bool,
+        consumer_admits: impl Fn(legalized_operations::native_geometry::NativeRow<'_>, PlaceId) -> bool,
     ) -> bool {
         self.has_only_local_consumers(source, producer_op, result_place, consumer_admits)
     }
@@ -433,7 +433,7 @@ impl PlaceAliasingFacts {
         source: &NativeFunction<'_>,
         producer_op: OperationId,
         result_place: PlaceId,
-        consumer_admits: impl Fn(&LegalizedScalarInstruction, PlaceId) -> bool,
+        consumer_admits: impl Fn(legalized_operations::native_geometry::NativeRow<'_>, PlaceId) -> bool,
     ) -> bool {
         if source.structural.is_none() {
             return false;
@@ -448,7 +448,7 @@ impl PlaceAliasingFacts {
                 }
                 let b_idx = b_u32 as usize;
                 let i_idx = i_u32 as usize;
-                (source.blocks[b_idx].instructions[i_idx].operation == producer_op)
+                (source.blocks[b_idx].instructions.at(i_idx).operation == producer_op)
                     .then_some((b_idx, i_idx))
             })
         else {
@@ -545,7 +545,7 @@ impl PlaceAliasingFacts {
                 }
                 let b_idx = mention_block as usize;
                 let i_idx = mention_inst as usize;
-                let instruction = &source.blocks[b_idx].instructions[i_idx];
+                let instruction = source.blocks[b_idx].instructions.at(i_idx);
                 if (b_idx, i_idx) == current_pos
                     || self.is_deferred_establish(instruction.operation, current)
                 {
@@ -558,7 +558,7 @@ impl PlaceAliasingFacts {
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match &instruction.kind {
+                match &*instruction.kind() {
                     Kind::StoreStructuralField {
                         destination, value, ..
                     } if *value == current

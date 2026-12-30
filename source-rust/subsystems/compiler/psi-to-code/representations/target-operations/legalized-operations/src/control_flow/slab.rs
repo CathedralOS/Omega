@@ -408,6 +408,86 @@ impl LegalizedSlab {
             cold_meta_idx,
         });
     }
+    /// Release operation pools and move deferred contracts to the selected function.
+    pub fn into_header(self) -> Option<LegalizedScalarFunction> {
+        self.header
+    }
+
+    /// Check the partition and all handles before any worker follows them.
+    pub fn checked_header(&self) -> Option<&LegalizedScalarFunction> {
+        let header = self.header.as_ref()?;
+        if self.block_ranges.len() != header.blocks.len() || self.ops.len() != self.op_meta.len() {
+            return None;
+        }
+        let mut next = 0;
+        for range in &self.block_ranges {
+            if range.start != next || range.end < next {
+                return None;
+            }
+            next = range.end;
+        }
+        if next as usize != self.ops.len() {
+            return None;
+        }
+        let mut args_start = 0;
+        let mut structural = 0;
+        for (position, row) in self.ops.iter().enumerate() {
+            let meta = self.op_meta.get(row.cold_meta_idx as usize)?;
+            let args = self
+                .args
+                .get(row.args_start as usize..meta.args_end as usize)?;
+            if row.cold_meta_idx as usize != position
+                || row.args_start != args_start
+                || row.args_len != u16::try_from(args.len()).unwrap_or(u16::MAX)
+                || meta.work_range.start > meta.work_range.end
+                || meta.work_range.end as usize > self.work_pool.len()
+                || meta.ownership_range.start > meta.ownership_range.end
+                || meta.ownership_range.end as usize > self.ownership_pool.len()
+            {
+                return None;
+            }
+            args_start = meta.args_end;
+            let opcode = row.op_tag;
+            let index = if opcode == Tag::Constant as u16 && matches!(row.flags, 1 | 2) {
+                // Inline literals are full-width even on narrow hosts.
+                0
+            } else {
+                usize::try_from(row.payload_or_imm).ok()?
+            };
+            if opcode == Tag::Constant as u16 {
+                if !args.is_empty()
+                    || !(matches!(row.flags, 1 | 2)
+                        || (row.flags == 3 && index < self.wide_constants.len()))
+                {
+                    return None;
+                }
+            } else if opcode == Tag::Call as u16 {
+                self.cold_calls.get(index)?;
+            } else if opcode == Tag::NormalizedForeignCall as u16 {
+                self.cold_foreign_calls.get(index)?;
+            } else if opcode >= Tag::BoundarySettlement as u16 {
+                if index != structural || tag(self.cold_structural.get(index)?) as u16 != opcode {
+                    return None;
+                }
+                structural += 1;
+            } else {
+                let arity = if opcode <= Tag::BitwiseNot as u16 {
+                    1
+                } else {
+                    2
+                };
+                if args.len() != arity
+                    || (opcode == Tag::Compare as u16 && index >= self.comparisons.len())
+                    || (opcode == Tag::ExactBinary as u16 && index >= self.exact.len())
+                {
+                    return None;
+                }
+            }
+        }
+        (args_start as usize == self.args.len() && structural == self.cold_structural.len())
+            .then_some(header)
+    }
+
     pub fn block_ops(&self, block: usize) -> &[LegalizedOp32] {
         let range = &self.block_ranges[block];
         &self.ops[range.start as usize..range.end as usize]
@@ -494,9 +574,29 @@ impl LegalizedOpView<'_> {
         empty_ownership: &Arc<[OwnershipEvent]>,
         structural: impl FnOnce(usize) -> Kind,
     ) -> LegalizedScalarInstruction {
+        let kind = self.decode_kind(structural);
+        LegalizedScalarInstruction {
+            operation: self.meta.operation,
+            result: self.meta.definition_site,
+            kind,
+            effect: self.meta.effect,
+            work: if self.work.is_empty() {
+                Arc::clone(empty_work)
+            } else {
+                self.work.into()
+            },
+            ownership: if self.ownership.is_empty() {
+                Arc::clone(empty_ownership)
+            } else {
+                self.ownership.into()
+            },
+        }
+    }
+
+    fn decode_kind(&self, structural: impl FnOnce(usize) -> Kind) -> Kind {
         let payload = self.row.payload_or_imm;
         let index = payload as usize;
-        let kind = match self.row.op_tag {
+        match self.row.op_tag {
             tag if tag == Tag::Constant as u16 => {
                 Kind::Constant(self.slab.constant(self.row).expect("constant tag"))
             }
@@ -567,22 +667,185 @@ impl LegalizedOpView<'_> {
                 assert_eq!(tag(&kind) as u16, opcode);
                 kind
             }
-        };
-        LegalizedScalarInstruction {
-            operation: self.meta.operation,
-            result: self.meta.definition_site,
-            kind,
-            effect: self.meta.effect,
-            work: if self.work.is_empty() {
-                Arc::clone(empty_work)
-            } else {
-                self.work.into()
+        }
+    }
+}
+
+/// Random access to a block without allocating instruction storage.
+#[derive(Clone, Copy)]
+pub enum NativeRows<'a> {
+    Source(&'a [LegalizedScalarInstruction]),
+    Slab(&'a LegalizedSlab, &'a [LegalizedOp32]),
+}
+
+impl<'a> NativeRows<'a> {
+    pub fn len(self) -> usize {
+        match self {
+            Self::Source(rows) => rows.len(),
+            Self::Slab(_, rows) => rows.len(),
+        }
+    }
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+    pub fn slice(self, range: std::ops::Range<usize>) -> Self {
+        match self {
+            Self::Source(rows) => Self::Source(&rows[range]),
+            Self::Slab(slab, rows) => Self::Slab(slab, &rows[range]),
+        }
+    }
+    pub fn at(self, index: usize) -> NativeRow<'a> {
+        match self {
+            Self::Source(rows) => NativeRow::from(&rows[index]),
+            Self::Slab(slab, rows) => {
+                let row = &rows[index];
+                let meta = slab.op_meta(row);
+                NativeRow {
+                    operation: meta.operation,
+                    result: meta.definition_site,
+                    effect: meta.effect,
+                    work: &slab.work_pool
+                        [meta.work_range.start as usize..meta.work_range.end as usize],
+                    ownership: &slab.ownership_pool
+                        [meta.ownership_range.start as usize..meta.ownership_range.end as usize],
+                    input: Input::Slab(slab, row),
+                }
+            }
+        }
+    }
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = NativeRow<'a>> + ExactSizeIterator {
+        (0..self.len()).map(move |index| self.at(index))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Input<'a> {
+    Source(&'a LegalizedScalarInstruction),
+    Slab(&'a LegalizedSlab, &'a LegalizedOp32),
+}
+
+#[derive(Clone, Copy)]
+pub struct NativeRow<'a> {
+    input: Input<'a>,
+    pub operation: OperationId,
+    pub result: Option<LegalizedValueDefinition>,
+    pub effect: EffectLink,
+    pub work: &'a [WorkSettlement],
+    pub ownership: &'a [OwnershipEvent],
+}
+
+impl<'a> From<&'a LegalizedScalarInstruction> for NativeRow<'a> {
+    fn from(row: &'a LegalizedScalarInstruction) -> Self {
+        Self {
+            input: Input::Source(row),
+            operation: row.operation,
+            result: row.result,
+            effect: row.effect,
+            work: &row.work,
+            ownership: &row.ownership,
+        }
+    }
+}
+
+impl<'a> From<&NativeRow<'a>> for NativeRow<'a> {
+    fn from(row: &NativeRow<'a>) -> Self {
+        *row
+    }
+}
+/// Shared empty evidence for the leaf emitters that require an owned row.
+#[derive(Default)]
+pub struct EmissionScratch {
+    work: Arc<[WorkSettlement]>,
+    ownership: Arc<[OwnershipEvent]>,
+}
+impl<'a> NativeRow<'a> {
+    pub fn call(self) -> Option<&'a LegalizedScalarCall> {
+        match self.input {
+            Input::Source(row) => {
+                if let Kind::Call(call) = &row.kind {
+                    Some(call)
+                } else {
+                    None
+                }
+            }
+            Input::Slab(slab, row) => slab.call(row),
+        }
+    }
+    pub fn instruction(
+        self,
+        scratch: &EmissionScratch,
+    ) -> std::borrow::Cow<'a, LegalizedScalarInstruction> {
+        match self.input {
+            Input::Source(row) => std::borrow::Cow::Borrowed(row),
+            Input::Slab(slab, row) => {
+                std::borrow::Cow::Owned(slab.view(row.cold_meta_idx as usize).decode_with_empty(
+                    &scratch.work,
+                    &scratch.ownership,
+                    |index| slab.cold_structural[index].clone(),
+                ))
+            }
+        }
+    }
+    pub fn structural_result(self) -> Option<&'a terminal_psi::StructuralOperationResult> {
+        match self.input {
+            Input::Source(row) => row.kind.get_structural_result(),
+            Input::Slab(slab, row) if row.op_tag == Tag::Call as u16 => {
+                slab.call(row)?.structural_result.as_ref()
+            }
+            Input::Slab(slab, row) if row.op_tag == Tag::NormalizedForeignCall as u16 => slab
+                .cold_foreign_calls[row.payload_or_imm as usize]
+                .result
+                .structural_home()?
+                .operation_result()
+                .map(|(_, result)| result),
+            Input::Slab(slab, row) => slab.structural(row)?.get_structural_result(),
+        }
+    }
+
+    pub fn constant(self) -> Option<IntegerValue> {
+        match self.input {
+            Input::Source(row) => {
+                if let Kind::Constant(value) = row.kind {
+                    Some(value)
+                } else {
+                    None
+                }
+            }
+            Input::Slab(slab, row) => slab.constant(row),
+        }
+    }
+
+    pub fn structural(self) -> Option<&'a Kind> {
+        match self.input {
+            Input::Source(row) => {
+                (tag(&row.kind) as u16 >= Tag::BoundarySettlement as u16).then_some(&row.kind)
+            }
+            Input::Slab(slab, row) => slab.structural(row),
+        }
+    }
+    pub fn kind(self) -> std::borrow::Cow<'a, Kind> {
+        use std::borrow::Cow;
+        match self.input {
+            Input::Source(row) => Cow::Borrowed(&row.kind),
+            Input::Slab(slab, row) => match slab.structural(row) {
+                Some(kind) => Cow::Borrowed(kind),
+                None => Cow::Owned(
+                    slab.view(row.cold_meta_idx as usize)
+                        .decode_kind(|_| unreachable!("structural kind already borrowed")),
+                ),
             },
-            ownership: if self.ownership.is_empty() {
-                Arc::clone(empty_ownership)
-            } else {
-                self.ownership.into()
-            },
+        }
+    }
+    pub fn visit_scalar_operands(self, mut visit: impl FnMut(ValueId)) {
+        match self.input {
+            Input::Source(row) => row.visit_scalar_operands(visit),
+            Input::Slab(slab, row) => slab.op_args(row).iter().copied().for_each(&mut visit),
+        }
+    }
+    pub fn references_value(self, value: ValueId) -> bool {
+        match self.input {
+            Input::Source(row) => row.references_value(value),
+            Input::Slab(slab, row) => slab.op_args(row).contains(&value),
         }
     }
 }
@@ -600,6 +863,19 @@ mod tests {
                 let slab = LegalizedSlab::from_function(&function);
                 for (index, block) in function.blocks.iter().enumerate() {
                     let rows = slab.block_ops(index);
+                    assert_eq!(slab.checked_header(), Some(slab.header()));
+                    for (view, original) in NativeRows::Slab(&slab, rows)
+                        .iter()
+                        .zip(&block.instructions)
+                    {
+                        assert_eq!(
+                            view.structural_result(),
+                            original.kind.get_structural_result()
+                        );
+                        assert_eq!(view.kind().as_ref(), &original.kind);
+                        assert_eq!(view.work, original.work.as_ref());
+                        assert_eq!(view.ownership, original.ownership.as_ref());
+                    }
                     assert_eq!(rows.len(), block.instructions.len());
                     for (row, original) in rows.iter().zip(&block.instructions) {
                         let call = if let Kind::Call(call) = &original.kind {

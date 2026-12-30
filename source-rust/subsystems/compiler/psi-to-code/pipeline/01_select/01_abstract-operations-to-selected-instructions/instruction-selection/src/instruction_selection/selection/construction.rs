@@ -30,56 +30,11 @@ pub(super) fn build_plan(
     let catalog = environment.constraints();
     let constraints = &environment.selected_keys();
     require_key_rows(constraints, catalog)?;
-    // Deduplicate borrowed catalog slice descriptors once so worker `map_init`
-    // builds per-thread `NativeGeometries` from the unique catalog set instead
-    // of rescanning every function on every thread.
-    let mut unique_catalogs = Vec::new();
-    for source in sources.iter() {
-        let entry = source.native_layout_inputs();
-        let key = (
-            entry.0.as_ptr() as usize,
-            entry.0.len(),
-            entry.1.owned_sequences.as_ptr() as usize,
-            entry.1.owned_sequences.len(),
-            entry.1.package_witnesses.as_ptr() as usize,
-            entry.1.package_witnesses.len(),
-            entry.1.execution_owners.as_ptr() as usize,
-            entry.1.execution_owners.len(),
-            entry.1.disable_x86_64_internal_vector128,
-        );
-        if unique_catalogs
-            .last()
-            .is_some_and(|&(prev_key, _)| prev_key == key)
-        {
-            continue;
-        }
-        // A catalog handle shares immutable declarations. No borrowed
-        // function row has to outlive its last selection pass.
-        unique_catalogs.push((
-            key,
-            source
-                .structural
-                .as_ref()
-                .map(|contract| contract.structural_types.clone()),
-        ));
-    }
-    if unique_catalogs.len() > 1 {
-        unique_catalogs.sort_unstable_by_key(|&(key, _)| key);
-        unique_catalogs.dedup_by_key(|(key, _)| *key);
-    }
-    let geometry = || {
-        crate::instruction_selection::native_geometry::NativeGeometries::new(
-            unique_catalogs.iter().map(|(_, catalog)| {
-                catalog
-                    .as_ref()
-                    .map_or((&[][..], Default::default()), |catalog| {
-                        (catalog.as_slice(), catalog.storage_inputs())
-                    })
-            }),
-            target.target,
-        )
-        .map_err(|_| SelectedInstructionError::custody())
-    };
+    let native_geometry = legalized_operations::native_geometry::FrozenNativeGeometries::new(
+        sources.iter().map(|source| source.native_layout_inputs()),
+        target.target,
+    )
+    .map_err(|_| SelectedInstructionError::custody())?;
     let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
     let PlanStreamingFacts {
         dispatch,
@@ -107,10 +62,9 @@ pub(super) fn build_plan(
         let parts = legalized_operations::function_ranges::map_ranges::<crate::SingleRange, _>(
             sources.len(),
             |range| {
-                let layouts = geometry()?;
                 let analysis = super::foreign_scalar_backings::BackingAnalysis::with_index(
                     std::sync::Arc::clone(&index),
-                    &layouts,
+                    &native_geometry,
                 );
                 range
                     .map(|index| analysis.proofs(index))
@@ -181,7 +135,6 @@ pub(super) fn build_plan(
     let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
         &mut jobs,
         |chunk| {
-            let native_geometry = geometry()?;
             let mut instructions = Vec::new();
             let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
             let mut summaries = Vec::new();
@@ -199,7 +152,7 @@ pub(super) fn build_plan(
                     let bundle = scalar_graph::build(
                         index,
                         source,
-                        native_geometry
+                        &native_geometry
                             .get(declarations, inputs)
                             .ok_or_else(SelectedInstructionError::custody)?,
                         scalar_graph::SelectionContext {
@@ -259,7 +212,6 @@ pub(super) fn build_plan(
         let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
             &mut jobs,
             |chunk| {
-                let native_geometry = geometry()?;
                 let mut instructions = Vec::new();
                 let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
                 // Rebuild the complete bundle before refining ranges. A different register
@@ -287,7 +239,7 @@ pub(super) fn build_plan(
                     let replacement = scalar_graph::build(
                         index,
                         source,
-                        native_geometry
+                        &native_geometry
                             .get(declarations, inputs)
                             .ok_or_else(SelectedInstructionError::custody)?,
                         scalar_graph::SelectionContext {
@@ -405,6 +357,7 @@ fn block_needs_wide_reselect<'a>(
         })
 }
 
+#[cfg(feature = "test-support")]
 pub(crate) fn needs_wide_reselect(
     source: &legalized_operations::LegalizedScalarFunction,
     deployment: target::X86FeatureSet,

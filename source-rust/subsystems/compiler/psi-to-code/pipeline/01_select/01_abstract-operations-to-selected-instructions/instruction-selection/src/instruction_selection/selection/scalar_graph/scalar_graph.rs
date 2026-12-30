@@ -256,6 +256,7 @@ pub(crate) struct SelectionContext<'a> {
     pub(crate) target_facts: TargetSelectionFacts,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn build(
     function: usize,
     source: &legalized_operations::LegalizedScalarFunction,
@@ -266,7 +267,7 @@ pub(crate) fn build(
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     build_with_facts(
         function,
-        source,
+        legalized_operations::native_geometry::NativeBody::new(source),
         geometry,
         context,
         cleanup_scratch,
@@ -284,14 +285,21 @@ struct BodyFacts {
     packed_op: bool,
 }
 
+pub(crate) fn invalid_slab(function: usize) -> SelectedInstructionError {
+    SelectedInstructionError::unsupported_shape(function)
+}
+
 pub(crate) fn build_from_slab(
     function: usize,
-    slab: legalized_operations::LegalizedSlab,
+    slab: &legalized_operations::LegalizedSlab,
     geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     context: SelectionContext<'_>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    if slab.checked_header().is_none() {
+        return Err(invalid_slab(function));
+    }
     let facts = BodyFacts {
         call: !slab.cold_calls.is_empty()
             || !slab.cold_foreign_calls.is_empty()
@@ -302,39 +310,28 @@ pub(crate) fn build_from_slab(
         conversion_candidate: slab.has_conversion_candidate,
         packed_op: slab.has_packed_op,
     };
-    // The native geometry and scoped range indexes borrow instruction rows.
-    // Keep their owner local to this worker and move deferred contracts once.
-    let mut source = slab.into_function();
-    let mut bundle = build_with_facts(
+    build_with_facts(
         function,
-        &source,
+        legalized_operations::native_geometry::NativeBody::from_slab(slab),
         geometry,
         context,
         cleanup_scratch,
         instructions,
         Some(facts),
-    )?;
-    let contracts = std::sync::Arc::get_mut(&mut bundle.function.contracts)
-        .expect("freshly selected function contracts must be unique");
-    if context.defer_contracts.provenance {
-        contracts.provenance = std::mem::take(&mut source.provenance);
-    }
-    if context.defer_contracts.structural {
-        contracts.structural = source.structural.take();
-    }
-    Ok(bundle)
+    )
 }
 
 fn build_with_facts(
     function: usize,
-    source: &legalized_operations::LegalizedScalarFunction,
+    source: legalized_operations::native_geometry::NativeBody<'_>,
     geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     context: SelectionContext<'_>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
     facts: Option<BodyFacts>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
-    let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
+    let source =
+        crate::instruction_selection::native_geometry::NativeInput::with_body(source, geometry);
     let mut current_operation = None;
     let result = select_function(
         function,
@@ -503,7 +500,7 @@ fn select_function(
         if facts.is_some() {
             continue;
         }
-        for row in &block.instructions {
+        for row in block.instructions.iter() {
             if check_float
                 && !has_any_scalar_float
                 && row.result.is_some_and(|result| {
@@ -517,7 +514,7 @@ fn select_function(
             }
             if !has_call_or_invoke
                 && matches!(
-                    row.kind,
+                    *row.kind(),
                     LegalizedScalarInstructionKind::Call(_)
                         | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
                         | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
@@ -528,7 +525,7 @@ fn select_function(
             if input.remainder_mask
                 && !has_u64_pow2_const
                 && let LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(divisor)) =
-                    row.kind
+                    *row.kind()
                 && let Ok(divisor) = u64::try_from(divisor)
                 && divisor.is_power_of_two()
                 && row.result.is_some()
@@ -570,7 +567,7 @@ fn select_function(
                 .instructions()
                 .filter_map(|row| {
                     let LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(divisor)) =
-                        row.kind
+                        *row.kind()
                     else {
                         return None;
                     };
@@ -986,6 +983,7 @@ fn select_function(
             catalog,
             &mut builder.registers,
         )?;
+
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
         let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
@@ -1007,7 +1005,8 @@ fn select_function(
         builder.branch_compare_inverted = false;
         let branch = &branch_plans[source_index];
         let branch_suffix = branch.start;
-        for (operation_index, operation) in block.instructions.iter().enumerate() {
+        for (operation_index, input_row) in block.instructions.iter().enumerate() {
+            let operation = input_row;
             attribute_pending_obligations(
                 builder.source_machine,
                 builder.inlined_origins,
@@ -1032,16 +1031,19 @@ fn select_function(
                 | selected_instructions::SelectedBlockOrigin::CaseDispatch { .. }
                 | selected_instructions::SelectedBlockOrigin::EdgeTransfer { .. } => None,
             };
-            if ieee_float_arithmetic::is_float_vec_barrier(operation)
-                && !matches!(operation.kind, LegalizedScalarInstructionKind::Call(_))
+            if operation.call().is_none() && ieee_float_arithmetic::is_float_vec_barrier(operation)
             {
                 builder.live_float_registers.on_barrier();
             }
             if matches!(
-                operation.kind,
-                LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
-            ) && byte_output::emit(operation, open.id, open.start, &mut builder)?
-            {
+                operation.structural(),
+                Some(LegalizedScalarInstructionKind::HostedWriteByteI32 { .. })
+            ) && byte_output::emit(
+                &operation.instruction(&cleanup_scratch.emission),
+                open.id,
+                open.start,
+                &mut builder,
+            )? {
                 continue;
             }
             if value_transport::is_dead_elidable_scalar(operation, &builder.required_values)
@@ -1061,7 +1063,7 @@ fn select_function(
                         LegalizedSaturatingOperator::Divide { obligation, .. }
                         | LegalizedSaturatingOperator::Remainder { obligation, .. },
                     ..
-                } = operation.kind
+                } = *operation.kind()
                 {
                     builder.pending_provenance.extend_obligations([obligation]);
                 }
@@ -1078,7 +1080,7 @@ fn select_function(
                 && !builder.required_values.contains(&result.value)
             {
                 if let LegalizedScalarInstructionKind::ByteSequenceRead { obligation, .. } =
-                    operation.kind
+                    *operation.kind()
                 {
                     builder
                         .pending_provenance
@@ -1091,7 +1093,7 @@ fn select_function(
                     continue;
                 }
                 if matches!(
-                    operation.kind,
+                    *operation.kind(),
                     LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
                         | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
                 ) {
@@ -1108,6 +1110,8 @@ fn select_function(
             if immediate_constants.is_folded_constant(operation) {
                 continue;
             }
+            let operation_storage = input_row.instruction(&cleanup_scratch.emission);
+            let operation = operation_storage.as_ref();
             if let LegalizedScalarInstructionKind::PortWrite {
                 service,
                 port,
@@ -1893,7 +1897,7 @@ fn select_function(
             block
                 .instructions
                 .iter()
-                .any(|row| wide_x86_feature(&row.kind).is_some())
+                .any(|row| wide_x86_feature(&row.kind()).is_some())
         }) {
         wide_features::local_features(&selected, selected_positions, input.x86_deployment_features)
     } else {

@@ -29,7 +29,7 @@ pub(crate) fn local_shape(
     let mut producers = source
         .blocks
         .iter()
-        .flat_map(|block| &block.instructions)
+        .flat_map(|block| block.instructions.iter())
         .filter(|row| row.operation == operation);
     let row = producers.next()?;
     if producers.next().is_some() {
@@ -41,7 +41,7 @@ pub(crate) fn local_shape(
         backing_type,
         layout,
         ..
-    } = &row.kind
+    } = &*row.kind()
     else {
         return Some(ordinary);
     };

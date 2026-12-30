@@ -1150,24 +1150,26 @@ pub(super) fn is_structure_transpose(kind: SelectedInstructionKind) -> bool {
 
 // A shared borrow can consume a resident vector when its complete extent
 // matches the operand, including a projection onto a single vector chunk.
-pub(crate) fn packed_consumer_admits_vector(
+pub(crate) fn packed_consumer_admits_vector<'op>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    instruction: &LegalizedScalarInstruction,
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     target: semantic_vocabulary::PlaceId,
     target_bytes: u32,
     keys: &selected_instructions::SelectedConstraintKeys,
     target_env: target::NativeTarget,
     x86_features: target::X86FeatureSet,
 ) -> bool {
+    let instruction = instruction.into();
+    let kind = instruction.kind();
     // An eight-byte resident value need not have zeroes in the upper half.
     // Require the zero-extending load when those bits are part of the result.
     if matches!(
-        instruction.kind,
+        *kind,
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: PackedIntegerUnaryOperation::LoadI16x4ZeroExtend,
             ..
         }
-    ) || !packed_register_path_supported(target_env, x86_features, &instruction.kind)
+    ) || !packed_register_path_supported(target_env, x86_features, &kind)
     {
         return false;
     }
@@ -1184,7 +1186,7 @@ pub(crate) fn packed_consumer_admits_vector(
                     expected_bytes,
                 ))
     };
-    let Some(operation) = packed_operation(&instruction.kind, keys) else {
+    let Some(operation) = packed_operation(&kind, keys) else {
         return false;
     };
     operation.result.place != target
