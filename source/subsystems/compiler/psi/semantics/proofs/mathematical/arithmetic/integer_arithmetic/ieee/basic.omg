@@ -7,6 +7,30 @@ use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction
 use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 
+// Caller-scratch variant of `emit` using a caller-owned `narrow_cases` slice
+// (requires at least 128 slots for the 7-bit binary64 narrow decision table;
+// sets `ARITH_STATUS_STACK_OVERFLOW` and fails closed when undersized).
+public machine emit_with_scratch(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    ieee: |integer_core_and_order|::IeeeOps,
+    narrow_cases: @mutable [u32]
+) -> |integer_core_and_order|::IeeeBasicOps {
+    let outcome: |integer_core_and_order|::IeeeBasicOps = match narrow_cases.length < 128u64 {
+        true -> {
+            arena.status = |integer_core_and_order|::ARITH_STATUS_STACK_OVERFLOW;
+            |integer_core_and_order|::IeeeBasicOps { .. }
+        },
+        false -> emit_core(arena, terms, memo, work, declarations, binary_operations, binary_arithmetic, ieee, narrow_cases, true)
+    };
+    outcome
+}
+
 public machine emit(
     arena: @mutable |integer_core_and_order|::IntegerProofState,
     terms: @mutable [|term_reduction|::TermNode],
@@ -16,6 +40,22 @@ public machine emit(
     binary_operations: |integer_core_and_order|::BinaryOps,
     binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
     ieee: |integer_core_and_order|::IeeeOps
+) -> |integer_core_and_order|::IeeeBasicOps {
+    mutable empty_cases: [u32; 0] = [];
+    emit_core(arena, terms, memo, work, declarations, binary_operations, binary_arithmetic, ieee, @mutable empty_cases[..], false)
+}
+
+machine emit_core(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    ieee: |integer_core_and_order|::IeeeOps,
+    narrow_cases: @mutable [u32],
+    use_cases_scratch: bool8
 ) -> |integer_core_and_order|::IeeeBasicOps {
     mutable ops: |integer_core_and_order|::IeeeBasicOps = |integer_core_and_order|::IeeeBasicOps { .. };
     mutable ctors: [|rules|::Constructor; 3];
@@ -174,7 +214,10 @@ public machine emit(
     ops.widen_mag = define_widen_mag(arena, terms, memo, work, declarations, binary_operations, @ops);
     ops.narrow_sub = define_narrow_sub(arena, terms, memo, work, declarations, binary_operations, @ops);
     ops.narrow_norm = define_narrow_norm(arena, terms, memo, work, declarations, binary_operations, binary_arithmetic, @ops);
-    let narrow_sub_6: u32 = define_narrow_sub_6(arena, terms, memo, work, declarations, binary_operations, @ops);
+    let narrow_sub_6: u32 = match use_cases_scratch && narrow_cases.length >= 128u64 {
+        true -> define_narrow_sub_6_with_scratch(arena, terms, memo, work, declarations, binary_operations, @ops, narrow_cases),
+        false -> define_narrow_sub_6(arena, terms, memo, work, declarations, binary_operations, @ops)
+    };
     ops.narrow_after_7 = define_narrow_after_7(arena, terms, memo, work, declarations, binary_operations, @ops, narrow_sub_6);
     ops.narrow_after_52 = define_narrow_after_52(arena, terms, memo, work, declarations, binary_operations, @ops);
     ops.narrow_mag = define_narrow_mag(arena, terms, memo, work, declarations, binary_operations, @ops);
@@ -2302,6 +2345,7 @@ machine widen_cases(
 
 // Low seven bits of a binary64 exponent in 768..895. Below 873 even
 // the largest fraction rounds to zero. Exactly 873 needs the tie test.
+// Builds the 7-bit decision tree top-down with zero stack arrays.
 machine define_narrow_sub_6(
     arena: @mutable |integer_core_and_order|::IntegerProofState,
     terms: @mutable [|term_reduction|::TermNode],
@@ -2322,12 +2366,241 @@ machine define_narrow_sub_6(
     );
     let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, bit_list_type, result);
     let narrow_zero_constructor: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, ieee_basic_operations.narrow_zero);
-    // The low seven exponent bits have 128 possible values. Each pass
-    // replaces a pair of branches with the recursor that selects them.
-    mutable cases: [u32; 128];
-    narrow_leaves(arena, terms, binary_operations, ieee_basic_operations, result, narrow_zero_constructor, @mutable cases, 0);
-    narrow_levels(arena, terms, bit_list_type, result, bit_list_recursor, motive, narrow_zero_constructor, @mutable cases, 64);
-    let tree: u32 = cases[0];
+    let tree: u32 = narrow_sub_place_1(
+        arena,
+        terms,
+        binary_operations,
+        ieee_basic_operations,
+        bit_list_type,
+        result,
+        bit_list_recursor,
+        motive,
+        narrow_zero_constructor
+    );
+    let body: u32 = |integer_core_and_order|::term_lambda2(arena, terms, bit_list_type, bit_list_type, tree);
+    |integer_core_and_order|::define(arena, terms, declarations, ty, body, 2, |shape|::Conclusion::Value)
+}
+
+machine narrow_leaf_term(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    result: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 128u64
+{
+    // The fraction is outside the tail and induction hypothesis
+    // binders introduced for each of the seven bits.
+    let fraction: u32 = |integer_core_and_order|::term_variable(arena, terms, 14);
+    let leaf: u32 = match {
+        (low & 63u64) < 41u64 -> zero,
+        low == 105u64 -> {
+            let two: u32 = |integer_core_and_order|::term_two(arena, terms);
+            let two_lambda_for_result: u32 = |integer_core_and_order|::term_lambda(arena, terms, two, result);
+            let one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+            let least: u32 = |integer_core_and_order|::term_apply1(arena, terms, ieee_basic_operations.narrow_fin, one);
+            let bit_list_all_zero_at_depth_14: u32 = |integer_core_and_order|::term_apply1(arena, terms, ieee_basic_operations.bitlist_all_zero, fraction);
+            |integer_core_and_order|::term_case_two(arena, terms, two_lambda_for_result, least, zero, bit_list_all_zero_at_depth_14)
+        },
+        _ -> {
+            let shift: u32 = count_literal(arena, terms, ieee_basic_operations, (158u64 - low) as u32);
+            |integer_core_and_order|::term_apply2(arena, terms, ieee_basic_operations.narrow_sub, shift, fraction)
+        }
+    };
+    leaf
+}
+
+machine narrow_combine_node(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    left_branch: u32,
+    right_branch: u32
+) -> u32 {
+    let offset: u32 = |integer_core_and_order|::term_lambda2(arena, terms, bits, result, left_branch);
+    let bits_lambda: u32 = |integer_core_and_order|::term_lambda2(arena, terms, bits, result, right_branch);
+    let tail: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let args: [u32; 5] = [motive, zero, offset, bits_lambda, tail];
+    |integer_core_and_order|::term_apply_many(arena, terms, record, @args[..])
+}
+
+machine narrow_sub_place_64(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 64u64
+{
+    let outcome: u32 = match low + 64u64 < 105u64 {
+        true -> zero,
+        false -> {
+            let left_branch: u32 = narrow_leaf_term(arena, terms, binary_operations, ieee_basic_operations, result, zero, low);
+            let right_branch: u32 = narrow_leaf_term(arena, terms, binary_operations, ieee_basic_operations, result, zero, low + 64u64);
+            narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+        }
+    };
+    outcome
+}
+
+machine narrow_sub_place_32(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 32u64
+{
+    let outcome: u32 = match low + 96u64 < 105u64 {
+        true -> zero,
+        false -> {
+            let left_branch: u32 = narrow_sub_place_64(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low);
+            let right_branch: u32 = narrow_sub_place_64(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low + 32u64);
+            narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+        }
+    };
+    outcome
+}
+
+machine narrow_sub_place_16(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 16u64
+{
+    let left_branch: u32 = narrow_sub_place_32(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low);
+    let right_branch: u32 = narrow_sub_place_32(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low + 16u64);
+    narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+}
+
+machine narrow_sub_place_8(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 8u64
+{
+    let left_branch: u32 = narrow_sub_place_16(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low);
+    let right_branch: u32 = narrow_sub_place_16(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low + 8u64);
+    narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+}
+
+machine narrow_sub_place_4(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 4u64
+{
+    let left_branch: u32 = narrow_sub_place_8(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low);
+    let right_branch: u32 = narrow_sub_place_8(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low + 4u64);
+    narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+}
+
+machine narrow_sub_place_2(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32,
+    low: u64
+) -> u32
+    requires low < 2u64
+{
+    let left_branch: u32 = narrow_sub_place_4(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low);
+    let right_branch: u32 = narrow_sub_place_4(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, low + 2u64);
+    narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+}
+
+machine narrow_sub_place_1(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    bits: u32,
+    result: u32,
+    record: u32,
+    motive: u32,
+    zero: u32
+) -> u32 {
+    let left_branch: u32 = narrow_sub_place_2(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, 0u64);
+    let right_branch: u32 = narrow_sub_place_2(arena, terms, binary_operations, ieee_basic_operations, bits, result, record, motive, zero, 1u64);
+    narrow_combine_node(arena, terms, bits, result, record, motive, zero, left_branch, right_branch)
+}
+
+// Caller-scratch bottom-up variant of `define_narrow_sub_6` using a caller-owned
+// `cases` slice of at least 128 elements (no fixed `[u32; 128]` stack array).
+machine define_narrow_sub_6_with_scratch(
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
+    cases: @mutable [u32]
+) -> u32
+    requires cases.length >= 128u64
+{
+    let bit_list_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, ieee_basic_operations.bit_list);
+    let result: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, ieee_basic_operations.narrow_ty);
+    let ty: u32 = |integer_core_and_order|::term_arrow2(arena, terms, memo, work, bit_list_type, bit_list_type, result);
+    let bit_list_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        ieee_basic_operations.bit_list_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, bit_list_type, result);
+    let narrow_zero_constructor: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, ieee_basic_operations.narrow_zero);
+    narrow_leaves(arena, terms, binary_operations, ieee_basic_operations, result, narrow_zero_constructor, cases, 0u64);
+    narrow_levels(arena, terms, bit_list_type, result, bit_list_recursor, motive, narrow_zero_constructor, cases, 64u64);
+    let tree: u32 = cases[0u64];
     let body: u32 = |integer_core_and_order|::term_lambda2(arena, terms, bit_list_type, bit_list_type, tree);
     |integer_core_and_order|::define(arena, terms, declarations, ty, body, 2, |shape|::Conclusion::Value)
 }
@@ -2339,40 +2612,17 @@ machine narrow_leaves(
     ieee_basic_operations: @|integer_core_and_order|::IeeeBasicOps,
     result: u32,
     zero: u32,
-    cases: @mutable [u32; 128],
+    cases: @mutable [u32],
     low: u64
 )
-    requires low <= 128
-    terminates by 128 - low
+    requires cases.length >= 128u64 && low <= 128u64
+    terminates by 128u64 - low
 {
-    match low < 128 {
+    match low < 128u64 {
         false -> {},
         true -> {
-            // The fraction is outside the tail and induction hypothesis
-            // binders introduced for each of the seven bits.
-            let fraction: u32 = |integer_core_and_order|::term_variable(arena, terms, 14);
-            let leaf: u32 = match {
-                (low & 63) < 41 -> zero,
-                low == 105 -> {
-                    let two: u32 = |integer_core_and_order|::term_two(arena, terms);
-                    let two_lambda_for_result: u32 = |integer_core_and_order|::term_lambda(arena, terms, two, result);
-                    let one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
-                    let least: u32 = |integer_core_and_order|::term_apply1(arena, terms, ieee_basic_operations.narrow_fin, one);
-                    let bit_list_all_zero_at_depth_14: u32 = |integer_core_and_order|::term_apply1(
-                        arena,
-                        terms,
-                        ieee_basic_operations.bitlist_all_zero,
-                        fraction
-                    );
-                    |integer_core_and_order|::term_case_two(arena, terms, two_lambda_for_result, least, zero, bit_list_all_zero_at_depth_14)
-                },
-                _ -> {
-                    let shift: u32 = count_literal(arena, terms, ieee_basic_operations, (158 - low) as u32);
-                    |integer_core_and_order|::term_apply2(arena, terms, ieee_basic_operations.narrow_sub, shift, fraction)
-                }
-            };
-            cases[low] = leaf;
-            narrow_leaves(arena, terms, binary_operations, ieee_basic_operations, result, zero, cases, low + 1)
+            cases[low] = narrow_leaf_term(arena, terms, binary_operations, ieee_basic_operations, result, zero, low);
+            narrow_leaves(arena, terms, binary_operations, ieee_basic_operations, result, zero, cases, low + 1u64)
         }
     };
 }
@@ -2385,17 +2635,17 @@ machine narrow_levels(
     record: u32,
     motive: u32,
     zero: u32,
-    cases: @mutable [u32; 128],
+    cases: @mutable [u32],
     place: u64
 )
-    requires place <= 64
+    requires cases.length >= 128u64 && place <= 64u64
     terminates by place
 {
-    match place == 0 {
+    match place == 0u64 {
         true -> {},
         false -> {
-            narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, 0);
-            narrow_levels(arena, terms, bits, result, record, motive, zero, cases, place / 2)
+            narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, 0u64);
+            narrow_levels(arena, terms, bits, result, record, motive, zero, cases, place / 2u64)
         }
     };
 }
@@ -2408,18 +2658,17 @@ machine narrow_level(
     record: u32,
     motive: u32,
     zero: u32,
-    cases: @mutable [u32; 128],
+    cases: @mutable [u32],
     place: u64,
     low: u64
 )
-    requires place <= 64
-    requires low <= place
+    requires cases.length >= 128u64 && place <= 64u64 && low <= place
     terminates by place - low
 {
     match low < place {
         false -> {},
         true -> {
-            let node: u32 = match low + (128 - place) < 105 {
+            let node: u32 = match low + (128u64 - place) < 105u64 {
                 true -> zero,
                 false -> {
                     let offset: u32 = |integer_core_and_order|::term_lambda2(arena, terms, bits, result, cases[low]);
@@ -2430,7 +2679,7 @@ machine narrow_level(
                 }
             };
             cases[low] = node;
-            narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, low + 1)
+            narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, low + 1u64)
         }
     };
 }

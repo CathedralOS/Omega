@@ -615,3 +615,145 @@ public machine unchanged_scalar_unbounded_scratch_test()
         @mutable done_identities[..]
     ).found);
 }
+
+public machine test_unchanged_scalar_identity_with_probe_scratch_twins()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+{
+    // 2100 rows (> 2048 former ORIGIN_PROBE_WIDE_CAP) with a 40-hop incoming chain (> 32 legacy DfsFrame cap).
+    mutable rows: [|unchanged_scalar|::ScalarOriginRow; 2100];
+    mutable pool: [u32; 40];
+    build_2100_rows(@mutable rows[..], @mutable pool[..], 0u64);
+
+    mutable frames_ok: [|unchanged_scalar|::DfsFrame; 64];
+    mutable visit_marks_ok: [u8; 2100];
+    mutable done_ids_ok: [u64; 2100];
+    mutable probe_ok: [u32; 8192];
+    fill_dirty_probe(@mutable probe_ok[..], 0u64);
+
+    // Positive twin: 8192-slot dirty caller probe + DFS scratch resolves 40-hop chain in 2100-row table.
+    let hit: |unchanged_scalar|::UnchangedIdentityResult = |unchanged_scalar|::unchanged_scalar_identity_with_probe_scratch(
+        2099u32,
+        @rows[..],
+        2100u64,
+        @pool[..],
+        @mutable frames_ok[..],
+        @mutable visit_marks_ok[..],
+        @mutable done_ids_ok[..],
+        @mutable probe_ok[..]
+    );
+    expect(hit.found && hit.identity == 9191u64);
+
+    // Negative twins: undersized (2048), non-power-of-two (5000), or empty probe_slots fail closed.
+    mutable probe_short: [u32; 2048];
+    mutable probe_non_pow2: [u32; 5000];
+    mutable probe_empty: [u32; 0] = [];
+    expect(!|unchanged_scalar|::unchanged_scalar_identity_with_probe_scratch(
+        2099u32,
+        @rows[..],
+        2100u64,
+        @pool[..],
+        @mutable frames_ok[..],
+        @mutable visit_marks_ok[..],
+        @mutable done_ids_ok[..],
+        @mutable probe_short[..]
+    ).found);
+    expect(!|unchanged_scalar|::unchanged_scalar_identity_with_probe_scratch(
+        2099u32,
+        @rows[..],
+        2100u64,
+        @pool[..],
+        @mutable frames_ok[..],
+        @mutable visit_marks_ok[..],
+        @mutable done_ids_ok[..],
+        @mutable probe_non_pow2[..]
+    ).found);
+    expect(!|unchanged_scalar|::unchanged_scalar_identity_with_probe_scratch(
+        2099u32,
+        @rows[..],
+        2100u64,
+        @pool[..],
+        @mutable frames_ok[..],
+        @mutable visit_marks_ok[..],
+        @mutable done_ids_ok[..],
+        @mutable probe_empty[..]
+    ).found);
+
+    // Duplicate value_id at row 2098 is detected and rejected cleanly.
+    let saved_id: u32 = rows[2098u64].value_id;
+    rows[2098u64].value_id = rows[0u64].value_id;
+    expect(!|unchanged_scalar|::unchanged_scalar_identity_with_probe_scratch(
+        2099u32,
+        @rows[..],
+        2100u64,
+        @pool[..],
+        @mutable frames_ok[..],
+        @mutable visit_marks_ok[..],
+        @mutable done_ids_ok[..],
+        @mutable probe_ok[..]
+    ).found);
+    rows[2098u64].value_id = saved_id;
+
+    machine build_2100_rows(
+        rows: @mutable [|unchanged_scalar|::ScalarOriginRow],
+        pool: @mutable [u32],
+        index: u64
+    )
+        requires rows.length == 2100u64 && pool.length == 40u64 && index <= 2100u64
+        terminates by 2100u64 - index
+    {
+        match index < 2100u64 {
+            false -> {},
+            true -> {
+                match {
+                    index < 2059u64 -> {
+                        rows[index] = |unchanged_scalar|::ScalarOriginRow {
+                            value_id: index as u32,
+                            kind: |unchanged_scalar|::ORIGIN_NONE,
+                            identity: 0u64,
+                            incoming_start: 0u64,
+                            incoming_len: 0u64
+                        };
+                    },
+                    index == 2059u64 -> {
+                        rows[index] = |unchanged_scalar|::ScalarOriginRow {
+                            value_id: 2059u32,
+                            kind: |unchanged_scalar|::ORIGIN_KNOWN,
+                            identity: 9191u64,
+                            incoming_start: 0u64,
+                            incoming_len: 0u64
+                        };
+                    },
+                    _ -> {
+                        let pool_slot: u64 = index - 2060u64;
+                        pool[pool_slot] = (index - 1u64) as u32;
+                        rows[index] = |unchanged_scalar|::ScalarOriginRow {
+                            value_id: index as u32,
+                            kind: |unchanged_scalar|::ORIGIN_INCOMING,
+                            identity: 0u64,
+                            incoming_start: pool_slot,
+                            incoming_len: 1u64
+                        };
+                    }
+                };
+                build_2100_rows(rows, pool, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_dirty_probe(
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 7777u32;
+                fill_dirty_probe(slots, index + 1u64)
+            }
+        };
+    }
+}

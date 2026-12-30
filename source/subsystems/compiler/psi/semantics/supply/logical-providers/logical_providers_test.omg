@@ -693,3 +693,113 @@ public machine test_provider_promises_and_actual_returns()
         @mutable mappings[..]
     ) == |conservation|::CONS_INVALID_RANGE);
 }
+
+public machine test_schema_is_demanded_with_scratch_twins()
+    satisfies PsiSemanticsLogicalProvidersTests::run
+    crashes? Trap
+{
+    // 2100 schema methods and 2100 chosen rows (> 2048 former LP_PROBE_WIDE_CAP).
+    mutable schema_methods: [u32; 2100];
+    mutable rows: [|logical_providers|::CandidateRow; 2100];
+    fill_2100(@mutable schema_methods[..], @mutable rows[..], 0u64);
+    let chosen: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 2100u64 };
+    let reached_hit: [|logical_providers|::ReachedBoundary; 1] = [|logical_providers|::ReachedBoundary { requirement_id: 999999u32, boundary_id: 50000u32 + 2099u32 }];
+    let reached_miss: [|logical_providers|::ReachedBoundary; 1] = [|logical_providers|::ReachedBoundary { requirement_id: 999999u32, boundary_id: 888888u32 }];
+
+    mutable method_slots_ok: [u32; 8192];
+    mutable row_slots_ok: [u32; 8192];
+    fill_dirty_lp(@mutable method_slots_ok[..], 0u64);
+    fill_dirty_lp(@mutable row_slots_ok[..], 0u64);
+
+    // Positive twins: dirty 8192-slot caller scratch matches and rejects accurately past 2048.
+    let res_hit: |logical_providers|::SchemaDemandedResult = |logical_providers|::schema_is_demanded_with_scratch(
+        @schema_methods[..],
+        @rows[..],
+        chosen,
+        @reached_hit[..],
+        @mutable method_slots_ok[..],
+        @mutable row_slots_ok[..]
+    );
+    expect(res_hit.ok && res_hit.demanded);
+    let res_miss: |logical_providers|::SchemaDemandedResult = |logical_providers|::schema_is_demanded_with_scratch(
+        @schema_methods[..],
+        @rows[..],
+        chosen,
+        @reached_miss[..],
+        @mutable method_slots_ok[..],
+        @mutable row_slots_ok[..]
+    );
+    expect(res_miss.ok && !res_miss.demanded);
+
+    // Negative twins: undersized (2048), non-power-of-two (5000), or empty scratch fails closed.
+    mutable slots_short: [u32; 2048];
+    mutable slots_non_pow2: [u32; 5000];
+    mutable slots_empty: [u32; 0] = [];
+    expect(!|logical_providers|::schema_is_demanded_with_scratch(
+        @schema_methods[..],
+        @rows[..],
+        chosen,
+        @reached_hit[..],
+        @mutable slots_short[..],
+        @mutable row_slots_ok[..]
+    ).ok);
+    expect(!|logical_providers|::schema_is_demanded_with_scratch(
+        @schema_methods[..],
+        @rows[..],
+        chosen,
+        @reached_hit[..],
+        @mutable method_slots_ok[..],
+        @mutable slots_non_pow2[..]
+    ).ok);
+    expect(!|logical_providers|::schema_is_demanded_with_scratch(
+        @schema_methods[..],
+        @rows[..],
+        chosen,
+        @reached_hit[..],
+        @mutable slots_empty[..],
+        @mutable row_slots_ok[..]
+    ).ok);
+
+    machine fill_2100(
+        methods: @mutable [u32],
+        rows: @mutable [|logical_providers|::CandidateRow],
+        index: u64
+    )
+        requires methods.length == 2100u64 && rows.length == 2100u64 && index <= 2100u64
+        terminates by 2100u64 - index
+    {
+        match index < 2100u64 {
+            false -> {},
+            true -> {
+                let req_id: u32 = (10000u64 + index) as u32;
+                methods[index] = req_id;
+                rows[index] = |logical_providers|::CandidateRow {
+                    provider: 1u32,
+                    owner: 1u32,
+                    requirement: req_id,
+                    source_callable: (20000u64 + index) as u32,
+                    source_package: 1u32,
+                    boundary_id: (50000u64 + index) as u32,
+                    belongs_to_schema: true
+                };
+                fill_2100(methods, rows, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_dirty_lp(
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 12345u32;
+                fill_dirty_lp(slots, index + 1u64)
+            }
+        };
+    }
+}

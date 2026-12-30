@@ -162,21 +162,20 @@ data SizeStepRes [copy] {
     sp: u64;
 }
 
-// Iterative depth & node-budget checker over math + embedded scalar trees.
-public machine evaluator_check_term_size(
+machine evaluator_check_term_size_core(
     eval: @mutable ClosedIntegerEvaluator,
     maths: @[|budget|::MathNode],
     scalars: @[|budget|::ScalarNode],
-    id: u32
+    id: u32,
+    stack: @mutable [SizeWorkItem],
+    enforce_depth_limit: bool8
 ) -> bool8 {
-    let outcome: bool8 = match eval.term_nodes <= MAXIMUM_TERM_NODES {
+    let outcome: bool8 = match eval.term_nodes <= MAXIMUM_TERM_NODES && stack.length > 0u64 {
         false -> false,
         true -> {
             let remaining_nodes: u64 = MAXIMUM_TERM_NODES - eval.term_nodes;
-            // Depth <= 128 binary tree DFS stack never holds more than 130 pending right siblings.
-            mutable stack: [SizeWorkItem; 260];
             stack[0u64] = SizeWorkItem { is_scalar: false, id: id, depth: 1u64 };
-            drain(eval, maths, scalars, @mutable stack[..], 1u64, remaining_nodes)
+            drain(eval, maths, scalars, stack, 1u64, remaining_nodes, enforce_depth_limit)
         }
     };
     outcome
@@ -187,33 +186,38 @@ public machine evaluator_check_term_size(
         scalars: @[|budget|::ScalarNode],
         stack: @mutable [SizeWorkItem],
         sp: u64,
-        remaining_steps: u64
+        remaining_steps: u64,
+        enforce_depth_limit: bool8
     ) -> bool8
         requires sp <= stack.length
         terminates by remaining_steps
     {
         let outcome: bool8 = match sp == 0u64 {
             true -> true,
-            _ -> {
+            false -> {
                 match remaining_steps > 0u64 {
                     false -> false,
                     true -> {
                         let next_sp: u64 = sp - 1u64;
                         let item: SizeWorkItem = stack[next_sp];
-                        match item.depth <= MAXIMUM_TERM_DEPTH && charge_node(eval) {
+                        let depth_admitted: bool8 = match enforce_depth_limit {
+                            true -> item.depth <= MAXIMUM_TERM_DEPTH,
+                            false -> true
+                        };
+                        match depth_admitted && item.depth < 18446744073709551615u64 && charge_node(eval) {
                             true -> {
                                 let next_depth: u64 = item.depth + 1u64;
                                 let node_index: u64 = item.id as u64;
                                 let step_result: SizeStepRes = match item.is_scalar {
                                     true -> step_scalar(scalars, stack, next_sp, node_index, next_depth),
-                                    _ -> step_math(maths, stack, next_sp, node_index, next_depth)
+                                    false -> step_math(maths, stack, next_sp, node_index, next_depth)
                                 };
                                 match step_result.ok && step_result.sp <= stack.length {
-                                    true -> drain(eval, maths, scalars, stack, step_result.sp, remaining_steps - 1u64),
-                                    _ -> false
+                                    true -> drain(eval, maths, scalars, stack, step_result.sp, remaining_steps - 1u64, enforce_depth_limit),
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     }
                 }
@@ -313,6 +317,46 @@ public machine evaluator_check_term_size(
     }
 }
 
+// Caller-scratch depth & node-budget checker over math + embedded scalar trees.
+// Supports arbitrary caller-owned `stack` slices (no hardcoded 128-depth / 260-slot cap)
+// and fails closed (`false`) if `stack` is empty or overflows.
+public machine evaluator_check_term_size_with_scratch(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|budget|::MathNode],
+    scalars: @[|budget|::ScalarNode],
+    id: u32,
+    stack: @mutable [SizeWorkItem]
+) -> bool8 {
+    evaluator_check_term_size_core(eval, maths, scalars, id, stack, false)
+}
+
+// Iterative depth & node-budget checker over math + embedded scalar trees.
+public machine evaluator_check_term_size(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|budget|::MathNode],
+    scalars: @[|budget|::ScalarNode],
+    id: u32
+) -> bool8 {
+    // Depth <= 128 binary tree DFS stack never holds more than 130 pending right siblings.
+    mutable stack: [SizeWorkItem; 260];
+    evaluator_check_term_size_core(eval, maths, scalars, id, @mutable stack[..], true)
+}
+
+public machine check_integer_math_term_size_with_scratch(
+    maths: @[|budget|::MathNode],
+    scalars: @[|budget|::ScalarNode],
+    left: u32,
+    right: u32,
+    stack: @mutable [SizeWorkItem]
+) -> bool8 {
+    mutable eval: ClosedIntegerEvaluator = evaluator_new();
+    let outcome: bool8 = match evaluator_check_term_size_with_scratch(@mutable eval, maths, scalars, left, stack) {
+        true -> evaluator_check_term_size_with_scratch(@mutable eval, maths, scalars, right, stack),
+        false -> false
+    };
+    outcome
+}
+
 public machine check_integer_math_term_size(
     maths: @[|budget|::MathNode],
     scalars: @[|budget|::ScalarNode],
@@ -322,7 +366,7 @@ public machine check_integer_math_term_size(
     mutable eval: ClosedIntegerEvaluator = evaluator_new();
     let outcome: bool8 = match evaluator_check_term_size(@mutable eval, maths, scalars, left) {
         true -> evaluator_check_term_size(@mutable eval, maths, scalars, right),
-        _ -> false
+        false -> false
     };
     outcome
 }
@@ -479,19 +523,27 @@ data EvalStepState [copy] {
     vp: u64;
 }
 
-// Iterative post-order evaluator for both closed scalar integers and math terms.
-machine run_eval_machine(
+// Iterative post-order evaluator for both closed scalar integers and math terms
+// using a caller-owned `frames` slice (fails closed with `EVAL_RESOURCE_LIMIT`
+// if `frames` is empty or overflows).
+machine run_eval_machine_with_scratch(
     eval: @mutable ClosedIntegerEvaluator,
     maths: @[|budget|::MathNode],
     scalars: @[|budget|::ScalarNode],
     wide_pool: @[|bignum|::BigInt],
     value_stack: @mutable [|bignum|::BigInt],
+    frames: @mutable [EvalFrame],
     start_kind: u8,
     start_id: u32
 ) -> EvalValueResult {
-    mutable frames: [EvalFrame; 264];
-    frames[0u64] = EvalFrame { kind: start_kind, id: start_id };
-    step(eval, maths, scalars, wide_pool, @mutable frames[..], 1u64, value_stack, 0u64, MAXIMUM_TERM_NODES * 4u64)
+    let outcome: EvalValueResult = match frames.length > 0u64 {
+        false -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bignum|::bi_zero() },
+        true -> {
+            frames[0u64] = EvalFrame { kind: start_kind, id: start_id };
+            step(eval, maths, scalars, wide_pool, frames, 1u64, value_stack, 0u64, MAXIMUM_TERM_NODES * 4u64)
+        }
+    };
+    outcome
 
     machine step(
         eval: @mutable ClosedIntegerEvaluator,
@@ -749,6 +801,31 @@ machine run_eval_machine(
     }
 }
 
+machine run_eval_machine(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|budget|::MathNode],
+    scalars: @[|budget|::ScalarNode],
+    wide_pool: @[|bignum|::BigInt],
+    value_stack: @mutable [|bignum|::BigInt],
+    start_kind: u8,
+    start_id: u32
+) -> EvalValueResult {
+    mutable frames: [EvalFrame; 264];
+    run_eval_machine_with_scratch(eval, maths, scalars, wide_pool, value_stack, @mutable frames[..], start_kind, start_id)
+}
+
+public machine scalar_integer_big_with_scratch(
+    scalars: @[|budget|::ScalarNode],
+    wide_pool: @[|bignum|::BigInt],
+    value_stack: @mutable [|bignum|::BigInt],
+    frames: @mutable [EvalFrame],
+    id: u32
+) -> EvalValueResult {
+    let no_maths: [|budget|::MathNode; 0] = [];
+    mutable dummy: ClosedIntegerEvaluator = evaluator_new();
+    run_eval_machine_with_scratch(@mutable dummy, @no_maths[..], scalars, wide_pool, value_stack, frames, FRAME_SCALAR_ENTER, id)
+}
+
 public machine scalar_integer_big(
     scalars: @[|budget|::ScalarNode],
     wide_pool: @[|bignum|::BigInt],
@@ -758,6 +835,23 @@ public machine scalar_integer_big(
     let no_maths: [|budget|::MathNode; 0] = [];
     mutable dummy: ClosedIntegerEvaluator = evaluator_new();
     run_eval_machine(@mutable dummy, @no_maths[..], scalars, wide_pool, value_stack, FRAME_SCALAR_ENTER, id)
+}
+
+public machine evaluator_evaluate_closed_with_scratch(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|budget|::MathNode],
+    scalars: @[|budget|::ScalarNode],
+    wide_pool: @[|bignum|::BigInt],
+    value_stack: @mutable [|bignum|::BigInt],
+    size_stack: @mutable [SizeWorkItem],
+    eval_frames: @mutable [EvalFrame],
+    id: u32
+) -> EvalValueResult {
+    let outcome: EvalValueResult = match evaluator_check_term_size_with_scratch(eval, maths, scalars, id, size_stack) {
+        true -> run_eval_machine_with_scratch(eval, maths, scalars, wide_pool, value_stack, eval_frames, FRAME_MATH_ENTER, id),
+        false -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bignum|::bi_zero() }
+    };
+    outcome
 }
 
 public machine evaluator_evaluate_closed(
@@ -770,7 +864,52 @@ public machine evaluator_evaluate_closed(
 ) -> EvalValueResult {
     let outcome: EvalValueResult = match evaluator_check_term_size(eval, maths, scalars, id) {
         true -> run_eval_machine(eval, maths, scalars, wide_pool, value_stack, FRAME_MATH_ENTER, id),
-        _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bignum|::bi_zero() }
+        false -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bignum|::bi_zero() }
+    };
+    outcome
+}
+
+public machine evaluator_compare_with_scratch(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|budget|::MathNode],
+    scalars: @[|budget|::ScalarNode],
+    wide_pool: @[|bignum|::BigInt],
+    value_stack: @mutable [|bignum|::BigInt],
+    size_stack: @mutable [SizeWorkItem],
+    eval_frames: @mutable [EvalFrame],
+    left: u32,
+    right: u32
+) -> EvalCompareResult {
+    let outcome: EvalCompareResult = match evaluator_check_term_size_with_scratch(eval, maths, scalars, left, size_stack) && evaluator_check_term_size_with_scratch(
+            eval,
+            maths,
+            scalars,
+            right,
+            size_stack
+        ) {
+        true -> {
+            let lv: EvalValueResult = run_eval_machine_with_scratch(eval, maths, scalars, wide_pool, value_stack, eval_frames, FRAME_MATH_ENTER, left);
+            match lv.status == EVAL_OK {
+                true -> {
+                    let rv: EvalValueResult = run_eval_machine_with_scratch(eval, maths, scalars, wide_pool, value_stack, eval_frames, FRAME_MATH_ENTER, right);
+                    match rv.status == EVAL_OK {
+                        true -> {
+                            let cmp_limbs: u64 = div_ceil_64(max_u64(|bignum|::bi_bit_length(lv.value), |bignum|::bi_bit_length(rv.value)));
+                            match evaluator_charge(eval, 0u64, cmp_limbs) {
+                                true -> EvalCompareResult {
+                                        status: EVAL_OK,
+                                        ordering: |bignum|::bi_cmp(lv.value, rv.value)
+                                    },
+                                false -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bignum|::CMP_EQ }
+                            }
+                        },
+                        false -> EvalCompareResult { status: rv.status, ordering: |bignum|::CMP_EQ }
+                    }
+                },
+                false -> EvalCompareResult { status: lv.status, ordering: |bignum|::CMP_EQ }
+            }
+        },
+        false -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bignum|::CMP_EQ }
     };
     outcome
 }
@@ -798,16 +937,16 @@ public machine evaluator_compare(
                                         status: EVAL_OK,
                                         ordering: |bignum|::bi_cmp(lv.value, rv.value)
                                     },
-                                _ -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bignum|::CMP_EQ }
+                                false -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bignum|::CMP_EQ }
                             }
                         },
-                        _ -> EvalCompareResult { status: rv.status, ordering: |bignum|::CMP_EQ }
+                        false -> EvalCompareResult { status: rv.status, ordering: |bignum|::CMP_EQ }
                     }
                 },
-                _ -> EvalCompareResult { status: lv.status, ordering: |bignum|::CMP_EQ }
+                false -> EvalCompareResult { status: lv.status, ordering: |bignum|::CMP_EQ }
             }
         },
-        _ -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bignum|::CMP_EQ }
+        false -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bignum|::CMP_EQ }
     };
     outcome
 }

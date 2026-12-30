@@ -81,13 +81,13 @@ data ConjunctCollectResult [copy] {
     count: u64;
 }
 
-data ScalarEqFrame [copy] {
+public data ScalarEqFrame [copy] {
     left: u32;
     right: u32;
     depth: u64;
 }
 
-data ConjunctFrame [copy] {
+public data ConjunctFrame [copy] {
     is_list: bool8;
     prop_handle: u32;
     start: u64;
@@ -127,19 +127,30 @@ machine unsigned_carrier_max(
     outcome
 }
 
-machine scalar_terms_equal(
+machine scalar_terms_equal_with_scratch(
     scalar_nodes: @[ScalarTermNode],
     left_handle: u32,
     right_handle: u32,
-    remaining_depth: u64
+    remaining_depth: u64,
+    stack: @mutable [ScalarEqFrame]
 ) -> bool8 {
-    mutable stack: [ScalarEqFrame; 256];
-    stack[0u64] = ScalarEqFrame {
-        left: left_handle,
-        right: right_handle,
-        depth: remaining_depth
+    let scaled_budget: u64 = remaining_depth *| 4u64;
+    let step_budget: u64 = match scaled_budget > 1048576u64 {
+        true -> scaled_budget,
+        false -> 1048576u64
     };
-    step(scalar_nodes, @mutable stack[..], 1u64, 1048576u64)
+    let outcome: bool8 = match stack.length == 0u64 {
+        true -> false,
+        false -> {
+            stack[0u64] = ScalarEqFrame {
+                left: left_handle,
+                right: right_handle,
+                depth: remaining_depth
+            };
+            step(scalar_nodes, stack, 1u64, step_budget)
+        }
+    };
+    outcome
 
     machine step(
         scalar_nodes: @[ScalarTermNode],
@@ -147,7 +158,7 @@ machine scalar_terms_equal(
         sp: u64,
         budget: u64
     ) -> bool8
-        requires stack.length == 256u64 && sp <= 256u64
+        requires sp <= stack.length
         terminates by budget
     {
         let outcome: bool8 = match {
@@ -180,7 +191,7 @@ machine scalar_terms_equal(
                                     false -> false
                                 },
                             left_node.tag == SCALAR_SAT_ADD || left_node.tag == SCALAR_SAT_SUB || left_node.tag == SCALAR_SAT_MUL || left_node.tag == SCALAR_WRAP_ADD || left_node.tag == SCALAR_WRAP_SUB || left_node.tag == SCALAR_WRAP_MUL || left_node.tag == SCALAR_EXACT_ADD ->
-                                match next_sp <= 254u64 {
+                                match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
                                     false -> false,
                                     true -> {
                                         let child_depth: u64 = frame.depth - 1u64;
@@ -212,7 +223,8 @@ machine math_node_matches_scalar(
     math_nodes: @[IntegerMathNode],
     math_handle: u32,
     scalar_handle: u32,
-    remaining_depth: u64
+    remaining_depth: u64,
+    eq_frames: @mutable [ScalarEqFrame]
 ) -> bool8 {
     let outcome: bool8 = match (math_handle as u64) >= math_nodes.length || (scalar_handle as u64) >= scalar_nodes.length {
         true -> false,
@@ -220,7 +232,7 @@ machine math_node_matches_scalar(
             let math_node: IntegerMathNode = math_nodes[math_handle as u64];
             let scalar_node: ScalarTermNode = scalar_nodes[scalar_handle as u64];
             match {
-                math_node.tag == MATH_EMBED -> scalar_terms_equal(scalar_nodes, math_node.scalar_handle, scalar_handle, remaining_depth),
+                math_node.tag == MATH_EMBED -> scalar_terms_equal_with_scratch(scalar_nodes, math_node.scalar_handle, scalar_handle, remaining_depth, eq_frames),
                 math_node.tag == MATH_LITERAL && scalar_node.tag == SCALAR_INTEGER ->
                     math_node.is_unsigned_literal == scalar_node.is_unsigned_literal && math_node.literal_value == scalar_node.literal_value,
                 _ -> false
@@ -315,26 +327,37 @@ public machine term_in_unsigned_carrier_range(
     outcome
 }
 
-machine collect_conjuncts(
+machine collect_conjuncts_with_scratch(
     prop_nodes: @[PropositionNode],
     prop_children: @[u32],
     prop_handle: u32,
     out_conjuncts: @mutable [u32],
     out_count: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    stack: @mutable [ConjunctFrame]
 ) -> ConjunctCollectResult
     requires out_count <= out_conjuncts.length
 {
-    mutable stack: [ConjunctFrame; 256];
-    stack[0u64] = ConjunctFrame {
-        is_list: false,
-        prop_handle: prop_handle,
-        start: 0u64,
-        child_count: 0u64,
-        child_index: 0u64,
-        rem: remaining_steps
+    let scaled_budget: u64 = remaining_steps *| 4u64;
+    let step_budget: u64 = match scaled_budget > 1048576u64 {
+        true -> scaled_budget,
+        false -> 1048576u64
     };
-    step(prop_nodes, prop_children, out_conjuncts, @mutable stack[..], 1u64, out_count, 1048576u64)
+    let outcome: ConjunctCollectResult = match stack.length == 0u64 {
+        true -> ConjunctCollectResult { ok: false, count: out_count },
+        false -> {
+            stack[0u64] = ConjunctFrame {
+                is_list: false,
+                prop_handle: prop_handle,
+                start: 0u64,
+                child_count: 0u64,
+                child_index: 0u64,
+                rem: remaining_steps
+            };
+            step(prop_nodes, prop_children, out_conjuncts, stack, 1u64, out_count, step_budget)
+        }
+    };
+    outcome
 
     machine step(
         prop_nodes: @[PropositionNode],
@@ -345,7 +368,7 @@ machine collect_conjuncts(
         out_count: u64,
         budget: u64
     ) -> ConjunctCollectResult
-        requires stack.length == 256u64 && sp <= 256u64 && out_count <= out_conjuncts.length
+        requires sp <= stack.length && out_count <= out_conjuncts.length
         terminates by budget
     {
         let outcome: ConjunctCollectResult = match {
@@ -359,7 +382,7 @@ machine collect_conjuncts(
                         match {
                             frame.child_index == frame.child_count -> step(prop_nodes, prop_children, out_conjuncts, stack, next_sp, out_count, budget - 1u64),
                             frame.rem == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
-                            frame.start <= prop_children.length && frame.child_count <= prop_children.length - frame.start && frame.child_index < frame.child_count && next_sp <= 254u64 -> {
+                            frame.start <= prop_children.length && frame.child_count <= prop_children.length - frame.start && frame.child_index < frame.child_count && stack.length >= 2u64 && next_sp <= stack.length - 2u64 -> {
                                 let child_handle: u32 = prop_children[frame.start + frame.child_index];
                                 let child_remaining: u64 = frame.rem - 1u64;
                                 stack[next_sp] = ConjunctFrame {
@@ -436,7 +459,8 @@ machine has_unsigned_range(
     conjuncts: @[u32],
     term_handle: u32,
     carrier: IntegerCarrier,
-    max_depth: u64
+    max_depth: u64,
+    eq_frames: @mutable [ScalarEqFrame]
 ) -> bool8 {
     let outcome: bool8 = match term_in_unsigned_carrier_range(scalar_nodes, term_handle, carrier) {
         true -> true,
@@ -445,7 +469,7 @@ machine has_unsigned_range(
             match maximum_result.valid {
                 false -> false,
                 true ->
-                    has_lower_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_depth, 0u64) && has_upper_bound(
+                    has_lower_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_depth, eq_frames, 0u64) && has_upper_bound(
                         prop_nodes,
                         scalar_nodes,
                         math_nodes,
@@ -454,6 +478,7 @@ machine has_unsigned_range(
                         carrier,
                         maximum_result.max_value,
                         max_depth,
+                        eq_frames,
                         0u64
                     )
             }
@@ -469,6 +494,7 @@ machine has_unsigned_range(
         term_handle: u32,
         carrier: IntegerCarrier,
         max_depth: u64,
+        eq_frames: @mutable [ScalarEqFrame],
         index: u64
     ) -> bool8
         requires index <= conjuncts.length
@@ -484,11 +510,12 @@ machine has_unsigned_range(
                         let node: PropositionNode = prop_nodes[prop_handle as u64];
                         match {
                             node.tag == PROP_LESS_OR_EQUAL ->
-                                scalar_node_is_unsigned_literal(scalar_nodes, node.left, carrier, 0u128) && scalar_terms_equal(
+                                scalar_node_is_unsigned_literal(scalar_nodes, node.left, carrier, 0u128) && scalar_terms_equal_with_scratch(
                                     scalar_nodes,
                                     node.right,
                                     term_handle,
-                                    max_depth
+                                    max_depth,
+                                    eq_frames
                                 ),
                             node.tag == PROP_INT_MATH_LESS_OR_EQUAL ->
                                 math_node_is_unsigned_literal(math_nodes, node.left, 0u128) && math_node_matches_scalar(
@@ -496,7 +523,8 @@ machine has_unsigned_range(
                                     math_nodes,
                                     node.right,
                                     term_handle,
-                                    max_depth
+                                    max_depth,
+                                    eq_frames
                                 ),
                             _ -> false
                         }
@@ -504,7 +532,7 @@ machine has_unsigned_range(
                 };
                 match matched {
                     true -> true,
-                    false -> has_lower_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_depth, index + 1u64)
+                    false -> has_lower_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_depth, eq_frames, index + 1u64)
                 }
             }
         };
@@ -520,6 +548,7 @@ machine has_unsigned_range(
         carrier: IntegerCarrier,
         max_value: u128,
         max_depth: u64,
+        eq_frames: @mutable [ScalarEqFrame],
         index: u64
     ) -> bool8
         requires index <= conjuncts.length
@@ -535,14 +564,14 @@ machine has_unsigned_range(
                         let node: PropositionNode = prop_nodes[prop_handle as u64];
                         match {
                             node.tag == PROP_LESS_OR_EQUAL ->
-                                scalar_terms_equal(scalar_nodes, node.left, term_handle, max_depth) && scalar_node_is_unsigned_literal(
+                                scalar_terms_equal_with_scratch(scalar_nodes, node.left, term_handle, max_depth, eq_frames) && scalar_node_is_unsigned_literal(
                                     scalar_nodes,
                                     node.right,
                                     carrier,
                                     max_value
                                 ),
                             node.tag == PROP_INT_MATH_LESS_OR_EQUAL ->
-                                math_node_matches_scalar(scalar_nodes, math_nodes, node.left, term_handle, max_depth) && math_node_is_unsigned_literal(
+                                math_node_matches_scalar(scalar_nodes, math_nodes, node.left, term_handle, max_depth, eq_frames) && math_node_is_unsigned_literal(
                                     math_nodes,
                                     node.right,
                                     max_value
@@ -553,7 +582,8 @@ machine has_unsigned_range(
                 };
                 match matched {
                     true -> true,
-                    false -> has_upper_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_value, max_depth, index + 1u64)
+                    false ->
+                        has_upper_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_value, max_depth, eq_frames, index + 1u64)
                 }
             }
         };
@@ -569,6 +599,7 @@ machine has_less_or_equal(
     left_handle: u32,
     right_handle: u32,
     max_depth: u64,
+    eq_frames: @mutable [ScalarEqFrame],
     index: u64
 ) -> bool8
     requires index <= conjuncts.length
@@ -584,19 +615,21 @@ machine has_less_or_equal(
                     let node: PropositionNode = prop_nodes[prop_handle as u64];
                     match {
                         node.tag == PROP_LESS_OR_EQUAL ->
-                            scalar_terms_equal(scalar_nodes, node.left, left_handle, max_depth) && scalar_terms_equal(
+                            scalar_terms_equal_with_scratch(scalar_nodes, node.left, left_handle, max_depth, eq_frames) && scalar_terms_equal_with_scratch(
                                 scalar_nodes,
                                 node.right,
                                 right_handle,
-                                max_depth
+                                max_depth,
+                                eq_frames
                             ),
                         node.tag == PROP_INT_MATH_LESS_OR_EQUAL ->
-                            math_node_matches_scalar(scalar_nodes, math_nodes, node.left, left_handle, max_depth) && math_node_matches_scalar(
+                            math_node_matches_scalar(scalar_nodes, math_nodes, node.left, left_handle, max_depth, eq_frames) && math_node_matches_scalar(
                                 scalar_nodes,
                                 math_nodes,
                                 node.right,
                                 right_handle,
-                                max_depth
+                                max_depth,
+                                eq_frames
                             ),
                         _ -> false
                     }
@@ -604,7 +637,7 @@ machine has_less_or_equal(
             };
             match matched {
                 true -> true,
-                false -> has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, left_handle, right_handle, max_depth, index + 1u64)
+                false -> has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, left_handle, right_handle, max_depth, eq_frames, index + 1u64)
             }
         }
     };
@@ -619,13 +652,26 @@ machine has_sum_at_most_carrier_max(
     first_handle: u32,
     second_handle: u32,
     carrier: IntegerCarrier,
-    max_depth: u64
+    max_depth: u64,
+    eq_frames: @mutable [ScalarEqFrame]
 ) -> bool8 {
     let maximum_result: MaxValueResult = unsigned_carrier_max(carrier);
     transition maximum_result.valid {
         false -> false,
         true ->
-            scan_sum_bounds(prop_nodes, scalar_nodes, math_nodes, conjuncts, first_handle, second_handle, carrier, maximum_result.max_value, max_depth, 0u64)
+            scan_sum_bounds(
+                prop_nodes,
+                scalar_nodes,
+                math_nodes,
+                conjuncts,
+                first_handle,
+                second_handle,
+                carrier,
+                maximum_result.max_value,
+                max_depth,
+                eq_frames,
+                0u64
+            )
     }
 
     machine scan_sum_bounds(
@@ -638,6 +684,7 @@ machine has_sum_at_most_carrier_max(
         carrier: IntegerCarrier,
         max_value: u128,
         max_depth: u64,
+        eq_frames: @mutable [ScalarEqFrame],
         index: u64
     ) -> bool8
         requires index <= conjuncts.length
@@ -663,19 +710,10 @@ machine has_sum_at_most_carrier_max(
                                 match sum_node.tag == MATH_ADD {
                                     false -> false,
                                     true ->
-                                        (math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.left, first_handle, max_depth) && math_node_matches_scalar(
-                                            scalar_nodes,
-                                            math_nodes,
-                                            sum_node.right,
-                                            second_handle,
-                                            max_depth
-                                        )) || (math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.left, second_handle, max_depth) && math_node_matches_scalar(
-                                            scalar_nodes,
-                                            math_nodes,
-                                            sum_node.right,
-                                            first_handle,
-                                            max_depth
-                                        ))
+                                        (math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.left, first_handle, max_depth, eq_frames)
+                                            && math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.right, second_handle, max_depth, eq_frames))
+                                            || (math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.left, second_handle, max_depth, eq_frames)
+                                            && math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.right, first_handle, max_depth, eq_frames))
                                 }
                             }
                         }
@@ -694,6 +732,7 @@ machine has_sum_at_most_carrier_max(
                             carrier,
                             max_value,
                             max_depth,
+                            eq_frames,
                             index + 1u64
                         )
                 }
@@ -712,7 +751,8 @@ machine matches_subtract_then_add(
     conjuncts: @[u32],
     expr_handle: u32,
     target_handle: u32,
-    max_depth: u64
+    max_depth: u64,
+    eq_frames: @mutable [ScalarEqFrame]
 ) -> bool8 {
     let outcome: bool8 = match (expr_handle as u64) >= scalar_nodes.length {
         true -> false,
@@ -722,29 +762,53 @@ machine matches_subtract_then_add(
                 false -> false,
                 true -> {
                     let carrier: IntegerCarrier = expression_node.carrier;
-                    let left_matches: bool8 = extract_sub(scalar_nodes, expression_node.left, expression_node.right, carrier, target_handle, max_depth);
-                    let right_matches: bool8 = extract_sub(scalar_nodes, expression_node.right, expression_node.left, carrier, target_handle, max_depth);
+                    let left_matches: bool8 = extract_sub(
+                        scalar_nodes,
+                        expression_node.left,
+                        expression_node.right,
+                        carrier,
+                        target_handle,
+                        max_depth,
+                        eq_frames
+                    );
+                    let right_matches: bool8 = extract_sub(
+                        scalar_nodes,
+                        expression_node.right,
+                        expression_node.left,
+                        carrier,
+                        target_handle,
+                        max_depth,
+                        eq_frames
+                    );
                     match {
                         left_matches ->
-                            has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth) && has_unsigned_range(
+                            has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth, eq_frames)
+                                && has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, expression_node.right, carrier, max_depth, eq_frames)
+                                && has_less_or_equal(
                                 prop_nodes,
                                 scalar_nodes,
                                 math_nodes,
                                 conjuncts,
                                 expression_node.right,
-                                carrier,
-                                max_depth
-                            ) && has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, expression_node.right, target_handle, max_depth, 0u64),
+                                target_handle,
+                                max_depth,
+                                eq_frames,
+                                0u64
+                            ),
                         right_matches ->
-                            has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth) && has_unsigned_range(
+                            has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth, eq_frames)
+                                && has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, expression_node.left, carrier, max_depth, eq_frames)
+                                && has_less_or_equal(
                                 prop_nodes,
                                 scalar_nodes,
                                 math_nodes,
                                 conjuncts,
                                 expression_node.left,
-                                carrier,
-                                max_depth
-                            ) && has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, expression_node.left, target_handle, max_depth, 0u64),
+                                target_handle,
+                                max_depth,
+                                eq_frames,
+                                0u64
+                            ),
                         _ -> false
                     }
                 }
@@ -759,18 +823,20 @@ machine matches_subtract_then_add(
         sibling_handle: u32,
         carrier: IntegerCarrier,
         target_handle: u32,
-        max_depth: u64
+        max_depth: u64,
+        eq_frames: @mutable [ScalarEqFrame]
     ) -> bool8 {
         let outcome: bool8 = match (sub_handle as u64) >= scalar_nodes.length {
             true -> false,
             false -> {
                 let sub_node: ScalarTermNode = scalar_nodes[sub_handle as u64];
-                sub_node.tag == SCALAR_SAT_SUB && carrier_equal(sub_node.carrier, carrier) && scalar_terms_equal(
+                sub_node.tag == SCALAR_SAT_SUB && carrier_equal(sub_node.carrier, carrier) && scalar_terms_equal_with_scratch(
                     scalar_nodes,
                     sub_node.left,
                     target_handle,
-                    max_depth
-                ) && scalar_terms_equal(scalar_nodes, sub_node.right, sibling_handle, max_depth)
+                    max_depth,
+                    eq_frames
+                ) && scalar_terms_equal_with_scratch(scalar_nodes, sub_node.right, sibling_handle, max_depth, eq_frames)
             }
         };
         outcome
@@ -786,7 +852,8 @@ machine matches_add_then_subtract(
     conjuncts: @[u32],
     expr_handle: u32,
     target_handle: u32,
-    max_depth: u64
+    max_depth: u64,
+    eq_frames: @mutable [ScalarEqFrame]
 ) -> bool8 {
     let outcome: bool8 = match (expr_handle as u64) >= scalar_nodes.length || (scalar_nodes[expr_handle as u64].left as u64) >= scalar_nodes.length {
         true -> false,
@@ -799,26 +866,98 @@ machine matches_add_then_subtract(
                 true -> {
                     let carrier: IntegerCarrier = expression_node.carrier;
                     let addend: u32 = expression_node.right;
-                    let operands_match: bool8 = (scalar_terms_equal(scalar_nodes, inner_node.left, target_handle, max_depth) && scalar_terms_equal(
+                    let operands_match: bool8 = (scalar_terms_equal_with_scratch(scalar_nodes, inner_node.left, target_handle, max_depth, eq_frames)
+                        && scalar_terms_equal_with_scratch(scalar_nodes, inner_node.right, addend, max_depth, eq_frames)) || (scalar_terms_equal_with_scratch(
                         scalar_nodes,
                         inner_node.right,
-                        addend,
-                        max_depth
-                    )) || (scalar_terms_equal(scalar_nodes, inner_node.right, target_handle, max_depth) && scalar_terms_equal(
-                        scalar_nodes,
-                        inner_node.left,
-                        addend,
-                        max_depth
-                    ));
-                    operands_match && has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth) && has_unsigned_range(
+                        target_handle,
+                        max_depth,
+                        eq_frames
+                    ) && scalar_terms_equal_with_scratch(scalar_nodes, inner_node.left, addend, max_depth, eq_frames));
+                    operands_match && has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth, eq_frames)
+                        && has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, addend, carrier, max_depth, eq_frames) && has_sum_at_most_carrier_max(
                         prop_nodes,
                         scalar_nodes,
                         math_nodes,
                         conjuncts,
+                        target_handle,
                         addend,
                         carrier,
-                        max_depth
-                    ) && has_sum_at_most_carrier_max(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, addend, carrier, max_depth)
+                        max_depth,
+                        eq_frames
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Caller-scratch variant of `establishes` accepting caller-owned `conjunct_frames`
+// and `eq_frames` slices (no hardcoded 256-frame ceiling; fails closed on insufficient scratch).
+public machine establishes_with_scratch(
+    prop_nodes: @[PropositionNode],
+    prop_children: @[u32],
+    premise_root: u32,
+    conclusion_handle: u32,
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjunct_scratch: @mutable [u32],
+    conjunct_frames: @mutable [ConjunctFrame],
+    eq_frames: @mutable [ScalarEqFrame],
+    max_steps: u64
+) -> bool8 {
+    let outcome: bool8 = match (conclusion_handle as u64) >= prop_nodes.length {
+        true -> false,
+        false -> {
+            let conclusion: PropositionNode = prop_nodes[conclusion_handle as u64];
+            match conclusion.tag == PROP_EQUAL || conclusion.tag == PROP_LESS_OR_EQUAL {
+                false -> false,
+                true -> {
+                    let collected: ConjunctCollectResult = collect_conjuncts_with_scratch(
+                        prop_nodes,
+                        prop_children,
+                        premise_root,
+                        conjunct_scratch,
+                        0u64,
+                        max_steps,
+                        conjunct_frames
+                    );
+                    match collected.ok && collected.count <= conjunct_scratch.length {
+                        false -> false,
+                        true -> {
+                            let active: @[u32] = @conjunct_scratch[0u64..collected.count];
+                            matches_subtract_then_add(prop_nodes, scalar_nodes, math_nodes, active, conclusion.left, conclusion.right, max_steps, eq_frames)
+                                || matches_subtract_then_add(
+                                prop_nodes,
+                                scalar_nodes,
+                                math_nodes,
+                                active,
+                                conclusion.right,
+                                conclusion.left,
+                                max_steps,
+                                eq_frames
+                            ) || matches_add_then_subtract(
+                                prop_nodes,
+                                scalar_nodes,
+                                math_nodes,
+                                active,
+                                conclusion.left,
+                                conclusion.right,
+                                max_steps,
+                                eq_frames
+                            ) || matches_add_then_subtract(
+                                prop_nodes,
+                                scalar_nodes,
+                                math_nodes,
+                                active,
+                                conclusion.right,
+                                conclusion.left,
+                                max_steps,
+                                eq_frames
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -836,27 +975,18 @@ public machine establishes(
     conjunct_scratch: @mutable [u32],
     max_steps: u64
 ) -> bool8 {
-    let outcome: bool8 = match (conclusion_handle as u64) >= prop_nodes.length {
-        true -> false,
-        false -> {
-            let conclusion: PropositionNode = prop_nodes[conclusion_handle as u64];
-            match conclusion.tag == PROP_EQUAL || conclusion.tag == PROP_LESS_OR_EQUAL {
-                false -> false,
-                true -> {
-                    let collected: ConjunctCollectResult = collect_conjuncts(prop_nodes, prop_children, premise_root, conjunct_scratch, 0u64, max_steps);
-                    match collected.ok && collected.count <= conjunct_scratch.length {
-                        false -> false,
-                        true -> {
-                            let active: @[u32] = @conjunct_scratch[0u64..collected.count];
-                            matches_subtract_then_add(prop_nodes, scalar_nodes, math_nodes, active, conclusion.left, conclusion.right, max_steps)
-                                || matches_subtract_then_add(prop_nodes, scalar_nodes, math_nodes, active, conclusion.right, conclusion.left, max_steps)
-                                || matches_add_then_subtract(prop_nodes, scalar_nodes, math_nodes, active, conclusion.left, conclusion.right, max_steps)
-                                || matches_add_then_subtract(prop_nodes, scalar_nodes, math_nodes, active, conclusion.right, conclusion.left, max_steps)
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    mutable conjunct_frames: [ConjunctFrame; 256];
+    mutable eq_frames: [ScalarEqFrame; 256];
+    establishes_with_scratch(
+        prop_nodes,
+        prop_children,
+        premise_root,
+        conclusion_handle,
+        scalar_nodes,
+        math_nodes,
+        conjunct_scratch,
+        @mutable conjunct_frames[..],
+        @mutable eq_frames[..],
+        max_steps
+    )
 }

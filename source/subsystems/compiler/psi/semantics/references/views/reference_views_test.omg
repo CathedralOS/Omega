@@ -203,3 +203,74 @@ public machine test_wired_all_reference_views_entrypoints()
     let tight_length: u64 = |entry_values|::absorb_qualifications(@mutable tight[..], 2u64, @tight_add[..], 3u64);
     expect(tight_length == 3u64 && tight[0u64] == 10u32 && tight[1u64] == 15u32 && tight[2u64] == 20u32);
 }
+
+public machine test_absorb_qualifications_with_scratch_twins()
+    satisfies PsiSemanticsReferenceViewsTests::run
+    crashes? Trap
+{
+    // Target capacity 2100 (> 2048 former EV_PROBE_WIDE_CAP) with overflowing source (2100 entries:
+    // 2000 overlapping + 100 new) exercises the tight-capacity caller-owned probe path.
+    mutable target: [u32; 2100];
+    mutable source: [u32; 2100];
+    fill_seed_and_source(@mutable target [..], @mutable source[..], 0u64);
+
+    mutable probe_ok: [u32; 8192];
+    fill_dirty_slots(@mutable probe_ok[..], 0u64);
+    let ok_res: |entry_values|::AbsorbQualificationsResult = |entry_values|::absorb_qualifications_with_scratch(
+        @mutable target [..],
+        2000u64,
+        @source[..],
+        2100u64,
+        @mutable probe_ok[..]
+    );
+    expect(ok_res.ok && ok_res.length == 2100u64 && target [0u64] == 100u32 && target [2099u64] == 2199u32);
+
+    // Negative twins: undersized (2048 < 4200), non-power-of-two (5000), or empty probe_slots fail closed.
+    mutable probe_short: [u32; 2048];
+    mutable probe_non_pow2: [u32; 5000];
+    mutable probe_empty: [u32; 0] = [];
+    expect(!|entry_values|::absorb_qualifications_with_scratch(@mutable target [..], 2000u64, @source[..], 2100u64, @mutable probe_short[..]).ok);
+    expect(!|entry_values|::absorb_qualifications_with_scratch(@mutable target [..], 2000u64, @source[..], 2100u64, @mutable probe_non_pow2[..]).ok);
+    expect(!|entry_values|::absorb_qualifications_with_scratch(@mutable target [..], 2000u64, @source[..], 2100u64, @mutable probe_empty[..]).ok);
+
+    machine fill_seed_and_source(
+        target: @mutable [u32],
+        source: @mutable [u32],
+        index: u64
+    )
+        requires target.length == 2100u64 && source.length == 2100u64 && index <= 2100u64
+        terminates by 2100u64 - index
+    {
+        match index < 2100u64 {
+            false -> {},
+            true -> {
+                match index < 2000u64 {
+                    true -> {
+                        target [index] = (100u64 + index) as u32;
+                    },
+                    false -> {
+                        target [index] = 0u32;
+                    }
+                };
+                source[index] = (100u64 + index) as u32;
+                fill_seed_and_source(target, source, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_dirty_slots(
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 99999u32;
+                fill_dirty_slots(slots, index + 1u64)
+            }
+        };
+    }
+}

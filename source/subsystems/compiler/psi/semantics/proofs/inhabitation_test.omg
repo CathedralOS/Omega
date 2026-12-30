@@ -442,3 +442,157 @@ public machine test_propagation_path_queries_rollback_and_external_erasure()
     );
     assert_true(!ext_missing.ok);
 }
+
+public machine test_eval_predicate_and_inhabitation_with_scratch_twins()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    // Build a 280-level nested conjunction (> 256 legacy EvalPredFrame stack cap)
+    // terminating in PRED_FALSEHOOD at node 0.
+    mutable pred_nodes: [|inhabitation|::PredNode; 281];
+    mutable pred_children: [u32; 280];
+    build_deep_false_conjunction(@mutable pred_nodes[..], @mutable pred_children[..], 0u64);
+    let require_roots: [u32; 1] = [280u32];
+
+    mutable stack_ok: [|inhabitation|::EvalPredFrame; 300];
+    mutable stack_short: [|inhabitation|::EvalPredFrame; 32];
+    mutable stack_empty: [|inhabitation|::EvalPredFrame; 0] = [];
+
+    // Positive twins: 300-slot caller scratch proves falsehood past depth 256.
+    assert_true(|inhabitation|::eval_predicate_tri_with_scratch(@pred_nodes[..], @pred_children[..], 280u32, false, 0u64, 0u64, 600u64, @mutable stack_ok[..]) == |inhabitation|::TRI_FALSE);
+    assert_true(|inhabitation|::predicates_are_false_with_scratch(@pred_nodes[..], @pred_children[..], @require_roots[..], 600u64, @mutable stack_ok[..]));
+
+    // Negative twins: undersized or empty stack fails closed (TRI_UNKNOWN / false).
+    assert_true(|inhabitation|::eval_predicate_tri_with_scratch(
+        @pred_nodes[..],
+        @pred_children[..],
+        280u32,
+        false,
+        0u64,
+        0u64,
+        600u64,
+        @mutable stack_short[..]
+    ) == |inhabitation|::TRI_UNKNOWN);
+    assert_true(|inhabitation|::eval_predicate_tri_with_scratch(
+        @pred_nodes[..],
+        @pred_children[..],
+        280u32,
+        false,
+        0u64,
+        0u64,
+        600u64,
+        @mutable stack_empty[..]
+    ) == |inhabitation|::TRI_UNKNOWN);
+    assert_true(!|inhabitation|::predicates_are_false_with_scratch(@pred_nodes[..], @pred_children[..], @require_roots[..], 600u64, @mutable stack_short[..]));
+
+    // End-to-end inhabitation_extend_with_scratch positive & fail-closed negative twins.
+    let decls: [|inhabitation|::StructuralTypeDecl; 1] = [|inhabitation|::StructuralTypeDecl { id: 1u64, shape: |inhabitation|::SHAPE_RECORD, field_start: 0u32, field_count: 0u32, case_start: 0u32, case_count: 0u32, has_literal_length: false, array_length: 0u64, element_type_id: 0u64, referent_type_id: 0u64, referent_access: 0u8, require_start: 0u32, require_count: 1u32 }];
+    let no_fields: [|inhabitation|::StructuralFieldDecl; 0] = [];
+    let no_cases: [|inhabitation|::StructuralCaseDecl; 0] = [];
+    mutable sparse_ids: [u64; 2];
+    mutable type_entries: [|inhabitation|::TypeEntry; 2];
+    mutable case_owners: [u64; 2];
+    mutable heads: [u64; 2];
+    mutable links: [|inhabitation|::ReverseLink; 2];
+    mutable queue: [u64; 2];
+
+    mutable state_ok: |inhabitation|::InhabitationState;
+    |inhabitation|::inhabitation_init(@mutable state_ok);
+    let err_ok: |inhabitation|::InhabitationError = |inhabitation|::inhabitation_extend_with_scratch(
+        @mutable state_ok,
+        @decls[..],
+        @no_fields[..],
+        @no_cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        0u64,
+        600u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..],
+        @mutable stack_ok[..]
+    );
+    assert_true(err_ok.code == |inhabitation|::INHAB_OK);
+    assert_true(|inhabitation|::inhabitation_status(@state_ok, @sparse_ids[..], @type_entries[..], 1u64) == |inhabitation|::STATUS_PROVED_EMPTY);
+
+    mutable state_short: |inhabitation|::InhabitationState;
+    |inhabitation|::inhabitation_init(@mutable state_short);
+    let err_short: |inhabitation|::InhabitationError = |inhabitation|::inhabitation_extend_with_scratch(
+        @mutable state_short,
+        @decls[..],
+        @no_fields[..],
+        @no_cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        0u64,
+        600u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..],
+        @mutable stack_short[..]
+    );
+    assert_true(err_short.code == |inhabitation|::INHAB_OK);
+    assert_true(|inhabitation|::inhabitation_status(@state_short, @sparse_ids[..], @type_entries[..], 1u64) == |inhabitation|::STATUS_UNKNOWN);
+
+    machine build_deep_false_conjunction(
+        nodes: @mutable [|inhabitation|::PredNode],
+        children: @mutable [u32],
+        index: u64
+    )
+        requires nodes.length == 281u64 && children.length == 280u64 && index <= 281u64
+        terminates by 281u64 - index
+    {
+        match index < 281u64 {
+            false -> {},
+            true -> {
+                let empty_lit: |inhabitation|::ScalarLiteral = |inhabitation|::ScalarLiteral {
+                    kind: |inhabitation|::LITERAL_NONE,
+                    bool_value: false,
+                    unsigned_value: 0u128,
+                    signed_value: 0i128
+                };
+                match index == 0u64 {
+                    true -> {
+                        nodes[0u64] = |inhabitation|::PredNode {
+                            tag: |inhabitation|::PRED_FALSEHOOD,
+                            left: empty_lit,
+                            right: empty_lit,
+                            subject_root: 0u64,
+                            subject_path_empty: false,
+                            case_id: 0u64,
+                            child_start: 0u32,
+                            child_count: 0u32,
+                            premise: 0u32,
+                            conclusion: 0u32
+                        };
+                    },
+                    false -> {
+                        let child_slot: u64 = index - 1u64;
+                        children[child_slot] = child_slot as u32;
+                        nodes[index] = |inhabitation|::PredNode {
+                            tag: |inhabitation|::PRED_CONJUNCTION,
+                            left: empty_lit,
+                            right: empty_lit,
+                            subject_root: 0u64,
+                            subject_path_empty: false,
+                            case_id: 0u64,
+                            child_start: child_slot as u32,
+                            child_count: 1u32,
+                            premise: 0u32,
+                            conclusion: 0u32
+                        };
+                    }
+                };
+                build_deep_false_conjunction(nodes, children, index + 1u64)
+            }
+        };
+    }
+}

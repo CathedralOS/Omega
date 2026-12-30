@@ -285,3 +285,128 @@ public machine test_opened_callable_and_store_validation()
     };
     require_true(|package_witnesses|::validate_package_store(no_witness_store) == |package_witnesses|::ERR_STORE_WITNESS_MISMATCH);
 }
+
+public machine test_bind_opened_witnesses_with_scratch_twins()
+    satisfies PackageWitnessesTests::run
+    crashes? Trap
+{
+    // 2100 opened witnesses, known types, and bindings (> 2048 former PW_PROBE_WIDE_CAP).
+    mutable opened: [u64; 2100];
+    mutable known: [u64; 2100];
+    mutable required: [u64; 2100];
+    mutable supplied: [u64; 2100];
+    mutable bindings_out: [|package_witnesses|::WitnessBinding; 2100];
+    fill_2100_witnesses(@mutable opened[..], @mutable known[..], @mutable required[..], @mutable supplied[..], 0u64);
+
+    mutable opened_slots_ok: [u32; 8192];
+    mutable known_slots_ok: [u32; 8192];
+    mutable binding_slots_ok: [u32; 8192];
+    fill_dirty_pw(@mutable opened_slots_ok[..], 0u64);
+    fill_dirty_pw(@mutable known_slots_ok[..], 0u64);
+    fill_dirty_pw(@mutable binding_slots_ok[..], 0u64);
+
+    // Positive twin: dirty 8192-slot caller scratch binds all 2100 opened witnesses.
+    let res_ok: |package_witnesses|::CallableBindResult = |package_witnesses|::bind_opened_witnesses_with_scratch(
+        @opened[..],
+        @known[..],
+        @required[..],
+        @supplied[..],
+        @mutable bindings_out[..],
+        @mutable opened_slots_ok[..],
+        @mutable known_slots_ok[..],
+        @mutable binding_slots_ok[..]
+    );
+    require_true(res_ok.admitted && res_ok.binding_count == 2100u64);
+    require_true(bindings_out[0u64].formal == 10000u64 && bindings_out[0u64].actual == 50000u64);
+    require_true(bindings_out[2099u64].formal == 12099u64 && bindings_out[2099u64].actual == 52099u64);
+
+    // Negative twin 1: conflicting binding for a repeated witness fails closed.
+    let saved_req: u64 = required[2099u64];
+    required[2099u64] = required[0u64];
+    require_true(!|package_witnesses|::bind_opened_witnesses_with_scratch(
+        @opened[..],
+        @known[..],
+        @required[..],
+        @supplied[..],
+        @mutable bindings_out[..],
+        @mutable opened_slots_ok[..],
+        @mutable known_slots_ok[..],
+        @mutable binding_slots_ok[..]
+    ).admitted);
+    required[2099u64] = saved_req;
+
+    // Negative twins 2-4: undersized (2048), non-power-of-two (5000), or empty scratch fails closed.
+    mutable slots_short: [u32; 2048];
+    mutable slots_non_pow2: [u32; 5000];
+    mutable slots_empty: [u32; 0] = [];
+    require_true(!|package_witnesses|::bind_opened_witnesses_with_scratch(
+        @opened[..],
+        @known[..],
+        @required[..],
+        @supplied[..],
+        @mutable bindings_out[..],
+        @mutable slots_short[..],
+        @mutable known_slots_ok[..],
+        @mutable binding_slots_ok[..]
+    ).admitted);
+    require_true(!|package_witnesses|::bind_opened_witnesses_with_scratch(
+        @opened[..],
+        @known[..],
+        @required[..],
+        @supplied[..],
+        @mutable bindings_out[..],
+        @mutable opened_slots_ok[..],
+        @mutable slots_non_pow2[..],
+        @mutable binding_slots_ok[..]
+    ).admitted);
+    require_true(!|package_witnesses|::bind_opened_witnesses_with_scratch(
+        @opened[..],
+        @known[..],
+        @required[..],
+        @supplied[..],
+        @mutable bindings_out[..],
+        @mutable opened_slots_ok[..],
+        @mutable known_slots_ok[..],
+        @mutable slots_empty[..]
+    ).admitted);
+
+    machine fill_2100_witnesses(
+        opened: @mutable [u64],
+        known: @mutable [u64],
+        required: @mutable [u64],
+        supplied: @mutable [u64],
+        index: u64
+    )
+        requires opened.length == 2100u64 && known.length == 2100u64 && required.length == 2100u64 && supplied.length == 2100u64 && index <= 2100u64
+        terminates by 2100u64 - index
+    {
+        match index < 2100u64 {
+            false -> {},
+            true -> {
+                let formal_id: u64 = 10000u64 + index;
+                let actual_id: u64 = 50000u64 + index;
+                opened[index] = formal_id;
+                known[index] = actual_id;
+                required[index] = formal_id;
+                supplied[index] = actual_id;
+                fill_2100_witnesses(opened, known, required, supplied, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_dirty_pw(
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 55555u32;
+                fill_dirty_pw(slots, index + 1u64)
+            }
+        };
+    }
+}

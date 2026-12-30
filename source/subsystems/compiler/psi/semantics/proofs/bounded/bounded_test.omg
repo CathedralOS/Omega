@@ -3147,3 +3147,425 @@ public machine test_saturating_cancellation_kernel_rules()
     // PROP_OTHER conclusion is rejected.
     require_true(!|saturating_cancellation|::establishes(@props[..], @children[..], 1u32, 14u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
 }
+
+public machine test_kernel_decision_rules_with_scratch_twins()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. decide_additive_dfa_with_scratch with state_bits = 11 (2,048 states > 1,024 legacy cap):
+    //    atom 0 = x; goal = (x <= x) on bit 10 (1u16 << 10u32 = 1024u16), trivially true for 8-bit unsigned.
+    let dfa_terms: [|kernel_decision_rules|::AdditiveOp; 1] = [|kernel_decision_rules|::AdditiveOp { kind: |kernel_decision_rules|::ADD_ATOM, a: 0u8, b: 0u8, carry_bit: 0u16, literal_val: 0u64 }];
+    let dfa_cmps: [|kernel_decision_rules|::AdditiveCmp; 1] = [|kernel_decision_rules|::AdditiveCmp { rel: |kernel_decision_rules|::REL_LE, left: 0u8, right: 0u8, state_bit: 1024u16 }];
+    mutable dfa_vals: [bool8; 4];
+    mutable cur_states_ok: [u16; 2048];
+    mutable next_states_ok: [u16; 2048];
+    mutable seen_bits_dirty: [u64; 32];
+    fill_dirty_u64(@mutable seen_bits_dirty[..], 0u64);
+    require_true(|kernel_decision_rules|::decide_additive_dfa_with_scratch(
+        8u16,
+        false,
+        1u8,
+        11u8,
+        @dfa_terms[..],
+        @dfa_cmps[..],
+        0u16,
+        1024u16,
+        @mutable dfa_vals[..],
+        @mutable cur_states_ok[..],
+        @mutable next_states_ok[..],
+        @mutable seen_bits_dirty[..]
+    ) == |kernel_decision_rules|::KERNEL_DECIDE_TRUE);
+
+    // Negative twins: undersized cur_states (1024 < 2048) or seen_bits (16 < 32) fail closed with KERNEL_DECIDE_LIMIT.
+    mutable cur_states_short: [u16; 1024];
+    mutable seen_bits_short: [u64; 16];
+    require_true(|kernel_decision_rules|::decide_additive_dfa_with_scratch(
+        8u16,
+        false,
+        1u8,
+        11u8,
+        @dfa_terms[..],
+        @dfa_cmps[..],
+        0u16,
+        1024u16,
+        @mutable dfa_vals[..],
+        @mutable cur_states_short[..],
+        @mutable next_states_ok[..],
+        @mutable seen_bits_dirty[..]
+    ) == |kernel_decision_rules|::KERNEL_DECIDE_LIMIT);
+    require_true(|kernel_decision_rules|::decide_additive_dfa_with_scratch(
+        8u16,
+        false,
+        1u8,
+        11u8,
+        @dfa_terms[..],
+        @dfa_cmps[..],
+        0u16,
+        1024u16,
+        @mutable dfa_vals[..],
+        @mutable cur_states_ok[..],
+        @mutable next_states_ok[..],
+        @mutable seen_bits_short[..]
+    ) == |kernel_decision_rules|::KERNEL_DECIDE_LIMIT);
+
+    // 2. Deep 40-level dividend & 40-level closed divisor (> 32 legacy imt_equal / eval_closed_imt cap):
+    //    nodes 0..=40:  a_0 = atom(1), a_k = a_{k-1} + lit(1) [depth 40, distinct node copy at 41..=81 for structural eq]
+    //    nodes 82..=122: d_0 = lit(1), d_k = d_{k-1} + lit(1) [depth 40 closed divisor = 41 != 0]
+    //    node 123: lit(1)
+    //    node 124: a_copy / d_40
+    //    node 125: (a_copy / d_40) * d_40
+    //    node 126: a_copy % d_40
+    //    node 127: ((a_copy / d_40) * d_40) + (a_copy % d_40)
+    mutable imt_nodes: [|kernel_decision_rules|::IntMathTermNode; 128];
+    build_deep_quotient_nodes(@mutable imt_nodes[..]);
+
+    mutable stack_a_ok: [u16; 64];
+    mutable stack_b_ok: [u16; 64];
+    mutable frame_node_ok: [u16; 64];
+    mutable frame_stage_ok: [u8; 64];
+    mutable frame_lhs_ok: [i64; 64];
+
+    mutable stack_a_short: [u16; 16];
+    mutable stack_b_short: [u16; 16];
+    mutable frame_node_short: [u16; 16];
+    mutable frame_stage_short: [u8; 16];
+    mutable frame_lhs_short: [i64; 16];
+    mutable stack_empty_u16: [u16; 0] = [];
+
+    // Positive twins: 64-slot scratch matches and decides 40-deep quotient reconstruction.
+    let matched_deep: |kernel_decision_rules|::QuotientReconstruction = |kernel_decision_rules|::match_quotient_reconstruction_parts_with_scratch(
+        @imt_nodes[..],
+        40u16,
+        127u16,
+        256u64,
+        @mutable stack_a_ok[..],
+        @mutable stack_b_ok[..]
+    );
+    require_true(matched_deep.matched);
+    require_true(|kernel_decision_rules|::decide_quotient_reconstruction_with_scratch(
+        @imt_nodes[..],
+        40u16,
+        127u16,
+        256u64,
+        @mutable stack_a_ok[..],
+        @mutable stack_b_ok[..],
+        @mutable frame_node_ok[..],
+        @mutable frame_stage_ok[..],
+        @mutable frame_lhs_ok[..]
+    ));
+
+    // Negative twins: undersized or empty imt_equal / eval_closed_imt scratch fails closed.
+    require_true(!|kernel_decision_rules|::match_quotient_reconstruction_parts_with_scratch(
+        @imt_nodes[..],
+        40u16,
+        127u16,
+        256u64,
+        @mutable stack_a_short[..],
+        @mutable stack_b_short[..]
+    ).matched);
+    require_true(!|kernel_decision_rules|::match_quotient_reconstruction_parts_with_scratch(
+        @imt_nodes[..],
+        40u16,
+        127u16,
+        256u64,
+        @mutable stack_empty_u16[..],
+        @mutable stack_b_ok[..]
+    ).matched);
+    require_true(!|kernel_decision_rules|::decide_quotient_reconstruction_with_scratch(
+        @imt_nodes[..],
+        40u16,
+        127u16,
+        256u64,
+        @mutable stack_a_ok[..],
+        @mutable stack_b_ok[..],
+        @mutable frame_node_short[..],
+        @mutable frame_stage_short[..],
+        @mutable frame_lhs_short[..]
+    ));
+
+    machine fill_dirty_u64(
+        words: @mutable [u64],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index
+    {
+        match index < words.length {
+            false -> {},
+            true -> {
+                words[index] = 18446744073709551615u64;
+                fill_dirty_u64(words, index + 1u64)
+            }
+        };
+    }
+
+    machine build_deep_quotient_nodes(
+        nodes: @mutable [|kernel_decision_rules|::IntMathTermNode]
+    )
+        requires nodes.length == 128u64
+    {
+        nodes[123u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_LIT,
+            atom_id: 0u32,
+            lit_val: 1i64,
+            left: 0u16,
+            right: 0u16
+        };
+        nodes[0u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_ATOM,
+            atom_id: 7u32,
+            lit_val: 0i64,
+            left: 0u16,
+            right: 0u16
+        };
+        fill_add_chain(nodes, 1u64, 41u64, 123u16, true);
+        nodes[41u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_ATOM,
+            atom_id: 7u32,
+            lit_val: 0i64,
+            left: 0u16,
+            right: 0u16
+        };
+        fill_add_chain(nodes, 42u64, 82u64, 123u16, true);
+        nodes[82u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_LIT,
+            atom_id: 0u32,
+            lit_val: 1i64,
+            left: 0u16,
+            right: 0u16
+        };
+        fill_add_chain(nodes, 83u64, 123u64, 123u16, false);
+        nodes[124u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_QUOT,
+            atom_id: 0u32,
+            lit_val: 0i64,
+            left: 81u16,
+            right: 122u16
+        };
+        nodes[125u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_MUL,
+            atom_id: 0u32,
+            lit_val: 0i64,
+            left: 124u16,
+            right: 122u16
+        };
+        nodes[126u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_REM,
+            atom_id: 0u32,
+            lit_val: 0i64,
+            left: 81u16,
+            right: 122u16
+        };
+        nodes[127u64] = |kernel_decision_rules|::IntMathTermNode {
+            kind: |kernel_decision_rules|::IMT_ADD,
+            atom_id: 0u32,
+            lit_val: 0i64,
+            left: 125u16,
+            right: 126u16
+        };
+
+        machine fill_add_chain(
+            nodes: @mutable [|kernel_decision_rules|::IntMathTermNode],
+            cursor: u64,
+            end_exclusive: u64,
+            unit_lit: u16,
+            right_leaning: bool8
+        )
+            requires cursor >= 1u64 && end_exclusive <= nodes.length && end_exclusive <= 128u64 && cursor <= end_exclusive
+            terminates by end_exclusive - cursor
+        {
+            match cursor < end_exclusive {
+                false -> {},
+                true -> {
+                    let prev_node: u16 = (cursor - 1u64) as u16;
+                    nodes[cursor] = match right_leaning {
+                        true ->
+                            |kernel_decision_rules|::IntMathTermNode {
+                                kind: |kernel_decision_rules|::IMT_ADD,
+                                atom_id: 0u32,
+                                lit_val: 0i64,
+                                left: unit_lit,
+                                right: prev_node
+                            },
+                        false ->
+                            |kernel_decision_rules|::IntMathTermNode {
+                                kind: |kernel_decision_rules|::IMT_ADD,
+                                atom_id: 0u32,
+                                lit_val: 0i64,
+                                left: prev_node,
+                                right: unit_lit
+                            }
+                    };
+                    fill_add_chain(nodes, cursor + 1u64, end_exclusive, unit_lit, right_leaning)
+                }
+            };
+        }
+    }
+}
+
+public machine test_saturating_cancellation_with_scratch_twins()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    let unsigned_8: |saturating_cancellation|::IntegerCarrier = |saturating_cancellation|::IntegerCarrier {
+        kind: |saturating_cancellation|::CARRIER_FIXED,
+        sign: |saturating_cancellation|::SIGN_UNSIGNED,
+        has_bits: true,
+        bits: 8u16
+    };
+
+    // Build two structurally equal 270-deep scalar terms (> 256 legacy ScalarEqFrame cap):
+    //   0 = a, 1 = b, 2 = lit(1)
+    //   3..=272:   t_copy1 (depth 270 left-leaning wrap_add chain starting from a)
+    //   273..=542: t_copy2 (distinct identical copy of t_copy1 so structural equality walks all 270 levels)
+    //   543 = t_copy1 -| b
+    //   544 = (t_copy1 -| b) +| b
+    mutable scalars: [|saturating_cancellation|::ScalarTermNode; 545];
+    build_deep_scalar_chains(@mutable scalars[..], unsigned_8);
+
+    // Build a 270-level nested conjunction (> 256 legacy ConjunctFrame cap) wrapping premise `b <= t_copy2`:
+    //   prop 0 = b <= t_copy2
+    //   prop 1..=270 = CONJUNCTION([k - 1])
+    //   prop 271 = ((t_copy1 -| b) +| b == t_copy2)
+    mutable props: [|saturating_cancellation|::PropositionNode; 272];
+    mutable children: [u32; 270];
+    build_deep_conj_premise(@mutable props[..], @mutable children[..]);
+    let no_maths: [|saturating_cancellation|::IntegerMathNode; 0] = [];
+    mutable conjunct_scratch: [u32; 8];
+
+    mutable conj_frames_ok: [|saturating_cancellation|::ConjunctFrame; 300];
+    mutable eq_frames_ok: [|saturating_cancellation|::ScalarEqFrame; 300];
+    mutable conj_frames_short: [|saturating_cancellation|::ConjunctFrame; 32];
+    mutable eq_frames_short: [|saturating_cancellation|::ScalarEqFrame; 32];
+    mutable conj_frames_empty: [|saturating_cancellation|::ConjunctFrame; 0] = [];
+    mutable eq_frames_empty: [|saturating_cancellation|::ScalarEqFrame; 0] = [];
+
+    // Positive twin: 300-slot caller scratch proves 270-deep premise + 270-deep scalar term cancellation.
+    require_true(|saturating_cancellation|::establishes_with_scratch(
+        @props[..],
+        @children[..],
+        270u32,
+        271u32,
+        @scalars[..],
+        @no_maths[..],
+        @mutable conjunct_scratch[..],
+        @mutable conj_frames_ok[..],
+        @mutable eq_frames_ok[..],
+        600u64
+    ));
+
+    // Negative twins: insufficient or empty conjunct_frames or eq_frames fail closed (false).
+    require_true(!|saturating_cancellation|::establishes_with_scratch(
+        @props[..],
+        @children[..],
+        270u32,
+        271u32,
+        @scalars[..],
+        @no_maths[..],
+        @mutable conjunct_scratch[..],
+        @mutable conj_frames_short[..],
+        @mutable eq_frames_ok[..],
+        600u64
+    ));
+    require_true(!|saturating_cancellation|::establishes_with_scratch(
+        @props[..],
+        @children[..],
+        270u32,
+        271u32,
+        @scalars[..],
+        @no_maths[..],
+        @mutable conjunct_scratch[..],
+        @mutable conj_frames_empty[..],
+        @mutable eq_frames_ok[..],
+        600u64
+    ));
+    require_true(!|saturating_cancellation|::establishes_with_scratch(
+        @props[..],
+        @children[..],
+        270u32,
+        271u32,
+        @scalars[..],
+        @no_maths[..],
+        @mutable conjunct_scratch[..],
+        @mutable conj_frames_ok[..],
+        @mutable eq_frames_short[..],
+        600u64
+    ));
+    require_true(!|saturating_cancellation|::establishes_with_scratch(
+        @props[..],
+        @children[..],
+        270u32,
+        271u32,
+        @scalars[..],
+        @no_maths[..],
+        @mutable conjunct_scratch[..],
+        @mutable conj_frames_ok[..],
+        @mutable eq_frames_empty[..],
+        600u64
+    ));
+
+    machine build_deep_scalar_chains(
+        scalars: @mutable [|saturating_cancellation|::ScalarTermNode],
+        carrier: |saturating_cancellation|::IntegerCarrier
+    )
+        requires scalars.length == 545u64
+    {
+        scalars[0u64] = make_scalar_node(|saturating_cancellation|::SCALAR_VALUE, carrier, 10u64, false, 0u128, 0u32, 0u32);
+        scalars[1u64] = make_scalar_node(|saturating_cancellation|::SCALAR_VALUE, carrier, 11u64, false, 0u128, 0u32, 0u32);
+        scalars[2u64] = make_scalar_node(|saturating_cancellation|::SCALAR_INTEGER, carrier, 0u64, true, 1u128, 0u32, 0u32);
+        scalars[3u64] = make_scalar_node(|saturating_cancellation|::SCALAR_WRAP_ADD, carrier, 0u64, false, 0u128, 0u32, 2u32);
+        fill_wrap_chain(scalars, carrier, 4u64, 273u64);
+        scalars[273u64] = make_scalar_node(|saturating_cancellation|::SCALAR_WRAP_ADD, carrier, 0u64, false, 0u128, 0u32, 2u32);
+        fill_wrap_chain(scalars, carrier, 274u64, 543u64);
+        scalars[543u64] = make_scalar_node(|saturating_cancellation|::SCALAR_SAT_SUB, carrier, 0u64, false, 0u128, 272u32, 1u32);
+        scalars[544u64] = make_scalar_node(|saturating_cancellation|::SCALAR_SAT_ADD, carrier, 0u64, false, 0u128, 543u32, 1u32);
+
+        machine fill_wrap_chain(
+            scalars: @mutable [|saturating_cancellation|::ScalarTermNode],
+            carrier: |saturating_cancellation|::IntegerCarrier,
+            cursor: u64,
+            end_exclusive: u64
+        )
+            requires cursor >= 1u64 && end_exclusive <= scalars.length && end_exclusive <= 545u64 && cursor <= end_exclusive
+            terminates by end_exclusive - cursor
+        {
+            match cursor < end_exclusive {
+                false -> {},
+                true -> {
+                    scalars[cursor] = make_scalar_node(|saturating_cancellation|::SCALAR_WRAP_ADD, carrier, 0u64, false, 0u128, (cursor - 1u64) as u32, 2u32);
+                    fill_wrap_chain(scalars, carrier, cursor + 1u64, end_exclusive)
+                }
+            };
+        }
+    }
+
+    machine build_deep_conj_premise(
+        props: @mutable [|saturating_cancellation|::PropositionNode],
+        children: @mutable [u32]
+    )
+        requires props.length == 272u64 && children.length == 270u64
+    {
+        props[0u64] = make_sat_prop(|saturating_cancellation|::PROP_LESS_OR_EQUAL, 1u32, 542u32, 0u32, 0u32);
+        fill_conj(props, children, 1u64);
+        props[271u64] = make_sat_prop(|saturating_cancellation|::PROP_EQUAL, 544u32, 542u32, 0u32, 0u32);
+
+        machine fill_conj(
+            props: @mutable [|saturating_cancellation|::PropositionNode],
+            children: @mutable [u32],
+            cursor: u64
+        )
+            requires props.length == 272u64 && children.length == 270u64 && cursor >= 1u64 && cursor <= 271u64
+            terminates by 271u64 - cursor
+        {
+            match cursor <= 270u64 {
+                false -> {},
+                true -> {
+                    let slot: u64 = cursor - 1u64;
+                    children[slot] = slot as u32;
+                    props[cursor] = make_sat_prop(|saturating_cancellation|::PROP_CONJUNCTION, 0u32, 0u32, slot as u32, 1u32);
+                    fill_conj(props, children, cursor + 1u64)
+                }
+            };
+        }
+    }
+}

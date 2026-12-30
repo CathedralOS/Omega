@@ -4639,3 +4639,103 @@ public machine test_indexed_data_spec_past_stack_fast_path()
         @mutable slots[..]
     ) == |plain_and_indexed_data|::INDEXED_ERR_DUPLICATE_FIELD);
 }
+
+public machine test_plain_and_indexed_data_strict_scratch_twins()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    let empty_params: [|plain_and_indexed_data|::IndexedFieldSpec; 0] = [];
+    let empty_payloads: [|plain_and_indexed_data|::IndexedFieldSpec; 0] = [];
+    let single_case: [|plain_and_indexed_data|::IndexedCaseSpec; 1] = [|plain_and_indexed_data|::IndexedCaseSpec { payload_start: 0u32, payload_count: 0u32, constraints: 0u32, child_start: 0u32, child_count: 0u32 }];
+    let index_ref: [u32; 1] = [399u32];
+    mutable fields: [|plain_and_indexed_data|::IndexedFieldSpec; 300];
+    fill_distinct_300(@mutable fields[..], 0u64);
+
+    mutable field_slots_ok: [u32; 1024];
+    mutable aux_slots_ok: [u32; 16];
+    mutable field_slots_short: [u32; 512];
+    mutable field_slots_non_pow2: [u32; 600];
+    mutable field_slots_empty: [u32; 0] = [];
+
+    // Positive twins (> 256 former stack fast path): 1024-slot caller scratch validates 300 fields cleanly.
+    let dup_ok: |plain_and_indexed_data|::DuplicateFieldCheck = |plain_and_indexed_data|::slice_has_duplicate_field_name_with_scratch(
+        @fields[..],
+        0u64,
+        300u64,
+        @mutable field_slots_ok[..]
+    );
+    require_true(dup_ok.ok && !dup_ok.has_duplicate);
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @index_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable field_slots_ok[..],
+        @mutable aux_slots_ok[..]
+    ) == |plain_and_indexed_data|::INDEXED_OK);
+
+    // Negative twins: undersized (512 < 600), non-power-of-two (600), or empty scratch fails closed.
+    require_true(!|plain_and_indexed_data|::slice_has_duplicate_field_name_with_scratch(@fields[..], 0u64, 300u64, @mutable field_slots_short[..]).ok);
+    require_true(!|plain_and_indexed_data|::slice_has_duplicate_field_name_with_scratch(@fields[..], 0u64, 300u64, @mutable field_slots_non_pow2[..]).ok);
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @index_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable field_slots_short[..],
+        @mutable aux_slots_ok[..]
+    ) == |plain_and_indexed_data|::INDEXED_ERR_INSUFFICIENT_SCRATCH);
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @index_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable field_slots_non_pow2[..],
+        @mutable aux_slots_ok[..]
+    ) == |plain_and_indexed_data|::INDEXED_ERR_INSUFFICIENT_SCRATCH);
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @index_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable field_slots_empty[..],
+        @mutable aux_slots_ok[..]
+    ) == |plain_and_indexed_data|::INDEXED_ERR_INSUFFICIENT_SCRATCH);
+
+    // Duplicate detection at field 299 with caller scratch.
+    fields[299u64].name = fields[0u64].name;
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @index_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable field_slots_ok[..],
+        @mutable aux_slots_ok[..]
+    ) == |plain_and_indexed_data|::INDEXED_ERR_DUPLICATE_FIELD);
+
+    machine fill_distinct_300(
+        fields: @mutable [|plain_and_indexed_data|::IndexedFieldSpec],
+        index: u64
+    )
+        requires fields.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index
+    {
+        match index < 300u64 {
+            false -> {},
+            true -> {
+                fields[index] = |plain_and_indexed_data|::IndexedFieldSpec { name: (100u64 + index) as u32, domain: 0u32 };
+                fill_distinct_300(fields, index + 1u64)
+            }
+        };
+    }
+}

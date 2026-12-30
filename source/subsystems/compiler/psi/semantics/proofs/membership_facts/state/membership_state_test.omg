@@ -446,3 +446,83 @@ public machine test_membership_state_unbounded_slices()
         };
     }
 }
+
+public machine test_domain_supplies_with_scratch_twins()
+    satisfies MembershipStateTests::run
+    crashes? Trap
+{
+    mutable edges: [|membership_state|::DomainEdge; 80] = zero_value::<[|membership_state|::DomainEdge; 80]>();
+    fill_chain(@mutable edges[..], 0u64);
+
+    // Dirty pre-filled 96-slot visited buffer (> 64 legacy cap) succeeds cleanly.
+    mutable visited_dirty: [u32; 96];
+    fill_dirty(@mutable visited_dirty[..], 0u64);
+    let hit: |membership_state|::DomainSupplyResult = |membership_state|::domain_supplies_with_scratch(
+        @edges[..],
+        |membership_state|::DOM_SCALAR,
+        2000u32,
+        |membership_state|::DOM_SCALAR,
+        2080u32,
+        @mutable visited_dirty[..]
+    );
+    require_true(hit.ok && hit.supplies);
+
+    // Negative twins: undersized (32-slot) and empty (0-slot) visited buffers fail closed.
+    mutable visited_short: [u32; 32];
+    let oom_short: |membership_state|::DomainSupplyResult = |membership_state|::domain_supplies_with_scratch(
+        @edges[..],
+        |membership_state|::DOM_SCALAR,
+        2000u32,
+        |membership_state|::DOM_SCALAR,
+        2080u32,
+        @mutable visited_short[..]
+    );
+    require_true(!oom_short.ok && !oom_short.supplies);
+
+    mutable visited_empty: [u32; 0] = [];
+    let oom_empty: |membership_state|::DomainSupplyResult = |membership_state|::domain_supplies_with_scratch(
+        @edges[..],
+        |membership_state|::DOM_SCALAR,
+        2000u32,
+        |membership_state|::DOM_SCALAR,
+        2080u32,
+        @mutable visited_empty[..]
+    );
+    require_true(!oom_empty.ok && !oom_empty.supplies);
+
+    machine fill_chain(
+        edges: @mutable [|membership_state|::DomainEdge],
+        index: u64
+    )
+        requires edges.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
+            false -> {},
+            true -> {
+                edges[index] = |membership_state|::DomainEdge {
+                    domain_kind: |membership_state|::DOM_SCALAR,
+                    from_id: (2000u64 + index) as u32,
+                    req_id: (2001u64 + index) as u32
+                };
+                fill_chain(edges, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_dirty(
+        visited: @mutable [u32],
+        index: u64
+    )
+        requires index <= visited.length
+        terminates by visited.length - index
+    {
+        match index < visited.length {
+            false -> {},
+            true -> {
+                visited[index] = 2005u32;
+                fill_dirty(visited, index + 1u64)
+            }
+        };
+    }
+}
