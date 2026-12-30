@@ -883,10 +883,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
     let record_declarations = collect_record_declaration_identities(&context);
     // Precompute projected record-parameter invocations before `lower_side_table_program`
     // streams and frees each `Body`'s `slots` and `statements` arenas.
-    let projected_record_invocations: Vec<(
-        MachineId,
-        Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
-    )> = bodies
+    let candidates: Vec<_> = bodies
         .iter()
         .filter_map(|(machine_id, body)| {
             if !body.has_selected_call {
@@ -900,19 +897,31 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
             {
                 return None;
             }
-            let mut projected = Vec::new();
-            let result = crate::read::services::projected_invocations(
-                machine_id,
-                signature,
-                body,
-                &context.records,
-                &context.callables,
-                &mut projected,
-            )
-            .map(|()| projected);
-            Some((machine_id, result))
+            Some((machine_id, signature, body))
         })
         .collect();
+    let project = |(machine_id, signature, body)| {
+        let mut projected = Vec::new();
+        let result = crate::read::services::projected_invocations(
+            machine_id,
+            signature,
+            body,
+            &context.records,
+            &context.callables,
+            &mut projected,
+        )
+        .map(|()| projected);
+        (machine_id, result)
+    };
+    let projected_record_invocations: Vec<(
+        MachineId,
+        Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
+    )> = if candidates.len() >= 32 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        candidates.into_par_iter().map(project).collect()
+    } else {
+        candidates.into_iter().map(project).collect()
+    };
     let written_callback_binders =
         callbacks_and_closed_reach::pre_extract_written_callback_binders(&context);
     let detached = context.into_detached();

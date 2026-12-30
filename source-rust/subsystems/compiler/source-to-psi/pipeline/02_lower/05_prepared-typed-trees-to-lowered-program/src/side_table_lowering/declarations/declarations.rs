@@ -69,7 +69,8 @@ pub(super) use self::signatures::{
     is_directly_recursive_proof_data, register_specialized_boundary_machine,
 };
 pub(crate) use self::signatures::{
-    policy_for_type_reference_qualified, substitute_generic_param_type,
+    policy_for_type_reference_qualified, substitute_generic_param_in_scope,
+    substitute_generic_param_type,
 };
 
 use self::boundary_methods::*;

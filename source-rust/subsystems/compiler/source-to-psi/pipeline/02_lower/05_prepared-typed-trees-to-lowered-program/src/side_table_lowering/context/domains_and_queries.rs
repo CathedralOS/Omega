@@ -2382,6 +2382,21 @@ impl<'a> SideTableContext<'a> {
         row: typed_trees::side_table::TypeRow,
         spec_type_args_len: usize,
     ) -> Option<usize> {
+        self.match_generic_param_in_scope(
+            machine_id,
+            row,
+            spec_type_args_len,
+            self.active_type_parameters,
+        )
+    }
+
+    pub(crate) fn match_generic_param_in_scope(
+        &self,
+        machine_id: Option<MachineId>,
+        row: typed_trees::side_table::TypeRow,
+        spec_type_args_len: usize,
+        parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    ) -> Option<usize> {
         // Boundary arguments concatenate the trait parameters and the
         // method parameters. A method-local ordinal alone aliases the trait.
         if let Some(signature) = self.boundary_method
@@ -2394,7 +2409,7 @@ impl<'a> SideTableContext<'a> {
             |span: arena::HandleSpan<syntax_trees::item::TypeParameter>| -> Option<usize> {
                 self.spec_index_in_params(span, row.data_first, spec_type_args_len)
             };
-        if let Some(span) = self.active_type_parameters
+        if let Some(span) = parameters
             && let Some(index) = find_trailing(span)
         {
             return Some(index);
