@@ -2216,6 +2216,9 @@ public machine test_returned_truth_dominators_and_phi_conjuncts_twins()
 // Model remaining(bytes, position) with position <= bytes.length. Keep
 // distinct loads and literals on each edge and store the joined stop.
 data ChunkWindow [copy] {
+    step: u64;
+    reversed: bool8;
+    read_element: bool8;
     nested: bool8;
     inclusive: bool8;
     inverted: bool8;
@@ -2240,6 +2243,11 @@ public machine test_chunk_window_join()
     require_ok(chunk_window(limit, ChunkWindow { separate_windows: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(chunk_window(limit, ChunkWindow { inclusive: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(chunk_window(limit, ChunkWindow { inverted: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { step: 2,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { step: 4294967296,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, reversed: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, inverted: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { read_element: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
 }
 
 public machine test_chunk_window_join_refusals()
@@ -2253,6 +2261,14 @@ public machine test_chunk_window_join_refusals()
     require_ok(chunk_window(limit, ChunkWindow { wrapping: true,.. }) == refused);
     require_ok(chunk_window(limit, ChunkWindow { change_start: true,.. }) == refused);
     require_ok(chunk_window(limit, ChunkWindow { other_collection: true,.. }) == refused);
+    let overflow: u8 = |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    require_ok(chunk_window(1, ChunkWindow { step: 3,.. }) == overflow);
+    require_ok(chunk_window(limit, ChunkWindow { step: 4294967297,.. }) == overflow);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, inclusive: true,.. }) == overflow);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, read_element: true,.. }) == refused);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, other_collection: true,.. }) == refused);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, change_start: true,.. }) == refused);
+    require_ok(chunk_window(18446744073709551615u64, ChunkWindow { .. }) == refused);
 }
 
 machine chunk_window(
@@ -2317,7 +2333,10 @@ machine chunk_window(
         shape.inclusive -> |lpir|::OP_GE,
         _ -> |lpir|::OP_GT
     };
-    let condition: u32 = |lpir|::append_inst(@mutable program, compare, comparison, |lowered_types|::TYPE_BOOL, remaining, threshold, 0);
+    let condition: u32 = match shape.reversed {
+        true -> |lpir|::append_inst(@mutable program, compare, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, threshold, remaining, 0),
+        false -> |lpir|::append_inst(@mutable program, compare, comparison, |lowered_types|::TYPE_BOOL, remaining, threshold, 0)
+    };
     match shape.inverted {
         true -> |lpir|::set_block_terminator(@mutable program, compare, |lpir|::TERM_BRANCH, condition, 0, tail, full),
         false -> |lpir|::set_block_terminator(@mutable program, compare, |lpir|::TERM_BRANCH, condition, 0, full, tail)
@@ -2325,12 +2344,23 @@ machine chunk_window(
 
     |lpir|::begin_block_insts(@mutable program, full);
     let base: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_LOAD_LOCAL, integer, position, 0, 0);
-    let step: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_CONST_UINT, integer, 0, 0, limit);
+    let distance: u64 = match shape.step == 0u64 {
+        true -> limit,
+        false -> shape.step
+    };
+    let step: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_CONST_UINT, integer, 0, 0, distance);
     let policy: u64 = match shape.wrapping {
         true -> 1u64,
         false -> 0u64
     };
     let sum: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_ADD, integer, base, step, policy);
+    match shape.read_element {
+        true -> {
+            let collection: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_LOAD_LOCAL, view, bytes, 0, 0);
+            _ = |lpir|::append_inst(@mutable program, full, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, collection, sum, 0);
+        },
+        false -> {}
+    };
     let full_result: u32 = match shape.separate_windows {
         true -> window_length(@mutable program, full, view, bytes, position, sum, false),
         false -> sum
