@@ -263,6 +263,298 @@ pub struct StreamedFunctionCpuSummary {
     result: Result<FunctionCpuSummary, std::sync::Arc<str>>,
 }
 
+pub(crate) struct StreamedCpuAcc<'a> {
+    target: target::NativeTarget,
+    model: &'a register_model::PhysicalRegisterModel,
+    selected: &'a selected_instructions::SelectedFunction,
+    machine_function_machine: MachineId,
+    direct_callees: Vec<MachineId>,
+    callable_sites: Vec<(
+        target_vocabulary::CallSiteOwner,
+        target_vocabulary::NativeCallTarget,
+    )>,
+    edge_order: Vec<(bool, u32)>,
+    footprint: LocalCpuFootprint,
+    has_direct_call: bool,
+    opaque_control: bool,
+    masked_refusal: Option<&'static str>,
+    error: Option<Error>,
+}
+
+impl<'a> StreamedCpuAcc<'a> {
+    pub(crate) fn begin(
+        target: target::NativeTarget,
+        model: &'a register_model::PhysicalRegisterModel,
+        selected: &'a selected_instructions::SelectedFunction,
+        machine_function_machine: MachineId,
+    ) -> Self {
+        Self {
+            target,
+            model,
+            selected,
+            machine_function_machine,
+            direct_callees: Vec::new(),
+            callable_sites: Vec::new(),
+            edge_order: Vec::new(),
+            footprint: LocalCpuFootprint::default(),
+            has_direct_call: false,
+            opaque_control: false,
+            masked_refusal: None,
+            error: None,
+        }
+    }
+
+    #[inline]
+    fn record_row_effects(
+        footprint: &mut LocalCpuFootprint,
+        architecture: target::Architecture,
+        row: &post_allocation_machine::PostAllocationMachineInstruction<'_>,
+    ) -> Result<(), Error> {
+        let effects = &row.alternative.encoded;
+        for ordinal in &effects.external_operand_reads {
+            let operand = row
+                .operand_footprint(*ordinal)
+                .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
+            footprint.read_views.insert(operand.view.0);
+        }
+        for ordinal in &effects.external_operand_writes {
+            let operand = row
+                .operand_footprint(*ordinal)
+                .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
+            footprint.write_views.insert(operand.view.0);
+        }
+        footprint.record_encoded_effects(architecture, row.alternative.key.family, effects)
+    }
+
+    #[inline]
+    pub(crate) fn visit_instruction(
+        &mut self,
+        instruction: &selected_instructions::SelectedInstruction,
+        row: &post_allocation_machine::PostAllocationMachineInstruction<'_>,
+        is_terminator: bool,
+    ) {
+        if self.error.is_some() {
+            return;
+        }
+        if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
+            instruction.kind
+        {
+            match check_mask_operation(Preemption::Masked, operation) {
+                Ok(()) => (),
+                Err(Error::Unsupported(reason)) => {
+                    self.masked_refusal.get_or_insert(reason);
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
+                }
+            }
+        }
+        if let Some(callee) = instruction
+            .kind
+            .call_target()
+            .and_then(|target| target.machine())
+        {
+            let edge_index = self.direct_callees.len() as u32;
+            self.direct_callees.push(callee);
+            self.edge_order.push((false, edge_index));
+            self.has_direct_call = true;
+            return;
+        }
+        let effects = &row.alternative.encoded;
+        if is_call(effects.control) {
+            if matches!(
+                instruction.kind.call_target(),
+                Some(selected_instructions::SelectedCallTarget::Callable { .. })
+            ) {
+                let Some(call) =
+                    selected_instructions::calls::dynamic::call_record(self.selected, instruction)
+                else {
+                    self.error = Some(Error::Mismatch(
+                        "callable CPU footprint lost its selected call contract",
+                    ));
+                    return;
+                };
+                let site_index = self.callable_sites.len() as u32;
+                self.callable_sites.push((call.owner, call.call.target));
+                self.edge_order.push((true, site_index));
+                if let Err(error) =
+                    Self::record_row_effects(&mut self.footprint, self.model.architecture, row)
+                {
+                    self.error = Some(error);
+                }
+                return;
+            }
+            for ordinal in &effects.external_operand_reads {
+                if row.operand_footprint(*ordinal).is_none() {
+                    self.error = Some(Error::Mismatch("physical effect has no exact operand"));
+                    return;
+                }
+            }
+            for ordinal in &effects.external_operand_writes {
+                if row.operand_footprint(*ordinal).is_none() {
+                    self.error = Some(Error::Mismatch("physical effect has no exact operand"));
+                    return;
+                }
+            }
+            let Some(call) = self
+                .selected
+                .normalized_foreign_calls
+                .iter()
+                .find(|call| call.instruction == row.instruction)
+            else {
+                self.error = Some(Error::Unsupported(
+                    "interrupt indirect call lacks admitted provider state",
+                ));
+                return;
+            };
+            if !call.call.callbacks.is_empty() {
+                self.error = Some(Error::Unsupported(
+                    "interrupt provider callback closure has no retained state footprint",
+                ));
+                return;
+            }
+            if call.call.binding.boundary_entry_plan.state.preemption != Preemption::Masked {
+                self.masked_refusal
+                    .get_or_insert("opaque interrupt callee does not promise masked execution");
+            }
+            let ceiling = call
+                .call
+                .binding
+                .boundary_entry_plan
+                .state
+                .permitted_transitive_use;
+            self.opaque_control |= !ceiling
+                .intersection(MachineStateSet::new([
+                    MachineState::ControlState,
+                    MachineState::ExtendedState,
+                ]))
+                .is_empty();
+            self.footprint.add_states(ceiling, ceiling);
+        }
+        if let Err(error) =
+            Self::record_row_effects(&mut self.footprint, self.model.architecture, row)
+        {
+            self.error = Some(error);
+            return;
+        }
+        if matches!(
+            row.alternative.key.family,
+            MachineAlternativeFamily::ModelSpecificRead
+                | MachineAlternativeFamily::ModelSpecificWrite
+        ) {
+            if self.target.architecture != target::Architecture::X86_64 {
+                self.error = Some(Error::Unsupported(
+                    "MSR architectural state requires x86-64",
+                ));
+                return;
+            }
+            if is_terminator {
+                self.error = Some(Error::Mismatch(
+                    "MSR row has no function-local selected instruction",
+                ));
+                return;
+            }
+            let expected =
+                if row.alternative.key.family == MachineAlternativeFamily::ModelSpecificRead {
+                    selected_instructions::RegisterOperation::ModelSpecificRead
+                } else {
+                    selected_instructions::RegisterOperation::ModelSpecificWrite
+                };
+            if instruction.kind
+                != (selected_instructions::SelectedInstructionKind::RegisterAccess {
+                    operation: expected,
+                })
+            {
+                self.error = Some(Error::Mismatch("MSR row and selected operation disagree"));
+                return;
+            }
+            let selector = match installation_admission::selected::selected_constant_operand(
+                self.selected,
+                row.instruction,
+                0,
+            ) {
+                Ok(value) => value.and_then(|number| u32::try_from(number).ok()),
+                Err(error) => {
+                    self.error = Some(Error::SelectedOperand(error));
+                    return;
+                }
+            };
+            let architectural =
+                match target_x86_64::x86_64_model_specific_register_state(expected, selector) {
+                    Ok(state) => state,
+                    Err(reason) => {
+                        self.error = Some(Error::Unsupported(reason));
+                        return;
+                    }
+                };
+            self.footprint.add_states(
+                architectural.machine_state(),
+                architectural.clobbered_state(),
+            );
+        }
+    }
+
+    pub(crate) fn finish(
+        self,
+        frame_layout: &machine_code::FunctionTargetFrameLayout,
+        protocol: &physical_recipes::frame_protocol::PlannedFrameFunction,
+    ) -> StreamedFunctionCpuSummary {
+        let machine = self.selected.machine;
+        let result = (|| -> Result<FunctionCpuSummary, Error> {
+            if self.machine_function_machine != machine {
+                return Err(Error::Mismatch("interrupt callee lacks final native body"));
+            }
+            if frame_layout.machine != machine {
+                return Err(Error::Mismatch(
+                    "entry callee lacks its actual frame layout",
+                ));
+            }
+            if protocol.machine != machine {
+                return Err(Error::Mismatch(
+                    "entry callee lacks its planned frame effects",
+                ));
+            }
+            let mut frame_floating_control = false;
+            for restore in &frame_layout.unwind.restores {
+                let view = self
+                    .model
+                    .view(restore.view)
+                    .ok_or(Error::Mismatch("entry frame names unknown register view"))?;
+                for unit in view.units.iter().chain(&view.write_units) {
+                    let unit = self
+                        .model
+                        .unit(*unit)
+                        .ok_or(Error::Mismatch("entry frame names unknown register unit"))?;
+                    frame_floating_control |= unit.kind == RegisterUnitKind::FloatingControl;
+                }
+            }
+            if let Some(error) = self.error {
+                return Err(error);
+            }
+            let mut generated_effects = protocol.effects.clone();
+            if self.has_direct_call {
+                let call_effects = planned_call_effects(self.target.architecture);
+                generated_effects = generated_effects.compose(&call_effects);
+            }
+            Ok(FunctionCpuSummary {
+                footprint: self.footprint,
+                generated_effects,
+                frame_floating_control,
+                opaque_control: self.opaque_control,
+                masked_refusal: self.masked_refusal,
+            })
+        })();
+        StreamedFunctionCpuSummary {
+            machine,
+            direct_callees: self.direct_callees,
+            callable_sites: self.callable_sites,
+            edge_order: self.edge_order,
+            result: result.map_err(|error| error.to_string().into()),
+        }
+    }
+}
+
 pub(crate) fn measure_streamed_function(
     target: target::NativeTarget,
     model: &register_model::PhysicalRegisterModel,

@@ -31,14 +31,14 @@ impl Default for CachedViewConflict {
     }
 }
 
-struct CachedPhysicalConflicts {
+pub(crate) struct CachedPhysicalConflicts {
     class_masks: Vec<RegisterMask>,
     views: Vec<CachedViewConflict>,
     self_conflict_masks: [RegisterMask; 8],
 }
 
 impl CachedPhysicalConflicts {
-    fn for_model(physical: &ValidatedPhysicalRegisterModel) -> Option<Arc<Self>> {
+    pub(crate) fn for_model(physical: &ValidatedPhysicalRegisterModel) -> Option<Arc<Self>> {
         let model = physical.model();
         if model.views.len() > RegisterMask::CAPACITY {
             return None;
@@ -170,6 +170,11 @@ impl CachedPhysicalConflicts {
             views,
             self_conflict_masks,
         })
+    }
+
+    #[inline]
+    pub(crate) fn interference_mask(&self, view: RegisterViewId) -> RegisterMask {
+        self.views[usize::from(view.0)].masks[1]
     }
 }
 

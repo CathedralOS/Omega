@@ -15,44 +15,55 @@ pub fn capture<'input>(
     finalize_image_origins(rows)
 }
 
+#[inline]
+pub(crate) fn record_instruction(
+    function: &PhysicalFunction,
+    block: selected_instructions::SelectedBlockId,
+    instruction: &selected_instructions::SelectedInstruction,
+    rows: &mut Vec<ImageAddressOrigin>,
+) -> Result<(), &'static str> {
+    let SelectedInstructionKind::ImageAddress { reference } = instruction.kind else {
+        return Ok(());
+    };
+    if !ImageAddressOrigins::indexes(reference) {
+        return Ok(());
+    }
+    // Selection and rewrites prepend absorbed operations before the owner.
+    let [.., operation] = instruction.provenance.operations_slice() else {
+        return Err("current image address has no exact source occurrence");
+    };
+    let output = instruction
+        .operand(0)
+        .filter(|operand| {
+            matches!(
+                operand.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            )
+        })
+        .ok_or("current image address has no result operand")?;
+    let register = function
+        .virtual_registers
+        .get(output.virtual_register.0 as usize)
+        .filter(|register| register.id == output.virtual_register)
+        .ok_or("current image address has an unreadable result register")?;
+    rows.push(ImageAddressOrigin {
+        machine: function.machine,
+        block,
+        instruction: instruction.id,
+        operation: *operation,
+        reference,
+        result: register.scalar_type,
+    });
+    Ok(())
+}
+
 pub(crate) fn capture_function(
     function: &PhysicalFunction,
     rows: &mut Vec<ImageAddressOrigin>,
 ) -> Result<(), &'static str> {
     for block in &function.blocks {
         for instruction in &block.instructions {
-            let SelectedInstructionKind::ImageAddress { reference } = instruction.kind else {
-                continue;
-            };
-            if !ImageAddressOrigins::indexes(reference) {
-                continue;
-            }
-            // Selection and rewrites prepend absorbed operations before the owner.
-            let [.., operation] = instruction.provenance.operations.as_slice() else {
-                return Err("current image address has no exact source occurrence");
-            };
-            let output = instruction
-                .operand(0)
-                .filter(|operand| {
-                    matches!(
-                        operand.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    )
-                })
-                .ok_or("current image address has no result operand")?;
-            let register = function
-                .virtual_registers
-                .get(output.virtual_register.0 as usize)
-                .filter(|register| register.id == output.virtual_register)
-                .ok_or("current image address has an unreadable result register")?;
-            rows.push(ImageAddressOrigin {
-                machine: function.machine,
-                block: block.id,
-                instruction: instruction.id,
-                operation: *operation,
-                reference,
-                result: register.scalar_type,
-            });
+            record_instruction(function, block.id, instruction, rows)?;
         }
     }
     Ok(())

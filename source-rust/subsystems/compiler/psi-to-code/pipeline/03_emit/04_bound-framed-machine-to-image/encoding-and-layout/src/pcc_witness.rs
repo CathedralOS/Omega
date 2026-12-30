@@ -68,6 +68,20 @@ struct HomeOrigin {
     def_instruction: Option<u32>, // Defining selected instruction for operation results.
 }
 
+/// Three-state eligibility slot for a virtual register so `InstructionResult`
+/// eligibility resolves on demand from the live instruction instead of
+/// pre-building a full `insn_block_and_pos` table for every function.
+#[derive(Clone, Copy)]
+enum EligibleSlot {
+    Ineligible,
+    PendingResult {
+        instruction: u32,
+        source_value: semantic_vocabulary::ValueId,
+        psi_value_id: u32,
+    },
+    Eligible(HomeOrigin),
+}
+
 fn target_witness_arch_and_abi(target: NativeTarget) -> Option<(WitnessArchitecture, WitnessAbi)> {
     match (target.architecture, target.object_format) {
         (Architecture::X86_64, ObjectFormat::Coff) => {
@@ -156,24 +170,24 @@ impl ActiveHomeRun {
 #[derive(Default)]
 pub(crate) struct PccWitnessScratch {
     raw_spans: Vec<OpSpan>,
-    insn_block_and_pos: Vec<(u32, u32)>,
-    insn_operands_idx: Vec<(u32, u32)>,
     occurrences: Vec<OperandOccurrence>,
-    eligible: Vec<Option<HomeOrigin>>,
+    eligible: Vec<EligibleSlot>,
     block_inlined: Vec<u8>,
     active_runs: Vec<ActiveHomeRun>,
     touched_vregs: Vec<u32>,
+    lazy_mach_insn_map: arena::DirectProbeTable<u32, u64>,
+    lazy_sel_insn_map: arena::DirectProbeTable<u32, u64>,
 }
 impl PccWitnessScratch {
     pub(crate) fn buffer_bytes(&self) -> usize {
         self.raw_spans.capacity() * size_of::<OpSpan>()
-            + self.insn_block_and_pos.capacity() * size_of::<(u32, u32)>()
-            + self.insn_operands_idx.capacity() * size_of::<(u32, u32)>()
             + self.occurrences.capacity() * size_of::<OperandOccurrence>()
-            + self.eligible.capacity() * size_of::<Option<HomeOrigin>>()
+            + self.eligible.capacity() * size_of::<EligibleSlot>()
             + self.block_inlined.capacity() * size_of::<u8>()
             + self.active_runs.capacity() * size_of::<ActiveHomeRun>()
             + self.touched_vregs.capacity() * size_of::<u32>()
+            + self.lazy_mach_insn_map.len() * size_of::<(u32, u64)>()
+            + self.lazy_sel_insn_map.len() * size_of::<(u32, u64)>()
     }
 }
 
@@ -384,39 +398,9 @@ fn capture_function_witness_impl(
         }
     }
 
-    // Build flat lookup from SelectedInstructionId -> (block_index, pos) for home eligibility.
-    let max_insn_id = selected
-        .blocks
-        .iter()
-        .flat_map(|block| {
-            block.instructions.iter().chain(std::iter::once(
-                selected_instructions::terminator_instruction(&block.terminator),
-            ))
-        })
-        .map(|instruction| instruction.id.0 as usize)
-        .max()
-        .map_or(0, |max_id| max_id + 1);
-    let insn_block_and_pos = &mut scratch.insn_block_and_pos;
-    insn_block_and_pos.clear();
-    insn_block_and_pos.resize(max_insn_id, (u32::MAX, u32::MAX));
-    for (block_idx, block) in selected.blocks.iter().enumerate() {
-        for (pos, instruction) in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(
-                selected_instructions::terminator_instruction(&block.terminator),
-            ))
-            .enumerate()
-        {
-            let slot = instruction.id.0 as usize;
-            if slot < max_insn_id {
-                insn_block_and_pos[slot] = (block_idx as u32, pos as u32);
-            }
-        }
-    }
-
     // 1. Precompute eligible Psi scalar virtual registers BEFORE scanning emitted spans,
-    //    so non-eligible vregs (scratches, spills, ABI transports) are skipped in O(1).
+    //    deferring `InstructionResult` provenance validation until first operand touch so
+    //    we never pre-build full `insn_block_and_pos` or `insn_operands_idx` tables.
     let vreg_count = selected
         .virtual_registers
         .iter()
@@ -425,7 +409,7 @@ fn capture_function_witness_impl(
         .map_or(0, |max_id| max_id + 1);
     let eligible = &mut scratch.eligible;
     eligible.clear();
-    eligible.resize(vreg_count, None);
+    eligible.resize(vreg_count, EligibleSlot::Ineligible);
     let block_inlined_memo = &mut scratch.block_inlined;
     block_inlined_memo.clear();
     for vreg in &selected.virtual_registers {
@@ -438,15 +422,35 @@ fn capture_function_witness_impl(
             continue;
         }
         let slot = vreg.id.0 as usize;
-        let origin_info = match vreg.origin {
+        if slot >= vreg_count {
+            continue;
+        }
+        match vreg.origin {
             VirtualRegisterOrigin::EntryParameter { source_value, .. } => {
-                Some((source_value, HOME_FLAG_ENTRY_PARAM, true, None))
+                if resolve_inlined_val(source_value).0 != selected.machine {
+                    continue;
+                }
+                let Ok(psi_value_id) = u32::try_from(source_value.get()) else {
+                    continue;
+                };
+                eligible[slot] = EligibleSlot::Eligible(HomeOrigin {
+                    psi_value_id,
+                    home_flags: HOME_FLAG_ENTRY_PARAM,
+                    is_entry_param: true,
+                    def_instruction: None,
+                });
             }
             VirtualRegisterOrigin::BlockParameter {
                 source_value,
                 block,
                 ..
             } => {
+                if resolve_inlined_val(source_value).0 != selected.machine {
+                    continue;
+                }
+                let Ok(psi_value_id) = u32::try_from(source_value.get()) else {
+                    continue;
+                };
                 let Some(sel_block) = selected.block(block) else {
                     continue;
                 };
@@ -475,51 +479,30 @@ fn capture_function_witness_impl(
                     }
                     computed
                 };
-                if block_inlined {
-                    None
-                } else {
-                    Some((source_value, HOME_FLAG_BLOCK_PARAM, false, None))
+                if !block_inlined {
+                    eligible[slot] = EligibleSlot::Eligible(HomeOrigin {
+                        psi_value_id,
+                        home_flags: HOME_FLAG_BLOCK_PARAM,
+                        is_entry_param: false,
+                        def_instruction: None,
+                    });
                 }
             }
             VirtualRegisterOrigin::InstructionResult {
                 instruction,
                 source_value,
             } => {
-                let live_non_inlined = match insn_block_and_pos.get(instruction.0 as usize) {
-                    Some(&(block_idx, pos)) if block_idx != u32::MAX => {
-                        match selected.blocks.get(block_idx as usize) {
-                            Some(sel_block) => {
-                                let sel_insn = if (pos as usize) < sel_block.instructions.len() {
-                                    &sel_block.instructions[pos as usize]
-                                } else {
-                                    selected_instructions::terminator_instruction(
-                                        &sel_block.terminator,
-                                    )
-                                };
-                                let has_inlined_op = inlined_origins.is_some()
-                                    && sel_insn.provenance.operations.iter().any(|op_id| {
-                                        resolve_inlined_op(*op_id).0 != selected.machine
-                                    });
-                                sel_insn.provenance.inlined_machine().is_none()
-                                    && !sel_insn.provenance.operations.is_empty()
-                                    && !has_inlined_op
-                                    && sel_insn.provenance.values.contains(&source_value)
-                            }
-                            None => false,
-                        }
-                    }
-                    Some(_) | None => false,
-                };
-                if live_non_inlined {
-                    Some((
-                        source_value,
-                        HOME_FLAG_OP_RESULT,
-                        false,
-                        Some(instruction.0),
-                    ))
-                } else {
-                    None
+                if resolve_inlined_val(source_value).0 != selected.machine {
+                    continue;
                 }
+                let Ok(psi_value_id) = u32::try_from(source_value.get()) else {
+                    continue;
+                };
+                eligible[slot] = EligibleSlot::PendingResult {
+                    instruction: instruction.0,
+                    source_value,
+                    psi_value_id,
+                };
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::InstructionScratch { .. }
@@ -527,39 +510,54 @@ fn capture_function_witness_impl(
             | VirtualRegisterOrigin::ScalarAbiAddress { .. }
             | VirtualRegisterOrigin::SpillAddress { .. }
             | VirtualRegisterOrigin::StructuralParameter { .. }
-            | VirtualRegisterOrigin::AbiTransport { .. } => None,
-        };
-        let Some((source_value, home_flags, is_entry_param, def_instruction)) = origin_info else {
-            continue;
-        };
-        if resolve_inlined_val(source_value).0 != selected.machine {
-            continue;
-        }
-        let Ok(psi_value_id) = u32::try_from(source_value.get()) else {
-            continue;
-        };
-        if slot < vreg_count {
-            eligible[slot] = Some(HomeOrigin {
-                psi_value_id,
-                home_flags,
-                is_entry_param,
-                def_instruction,
-            });
+            | VirtualRegisterOrigin::AbiTransport { .. } => {}
         }
     }
 
-    // Build flat SelectedInstructionId -> (machine_block_idx, machine_insn_idx).
-    let insn_operands_idx = &mut scratch.insn_operands_idx;
-    insn_operands_idx.clear();
-    insn_operands_idx.resize(max_insn_id, (u32::MAX, u32::MAX));
-    for (block_idx, block) in machine_function.blocks.iter().enumerate() {
-        for (insn_idx, instruction) in block.instructions.iter().enumerate() {
-            let slot = instruction.instruction.0 as usize;
-            if slot < max_insn_id {
-                insn_operands_idx[slot] = (block_idx as u32, insn_idx as u32);
-            }
+    let mut lazy_mach_built = false;
+    let mut lazy_sel_built = false;
+    let mach_blocks_sorted = machine_function
+        .blocks
+        .iter()
+        .is_sorted_by_key(|block| block.block);
+    let find_machine_block = |block_id: selected_instructions::SelectedBlockId| -> Option<usize> {
+        let direct = block_id.0 as usize;
+        if direct < machine_function.blocks.len()
+            && machine_function.blocks.at(direct).block == block_id
+        {
+            return Some(direct);
         }
-    }
+        if mach_blocks_sorted {
+            let mut low = 0usize;
+            let mut high = machine_function.blocks.len();
+            while low < high {
+                let mid = low + (high - low) / 2;
+                match machine_function.blocks.at(mid).block.cmp(&block_id) {
+                    std::cmp::Ordering::Equal => return Some(mid),
+                    std::cmp::Ordering::Less => low = mid + 1,
+                    std::cmp::Ordering::Greater => high = mid,
+                }
+            }
+            None
+        } else {
+            (0..machine_function.blocks.len())
+                .find(|&idx| machine_function.blocks.at(idx).block == block_id)
+        }
+    };
+
+    let check_selected_result_eligible = |sel_insn: &selected_instructions::SelectedInstruction,
+                                          source_value: semantic_vocabulary::ValueId|
+     -> bool {
+        let ops = sel_insn.provenance.operations_slice();
+        let has_inlined_op = inlined_origins.is_some()
+            && ops
+                .iter()
+                .any(|op_id| resolve_inlined_op(*op_id).0 != selected.machine);
+        sel_insn.provenance.inlined_machine().is_none()
+            && !ops.is_empty()
+            && !has_inlined_op
+            && sel_insn.provenance.values_slice().contains(&source_value)
+    };
 
     // Check if fragment span offsets are monotonic non-decreasing (100% of canonical
     // framed fragments). When monotonic, stream maximal per-vreg home runs directly
@@ -597,10 +595,15 @@ fn capture_function_witness_impl(
         active_runs.resize(vreg_count, ActiveHomeRun::EMPTY);
     }
 
+    let lazy_mach_insn_map = &mut scratch.lazy_mach_insn_map;
+    let lazy_sel_insn_map = &mut scratch.lazy_sel_insn_map;
+
     let mut homes: Vec<HomeEntry> = Vec::new();
     let mut obligations: Vec<ObligationEntry> = Vec::new();
 
     for block in &fragment.blocks {
+        let block_mb_idx = find_machine_block(block.block);
+        let mut mi_cursor = 0usize;
         for span in &block.instructions {
             let span_offset = span.offset as u32;
             let span_len = u32::try_from(span.bytes.len()).unwrap_or(u32::MAX);
@@ -610,95 +613,237 @@ fn capture_function_witness_impl(
                 .get(span.instruction.0 as usize)
                 .copied()
                 .unwrap_or(false);
-            if span_len > 0
-                && !was_peephole_rewritten
-                && let Some(&(mb_idx, mi_idx)) = insn_operands_idx.get(span.instruction.0 as usize)
-                && mb_idx != u32::MAX
-            {
-                let operands = machine_function
-                    .blocks
-                    .at(mb_idx as usize)
-                    .instructions
-                    .at(mi_idx as usize)
-                    .operands;
-                for operand in operands.iter() {
-                    let vreg_id = operand.virtual_register.0;
-                    let Some(Some(origin)) = eligible.get(vreg_id as usize) else {
-                        continue;
-                    };
-                    let Some((home_kind, reg_or_slot)) = resolve_view(operand.view) else {
-                        continue;
-                    };
-                    let is_def = match operand.access {
-                        RegisterOperandAccess::Use => false,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
-                    };
-                    if offsets_monotonic {
-                        let run = &mut active_runs[vreg_id as usize];
-                        if !run.active {
-                            touched_vregs.push(vreg_id);
-                            let home_flags = if origin.home_flags == HOME_FLAG_OP_RESULT {
-                                if is_def && origin.def_instruction == Some(span.instruction.0) {
-                                    HOME_FLAG_OP_RESULT
+            if span_len > 0 && !was_peephole_rewritten {
+                // Resolve `(mb_idx, mi_idx)` via block-local O(1) cursor first,
+                // building `lazy_mach_insn_map` only on cross-block motion or
+                // large-block scheduler reordering.
+                let mut located: Option<(usize, usize)> = None;
+                if let Some(mb_idx) = block_mb_idx {
+                    let mb = machine_function.blocks.at(mb_idx);
+                    let mb_len = mb.instructions.len();
+                    if mi_cursor < mb_len
+                        && mb.instructions.at(mi_cursor).instruction == span.instruction
+                    {
+                        located = Some((mb_idx, mi_cursor));
+                        mi_cursor += 1;
+                    } else if mi_cursor + 1 < mb_len
+                        && mb.instructions.at(mi_cursor + 1).instruction == span.instruction
+                    {
+                        located = Some((mb_idx, mi_cursor + 1));
+                        mi_cursor += 2;
+                    } else if mb_len <= 64 {
+                        if let Some(offset) = (mi_cursor..mb_len)
+                            .find(|&idx| mb.instructions.at(idx).instruction == span.instruction)
+                        {
+                            located = Some((mb_idx, offset));
+                            mi_cursor = offset + 1;
+                        } else if let Some(offset) = (0..mi_cursor.min(mb_len))
+                            .find(|&idx| mb.instructions.at(idx).instruction == span.instruction)
+                        {
+                            located = Some((mb_idx, offset));
+                        }
+                    }
+                }
+                if located.is_none() {
+                    if !lazy_mach_built {
+                        lazy_mach_insn_map.clear();
+                        for (mb_idx, mb) in machine_function.blocks.iter().enumerate() {
+                            for (mi_idx, inst) in mb.instructions.iter().enumerate() {
+                                let packed = ((mb_idx as u64) << 32) | (mi_idx as u64);
+                                lazy_mach_insn_map.insert(inst.instruction.0, packed);
+                            }
+                        }
+                        lazy_mach_built = true;
+                    }
+                    if let Some(packed) = lazy_mach_insn_map.get(span.instruction.0) {
+                        located = Some(((packed >> 32) as usize, (packed as u32) as usize));
+                    }
+                }
+
+                if let Some((mb_idx, mi_idx)) = located {
+                    let operands = machine_function
+                        .blocks
+                        .at(mb_idx)
+                        .instructions
+                        .at(mi_idx)
+                        .operands;
+                    for operand in operands.iter() {
+                        let vreg_id = operand.virtual_register.0;
+                        let Some(&slot_state) = eligible.get(vreg_id as usize) else {
+                            continue;
+                        };
+                        let origin = match slot_state {
+                            EligibleSlot::Ineligible => continue,
+                            EligibleSlot::Eligible(origin) => origin,
+                            EligibleSlot::PendingResult {
+                                instruction,
+                                source_value,
+                                psi_value_id,
+                            } => {
+                                let mut found_sel: Option<
+                                    &selected_instructions::SelectedInstruction,
+                                > = None;
+                                if let Some(sel_block) = selected.blocks.get(mb_idx)
+                                    && sel_block.id == block.block
+                                {
+                                    if instruction == span.instruction.0 {
+                                        let candidate = if mi_idx < sel_block.instructions.len() {
+                                            Some(&sel_block.instructions[mi_idx])
+                                        } else if mi_idx == sel_block.instructions.len() {
+                                            Some(selected_instructions::terminator_instruction(
+                                                &sel_block.terminator,
+                                            ))
+                                        } else {
+                                            None
+                                        };
+                                        if candidate.is_some_and(|inst| inst.id.0 == instruction) {
+                                            found_sel = candidate;
+                                        }
+                                    } else if sel_block.instructions.len() <= 64 {
+                                        let term = selected_instructions::terminator_instruction(
+                                            &sel_block.terminator,
+                                        );
+                                        if term.id.0 == instruction {
+                                            found_sel = Some(term);
+                                        } else {
+                                            found_sel = sel_block
+                                                .instructions
+                                                .iter()
+                                                .find(|inst| inst.id.0 == instruction);
+                                        }
+                                    }
+                                }
+                                if found_sel.is_none() {
+                                    if !lazy_sel_built {
+                                        lazy_sel_insn_map.clear();
+                                        for (sb_idx, sel_block) in
+                                            selected.blocks.iter().enumerate()
+                                        {
+                                            for (pos, sel_inst) in sel_block
+                                                .instructions
+                                                .iter()
+                                                .chain(std::iter::once(
+                                                    selected_instructions::terminator_instruction(
+                                                        &sel_block.terminator,
+                                                    ),
+                                                ))
+                                                .enumerate()
+                                            {
+                                                let packed = ((sb_idx as u64) << 32) | (pos as u64);
+                                                lazy_sel_insn_map.insert(sel_inst.id.0, packed);
+                                            }
+                                        }
+                                        lazy_sel_built = true;
+                                    }
+                                    if let Some(packed) = lazy_sel_insn_map.get(instruction) {
+                                        let sb_idx = (packed >> 32) as usize;
+                                        let pos = (packed as u32) as usize;
+                                        if let Some(sel_block) = selected.blocks.get(sb_idx) {
+                                            found_sel =
+                                                Some(if pos < sel_block.instructions.len() {
+                                                    &sel_block.instructions[pos]
+                                                } else {
+                                                    selected_instructions::terminator_instruction(
+                                                        &sel_block.terminator,
+                                                    )
+                                                });
+                                        }
+                                    }
+                                }
+                                if found_sel.is_some_and(|sel_insn| {
+                                    check_selected_result_eligible(sel_insn, source_value)
+                                }) {
+                                    let resolved = HomeOrigin {
+                                        psi_value_id,
+                                        home_flags: HOME_FLAG_OP_RESULT,
+                                        is_entry_param: false,
+                                        def_instruction: Some(instruction),
+                                    };
+                                    eligible[vreg_id as usize] = EligibleSlot::Eligible(resolved);
+                                    resolved
                                 } else {
-                                    0
+                                    eligible[vreg_id as usize] = EligibleSlot::Ineligible;
+                                    continue;
+                                }
+                            }
+                        };
+                        let Some((home_kind, reg_or_slot)) = resolve_view(operand.view) else {
+                            continue;
+                        };
+                        let is_def = match operand.access {
+                            RegisterOperandAccess::Use => false,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
+                        };
+                        if offsets_monotonic {
+                            let run = &mut active_runs[vreg_id as usize];
+                            if !run.active {
+                                touched_vregs.push(vreg_id);
+                                let home_flags = if origin.home_flags == HOME_FLAG_OP_RESULT {
+                                    if is_def && origin.def_instruction == Some(span.instruction.0)
+                                    {
+                                        HOME_FLAG_OP_RESULT
+                                    } else {
+                                        0
+                                    }
+                                } else {
+                                    origin.home_flags
+                                };
+                                let live_start = if origin.is_entry_param {
+                                    span_offset.min(prologue_len)
+                                } else {
+                                    span_offset
+                                };
+                                *run = ActiveHomeRun {
+                                    active: true,
+                                    home_kind,
+                                    reg_or_slot,
+                                    home_flags,
+                                    live_start,
+                                    live_end: span_end,
+                                };
+                            } else if run.home_kind == home_kind && run.reg_or_slot == reg_or_slot {
+                                if span_end > run.live_end {
+                                    run.live_end = span_end;
                                 }
                             } else {
-                                origin.home_flags
-                            };
-                            let live_start = if origin.is_entry_param {
-                                span_offset.min(prologue_len)
-                            } else {
-                                span_offset
-                            };
-                            *run = ActiveHomeRun {
-                                active: true,
-                                home_kind,
-                                reg_or_slot,
-                                home_flags,
-                                live_start,
-                                live_end: span_end,
-                            };
-                        } else if run.home_kind == home_kind && run.reg_or_slot == reg_or_slot {
-                            if span_end > run.live_end {
-                                run.live_end = span_end;
+                                if run.live_start <= run.live_end && run.live_end <= code_byte_count
+                                {
+                                    homes.push(HomeEntry {
+                                        psi_value_id: origin.psi_value_id,
+                                        home_kind: run.home_kind,
+                                        home_flags: run.home_flags,
+                                        reg_or_slot: run.reg_or_slot,
+                                        live_start: run.live_start,
+                                        live_end: run.live_end,
+                                    });
+                                }
+                                *run = ActiveHomeRun {
+                                    active: true,
+                                    home_kind,
+                                    reg_or_slot,
+                                    home_flags: 0,
+                                    live_start: span_offset,
+                                    live_end: span_end,
+                                };
                             }
                         } else {
-                            if run.live_start <= run.live_end && run.live_end <= code_byte_count {
-                                homes.push(HomeEntry {
-                                    psi_value_id: origin.psi_value_id,
-                                    home_kind: run.home_kind,
-                                    home_flags: run.home_flags,
-                                    reg_or_slot: run.reg_or_slot,
-                                    live_start: run.live_start,
-                                    live_end: run.live_end,
-                                });
-                            }
-                            *run = ActiveHomeRun {
-                                active: true,
+                            occurrences.push(OperandOccurrence {
+                                virtual_register: vreg_id,
                                 home_kind,
                                 reg_or_slot,
-                                home_flags: 0,
-                                live_start: span_offset,
-                                live_end: span_end,
-                            };
+                                span_offset,
+                                span_end,
+                                instruction: span.instruction.0,
+                                is_def,
+                            });
                         }
-                    } else {
-                        occurrences.push(OperandOccurrence {
-                            virtual_register: vreg_id,
-                            home_kind,
-                            reg_or_slot,
-                            span_offset,
-                            span_end,
-                            instruction: span.instruction.0,
-                            is_def,
-                        });
                     }
                 }
             }
 
             let resolved_operation =
-                span_operation(&span.control, &span.provenance.operations).map(resolve_inlined_op);
+                span_operation(&span.control, span.provenance.operations_slice())
+                    .map(resolve_inlined_op);
             let op_is_abstract_inlined = resolved_operation
                 .is_some_and(|(owner, _)| owner != selected.machine && owner != source_machine);
             let is_inlined = span.provenance.inlined_machine().is_some() || op_is_abstract_inlined;
@@ -887,7 +1032,7 @@ fn capture_function_witness_impl(
         for &vreg_id in touched_vregs.iter() {
             let run = &mut active_runs[vreg_id as usize];
             if run.active {
-                if let Some(origin) = eligible[vreg_id as usize]
+                if let EligibleSlot::Eligible(origin) = eligible[vreg_id as usize]
                     && run.live_start <= run.live_end
                     && run.live_end <= code_byte_count
                 {
@@ -933,7 +1078,9 @@ fn capture_function_witness_impl(
             }
             let is_first_run_of_register = run_start == 0
                 || occurrences[run_start - 1].virtual_register != first.virtual_register;
-            if let Some(Some(origin)) = eligible.get(first.virtual_register as usize) {
+            if let Some(EligibleSlot::Eligible(origin)) =
+                eligible.get(first.virtual_register as usize).copied()
+            {
                 let mut live_start = first.span_offset;
                 let live_end = occurrences[run_start..run_end]
                     .iter()

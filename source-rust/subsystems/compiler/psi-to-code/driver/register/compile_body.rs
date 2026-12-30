@@ -1135,9 +1135,9 @@ pub(crate) fn stream_physical_body(
                                     sched.has_direct_internal_nontail_caller,
                                     semantic_program,
                                     semantic_strictly_sorted,
+                                    true,
                                     &mut scratch.allocation,
                                     &mut scratch.mat.allocation,
-                                    &mut scratch.mat.selected,
                                 )
                             },
                             |result| match result {

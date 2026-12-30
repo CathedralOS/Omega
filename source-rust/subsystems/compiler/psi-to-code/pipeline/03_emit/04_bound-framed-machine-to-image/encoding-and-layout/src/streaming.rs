@@ -21,13 +21,11 @@
 use std::sync::Arc;
 
 use encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError;
-use encoding_admission::layout::geometry::InstructionRows;
 use encoding_admission::program_context;
 use frame_admission::frame_layout::TargetFrameLayoutPlan;
 use machine_code::layout::relaxation_policy::{
     SelectedLayoutRules, X86BranchRelaxationWorkAxis, selected_layout_rules,
 };
-use machine_code::layout_requirements::{EncodedLayoutBlock, EncodedLayoutFunction};
 use machine_code::placed_body::{
     NativeBodyReadback, PlacedInstructionEffectEntry, PlacedInstructionEffectsTable,
 };
@@ -67,10 +65,7 @@ use crate::exit_contract::{StreamedExitCheckContext, check_streamed_function_exi
 use crate::fragment_emission::emit_function_from_selected;
 use crate::frame_application::{FrameWriter, branch_origins, patch_branches};
 use crate::jump_threading::{self, Destination as JumpDestination};
-use crate::ordinary::{
-    BranchEffectsInternTable, BranchReadsInternTable, OrdinaryLayoutInputs, OrdinaryOrderScratch,
-    instructions as layout_instructions,
-};
+use crate::ordinary::{BranchEffectsInternTable, BranchReadsInternTable, OrdinaryOrderScratch};
 use crate::pcc_witness::{
     PccViewHomeLut, PccWitnessScratch, StreamedFunctionWitness,
     capture_function_witness_with_scratch, finalize_witness,
@@ -169,7 +164,6 @@ pub struct EmissionWorkerScratch {
     order_scratch: OrdinaryOrderScratch,
     branch_effects: BranchEffectsInternTable,
     branch_reads: BranchReadsInternTable,
-    fn_blocks_buf: Vec<EncodedLayoutBlock>,
     block_offsets: Vec<(SelectedBlockId, u64)>,
     jt_indices: Vec<(SelectedBlockId, usize)>,
     jt_exits: Vec<JumpDestination>,
@@ -186,11 +180,13 @@ impl EmissionWorkerScratch {
                 *column = Vec::new();
             }
         }
-        clear_column(&mut self.fn_blocks_buf, limit);
         clear_column(&mut self.block_offsets, limit);
         clear_column(&mut self.jt_indices, limit);
         clear_column(&mut self.jt_exits, limit);
         clear_column(&mut self.peephole_rewritten, limit);
+        if self.order_scratch.buffer_bytes() > limit {
+            self.order_scratch = Default::default();
+        }
         self.post_alloc_scratch.emit.clear();
         if self.post_alloc_scratch.retained_bytes() > limit {
             self.post_alloc_scratch = Default::default();
@@ -211,7 +207,6 @@ impl EmissionWorkerScratch {
             order_scratch: OrdinaryOrderScratch::default(),
             branch_effects: Vec::new(),
             branch_reads: Vec::new(),
-            fn_blocks_buf: Vec::new(),
             block_offsets: Vec::new(),
             jt_indices: Vec::new(),
             jt_exits: Vec::new(),
@@ -493,78 +488,14 @@ impl PreparedEmissionSession {
             ),
         };
 
-        scratch.fn_blocks_buf.clear();
-        scratch.fn_blocks_buf.extend(
-            selected
-                .blocks
-                .iter()
-                .map(encoding_admission::layout_requirements::prepare_block_control),
-        );
-        let layout_fn = EncodedLayoutFunction {
-            machine: selected.machine,
-            entry_block: selected.entry_block,
-            blocks: std::mem::take(&mut scratch.fn_blocks_buf),
-        };
-        let mut pre_collected = Vec::with_capacity(enc_rows.len());
-        let mut rows_iter = enc_rows.iter();
-        for block in &layout_fn.blocks {
-            for instruction in layout_instructions(block) {
-                let row = rows_iter
-                    .next()
-                    .filter(|row| row.instruction == instruction.id)
-                    .ok_or_else(|| {
-                        Ok(StreamedEmissionError::Layout(
-                            FunctionTextLayoutError::Layout(LayoutError::Baseline(
-                                OptimizedResolvedSelectedFormLayoutError::MissingInstruction(
-                                    instruction.id,
-                                ),
-                            )),
-                        ))
-                    })?;
-                pre_collected.push((instruction.id, row));
-            }
-        }
-        if rows_iter.next().is_some() {
-            return Err(Ok(StreamedEmissionError::Layout(
-                FunctionTextLayoutError::Layout(LayoutError::Baseline(
-                    OptimizedResolvedSelectedFormLayoutError::RootMismatch,
-                )),
-            )));
-        }
-        let function_pre_rows = InstructionRows::new(pre_collected).map_err(|instruction| {
-            Ok(StreamedEmissionError::Layout(
-                FunctionTextLayoutError::Layout(LayoutError::Baseline(
-                    OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction(instruction),
-                )),
-            ))
-        })?;
-        let mut alt_collected = Vec::with_capacity(enc_rows.len());
-        for block in &machine_fn.blocks {
-            for instruction in &block.instructions {
-                alt_collected.push((instruction.instruction, instruction.alternative.as_ref()));
-            }
-        }
-        let machine_alt_rows = InstructionRows::new(alt_collected).map_err(|instruction| {
-            Ok(StreamedEmissionError::Layout(
-                FunctionTextLayoutError::Layout(LayoutError::Baseline(
-                    OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction(instruction),
-                )),
-            ))
-        })?;
-        // `PerFunctionCanonicalShapeV1` produces bit-for-bit identical ordering
-        // and offsets to all 3 specialized single-shape policies for every valid
-        // function; the final whole-body policy is recovered from `policy_shape`.
-        let mut resolved = scratch
+        let (mut resolved, has_deferred_control) = scratch
             .order_scratch
-            .layout(
-                &OrdinaryLayoutInputs {
-                    architecture: self.target.architecture,
-                    function: &layout_fn,
-                    pre_rows: &function_pre_rows,
-                    machine_rows: &machine_alt_rows,
-                    policy: SelectedFunctionLayoutPolicy::PerFunctionCanonicalShapeV1,
-                    encoded,
-                },
+            .layout_selected_streamed(
+                self.target.architecture,
+                selected,
+                machine_fn,
+                enc_rows,
+                encoded,
                 &mut scratch.branch_effects,
                 &mut scratch.branch_reads,
             )
@@ -573,15 +504,18 @@ impl PreparedEmissionSession {
                     FunctionTextLayoutError::Layout(LayoutError::Baseline(error)),
                 ))
             })?;
-        scratch.fn_blocks_buf = layout_fn.blocks;
 
-        let controls = EncodedControlIndex::new(enc_rows).map_err(|_| {
-            Ok(StreamedEmissionError::Layout(
-                FunctionTextLayoutError::Layout(LayoutError::Baseline(
-                    OptimizedResolvedSelectedFormLayoutError::RootMismatch,
-                )),
-            ))
-        })?;
+        let controls = if has_deferred_control {
+            EncodedControlIndex::new(enc_rows).map_err(|_| {
+                Ok(StreamedEmissionError::Layout(
+                    FunctionTextLayoutError::Layout(LayoutError::Baseline(
+                        OptimizedResolvedSelectedFormLayoutError::RootMismatch,
+                    )),
+                ))
+            })?
+        } else {
+            EncodedControlIndex::new(&[]).expect("empty control rows cannot contain duplicates")
+        };
 
         let function_abi = self.contracts.function_abi(selected.machine);
         let is_verbatim_or_hardware_entry = function_abi

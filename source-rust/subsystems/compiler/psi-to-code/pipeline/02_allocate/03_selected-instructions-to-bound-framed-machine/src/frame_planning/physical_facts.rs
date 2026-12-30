@@ -122,31 +122,41 @@ pub fn port_writes_for_function<'a>(
     Ok(rows)
 }
 
+#[inline]
+pub(crate) fn record_port_write_instruction(
+    machine: semantic_vocabulary::MachineId,
+    instruction: &selected_instructions::SelectedInstruction,
+    rows: &mut Vec<machine_code::function_metadata::PhysicalPortWrite>,
+) -> Result<(), &'static str> {
+    let selected_instructions::SelectedInstructionKind::PortWrite {
+        service,
+        port,
+        value,
+    } = instruction.kind
+    else {
+        return Ok(());
+    };
+    let [operation] = instruction.provenance.operations_slice() else {
+        return Err("port event has no exact source occurrence");
+    };
+    rows.push(machine_code::function_metadata::PhysicalPortWrite {
+        machine,
+        instruction: instruction.id,
+        operation: *operation,
+        service,
+        port,
+        value,
+    });
+    Ok(())
+}
+
 pub(crate) fn extend_port_writes_for_function<'a>(
     machine: semantic_vocabulary::MachineId,
     instructions: impl IntoIterator<Item = &'a selected_instructions::SelectedInstruction>,
     rows: &mut Vec<machine_code::function_metadata::PhysicalPortWrite>,
 ) -> Result<(), &'static str> {
     for instruction in instructions {
-        let selected_instructions::SelectedInstructionKind::PortWrite {
-            service,
-            port,
-            value,
-        } = instruction.kind
-        else {
-            continue;
-        };
-        let [operation] = instruction.provenance.operations.as_slice() else {
-            return Err("port event has no exact source occurrence");
-        };
-        rows.push(machine_code::function_metadata::PhysicalPortWrite {
-            machine,
-            instruction: instruction.id,
-            operation: *operation,
-            service,
-            port,
-            value,
-        });
+        record_port_write_instruction(machine, instruction, rows)?;
     }
     Ok(())
 }

@@ -160,7 +160,6 @@ pub(super) struct PlacementReadState<'a> {
 #[derive(Default)]
 pub(crate) struct PlacementScratch {
     tree: tree_scan::TreeScan,
-    slab: selected_instructions::SelSlab,
     #[cfg(test)]
     used_tree: bool,
     domain_scratch: DomainScratch,
@@ -206,10 +205,17 @@ impl PlacementScratch {
 impl PlacementScratch {
     pub(crate) fn clear_tree(&mut self) {
         self.tree.clear();
-        self.slab.clear_retain_capacity();
     }
     pub(crate) fn tree_bytes(&self) -> usize {
         self.tree.retained_bytes()
+    }
+    #[cfg(test)]
+    pub(super) fn entry_view(&self, domain: usize) -> Option<RegisterViewId> {
+        if self.used_tree {
+            self.tree.entry_view(domain)
+        } else {
+            self.affinities.entry_view(domain)
+        }
     }
     pub(crate) fn reset_for_single_function(&mut self, post_coloring_coalescing: bool) {
         self.post_coloring_coalescing = post_coloring_coalescing;
@@ -249,10 +255,8 @@ pub(crate) fn place_function(
     scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let mut tree = std::mem::take(&mut scratch.tree);
-    let mut slab = std::mem::take(&mut scratch.slab);
-    let result = assign_with_scratch(inputs, pressure, scratch, &mut tree, &mut slab);
+    let result = assign_with_scratch(inputs, pressure, scratch, &mut tree);
     scratch.tree = tree;
-    scratch.slab = slab;
     result
 }
 
@@ -261,7 +265,6 @@ pub(crate) fn assign_with_scratch(
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
     tree: &mut tree_scan::TreeScan,
-    slab: &mut selected_instructions::SelSlab,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let PlacementInputs {
         function,
@@ -276,7 +279,7 @@ pub(crate) fn assign_with_scratch(
     // Reclaim it on both successful placement and recoverable pressure.
     let mut storage = std::mem::take(&mut scratch.domain_scratch);
     let result = build_domains_reusing(function, legality, ranges, &mut storage)
-        .and_then(|domains| assign_domains(inputs, pressure, scratch, tree, slab, domains));
+        .and_then(|domains| assign_domains(inputs, pressure, scratch, tree, domains));
     scratch.domain_scratch = storage;
     result
 }
@@ -286,7 +289,6 @@ fn assign_domains(
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
     tree: &mut tree_scan::TreeScan,
-    slab: &mut selected_instructions::SelSlab,
     domains: &[AllocationDomain],
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let PlacementInputs {
@@ -304,6 +306,17 @@ fn assign_domains(
         });
     }
     fill_domain_indices(legality, domains, &mut scratch.domain_of);
+    if let Some(homes) = tree.allocate(inputs, domains, &scratch.domain_of) {
+        #[cfg(test)]
+        {
+            scratch.used_tree = true;
+        }
+        return Ok(homes);
+    }
+    #[cfg(test)]
+    {
+        scratch.used_tree = false;
+    }
     let max_reg_id = scratch.domain_of.len() - 1;
     let architecture = physical.model().architecture;
     let needs_two_address_depths = selected.is_some_and(|body| body.blocks.len() > 1)
@@ -347,23 +360,6 @@ fn assign_domains(
         &scratch.affinities,
         &mut scratch.conflicts_scratch,
     )?;
-    if let Some(homes) = tree.allocate(
-        inputs,
-        domains,
-        &scratch.conflicts,
-        scratch.domain_of.len(),
-        slab,
-    ) {
-        #[cfg(test)]
-        {
-            scratch.used_tree = true;
-        }
-        return Ok(homes);
-    }
-    #[cfg(test)]
-    {
-        scratch.used_tree = false;
-    }
     mrv_allocator(inputs, pressure, scratch, domains, max_reg_id)
 }
 

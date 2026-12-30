@@ -39,7 +39,6 @@ pub(crate) struct FunctionFlow {
     edges: Vec<EdgeFlow>, // Flat CSR outgoing edges per block (`blocks[b].edge_start..edge_end`).
     edge_subs: Vec<(VirtualRegisterId, VirtualRegisterId)>, // Sorted `(parameter, argument)` pairs per edge.
     valid_register_bits: Vec<u64>, // Bitset of uniquely declared virtual registers (duplicates cleared).
-    virtual_exit_bits: Vec<u64>,
     virtual_entry_bits: Vec<u64>, // Populated in compact mode: `num_blocks * word_count` flat bitset.
     word_count: usize, // `u64` words per block needed to cover all referenced virtual registers.
 }
@@ -51,7 +50,6 @@ impl FunctionFlow {
             + self.edges.capacity() * size_of::<EdgeFlow>()
             + self.edge_subs.capacity() * size_of::<(VirtualRegisterId, VirtualRegisterId)>()
             + self.valid_register_bits.capacity() * size_of::<u64>()
-            + self.virtual_exit_bits.capacity() * size_of::<u64>()
             + self.virtual_entry_bits.capacity() * size_of::<u64>()
     }
 }
@@ -85,15 +83,37 @@ fn bit_set(words: &mut [u64], id: u32) {
 fn apply_transfer_range(
     entry_slice: &mut [u64],
     exit_slice: &[u64],
-    kills: &[u64],
-    uses: &[u64],
+    kills: &[(u32, u64)],
+    uses: &[(u32, u64)],
     low: usize,
     high: usize,
     word_count: usize,
 ) -> (u64, u32, u32) {
+    let mut kill_cursor = 0usize;
+    while kill_cursor < kills.len() && (kills[kill_cursor].0 as usize) < low {
+        kill_cursor += 1;
+    }
+    let mut use_cursor = 0usize;
+    while use_cursor < uses.len() && (uses[use_cursor].0 as usize) < low {
+        use_cursor += 1;
+    }
     let mut diff = 0u64;
     for word_index in low..high {
-        let entry_w = (exit_slice[word_index] & !kills[word_index]) | uses[word_index];
+        let kill_w = if kill_cursor < kills.len() && kills[kill_cursor].0 as usize == word_index {
+            let mask = kills[kill_cursor].1;
+            kill_cursor += 1;
+            mask
+        } else {
+            0
+        };
+        let use_w = if use_cursor < uses.len() && uses[use_cursor].0 as usize == word_index {
+            let mask = uses[use_cursor].1;
+            use_cursor += 1;
+            mask
+        } else {
+            0
+        };
+        let entry_w = (exit_slice[word_index] & !kill_w) | use_w;
         let old_w = entry_slice[word_index];
         diff |= old_w ^ entry_w;
         entry_slice[word_index] = entry_w;
@@ -292,8 +312,7 @@ pub struct FlowScratch {
     dense_ordinals: Vec<u32>,
     sparse_ordinals: Vec<(selected_instructions::SelectedBlockId, usize)>,
     pred_entries: Vec<u32>,
-    uses: Vec<u64>,
-    kills: Vec<u64>,
+    /// Contiguous `2 * word_count` scratch bitset (`next_exit_bits`, `scratch_param_bits`).
     scratch_words: Vec<u64>,
     work_ring: Vec<u32>,
 }
@@ -309,8 +328,6 @@ impl FlowScratch {
             + self.sparse_ordinals.capacity()
                 * size_of::<(selected_instructions::SelectedBlockId, usize)>()
             + self.pred_entries.capacity() * size_of::<u32>()
-            + self.uses.capacity() * size_of::<u64>()
-            + self.kills.capacity() * size_of::<u64>()
             + self.scratch_words.capacity() * size_of::<u64>()
             + self.work_ring.capacity() * size_of::<u32>()
             + self
@@ -322,11 +339,8 @@ impl FlowScratch {
 
 impl FlowScratch {
     pub fn clear(&mut self) {
-        self.uses.clear();
-        self.kills.clear();
         if let Some(flow) = &mut self.recycled_flow {
-            flow.virtual_entry_bits.clear();
-            flow.virtual_exit_bits.clear();
+            clear_compact_virtual_entries(flow);
         }
     }
     pub(crate) fn take_flow(&mut self) -> FunctionFlow {
@@ -334,20 +348,26 @@ impl FlowScratch {
     }
 
     pub(crate) fn recycle_flow(&mut self, mut flow: FunctionFlow) {
-        if flow.compact_virtual && !flow.virtual_entry_bits.is_empty() && flow.word_count > 0 {
-            let wc = flow.word_count;
-            for (block_index, state) in flow.blocks.iter().enumerate() {
-                let low = state.entry_lo as usize;
-                let high = state.entry_hi as usize;
-                if low < high {
-                    let base = block_index * wc;
-                    flow.virtual_entry_bits[base + low..base + high].fill(0);
-                }
-            }
-        }
-        flow.compact_virtual = false;
+        clear_compact_virtual_entries(&mut flow);
         self.recycled_flow = Some(flow);
     }
+}
+
+fn clear_compact_virtual_entries(flow: &mut FunctionFlow) {
+    if flow.compact_virtual && !flow.virtual_entry_bits.is_empty() && flow.word_count > 0 {
+        let wc = flow.word_count;
+        for (block_index, state) in flow.blocks.iter_mut().enumerate() {
+            let low = state.entry_lo as usize;
+            let high = state.entry_hi as usize;
+            if low < high {
+                let base = block_index * wc;
+                flow.virtual_entry_bits[base + low..base + high].fill(0);
+            }
+            state.entry_lo = wc as u32;
+            state.entry_hi = 0;
+        }
+    }
+    flow.compact_virtual = false;
 }
 
 impl Default for FunctionFlow {
@@ -362,7 +382,6 @@ impl Default for FunctionFlow {
             edge_subs: Vec::new(),
             valid_register_bits: Vec::new(),
             virtual_entry_bits: Vec::new(),
-            virtual_exit_bits: Vec::new(),
             word_count: 0,
         }
     }
@@ -479,6 +498,7 @@ impl FunctionFlow {
         let mismatch = || LivenessError::FunctionMismatch {
             function: function_index,
         };
+        clear_compact_virtual_entries(flow);
         let mut blocks_identity = true;
         let mut max_block_id = 0usize;
         for (block_index, block) in function.blocks.iter().enumerate() {
@@ -541,15 +561,13 @@ impl FunctionFlow {
                         .map_err(|_| mismatch())
                 }
             };
-        let word_count = if include_virtual {
-            let max_decl_words = function
+        let mut max_decl_words = if include_virtual {
+            function
                 .virtual_registers
                 .iter()
                 .map(|reg| reg.id.0)
                 .max()
-                .map_or(0, |id| (id as usize / 64) + 1);
-            max_decl_words
-                .max(function.blocks.max_referenced_register_word_count())
+                .map_or(0, |id| (id as usize / 64) + 1)
                 .max(1)
         } else {
             0
@@ -560,7 +578,6 @@ impl FunctionFlow {
         let num_blocks = function.blocks.len();
         flow.can_use_unit_masks = can_use_unit_masks;
         flow.compact_virtual = false;
-        flow.word_count = word_count;
         if flow.blocks.len() < num_blocks {
             flow.blocks.resize_with(num_blocks, BlockFlow::default);
         } else {
@@ -625,45 +642,33 @@ impl FunctionFlow {
             state.unit_exit_mask = RegisterMask::EMPTY;
             state.edge_start = edge_start;
             state.edge_end = edge_end;
-            state.entry_lo = word_count as u32;
-            state.entry_hi = 0;
-            let virtual_uses_words = if include_virtual {
-                function
-                    .blocks
-                    .block_virtual_transfer(block_index)
-                    .map_or(&[][..], |(uses, _)| uses)
-            } else {
-                &[][..]
-            };
-            let (use_lo, use_hi) = if include_virtual && !virtual_uses_words.is_empty() {
-                let first = virtual_uses_words[0].0 as usize;
-                let mut last = 0usize;
-                for &(word_index, _) in virtual_uses_words.iter().rev() {
-                    if (word_index as usize) < word_count {
-                        last = word_index as usize + 1;
-                        break;
-                    }
-                }
-                if first < last {
-                    (first as u32, last as u32)
-                } else {
-                    (word_count as u32, 0)
-                }
-            } else {
-                (word_count as u32, 0)
-            };
             let mut transfer = BlockTransferMeta {
-                use_lo,
-                use_hi,
+                use_lo: u32::MAX,
+                use_hi: 0,
                 pred_start: 0,
                 pred_end: 0,
                 pending: true,
                 unit_uses_mask: RegisterMask::EMPTY,
                 unit_kills_mask: RegisterMask::EMPTY,
             };
-            if let Some((_, upward_mask, kills_mask, _, has_high_units, _)) =
-                function.blocks.block_unit_masks(block_index)
+            if let Some((
+                virtual_uses_words,
+                _,
+                upward_mask,
+                kills_mask,
+                has_high_units,
+                ref_words,
+            )) = function.blocks.block_flow_transfer(block_index)
             {
+                if include_virtual {
+                    if ref_words > max_decl_words {
+                        max_decl_words = ref_words;
+                    }
+                    if !virtual_uses_words.is_empty() {
+                        transfer.use_lo = virtual_uses_words[0].0;
+                        transfer.use_hi = virtual_uses_words[virtual_uses_words.len() - 1].0 + 1;
+                    }
+                }
                 if (!has_high_units || filter_drops_high) && can_use_unit_masks {
                     transfer.unit_uses_mask = upward_mask & filter_mask;
                     transfer.unit_kills_mask = kills_mask & filter_mask;
@@ -675,33 +680,19 @@ impl FunctionFlow {
             }
             transfers.push(transfer);
         }
-        flow.can_use_unit_masks = can_use_unit_masks;
-        // One word per block up to 64 registers, a constant stride beyond.
-        let needed_bits = num_blocks.checked_mul(word_count).ok_or_else(mismatch)?;
-        for column in [
-            &mut flow.virtual_exit_bits,
-            &mut scratch.uses,
-            &mut scratch.kills,
-        ] {
-            column.clear();
-            column.resize(needed_bits, 0);
-        }
-        if include_virtual {
-            for block_index in 0..num_blocks {
-                let base = block_index * word_count;
-                if let Some((uses, kills)) = function.blocks.block_virtual_transfer(block_index) {
-                    for (words, column) in [(uses, &mut scratch.uses), (kills, &mut scratch.kills)]
-                    {
-                        for &(word, bits) in words {
-                            let slot = column[base..base + word_count]
-                                .get_mut(word as usize)
-                                .ok_or_else(mismatch)?;
-                            *slot |= bits;
-                        }
-                    }
-                }
+        let word_count = max_decl_words;
+        flow.word_count = word_count;
+        for (state, transfer) in flow.blocks.iter_mut().zip(transfers.iter_mut()) {
+            state.entry_lo = word_count as u32;
+            state.entry_hi = 0;
+            if transfer.use_hi == 0 || (transfer.use_lo as usize) >= word_count {
+                transfer.use_lo = word_count as u32;
+                transfer.use_hi = 0;
+            } else if (transfer.use_hi as usize) > word_count {
+                transfer.use_hi = word_count as u32;
             }
         }
+        flow.can_use_unit_masks = can_use_unit_masks;
         // Single-block zero-edge compact fast path: skips predecessor CSR,
         // valid-register bitset, worklist ring, and fixpoint iteration entirely.
         if include_virtual
@@ -715,10 +706,25 @@ impl FunctionFlow {
                 flow.virtual_entry_bits.resize(word_count, 0u64);
             }
             let transfer = &transfers[0];
-            flow.virtual_entry_bits[..word_count].copy_from_slice(&scratch.uses);
+            let mut new_lo = word_count;
+            let mut new_hi = 0usize;
+            if let Some((virtual_uses_words, _)) = function.blocks.block_virtual_transfer(0) {
+                for &(word_index, mask) in virtual_uses_words {
+                    let wi = word_index as usize;
+                    if wi < word_count && mask != 0 {
+                        flow.virtual_entry_bits[wi] = mask;
+                        if wi < new_lo {
+                            new_lo = wi;
+                        }
+                        if wi + 1 > new_hi {
+                            new_hi = wi + 1;
+                        }
+                    }
+                }
+            }
             flow.compact_virtual = true;
-            flow.blocks[0].entry_lo = transfer.use_lo;
-            flow.blocks[0].entry_hi = transfer.use_hi;
+            flow.blocks[0].entry_lo = new_lo as u32;
+            flow.blocks[0].entry_hi = new_hi as u32;
             flow.blocks[0].unit_entry_mask = transfer.unit_uses_mask;
             flow.blocks[0].unit_exit_mask = RegisterMask::EMPTY;
             return Ok(());
@@ -849,12 +855,19 @@ impl FunctionFlow {
         {
             return Ok(());
         }
-        flow.virtual_entry_bits.resize(needed_bits, 0);
+        let needed_bits = if include_virtual {
+            num_blocks.checked_mul(word_count).ok_or_else(mismatch)?
+        } else {
+            0
+        };
+        if include_virtual && flow.virtual_entry_bits.len() < needed_bits {
+            flow.virtual_entry_bits.resize(needed_bits, 0u64);
+        }
         flow.compact_virtual = include_virtual && !materialize_virtual;
         let virtual_entry_bits = &mut flow.virtual_entry_bits;
         scratch.scratch_words.clear();
-        scratch.scratch_words.resize(word_count, 0);
-        let scratch_param_bits = &mut scratch.scratch_words;
+        scratch.scratch_words.resize(word_count * 2, 0u64);
+        let (next_exit_bits, scratch_param_bits) = scratch.scratch_words.split_at_mut(word_count);
         let mut fallback_units = if can_use_unit_masks {
             None
         } else {
@@ -905,79 +918,172 @@ impl FunctionFlow {
                 let use_hi = transfer.use_hi as usize;
                 let old_lo = flow.blocks[block_index].entry_lo as usize;
                 let old_hi = flow.blocks[block_index].entry_hi as usize;
-                let base = block_index * word_count;
-                let row = base..base + word_count;
-                let next_exit_bits = &mut flow.virtual_exit_bits[row.clone()];
-                next_exit_bits.fill(0);
-                let mut exit_lo = word_count;
-                let mut exit_hi = 0usize;
-                for edge in &flow.edges[e_start..e_end] {
+                let mut diff = 0u64;
+                let single_plain_target = if e_end == e_start + 1 {
+                    let edge = flow.edges[e_start];
                     let target = edge.target as usize;
-                    let sub_start = edge.sub_start as usize;
-                    let sub_end = edge.sub_end as usize;
+                    if edge.sub_start == edge.sub_end && target != block_index {
+                        Some(target)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if e_start == e_end {
+                    let low = use_lo.min(old_lo);
+                    let high = use_hi.max(old_hi);
+                    if low < high {
+                        let b_base = block_index * word_count;
+                        let entry_slice = &mut virtual_entry_bits[b_base..b_base + word_count];
+                        let uses = function
+                            .blocks
+                            .block_virtual_transfer(block_index)
+                            .map_or(&[][..], |(uses, _)| uses);
+                        let mut use_cursor = 0usize;
+                        while use_cursor < uses.len() && (uses[use_cursor].0 as usize) < low {
+                            use_cursor += 1;
+                        }
+                        let mut new_lo = word_count;
+                        let mut new_hi = 0usize;
+                        for (offset, entry_slot) in entry_slice[low..high].iter_mut().enumerate() {
+                            let word_index = low + offset;
+                            let entry_w = if use_cursor < uses.len()
+                                && uses[use_cursor].0 as usize == word_index
+                            {
+                                let mask = uses[use_cursor].1;
+                                use_cursor += 1;
+                                mask
+                            } else {
+                                0
+                            };
+                            let old_w = *entry_slot;
+                            diff |= old_w ^ entry_w;
+                            *entry_slot = entry_w;
+                            if entry_w != 0 {
+                                if new_lo == word_count {
+                                    new_lo = word_index;
+                                }
+                                new_hi = word_index + 1;
+                            }
+                        }
+                        flow.blocks[block_index].entry_lo = new_lo as u32;
+                        flow.blocks[block_index].entry_hi = new_hi as u32;
+                    }
+                } else if let Some(target) = single_plain_target {
+                    if can_use_unit_masks {
+                        unit_exit_mask = flow.blocks[target].unit_entry_mask;
+                    }
                     let t_lo = flow.blocks[target].entry_lo as usize;
                     let t_hi = flow.blocks[target].entry_hi as usize;
-                    if t_lo < t_hi {
+                    let low = t_lo.min(use_lo).min(old_lo);
+                    let high = t_hi.max(use_hi).max(old_hi);
+                    if low < high {
+                        let b_base = block_index * word_count;
                         let t_base = target * word_count;
-                        let target_entry = &virtual_entry_bits[t_base..t_base + word_count];
-                        if sub_start == sub_end {
-                            for (destination, &source) in next_exit_bits[t_lo..t_hi]
-                                .iter_mut()
-                                .zip(&target_entry[t_lo..t_hi])
-                            {
-                                *destination |= source;
-                            }
-                            exit_lo = exit_lo.min(t_lo);
-                            exit_hi = exit_hi.max(t_hi);
+                        let (entry_slice, target_slice) = if b_base < t_base {
+                            let (left, right) = virtual_entry_bits.split_at_mut(t_base);
+                            (&mut left[b_base..b_base + word_count], &right[..word_count])
                         } else {
-                            let subs = &flow.edge_subs[sub_start..sub_end];
-                            for &(parameter, _) in subs {
-                                bit_set(scratch_param_bits, parameter.0);
-                            }
-                            for ((destination, &source), &param_w) in next_exit_bits[t_lo..t_hi]
-                                .iter_mut()
-                                .zip(&target_entry[t_lo..t_hi])
-                                .zip(&scratch_param_bits[t_lo..t_hi])
-                            {
-                                *destination |= source & !param_w;
-                            }
-                            exit_lo = exit_lo.min(t_lo);
-                            exit_hi = exit_hi.max(t_hi);
-                            for &(parameter, _) in subs {
-                                scratch_param_bits[parameter.0 as usize / 64] = 0;
-                            }
-                            for &(parameter, argument) in subs {
-                                if bit_test(target_entry, parameter.0) {
-                                    let arg_w = argument.0 as usize / 64;
-                                    next_exit_bits[arg_w] |= 1u64 << (argument.0 & 63);
-                                    exit_lo = exit_lo.min(arg_w);
-                                    exit_hi = exit_hi.max(arg_w + 1);
+                            let (left, right) = virtual_entry_bits.split_at_mut(b_base);
+                            (&mut right[..word_count], &left[t_base..t_base + word_count])
+                        };
+                        let (virtual_uses_words, virtual_kills_words) = function
+                            .blocks
+                            .block_virtual_transfer(block_index)
+                            .unwrap_or((&[], &[]));
+                        let (changed_bits, new_lo, new_hi) = apply_transfer_range(
+                            entry_slice,
+                            target_slice,
+                            virtual_kills_words,
+                            virtual_uses_words,
+                            low,
+                            high,
+                            word_count,
+                        );
+                        diff = changed_bits;
+                        flow.blocks[block_index].entry_lo = new_lo;
+                        flow.blocks[block_index].entry_hi = new_hi;
+                    }
+                } else {
+                    let mut exit_lo = word_count;
+                    let mut exit_hi = 0usize;
+                    for edge in &flow.edges[e_start..e_end] {
+                        let target = edge.target as usize;
+                        let sub_start = edge.sub_start as usize;
+                        let sub_end = edge.sub_end as usize;
+                        let t_lo = flow.blocks[target].entry_lo as usize;
+                        let t_hi = flow.blocks[target].entry_hi as usize;
+                        if t_lo < t_hi {
+                            let t_base = target * word_count;
+                            let target_entry = &virtual_entry_bits[t_base..t_base + word_count];
+                            if sub_start == sub_end {
+                                for (destination, &source) in next_exit_bits[t_lo..t_hi]
+                                    .iter_mut()
+                                    .zip(&target_entry[t_lo..t_hi])
+                                {
+                                    *destination |= source;
+                                }
+                                exit_lo = exit_lo.min(t_lo);
+                                exit_hi = exit_hi.max(t_hi);
+                            } else {
+                                let subs = &flow.edge_subs[sub_start..sub_end];
+                                for &(parameter, _) in subs {
+                                    bit_set(scratch_param_bits, parameter.0);
+                                }
+                                for ((destination, &source), &param_w) in next_exit_bits[t_lo..t_hi]
+                                    .iter_mut()
+                                    .zip(&target_entry[t_lo..t_hi])
+                                    .zip(&scratch_param_bits[t_lo..t_hi])
+                                {
+                                    *destination |= source & !param_w;
+                                }
+                                exit_lo = exit_lo.min(t_lo);
+                                exit_hi = exit_hi.max(t_hi);
+                                for &(parameter, _) in subs {
+                                    scratch_param_bits[parameter.0 as usize / 64] = 0;
+                                }
+                                for &(parameter, argument) in subs {
+                                    if bit_test(target_entry, parameter.0) {
+                                        let arg_w = argument.0 as usize / 64;
+                                        next_exit_bits[arg_w] |= 1u64 << (argument.0 & 63);
+                                        exit_lo = exit_lo.min(arg_w);
+                                        exit_hi = exit_hi.max(arg_w + 1);
+                                    }
                                 }
                             }
                         }
+                        if can_use_unit_masks {
+                            unit_exit_mask |= flow.blocks[target].unit_entry_mask;
+                        }
                     }
-                    if can_use_unit_masks {
-                        unit_exit_mask |= flow.blocks[target].unit_entry_mask;
+                    let low = exit_lo.min(use_lo).min(old_lo);
+                    let high = exit_hi.max(use_hi).max(old_hi);
+                    if low < high {
+                        let b_base = block_index * word_count;
+                        let entry_slice = &mut virtual_entry_bits[b_base..b_base + word_count];
+                        let (virtual_uses_words, virtual_kills_words) = function
+                            .blocks
+                            .block_virtual_transfer(block_index)
+                            .unwrap_or((&[], &[]));
+                        let (changed_bits, new_lo, new_hi) = apply_transfer_range(
+                            entry_slice,
+                            next_exit_bits,
+                            virtual_kills_words,
+                            virtual_uses_words,
+                            low,
+                            high,
+                            word_count,
+                        );
+                        diff = changed_bits;
+                        flow.blocks[block_index].entry_lo = new_lo;
+                        flow.blocks[block_index].entry_hi = new_hi;
+                    }
+                    if exit_lo < exit_hi {
+                        next_exit_bits[exit_lo..exit_hi].fill(0);
                     }
                 }
-                let low = exit_lo.min(use_lo).min(old_lo);
-                let high = exit_hi.max(use_hi).max(old_hi);
-                let virtual_changed = if low < high {
-                    let (diff, new_lo, new_hi) = apply_transfer_range(
-                        &mut virtual_entry_bits[row.clone()],
-                        next_exit_bits,
-                        &scratch.kills[row.clone()],
-                        &scratch.uses[row],
-                        low,
-                        high,
-                        word_count,
-                    );
-                    flow.blocks[block_index].entry_lo = new_lo;
-                    flow.blocks[block_index].entry_hi = new_hi;
-                    diff != 0
-                } else {
-                    false
-                };
+                let virtual_changed = diff != 0;
                 let entry_changed = if can_use_unit_masks {
                     let unit_entry_mask =
                         (unit_exit_mask & !transfer.unit_kills_mask) | transfer.unit_uses_mask;
@@ -1060,12 +1166,78 @@ impl FunctionFlow {
                 }
                 let v_entry_end = flow.virtual_pool.len() as u32;
                 let v_exit_start = v_entry_end;
-                let base = block_index * word_count;
-                push_bits_vregs_range(
-                    &flow.virtual_exit_bits[base..base + word_count],
-                    0,
-                    &mut flow.virtual_pool,
-                );
+                if e_end == e_start + 1
+                    && flow.edges[e_start].sub_start == flow.edges[e_start].sub_end
+                {
+                    let target = flow.edges[e_start].target as usize;
+                    let t_lo = flow.blocks[target].entry_lo as usize;
+                    let t_hi = flow.blocks[target].entry_hi as usize;
+                    if t_lo < t_hi {
+                        let t_base = target * word_count;
+                        push_bits_vregs_range(
+                            &virtual_entry_bits[t_base + t_lo..t_base + t_hi],
+                            t_lo,
+                            &mut flow.virtual_pool,
+                        );
+                    }
+                } else if e_start < e_end {
+                    let mut exit_lo = word_count;
+                    let mut exit_hi = 0usize;
+                    for edge in &flow.edges[e_start..e_end] {
+                        let target = edge.target as usize;
+                        let sub_start = edge.sub_start as usize;
+                        let sub_end = edge.sub_end as usize;
+                        let t_lo = flow.blocks[target].entry_lo as usize;
+                        let t_hi = flow.blocks[target].entry_hi as usize;
+                        if t_lo < t_hi {
+                            let t_base = target * word_count;
+                            let target_entry = &virtual_entry_bits[t_base..t_base + word_count];
+                            if sub_start == sub_end {
+                                for (destination, &source) in next_exit_bits[t_lo..t_hi]
+                                    .iter_mut()
+                                    .zip(&target_entry[t_lo..t_hi])
+                                {
+                                    *destination |= source;
+                                }
+                                exit_lo = exit_lo.min(t_lo);
+                                exit_hi = exit_hi.max(t_hi);
+                            } else {
+                                let subs = &flow.edge_subs[sub_start..sub_end];
+                                for &(parameter, _) in subs {
+                                    bit_set(scratch_param_bits, parameter.0);
+                                }
+                                for ((destination, &source), &param_w) in next_exit_bits[t_lo..t_hi]
+                                    .iter_mut()
+                                    .zip(&target_entry[t_lo..t_hi])
+                                    .zip(&scratch_param_bits[t_lo..t_hi])
+                                {
+                                    *destination |= source & !param_w;
+                                }
+                                exit_lo = exit_lo.min(t_lo);
+                                exit_hi = exit_hi.max(t_hi);
+                                for &(parameter, _) in subs {
+                                    scratch_param_bits[parameter.0 as usize / 64] = 0;
+                                }
+                                for &(parameter, argument) in subs {
+                                    if bit_test(target_entry, parameter.0) {
+                                        let arg_w = argument.0 as usize / 64;
+                                        next_exit_bits[arg_w] |= 1u64 << (argument.0 & 63);
+                                        exit_lo = exit_lo.min(arg_w);
+                                        exit_hi = exit_hi.max(arg_w + 1);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if exit_lo < exit_hi {
+                        push_bits_vregs_range(
+                            &next_exit_bits[exit_lo..exit_hi],
+                            exit_lo,
+                            &mut flow.virtual_pool,
+                        );
+                        next_exit_bits[exit_lo..exit_hi].fill(0);
+                    }
+                }
                 let v_exit_end = flow.virtual_pool.len() as u32;
                 let state = &mut flow.blocks[block_index];
                 state.virtual_entry_start = v_entry_start;
@@ -1121,6 +1293,11 @@ impl FunctionFlow {
             }
         }
         Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn word_count(&self) -> usize {
+        self.word_count
     }
 
     #[inline]
@@ -1205,25 +1382,88 @@ impl FunctionFlow {
     pub(crate) fn for_each_virtual_exit(
         &self,
         block_index: usize,
+        scratch_exit: &mut [u64],
+        scratch_parameter: &mut [u64],
         mut visit: impl FnMut(VirtualRegisterId),
     ) {
+        let block = &self.blocks[block_index];
         if !self.compact_virtual {
-            for &register in self.block_virtual_exit(block_index) {
-                visit(register);
+            for &reg in self.block_virtual_exit(block_index) {
+                visit(reg);
             }
             return;
         }
-        let base = block_index * self.word_count;
-        for (index, &word) in self.virtual_exit_bits[base..base + self.word_count]
-            .iter()
-            .enumerate()
-        {
-            let mut bits = word;
-            while bits != 0 {
-                visit(VirtualRegisterId(
-                    (index as u32) * 64 + bits.trailing_zeros(),
-                ));
-                bits &= bits - 1;
+        let e_start = block.edge_start as usize;
+        let e_end = block.edge_end as usize;
+        if e_start == e_end {
+            return;
+        }
+        if e_end == e_start + 1 && self.edges[e_start].sub_start == self.edges[e_start].sub_end {
+            self.for_each_virtual_entry(self.edges[e_start].target as usize, visit);
+            return;
+        }
+        let word_count = self.word_count;
+        let mut exit_lo = word_count;
+        let mut exit_hi = 0usize;
+        for edge in &self.edges[e_start..e_end] {
+            let target = edge.target as usize;
+            let sub_start = edge.sub_start as usize;
+            let sub_end = edge.sub_end as usize;
+            let t_lo = self.blocks[target].entry_lo as usize;
+            let t_hi = self.blocks[target].entry_hi as usize;
+            if t_lo < t_hi {
+                let t_base = target * word_count;
+                let target_entry = &self.virtual_entry_bits[t_base..t_base + word_count];
+                if sub_start == sub_end {
+                    for (destination, &source) in scratch_exit[t_lo..t_hi]
+                        .iter_mut()
+                        .zip(&target_entry[t_lo..t_hi])
+                    {
+                        *destination |= source;
+                    }
+                    exit_lo = exit_lo.min(t_lo);
+                    exit_hi = exit_hi.max(t_hi);
+                } else {
+                    let subs = &self.edge_subs[sub_start..sub_end];
+                    for &(parameter, _) in subs {
+                        bit_set(scratch_parameter, parameter.0);
+                    }
+                    for ((destination, &source), &param_w) in scratch_exit[t_lo..t_hi]
+                        .iter_mut()
+                        .zip(&target_entry[t_lo..t_hi])
+                        .zip(&scratch_parameter[t_lo..t_hi])
+                    {
+                        *destination |= source & !param_w;
+                    }
+                    exit_lo = exit_lo.min(t_lo);
+                    exit_hi = exit_hi.max(t_hi);
+                    for &(parameter, _) in subs {
+                        scratch_parameter[parameter.0 as usize / 64] = 0;
+                    }
+                    for &(parameter, argument) in subs {
+                        if bit_test(target_entry, parameter.0) {
+                            let arg_w = argument.0 as usize / 64;
+                            scratch_exit[arg_w] |= 1u64 << (argument.0 & 63);
+                            exit_lo = exit_lo.min(arg_w);
+                            exit_hi = exit_hi.max(arg_w + 1);
+                        }
+                    }
+                }
+            }
+        }
+        if exit_lo < exit_hi {
+            for (offset, word) in scratch_exit[exit_lo..exit_hi].iter_mut().enumerate() {
+                let mut bits = *word;
+                if bits == 0 {
+                    continue;
+                }
+                *word = 0;
+                let base_register = (exit_lo + offset) << 6;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    visit(VirtualRegisterId((base_register + bit) as u32));
+                }
             }
         }
     }
@@ -1314,5 +1554,261 @@ mod tests {
         // Block 0 uses u0, exit = entry[1] U entry[2] = {u130, u500, umax} -> entry[0] = {u0, u130, u500, umax}.
         assert_eq!(entry_of(&units, 0), vec![u0, u130, u500, umax]);
         assert_eq!(exit_of(&mut units, 0), vec![u130, u500, umax]);
+    }
+
+    #[test]
+    fn sparse_compact_liveness_matches_materialized_across_loop_and_edge_transfers() {
+        use super::{FlowScratch, FunctionFlow, VirtualRegisterId};
+        use operation_operands::values::ValueBinding;
+        use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand,
+            SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator, SelectedValueBinding,
+            SelectedValueTransport, VirtualRegister, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId, ScalarType, ValueId};
+        use std::sync::Arc;
+
+        let class = RegisterClassId(0);
+        let u64_type = ScalarType::boolean_storage_type(64).unwrap();
+        let make_op = |operand, reg, access| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let make_inst = |id, kind, operands| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let make_binding = |arg, param| SelectedValueBinding {
+            semantic: ValueBinding {
+                parameter: ValueId::new(2).unwrap(),
+                argument: ValueId::new(1).unwrap(),
+                scalar_type: u64_type,
+            },
+            transport: SelectedValueTransport::Registers {
+                argument: VirtualRegisterId(arg),
+                parameter: VirtualRegisterId(param),
+            },
+        };
+        let make_succ = |target, bindings| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: EdgeId::new(1),
+            block: SelectedBlockId(target),
+            source_target: BlockId::new(target as u64 + 1).unwrap(),
+            bindings,
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+
+        // Include registers spanning multiple 64-bit words (0..=135) across a
+        // 5-block diamond + backedge loop with edge-transfer substitutions:
+        //   B0 (entry) -> B1 (header, param v70 = v0)
+        //   B1 (uses v70, v130) -> [B2 (plain), B3 (plain)]
+        //   B2 (defines v71 = v70 + v130) -> B4 (param v72 = v71)
+        //   B3 (defines v131 = v70) -> B4 (param v72 = v131)
+        //   B4 (uses v72, defines v73) -> [B1 (backedge param v70 = v73), return]
+        let mut virtual_registers = Vec::new();
+        for reg in [0u32, 70, 71, 72, 73, 130, 131] {
+            virtual_registers.push(VirtualRegister {
+                id: VirtualRegisterId(reg),
+                scalar_type: u64_type,
+                class,
+                origin: if reg == 0 || reg == 130 {
+                    VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(reg as u64 + 1).unwrap(),
+                        parameter_index: 0,
+                    }
+                } else if reg == 70 {
+                    VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(1),
+                        source_value: ValueId::new(70).unwrap(),
+                        parameter_index: 0,
+                    }
+                } else if reg == 72 {
+                    VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(4),
+                        source_value: ValueId::new(72).unwrap(),
+                        parameter_index: 0,
+                    }
+                } else {
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(reg),
+                        source_value: ValueId::new(reg as u64 + 1).unwrap(),
+                    }
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+
+        let blocks = vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(0, SelectedInstructionKind::Jump, Default::default()),
+                    successor: make_succ(1, vec![make_binding(0, 70)]),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: make_inst(
+                        1,
+                        SelectedInstructionKind::ConditionalBranchNonZero,
+                        vec![make_op(0, 70, RegisterOperandAccess::Use)].into(),
+                    ),
+                    when_nonzero: make_succ(2, vec![]),
+                    when_zero: make_succ(3, vec![]),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: vec![make_inst(
+                    2,
+                    SelectedInstructionKind::WrappingAddI64,
+                    vec![
+                        make_op(0, 70, RegisterOperandAccess::Use),
+                        make_op(1, 130, RegisterOperandAccess::Use),
+                        make_op(2, 71, RegisterOperandAccess::Def),
+                    ]
+                    .into(),
+                )],
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(3, SelectedInstructionKind::Jump, Default::default()),
+                    successor: make_succ(4, vec![make_binding(71, 72)]),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: vec![make_inst(
+                    4,
+                    SelectedInstructionKind::CopyI64,
+                    vec![
+                        make_op(0, 70, RegisterOperandAccess::Use),
+                        make_op(1, 131, RegisterOperandAccess::Def),
+                    ]
+                    .into(),
+                )],
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(5, SelectedInstructionKind::Jump, Default::default()),
+                    successor: make_succ(4, vec![make_binding(131, 72)]),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(4),
+                origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+                instructions: vec![make_inst(
+                    6,
+                    SelectedInstructionKind::CopyI64,
+                    vec![
+                        make_op(0, 72, RegisterOperandAccess::Use),
+                        make_op(1, 73, RegisterOperandAccess::Def),
+                    ]
+                    .into(),
+                )],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: make_inst(
+                        7,
+                        SelectedInstructionKind::ConditionalBranchNonZero,
+                        vec![make_op(0, 73, RegisterOperandAccess::Use)].into(),
+                    ),
+                    when_nonzero: make_succ(1, vec![make_binding(73, 70)]),
+                    when_zero: make_succ(5, vec![]),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(5),
+                origin: SelectedBlockOrigin::Source(BlockId::new(6).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                    instruction: make_inst(
+                        8,
+                        SelectedInstructionKind::ReturnScalar,
+                        vec![make_op(0, 73, RegisterOperandAccess::Use)].into(),
+                    ),
+                },
+            },
+        ];
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: blocks.into(),
+        };
+
+        let full = FunctionFlow::compute(0, &function).unwrap();
+        let mut scratch = FlowScratch::default();
+        // Run twice across recycling + clear() to verify zero stale bit leaks.
+        for _ in 0..2 {
+            let mut compact = scratch.take_flow();
+            FunctionFlow::compute_compact_into(&mut compact, 0, &function, None, &mut scratch)
+                .unwrap();
+            let mut scratch_exit = vec![0u64; compact.word_count()];
+            let mut scratch_param = vec![0u64; compact.word_count()];
+            for block_index in 0..function.blocks.len() {
+                let mut compact_entry = Vec::new();
+                compact.for_each_virtual_entry(block_index, |reg| compact_entry.push(reg));
+                assert_eq!(
+                    compact_entry.as_slice(),
+                    full.block_virtual_entry(block_index)
+                );
+                for &reg in full.block_virtual_entry(block_index) {
+                    assert!(compact.virtual_entry_contains(block_index, reg));
+                }
+                let mut compact_exit = Vec::new();
+                compact.for_each_virtual_exit(
+                    block_index,
+                    &mut scratch_exit,
+                    &mut scratch_param,
+                    |reg| compact_exit.push(reg),
+                );
+                assert_eq!(
+                    compact_exit.as_slice(),
+                    full.block_virtual_exit(block_index)
+                );
+            }
+            assert!(scratch_exit.iter().all(|&word| word == 0));
+            assert!(scratch_param.iter().all(|&word| word == 0));
+            scratch.recycle_flow(compact);
+            scratch.clear();
+        }
+        // Entry block 0 must require v0 and v130 live-in across the loop.
+        assert_eq!(
+            full.block_virtual_entry(0),
+            &[VirtualRegisterId(0), VirtualRegisterId(130)]
+        );
     }
 }

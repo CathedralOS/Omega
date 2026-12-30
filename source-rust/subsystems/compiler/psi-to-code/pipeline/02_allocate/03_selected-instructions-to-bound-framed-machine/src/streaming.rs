@@ -64,9 +64,12 @@ use register_homes::{
     AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirementPolicy,
     AllocationPublicationFacts, FunctionRegisterHomes, RegisterHomePlan, RegisterHomePlanHandle,
 };
-use register_model::{RegisterUnitId, RegisterViewId, ValidatedPreservationStorageCatalog};
+use register_model::{
+    RegisterClassId, RegisterUnitId, RegisterViewId, UnitBitSet,
+    ValidatedPreservationStorageCatalog,
+};
 use selected_instruction_analyses::register_writes::{
-    self as register_writes_work, DirectTraversal, FunctionWriteWalk,
+    self as register_writes_work, DirectTraversal, FunctionWriteWalk, StreamedWriteWalk,
 };
 use selected_instruction_analyses::{
     AllocationRecoveryRule, AllocatorAvailabilityRequirement, PreparedAllocationLegality,
@@ -97,7 +100,7 @@ use crate::allocation::assignment::runtime_spill::recovery::{
     recover_single_function_no_candidate_views, recover_with_callees, remap_home_error_function,
 };
 use crate::allocation::home_assignment::compute::ipra::{
-    CallGraphDag, IpraClobberTable, IpraContext, refine_caller_legality,
+    CallGraphDag, IpraClobberTable, IpraContext, StreamedIpraClobberAcc, refine_caller_legality,
 };
 use crate::allocation::home_assignment::compute::{PlacementInputs, PlacementScratch};
 use crate::allocation::invariants::{
@@ -112,7 +115,7 @@ use crate::allocation::{
     recover_without_candidate_views,
 };
 use crate::body_cpu::{
-    StreamedFunctionCpuSummary, measure_streamed_function, merge_streamed_entry_cpu,
+    StreamedCpuAcc, StreamedFunctionCpuSummary, measure_streamed_function, merge_streamed_entry_cpu,
 };
 use crate::post_allocation::optimization::{DeclaredFormRules, FormCandidate, FunctionRuleRun};
 use crate::post_allocation::plan::{
@@ -123,7 +126,7 @@ use crate::post_allocation::{
     OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,
 };
 use crate::register_mask::RegisterMask;
-use crate::stack_demand::capture_streamed_function;
+use crate::stack_demand::{StreamedStackAcc, capture_streamed_function};
 pub use crate::stack_demand::{StreamedStackFunctionRecord, finalize_physical_stack_program};
 use crate::{AllocationTrafficMetrics, PhysicalFrameError, RegisterAllocationError};
 
@@ -238,6 +241,8 @@ pub struct AllocationWorkerScratch {
     overlays: LocalOverlayScratch,
     candidates: Vec<FormCandidate>,
     bare_leaf: Option<(u64, PlannedFrameFunction)>,
+    home_of: Vec<Option<(RegisterClassId, RegisterViewId)>>,
+    seen_instruction_ids: Vec<SelectedInstructionId>,
 }
 
 impl AllocationWorkerScratch {
@@ -245,6 +250,15 @@ impl AllocationWorkerScratch {
         self.candidates.clear();
         if self.candidates.capacity() * size_of::<FormCandidate>() > limit {
             self.candidates = Vec::new();
+        }
+        self.home_of.clear();
+        if self.home_of.capacity() * size_of::<Option<(RegisterClassId, RegisterViewId)>>() > limit
+        {
+            self.home_of = Vec::new();
+        }
+        self.seen_instruction_ids.clear();
+        if self.seen_instruction_ids.capacity() * size_of::<SelectedInstructionId>() > limit {
+            self.seen_instruction_ids = Vec::new();
         }
         if self.fixed_occurrences.buffer_bytes() > limit {
             self.fixed_occurrences = Default::default();
@@ -429,7 +443,7 @@ pub struct PreparedAllocationSession {
     recovery_selections: Arc<[Optimization]>,
     budget_per_pass: OptimizationWorkBudget,
     custody: StagedOptimizedCustodyCore,
-    installations: Arc<installation_admission::PlannedInstallationResources>,
+    installations: Option<Arc<installation_admission::PlannedInstallationResources>>,
     rule: Option<AllocationRecoveryRule>,
     search: RecoverySearch,
     availability: ValidatedAllocatorAvailability,
@@ -443,10 +457,13 @@ pub struct PreparedAllocationSession {
     link_units_mask: Option<RegisterMask>,
     demands_inline_units_ready: bool,
     callee_saved_units: Vec<RegisterUnitId>,
+    native_callee_saved_set: UnitBitSet,
+    private_x64_callee_saved_set: Option<UnitBitSet>,
     storage_catalog: ValidatedPreservationStorageCatalog,
     physical_identity: [u8; 32],
     ipra_ctx: Option<IpraContext>,
     owner_register_units: Option<Vec<RegisterUnitId>>,
+    owner_register_units_set: Option<UnitBitSet>,
     fatal_fault_check: bool,
     retain_stage_inputs: bool,
     retain_readback: bool,
@@ -619,6 +636,12 @@ impl PreparedAllocationSession {
             (sp_mask, lr_mask, ready)
         };
 
+        let native_callee_saved_set = UnitBitSet::from_units(&callee_saved_units);
+        let private_x64_callee_saved_set =
+            register_environment::private_x64_saved_units(config.environment.physical())
+                .map(UnitBitSet::from_units);
+        let owner_register_units_set = owner_register_units.as_deref().map(UnitBitSet::from_units);
+
         Ok(Self {
             psi: config.psi,
             work_schedule: config.work_schedule,
@@ -632,7 +655,7 @@ impl PreparedAllocationSession {
             recovery_selections,
             budget_per_pass: config.budget_per_pass,
             custody: config.custody,
-            installations: config.installations,
+            installations: Some(config.installations),
             rule,
             search,
             availability,
@@ -646,10 +669,13 @@ impl PreparedAllocationSession {
             link_units_mask,
             demands_inline_units_ready,
             callee_saved_units,
+            native_callee_saved_set,
+            private_x64_callee_saved_set,
             storage_catalog,
             physical_identity,
             ipra_ctx,
             owner_register_units,
+            owner_register_units_set,
             fatal_fault_check,
             retain_stage_inputs: config.retain_stage_inputs,
             retain_readback: config.retain_readback,
@@ -741,9 +767,9 @@ impl PreparedAllocationSession {
         has_direct_internal_nontail_caller: bool,
         semantic: &EmissionProgramFacts,
         semantic_strictly_sorted: bool,
+        selected_preverified: bool,
         scratch: &mut AllocationWorkerScratch,
         alloc: &mut AllocScratch,
-        slab: &mut selected_instructions::SelSlab,
     ) -> Result<AllocatedFunctionHandoff, RegisterAllocationError> {
         let machine = selected_fn.machine;
         let private_windows_x64 = self.uses_private_windows_x64(machine);
@@ -769,7 +795,6 @@ impl PreparedAllocationSession {
                 private_windows_x64,
                 scratch,
                 alloc,
-                slab,
             )?
         };
         let SingleFunctionAllocated {
@@ -780,22 +805,12 @@ impl PreparedAllocationSession {
             had_runtime_spill,
         } = allocated;
 
-        // 2. Compute bottom-up IPRA clobbers for this finalized callee if eligible.
-        let ipra_clobbers = if ipra_eligible && let Some(context) = self.ipra_ctx.as_ref() {
-            ipra.inner
-                .compute_function_clobbers(
-                    &final_fn,
-                    &homes,
-                    physical,
-                    context,
-                    private_windows_x64,
-                )
-                .map(|units| (machine, units))
-        } else {
-            None
-        };
-
-        // 3. Post-allocation invariant verification on this function.
+        // 2. Post-allocation invariant verification on this function.
+        // Skip redundant selected-IR invariant re-check when Stage 05 already
+        // verified the exact unmodified function; register-home verification is
+        // always enforced unconditionally.
+        let selected_mutated =
+            use_staged_policy || had_runtime_spill || !recorded_transformations.is_empty();
         verify_streamed_function_invariants(
             &self.contracts,
             value_ranges.as_deref(),
@@ -805,16 +820,18 @@ impl PreparedAllocationSession {
             &self.environment,
             &self.footprints,
             &mut scratch.invariants,
+            selected_preverified && !selected_mutated,
         )
         .map_err(|error| {
             RegisterAllocationError::Admission(AllocationAdmissionError::InvariantViolation(error))
         })?;
 
-        // 4. Record manifest statistics before dropping ranges and homes.
+        // 3. Record manifest statistics before dropping ranges.
         let assignment_count = homes.assignments.len();
         let interference_count = ranges.interference.len();
         let mut views_mask = RegisterMask::EMPTY;
         let mut high_views = Vec::new();
+        let mut max_home_vreg = 0usize;
         for assignment in &homes.assignments {
             let bit = usize::from(assignment.view.0);
             if bit < RegisterMask::CAPACITY {
@@ -822,34 +839,11 @@ impl PreparedAllocationSession {
             } else {
                 high_views.push(assignment.view);
             }
+            max_home_vreg = max_home_vreg.max(assignment.virtual_register.0 as usize);
         }
         drop(ranges);
 
-        // 5. Isolated callee-saved preservation walk + abstract callee-save storage.
-        let hardware_entry = self
-            .contracts
-            .function_abi(machine)
-            .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
-        let write_walk = DirectTraversal::walk_function_isolated(
-            physical,
-            &self.callee_saved_units,
-            &final_fn,
-            &homes,
-            hardware_entry,
-            private_windows_x64,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(error))
-        })?;
-        let callee_save_storage = crate::frame_layout::derive_storage_function(
-            write_walk.requirements(),
-            &self.storage_catalog,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
-        })?;
-
-        // 6. Post-allocation machine lowering + declared-form optimization for 1 function.
+        // 4. Post-allocation machine lowering + declared-form optimization for 1 function.
         let effects =
             selected_instruction_analyses::PreparedFunctionEffects::for_streamed_function(
                 &final_fn,
@@ -885,264 +879,68 @@ impl PreparedAllocationSession {
                 homes: homes.clone(),
             })
         });
-        drop(homes);
 
-        // 7. Per-function frame demands, frame layout, and frame protocol.
+        // 5. Fused single-pass post-allocation sweep for IPRA clobbers, callee-saved
+        //    write walk, frame demands, allocated facts, frame layout/protocol, and
+        //    all physical emission facts.
         let machine_fn = machine_rows.functions().at(0);
-        let demands = if self.demands_inline_units_ready {
-            let is_windows_x64 = self.target == NativeTarget::windows_x64();
-            let mut has_call = false;
-            let mut needs_windows_shadow = false;
-            let mut writes_link_register = false;
-            let mut uncommitted_stack = false;
-            let mut loans = Vec::new();
-            let mask_contains = |mask: RegisterMask, unit: RegisterUnitId| {
-                let bit = usize::from(unit.0);
-                bit < RegisterMask::CAPACITY && mask.contains(bit)
-            };
-            for instruction in machine_fn.instructions() {
-                if matches!(
-                    instruction.alternative.key.family,
-                    selected_instructions::MachineAlternativeFamily::CallScalar
-                        | selected_instructions::MachineAlternativeFamily::InvokeNoNormal
-                        | selected_instructions::MachineAlternativeFamily::CallUnit
-                        | selected_instructions::MachineAlternativeFamily::CallAggregate
-                        | selected_instructions::MachineAlternativeFamily::NormalizedForeignCall
-                ) {
-                    has_call = true;
-                    if is_windows_x64 && !needs_windows_shadow {
-                        let is_private_call =
-                            final_fn
-                                .call(instruction.instruction)
-                                .is_some_and(|contract| {
-                                    contract.call.call_plan.shadow_bytes == 0
-                                        && contract.call.target.machine().is_some_and(|callee| {
-                                            self.uses_private_windows_x64(callee)
-                                        })
-                                });
-                        if !is_private_call {
-                            needs_windows_shadow = true;
-                        }
-                    }
-                }
-                if !writes_link_register
-                    && let Some(units) = self.link_units_mask
-                    && instruction
-                        .unit_defs
-                        .iter()
-                        .chain(&instruction.unit_clobbers)
-                        .any(|unit| mask_contains(units, *unit))
-                {
-                    writes_link_register = true;
-                }
-                if !uncommitted_stack && let Some(units) = self.stack_pointer_units_mask {
-                    let instruction_uses_uncommitted = match instruction.alternative.encoded.stack {
-                        selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 { .. }
-                        | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. } => true,
-                        selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } => false,
-                        selected_instructions::MachineEncodedStackEffect::UnchangedV1 => instruction
-                            .unit_defs
-                            .iter()
-                            .chain(&instruction.unit_clobbers)
-                            .any(|unit| mask_contains(units, *unit)),
-                    };
-                    if instruction_uses_uncommitted {
-                        uncommitted_stack = true;
-                    }
-                }
-                if let Some(post_allocation_machine::PhysicalAddressOperation::Frame(
-                    selected_instructions::FrameSlotAccess {
-                        access: selected_instructions::FrameSlotAccessKind::Address,
-                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                        ..
-                    },
-                )) = instruction.address()
-                    && !matches!(
-                        slot,
-                        selected_instructions::LocalStorageSlotId::Spill { .. }
-                    )
-                {
-                    loans.push(slot);
-                }
-            }
-            if loans.len() > 1 {
-                if !loans.is_sorted() {
-                    loans.sort_unstable();
-                }
-                loans.dedup();
-            }
-            let call_shadow_bytes = if !has_call {
-                None
-            } else if !is_windows_x64 {
-                Some(0)
-            } else if needs_windows_shadow {
-                Some(32)
-            } else {
-                Some(0)
-            };
-            FunctionFrameDemands {
-                machine,
-                call_shadow_bytes,
-                private_windows_x64,
-                writes_link_register,
-                uses_uncommitted_stack: uncommitted_stack,
-                stable_address_loans: loans,
-                local_overlays: frame_admission::frame_layout::local_storage_overlays_with_scratch(
-                    &machine_fn,
-                    Some(&final_fn),
-                    &mut scratch.overlays,
-                ),
-                local_storage_slots: machine_fn.local_storage_slots.to_vec(),
-                outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
-            }
-        } else {
-            prepare_function_frame_demands_with_scratch(
-                self.target,
-                &self.contracts,
-                &machine_fn,
-                Some(&final_fn),
-                &self.environment,
-                &mut scratch.overlays,
-            )
-            .map_err(|error| {
-                RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error))
-            })?
-        };
-
-        let callee_save_slots = callee_save_storage
-            .slots
-            .iter()
-            .map(|slot| frame_admission::frame_layout::CalleeSaveFrameSlot {
-                abstract_slot: slot.id,
-                storage_view: slot.storage_view,
-                frame_offset_bytes: slot.abstract_offset_bytes,
-                size_bytes: slot.size_bytes,
-                alignment_bytes: slot.alignment_bytes,
-            })
-            .collect::<Vec<_>>();
-        let mut layout = crate::frame_layout::function_layout(
-            self.frame_constants,
-            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
-            machine,
-            demands.call_shadow_bytes,
-            demands.writes_link_register,
-            demands.uses_uncommitted_stack,
-            &final_fn.outgoing_arguments,
-            &final_fn.local_storage_slots,
-            &demands.local_overlays,
-            demands.stable_address_loans.clone(),
-            callee_save_storage.abstract_area_bytes,
-            callee_save_slots,
-        )
-        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        layout.use_vex_xmm_saves = use_vex_xmm_saves;
-        crate::frame_layout::bind_allocated_facts(
-            &mut layout,
+        let collected = match self.collect_post_allocation_facts_fused(
             &final_fn,
+            &homes,
+            max_home_vreg,
             machine_fn,
-            &self.environment,
-        )
-        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-
-        let protocol = crate::frame_protocol::plan_function_frame_protocol(
-            &layout,
-            &self.environment,
-            &mut scratch.bare_leaf,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::FrameProtocol(error))
-        })?;
-
-        // 8. Capture ALL per-function physical emission facts while `final_fn` & `machine_rows` are hot!
-        let assembly_return_result = crate::assembly_returns::validate_function(
-            self.target,
-            &self.contracts,
-            physical,
-            &final_fn,
-            machine_fn,
-            &layout,
-            &protocol,
-        );
-        let termination_result = verify_privileged_termination_function(
-            self.installations.installed_entry_execution(),
-            self.psi,
-            self.target,
-            self.entry,
-            &final_fn,
-        );
-        let cpu_summary = measure_streamed_function(
-            self.target,
-            physical.model(),
-            &final_fn,
-            machine_fn,
-            &layout,
-            &protocol,
-        );
-        let stack_record = capture_streamed_function(self.target, &final_fn, &layout, machine_fn);
-        let call_origins = crate::call_origins::capture_function(&final_fn);
-        let mut foreign_calls_vec = Vec::new();
-        let foreign_calls = crate::foreign_call_plans::capture_function(
-            self.target,
-            &self.environment,
-            &self.contracts,
-            &final_fn,
-            Some(&layout),
-            &mut foreign_calls_vec,
-        )
-        .map(|()| foreign_calls_vec);
-        let internal_calls = crate::internal_call_plans::capture_function(
-            &self.contracts,
-            &layout,
+            use_vex_xmm_saves,
+            ipra,
+            ipra_eligible,
+            private_windows_x64,
             semantic,
             semantic_strictly_sorted,
-            &final_fn,
-        );
-        let boundary_settlements = PhysicalBoundarySettlementFunction {
-            machine,
-            rows: crate::boundary_settlements::capture_function(&final_fn),
+            scratch,
+        )? {
+            Some(facts) => facts,
+            None => self.collect_post_allocation_facts_individual(
+                &final_fn,
+                &homes,
+                machine_fn,
+                use_vex_xmm_saves,
+                ipra,
+                ipra_eligible,
+                private_windows_x64,
+                semantic,
+                semantic_strictly_sorted,
+                scratch,
+            )?,
         };
-        let mut image_origins_vec = Vec::new();
-        let image_origins =
-            crate::image_origins::capture_function(&final_fn, &mut image_origins_vec)
-                .map(|()| image_origins_vec);
-        let temporary_stack = crate::physical_facts::temporary_stack_for_function(machine_fn);
-        let mut port_writes_vec = Vec::new();
-        let port_writes = crate::physical_facts::extend_port_writes_for_function(
-            machine,
-            final_fn.instructions(),
-            &mut port_writes_vec,
-        )
-        .map(|()| port_writes_vec);
+        drop(homes);
 
-        let (private_references, import_locators, has_aarch64_cpu_probe) =
-            collect_function_imports(&final_fn);
-
-        let (
+        let PostAllocCollectedFacts {
+            ipra_clobbers,
+            write_walk,
+            callee_save_storage,
+            demands,
+            layout,
+            protocol,
+            assembly_return_result,
+            termination_result,
+            cpu_summary,
+            stack_record,
+            call_origins,
+            foreign_calls,
+            internal_calls,
+            boundary_settlements,
+            image_origins,
+            temporary_stack,
+            port_writes,
+            private_references,
+            import_locators,
+            has_aarch64_cpu_probe,
             fixed_activation_bindings,
             modifies_owner_register,
             has_park_fixed_activation,
             park_boundaries,
-        ) = if self.has_fixed_activations {
-            collect_function_fixed_activation_facts(
-                &final_fn,
-                machine_fn,
-                self.owner_register_units.as_deref(),
-            )
-        } else {
-            (Vec::new(), false, false, Vec::new())
-        };
-
-        let fatal_fault_check = if self.fatal_fault_check {
-            check_fatal_fault_exclusion_function(&final_fn, machine_fn, &self.ordered_machines)
-        } else {
-            StreamedFatalFaultCheck::NotApplicable
-        };
-
-        let traffic = if self.collect_traffic_metrics {
-            measure_function_traffic(&final_fn)
-        } else {
-            AllocationTrafficMetrics::default()
-        };
+            fatal_fault_check,
+            traffic,
+        } = collected;
 
         // Capture `cpu_origins` & `fault_origins` only when readback / audit / interrupts need them.
         let (cpu_origin_roster, cpu_origin_function, fault_origin_function) = if self
@@ -1207,6 +1005,859 @@ impl PreparedAllocationSession {
                 traffic,
                 audit,
             },
+        })
+    }
+
+    /// Single lockstep linear sweep collecting all per-function post-allocation
+    /// facts while `final_fn` and `machine_fn` are hot in L1/L2 cache. Returns
+    /// `Ok(None)` only when blocks/instructions are not 1:1 aligned or the
+    /// target lacks inline frame-unit masks.
+    #[allow(clippy::too_many_arguments)]
+    fn collect_post_allocation_facts_fused(
+        &self,
+        final_fn: &SelectedFunction,
+        homes: &FunctionRegisterHomes,
+        max_home_vreg: usize,
+        machine_fn: post_allocation_machine::PostAllocationMachineFunction<'_>,
+        use_vex_xmm_saves: bool,
+        ipra: &StreamedIpraClobberTable,
+        ipra_eligible: bool,
+        private_windows_x64: bool,
+        semantic: &EmissionProgramFacts,
+        semantic_strictly_sorted: bool,
+        scratch: &mut AllocationWorkerScratch,
+    ) -> Result<Option<PostAllocCollectedFacts>, RegisterAllocationError> {
+        const MAX_DENSE_HOME_VREGS: usize = 1_048_576;
+        let machine = final_fn.machine;
+        let physical = self.environment.physical();
+        if !self.demands_inline_units_ready
+            || max_home_vreg >= MAX_DENSE_HOME_VREGS
+            || final_fn.machine != machine_fn.machine
+            || final_fn.blocks.len() != machine_fn.blocks.len()
+            || !final_fn
+                .blocks
+                .iter()
+                .zip(machine_fn.blocks)
+                .all(|(sel_block, mach_block)| {
+                    sel_block.id == mach_block.block
+                        && sel_block.instructions.len() + 1 == mach_block.instructions.len()
+                })
+        {
+            return Ok(None);
+        }
+
+        if final_fn.machine != homes.machine {
+            return Err(RegisterAllocationError::Admission(
+                AllocationAdmissionError::Preservation(
+                    crate::allocation::AllocatedCalleeSavedRequirementError::HomeRosterMismatch,
+                ),
+            ));
+        }
+
+        let hardware_entry = self
+            .contracts
+            .function_abi(machine)
+            .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
+        let write_walk_saved = if !hardware_entry && private_windows_x64 {
+            self.private_x64_callee_saved_set.as_ref().ok_or(
+                RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(
+                    crate::allocation::AllocatedCalleeSavedRequirementError::UnsupportedTargetConvention,
+                )),
+            )?
+        } else {
+            &self.native_callee_saved_set
+        };
+
+        let home_len = if homes.assignments.is_empty() {
+            0
+        } else {
+            max_home_vreg + 1
+        };
+        scratch.home_of.clear();
+        scratch.home_of.resize(home_len, None);
+        for assignment in &homes.assignments {
+            let slot = assignment.virtual_register.0 as usize;
+            if scratch.home_of[slot].is_some() {
+                return Err(RegisterAllocationError::Admission(
+                    AllocationAdmissionError::Preservation(
+                        crate::allocation::AllocatedCalleeSavedRequirementError::DuplicateHome {
+                            function: homes.machine,
+                            virtual_register: assignment.virtual_register,
+                        },
+                    ),
+                ));
+            }
+            scratch.home_of[slot] = Some((assignment.class, assignment.view));
+        }
+
+        let mut ipra_acc = if ipra_eligible {
+            self.ipra_ctx.as_ref().map(|context| {
+                StreamedIpraClobberAcc::begin(
+                    &ipra.inner,
+                    physical,
+                    context,
+                    private_windows_x64,
+                    self.private_x64_callee_saved_set.as_ref(),
+                )
+            })
+        } else {
+            None
+        };
+        let mut write_walk_acc =
+            StreamedWriteWalk::begin(physical, write_walk_saved, machine, hardware_entry);
+        let mut allocated_facts_acc = crate::frame_layout::StreamedAllocatedFactsAcc::begin(
+            final_fn,
+            machine_fn,
+            &self.environment,
+            self.frame_constants.stack_pointer(),
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        let mut cpu_acc =
+            StreamedCpuAcc::begin(self.target, physical.model(), final_fn, machine_fn.machine);
+        let calls_sorted = final_fn.calls.is_sorted_by_key(|call| call.instruction);
+        let sorted_calls = (!calls_sorted).then(|| {
+            let mut sorted = final_fn.calls.iter().collect::<Vec<_>>();
+            sorted.sort_by_key(|call| call.instruction);
+            sorted
+        });
+        let mut stack_acc = StreamedStackAcc::begin(self.target, final_fn.calls.len());
+
+        let mut call_occurrences = if calls_sorted && !final_fn.calls.is_empty() {
+            vec![None; final_fn.calls.len()]
+        } else {
+            Vec::new()
+        };
+        let mut call_origin_cursor = 0usize;
+
+        let is_windows_x64 = self.target == NativeTarget::windows_x64();
+        let mut has_call = false;
+        let mut needs_windows_shadow = false;
+        let mut writes_link_register = false;
+        let mut uncommitted_stack = false;
+        let mut loans = Vec::new();
+        let mask_contains = |mask: RegisterMask, unit: RegisterUnitId| {
+            let bit = usize::from(unit.0);
+            bit < RegisterMask::CAPACITY && mask.contains(bit)
+        };
+
+        let installed_execution = self
+            .installations
+            .as_deref()
+            .and_then(|res| res.installed_entry_execution());
+        let mut termination_result = check_privileged_termination_header(
+            installed_execution,
+            self.psi,
+            self.target,
+            self.entry,
+        );
+        let expected_trap_kind = if installed_execution.is_some() {
+            SelectedInstructionKind::PrivilegedCrash
+        } else {
+            SelectedInstructionKind::Crash
+        };
+
+        let mut image_origins_vec = Vec::new();
+        let mut image_origins_err: Option<&'static str> = None;
+        let mut port_writes_vec = Vec::new();
+        let mut port_writes_err: Option<&'static str> = None;
+
+        let mut private_references = Vec::new();
+        let mut import_locators = Vec::new();
+        let mut has_aarch64_cpu_probe = false;
+        let has_foreign_calls = !final_fn.normalized_foreign_calls.is_empty();
+        scratch.seen_instruction_ids.clear();
+
+        let owner_units_set = if self.has_fixed_activations {
+            self.owner_register_units_set.as_ref()
+        } else {
+            None
+        };
+        let mut modifies_owner_register = false;
+
+        let mut fatal_fault_check = if !self.fatal_fault_check {
+            StreamedFatalFaultCheck::NotApplicable
+        } else if has_foreign_calls {
+            StreamedFatalFaultCheck::ForeignDependency
+        } else {
+            StreamedFatalFaultCheck::Verified
+        };
+        let check_fatal_fault_inline =
+            self.fatal_fault_check && fatal_fault_check == StreamedFatalFaultCheck::Verified;
+
+        let mut traffic = AllocationTrafficMetrics::default();
+
+        let mut prev_inst_id: Option<SelectedInstructionId> = None;
+        let mut ids_strictly_increasing = true;
+        let home_of = scratch.home_of.as_slice();
+
+        for (sel_block, mach_block) in final_fn.blocks.iter().zip(machine_fn.blocks) {
+            write_walk_acc.begin_block().map_err(|error| {
+                RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(error))
+            })?;
+            allocated_facts_acc.visit_block_terminator(&sel_block.terminator);
+
+            let block_id = sel_block.id;
+            let body_len = sel_block.instructions.len();
+            let term_inst = selected_instructions::terminator_instruction(&sel_block.terminator);
+            let block_is_trap_terminator = matches!(
+                sel_block.terminator,
+                selected_instructions::SelectedTerminator::EliminateEmpty { .. }
+                    | selected_instructions::SelectedTerminator::Crash { .. }
+                    | selected_instructions::SelectedTerminator::OperationTrap { .. }
+            );
+
+            for (inst_idx, sel_inst) in sel_block
+                .instructions
+                .iter()
+                .chain(std::iter::once(term_inst))
+                .enumerate()
+            {
+                let is_terminator = inst_idx == body_len;
+                let mach_inst = mach_block.instructions.at(inst_idx);
+                if sel_inst.id != mach_inst.instruction {
+                    return Ok(None);
+                }
+                if let Some(prev) = prev_inst_id
+                    && sel_inst.id <= prev
+                {
+                    ids_strictly_increasing = false;
+                }
+                prev_inst_id = Some(sel_inst.id);
+
+                // 1. IPRA clobbers.
+                if let Some(acc) = ipra_acc.as_mut() {
+                    acc.visit_instruction(sel_inst, home_of);
+                }
+
+                // 2. Callee-saved write walk.
+                write_walk_acc
+                    .visit_instruction(block_id, sel_inst, home_of)
+                    .map_err(|error| {
+                        RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(
+                            error,
+                        ))
+                    })?;
+
+                // 3. Frame demands (calls, Windows shadow, LR write, uncommitted SP, stable loans).
+                if matches!(
+                    mach_inst.alternative.key.family,
+                    selected_instructions::MachineAlternativeFamily::CallScalar
+                        | selected_instructions::MachineAlternativeFamily::InvokeNoNormal
+                        | selected_instructions::MachineAlternativeFamily::CallUnit
+                        | selected_instructions::MachineAlternativeFamily::CallAggregate
+                        | selected_instructions::MachineAlternativeFamily::NormalizedForeignCall
+                ) {
+                    has_call = true;
+                    if is_windows_x64 && !needs_windows_shadow {
+                        let is_private_call =
+                            final_fn
+                                .call(mach_inst.instruction)
+                                .is_some_and(|contract| {
+                                    contract.call.call_plan.shadow_bytes == 0
+                                        && contract.call.target.machine().is_some_and(|callee| {
+                                            self.uses_private_windows_x64(callee)
+                                        })
+                                });
+                        if !is_private_call {
+                            needs_windows_shadow = true;
+                        }
+                    }
+                }
+                if !writes_link_register
+                    && let Some(units) = self.link_units_mask
+                    && mach_inst
+                        .unit_defs
+                        .iter()
+                        .chain(&mach_inst.unit_clobbers)
+                        .any(|unit| mask_contains(units, *unit))
+                {
+                    writes_link_register = true;
+                }
+                if !uncommitted_stack && let Some(units) = self.stack_pointer_units_mask {
+                    let instruction_uses_uncommitted = match mach_inst.alternative.encoded.stack {
+                        selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
+                            ..
+                        }
+                        | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. } => true,
+                        selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } => {
+                            false
+                        }
+                        selected_instructions::MachineEncodedStackEffect::UnchangedV1 => mach_inst
+                            .unit_defs
+                            .iter()
+                            .chain(&mach_inst.unit_clobbers)
+                            .any(|unit| mask_contains(units, *unit)),
+                    };
+                    if instruction_uses_uncommitted {
+                        uncommitted_stack = true;
+                    }
+                }
+                if let Some(post_allocation_machine::PhysicalAddressOperation::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        access: selected_instructions::FrameSlotAccessKind::Address,
+                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                        ..
+                    },
+                )) = mach_inst.address()
+                    && !matches!(
+                        slot,
+                        selected_instructions::LocalStorageSlotId::Spill { .. }
+                    )
+                {
+                    loans.push(slot);
+                }
+
+                // 4. Allocated frame facts (slot exposure + x86 bit-scan homes).
+                allocated_facts_acc.visit_instruction(block_id, &mach_inst);
+
+                // 5. Privileged termination verification.
+                if termination_result.is_ok() {
+                    if !is_terminator {
+                        if sel_inst.kind == SelectedInstructionKind::PrivilegedCrash {
+                            termination_result = Err(Arc::from(
+                                "privileged stop is not an exact nonreturning terminator",
+                            ));
+                        }
+                    } else if block_is_trap_terminator && sel_inst.kind != expected_trap_kind
+                        || !block_is_trap_terminator
+                            && sel_inst.kind == SelectedInstructionKind::PrivilegedCrash
+                    {
+                        termination_result = Err(Arc::from(
+                            "trap realization differs from its admitted execution domain",
+                        ));
+                    }
+                }
+
+                // 6. Per-function CPU footprint summary.
+                cpu_acc.visit_instruction(sel_inst, &mach_inst, is_terminator);
+
+                // 7. Physical stack demand + temporary stack bound.
+                stack_acc.visit_instruction(
+                    sel_inst,
+                    &mach_inst,
+                    &final_fn.calls,
+                    sorted_calls.as_deref(),
+                );
+
+                // 8. Internal call origins (O(1) cursor match while IDs are strictly increasing).
+                if !call_occurrences.is_empty() && ids_strictly_increasing {
+                    while call_origin_cursor < final_fn.calls.len()
+                        && final_fn.calls[call_origin_cursor].instruction < sel_inst.id
+                    {
+                        call_origin_cursor += 1;
+                    }
+                    while call_origin_cursor < final_fn.calls.len()
+                        && final_fn.calls[call_origin_cursor].instruction == sel_inst.id
+                    {
+                        call_occurrences[call_origin_cursor] = Some(
+                            crate::call_origins::instruction_origin_from_row(block_id, sel_inst),
+                        );
+                        call_origin_cursor += 1;
+                    }
+                }
+
+                // 9 & 10. Image address origins and port writes (body instructions only).
+                if !is_terminator {
+                    if image_origins_err.is_none()
+                        && let Err(error) = crate::image_origins::record_instruction(
+                            final_fn,
+                            block_id,
+                            sel_inst,
+                            &mut image_origins_vec,
+                        )
+                    {
+                        image_origins_err = Some(error);
+                    }
+                    if port_writes_err.is_none()
+                        && let Err(error) = crate::physical_facts::record_port_write_instruction(
+                            machine,
+                            sel_inst,
+                            &mut port_writes_vec,
+                        )
+                    {
+                        port_writes_err = Some(error);
+                    }
+                }
+
+                // 11. Function imports & private function references.
+                if !has_aarch64_cpu_probe
+                    && matches!(
+                        sel_inst.kind,
+                        SelectedInstructionKind::RegisterAccess {
+                            operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                                target::CpuFeature::Aarch64(_)
+                            )
+                        }
+                    )
+                {
+                    has_aarch64_cpu_probe = true;
+                }
+                if let SelectedInstructionKind::ImageAddress {
+                    reference: SelectedImageAddressReference::PrivateFunction { identity },
+                } = sel_inst.kind
+                {
+                    private_references.push(identity);
+                }
+                if has_foreign_calls {
+                    scratch.seen_instruction_ids.push(sel_inst.id);
+                }
+
+                // 12. Fixed-activation owner register clobber detection.
+                if !modifies_owner_register
+                    && let Some(owner_units) = owner_units_set
+                    && mach_inst
+                        .unit_defs
+                        .iter()
+                        .chain(&mach_inst.unit_clobbers)
+                        .any(|unit| owner_units.contains(*unit))
+                {
+                    modifies_owner_register = true;
+                }
+
+                // 13. Fatal-interrupt software-fault exclusion check.
+                if check_fatal_fault_inline
+                    && fatal_fault_check == StreamedFatalFaultCheck::Verified
+                    && let Some(failure) = check_fatal_fault_instruction(
+                        machine,
+                        sel_inst,
+                        &mach_inst,
+                        &self.ordered_machines,
+                    )
+                {
+                    fatal_fault_check = failure;
+                }
+
+                // 14. Optional allocation traffic counters.
+                if self.collect_traffic_metrics {
+                    record_instruction_traffic(&mut traffic, sel_inst);
+                }
+            }
+        }
+
+        let ipra_clobbers = ipra_acc.and_then(|acc| acc.finish().map(|units| (machine, units)));
+        let write_walk = write_walk_acc.finish();
+        let callee_save_storage = crate::frame_layout::derive_storage_function(
+            write_walk.requirements(),
+            &self.storage_catalog,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
+        })?;
+
+        if loans.len() > 1 {
+            if !loans.is_sorted() {
+                loans.sort_unstable();
+            }
+            loans.dedup();
+        }
+        let call_shadow_bytes = if !has_call {
+            None
+        } else if !is_windows_x64 {
+            Some(0)
+        } else if needs_windows_shadow {
+            Some(32)
+        } else {
+            Some(0)
+        };
+        let local_overlays = if machine_fn.local_storage_slots.is_empty() {
+            Vec::new()
+        } else {
+            frame_admission::frame_layout::local_storage_overlays_with_scratch(
+                &machine_fn,
+                Some(final_fn),
+                &mut scratch.overlays,
+            )
+        };
+        let demands = FunctionFrameDemands {
+            machine,
+            call_shadow_bytes,
+            private_windows_x64,
+            writes_link_register,
+            uses_uncommitted_stack: uncommitted_stack,
+            stable_address_loans: loans,
+            local_overlays,
+            local_storage_slots: machine_fn.local_storage_slots.to_vec(),
+            outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
+        };
+
+        let callee_save_slots = callee_save_storage
+            .slots
+            .iter()
+            .map(|slot| frame_admission::frame_layout::CalleeSaveFrameSlot {
+                abstract_slot: slot.id,
+                storage_view: slot.storage_view,
+                frame_offset_bytes: slot.abstract_offset_bytes,
+                size_bytes: slot.size_bytes,
+                alignment_bytes: slot.alignment_bytes,
+            })
+            .collect::<Vec<_>>();
+        let mut layout = crate::frame_layout::function_layout(
+            self.frame_constants,
+            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+            machine,
+            demands.call_shadow_bytes,
+            demands.writes_link_register,
+            demands.uses_uncommitted_stack,
+            &final_fn.outgoing_arguments,
+            &final_fn.local_storage_slots,
+            &demands.local_overlays,
+            demands.stable_address_loans.clone(),
+            callee_save_storage.abstract_area_bytes,
+            callee_save_slots,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        layout.use_vex_xmm_saves = use_vex_xmm_saves;
+        allocated_facts_acc
+            .finish(&mut layout, final_fn, machine_fn)
+            .map_err(|error| {
+                RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error))
+            })?;
+
+        let protocol = crate::frame_protocol::plan_function_frame_protocol(
+            &layout,
+            &self.environment,
+            &mut scratch.bare_leaf,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::FrameProtocol(error))
+        })?;
+
+        let assembly_return_result = crate::assembly_returns::validate_function(
+            self.target,
+            &self.contracts,
+            physical,
+            final_fn,
+            machine_fn,
+            &layout,
+            &protocol,
+        );
+        let cpu_summary = cpu_acc.finish(&layout, &protocol);
+        if has_foreign_calls {
+            if !ids_strictly_increasing && !scratch.seen_instruction_ids.is_sorted() {
+                scratch.seen_instruction_ids.sort_unstable();
+            }
+            for call in &final_fn.normalized_foreign_calls {
+                private_references.extend(
+                    call.call
+                        .callbacks
+                        .iter()
+                        .map(|callback| callback.callback_function),
+                );
+                if scratch
+                    .seen_instruction_ids
+                    .binary_search(&call.instruction)
+                    .is_ok()
+                    && let Some(locator) = call.call.binding.import_locator()
+                {
+                    import_locators.push(locator.to_owned());
+                }
+            }
+        }
+        let temporary_stack = FunctionTemporaryStack {
+            machine,
+            byte_count: stack_acc.temporary_bytes(),
+        };
+        let stack_record = stack_acc.finish(
+            final_fn,
+            &layout,
+            machine_fn.machine,
+            has_foreign_calls.then_some(scratch.seen_instruction_ids.as_slice()),
+        );
+        let call_origins = if final_fn.calls.is_empty() {
+            crate::call_origins::from_resolved_occurrences(final_fn, Vec::new())
+        } else if calls_sorted && ids_strictly_increasing {
+            crate::call_origins::from_resolved_occurrences(final_fn, call_occurrences)
+        } else {
+            crate::call_origins::capture_function(final_fn)
+        };
+        let mut foreign_calls_vec = Vec::new();
+        let foreign_calls = crate::foreign_call_plans::capture_function(
+            self.target,
+            &self.environment,
+            &self.contracts,
+            final_fn,
+            Some(&layout),
+            &mut foreign_calls_vec,
+        )
+        .map(|()| foreign_calls_vec);
+        let internal_calls = crate::internal_call_plans::capture_function(
+            &self.contracts,
+            &layout,
+            semantic,
+            semantic_strictly_sorted,
+            final_fn,
+        );
+        let boundary_settlements = PhysicalBoundarySettlementFunction {
+            machine,
+            rows: crate::boundary_settlements::capture_function(final_fn),
+        };
+        let image_origins = if let Some(error) = image_origins_err {
+            Err(error)
+        } else {
+            Ok(image_origins_vec)
+        };
+        let port_writes = if let Some(error) = port_writes_err {
+            Err(error)
+        } else {
+            Ok(port_writes_vec)
+        };
+        let (fixed_activation_bindings, has_park_fixed_activation, park_boundaries) =
+            if self.has_fixed_activations {
+                collect_function_fixed_activation_bindings(final_fn)
+            } else {
+                (Vec::new(), false, Vec::new())
+            };
+        if check_fatal_fault_inline
+            && !ids_strictly_increasing
+            && fatal_fault_check == StreamedFatalFaultCheck::Verified
+        {
+            fatal_fault_check =
+                check_fatal_fault_exclusion_function(final_fn, machine_fn, &self.ordered_machines);
+        }
+
+        Ok(Some(PostAllocCollectedFacts {
+            ipra_clobbers,
+            write_walk,
+            callee_save_storage,
+            demands,
+            layout,
+            protocol,
+            assembly_return_result,
+            termination_result,
+            cpu_summary,
+            stack_record,
+            call_origins,
+            foreign_calls,
+            internal_calls,
+            boundary_settlements,
+            image_origins,
+            temporary_stack,
+            port_writes,
+            private_references,
+            import_locators,
+            has_aarch64_cpu_probe,
+            fixed_activation_bindings,
+            modifies_owner_register,
+            has_park_fixed_activation,
+            park_boundaries,
+            fatal_fault_check,
+            traffic,
+        }))
+    }
+
+    /// Per-collector reference path used when target inline frame masks are
+    /// unavailable or blocks are not 1:1 aligned, and verified against
+    /// [`Self::collect_post_allocation_facts_fused`] in unit tests.
+    #[allow(clippy::too_many_arguments)]
+    fn collect_post_allocation_facts_individual(
+        &self,
+        final_fn: &SelectedFunction,
+        homes: &FunctionRegisterHomes,
+        machine_fn: post_allocation_machine::PostAllocationMachineFunction<'_>,
+        use_vex_xmm_saves: bool,
+        ipra: &StreamedIpraClobberTable,
+        ipra_eligible: bool,
+        private_windows_x64: bool,
+        semantic: &EmissionProgramFacts,
+        semantic_strictly_sorted: bool,
+        scratch: &mut AllocationWorkerScratch,
+    ) -> Result<PostAllocCollectedFacts, RegisterAllocationError> {
+        let machine = final_fn.machine;
+        let physical = self.environment.physical();
+        let ipra_clobbers = if ipra_eligible && let Some(context) = self.ipra_ctx.as_ref() {
+            ipra.inner
+                .compute_function_clobbers(final_fn, homes, physical, context, private_windows_x64)
+                .map(|units| (machine, units))
+        } else {
+            None
+        };
+        let hardware_entry = self
+            .contracts
+            .function_abi(machine)
+            .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
+        let write_walk = DirectTraversal::walk_function_isolated(
+            physical,
+            &self.callee_saved_units,
+            final_fn,
+            homes,
+            hardware_entry,
+            private_windows_x64,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(error))
+        })?;
+        let callee_save_storage = crate::frame_layout::derive_storage_function(
+            write_walk.requirements(),
+            &self.storage_catalog,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
+        })?;
+        let demands = prepare_function_frame_demands_with_scratch(
+            self.target,
+            &self.contracts,
+            &machine_fn,
+            Some(final_fn),
+            &self.environment,
+            &mut scratch.overlays,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        let callee_save_slots = callee_save_storage
+            .slots
+            .iter()
+            .map(|slot| frame_admission::frame_layout::CalleeSaveFrameSlot {
+                abstract_slot: slot.id,
+                storage_view: slot.storage_view,
+                frame_offset_bytes: slot.abstract_offset_bytes,
+                size_bytes: slot.size_bytes,
+                alignment_bytes: slot.alignment_bytes,
+            })
+            .collect::<Vec<_>>();
+        let mut layout = crate::frame_layout::function_layout(
+            self.frame_constants,
+            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+            machine,
+            demands.call_shadow_bytes,
+            demands.writes_link_register,
+            demands.uses_uncommitted_stack,
+            &final_fn.outgoing_arguments,
+            &final_fn.local_storage_slots,
+            &demands.local_overlays,
+            demands.stable_address_loans.clone(),
+            callee_save_storage.abstract_area_bytes,
+            callee_save_slots,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        layout.use_vex_xmm_saves = use_vex_xmm_saves;
+        crate::frame_layout::bind_allocated_facts(
+            &mut layout,
+            final_fn,
+            machine_fn,
+            &self.environment,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        let protocol = crate::frame_protocol::plan_function_frame_protocol(
+            &layout,
+            &self.environment,
+            &mut scratch.bare_leaf,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::FrameProtocol(error))
+        })?;
+        let assembly_return_result = crate::assembly_returns::validate_function(
+            self.target,
+            &self.contracts,
+            physical,
+            final_fn,
+            machine_fn,
+            &layout,
+            &protocol,
+        );
+        let termination_result = verify_privileged_termination_function(
+            self.installations
+                .as_deref()
+                .and_then(|res| res.installed_entry_execution()),
+            self.psi,
+            self.target,
+            self.entry,
+            final_fn,
+        );
+        let cpu_summary = measure_streamed_function(
+            self.target,
+            physical.model(),
+            final_fn,
+            machine_fn,
+            &layout,
+            &protocol,
+        );
+        let stack_record = capture_streamed_function(self.target, final_fn, &layout, machine_fn);
+        let call_origins = crate::call_origins::capture_function(final_fn);
+        let mut foreign_calls_vec = Vec::new();
+        let foreign_calls = crate::foreign_call_plans::capture_function(
+            self.target,
+            &self.environment,
+            &self.contracts,
+            final_fn,
+            Some(&layout),
+            &mut foreign_calls_vec,
+        )
+        .map(|()| foreign_calls_vec);
+        let internal_calls = crate::internal_call_plans::capture_function(
+            &self.contracts,
+            &layout,
+            semantic,
+            semantic_strictly_sorted,
+            final_fn,
+        );
+        let boundary_settlements = PhysicalBoundarySettlementFunction {
+            machine,
+            rows: crate::boundary_settlements::capture_function(final_fn),
+        };
+        let mut image_origins_vec = Vec::new();
+        let image_origins =
+            crate::image_origins::capture_function(final_fn, &mut image_origins_vec)
+                .map(|()| image_origins_vec);
+        let temporary_stack = crate::physical_facts::temporary_stack_for_function(machine_fn);
+        let mut port_writes_vec = Vec::new();
+        let port_writes = crate::physical_facts::extend_port_writes_for_function(
+            machine,
+            final_fn.instructions(),
+            &mut port_writes_vec,
+        )
+        .map(|()| port_writes_vec);
+        let (private_references, import_locators, has_aarch64_cpu_probe) =
+            collect_function_imports(final_fn);
+        let (
+            fixed_activation_bindings,
+            modifies_owner_register,
+            has_park_fixed_activation,
+            park_boundaries,
+        ) = if self.has_fixed_activations {
+            collect_function_fixed_activation_facts(
+                final_fn,
+                machine_fn,
+                self.owner_register_units.as_deref(),
+            )
+        } else {
+            (Vec::new(), false, false, Vec::new())
+        };
+        let fatal_fault_check = if self.fatal_fault_check {
+            check_fatal_fault_exclusion_function(final_fn, machine_fn, &self.ordered_machines)
+        } else {
+            StreamedFatalFaultCheck::NotApplicable
+        };
+        let traffic = if self.collect_traffic_metrics {
+            measure_function_traffic(final_fn)
+        } else {
+            AllocationTrafficMetrics::default()
+        };
+        Ok(PostAllocCollectedFacts {
+            ipra_clobbers,
+            write_walk,
+            callee_save_storage,
+            demands,
+            layout,
+            protocol,
+            assembly_return_result,
+            termination_result,
+            cpu_summary,
+            stack_record,
+            call_origins,
+            foreign_calls,
+            internal_calls,
+            boundary_settlements,
+            image_origins,
+            temporary_stack,
+            port_writes,
+            private_references,
+            import_locators,
+            has_aarch64_cpu_probe,
+            fixed_activation_bindings,
+            modifies_owner_register,
+            has_park_fixed_activation,
+            park_boundaries,
+            fatal_fault_check,
+            traffic,
         })
     }
 
@@ -2117,7 +2768,6 @@ impl PreparedAllocationSession {
         private_windows_x64: bool,
         scratch: &mut AllocationWorkerScratch,
         alloc: &mut AllocScratch,
-        slab: &mut selected_instructions::SelSlab,
     ) -> Result<SingleFunctionAllocated, RegisterAllocationError> {
         let physical = self.environment.physical();
         let reservations = self.environment.reservations();
@@ -2232,7 +2882,6 @@ impl PreparedAllocationSession {
                     Some(&mut pressure),
                     placement_scratch,
                     &mut alloc.tree,
-                    slab,
                 );
             (result, pressure)
         };
@@ -2479,6 +3128,35 @@ impl PreparedAllocationSession {
     }
 }
 
+struct PostAllocCollectedFacts {
+    ipra_clobbers: Option<(MachineId, Vec<RegisterUnitId>)>,
+    write_walk: FunctionWriteWalk,
+    callee_save_storage: frame_admission::frame_layout::FunctionNonAuthoritativeCalleeSaveStorage,
+    demands: FunctionFrameDemands,
+    layout: FunctionTargetFrameLayout,
+    protocol: PlannedFrameFunction,
+    assembly_return_result: Result<(), &'static str>,
+    termination_result: Result<(), Arc<str>>,
+    cpu_summary: StreamedFunctionCpuSummary,
+    stack_record: Result<StreamedStackFunctionRecord, &'static str>,
+    call_origins: PhysicalFunctionCallOrigins,
+    foreign_calls: Result<Vec<PhysicalForeignCallPlan>, ForeignCallPlanError>,
+    internal_calls: PhysicalFunctionInternalCalls,
+    boundary_settlements: PhysicalBoundarySettlementFunction,
+    image_origins: Result<Vec<ImageAddressOrigin>, &'static str>,
+    temporary_stack: FunctionTemporaryStack,
+    port_writes: Result<Vec<PhysicalPortWrite>, &'static str>,
+    private_references: Vec<function_identity::MachineFunctionIdentity>,
+    import_locators: Vec<NormalizedImportLocator>,
+    has_aarch64_cpu_probe: bool,
+    fixed_activation_bindings: Vec<target_vocabulary::NormalizedForeignCallBinding>,
+    modifies_owner_register: bool,
+    has_park_fixed_activation: bool,
+    park_boundaries: Vec<BoundaryMachineId>,
+    fatal_fault_check: StreamedFatalFaultCheck,
+    traffic: AllocationTrafficMetrics,
+}
+
 struct SingleFunctionAllocated {
     function: SelectedFunction,
     ranges: selected_instructions::FunctionLiveRanges,
@@ -2504,14 +3182,12 @@ fn selected_functions_from_shared(arcs: Vec<Arc<SelectedFunction>>) -> SelectedF
     functions
 }
 
-fn verify_privileged_termination_function(
+fn check_privileged_termination_header(
     execution: Option<&provider_cohorts::AdmittedInstalledEntryExecution>,
     psi: TerminalPsiIdentity,
     target: NativeTarget,
     entry: MachineId,
-    function: &SelectedFunction,
 ) -> Result<(), Arc<str>> {
-    use selected_instructions::SelectedTerminator;
     if let Some(execution) = execution {
         let entry_info = execution.entry().entry();
         if entry_info.psi() != psi
@@ -2524,6 +3200,18 @@ fn verify_privileged_termination_function(
             ));
         }
     }
+    Ok(())
+}
+
+fn verify_privileged_termination_function(
+    execution: Option<&provider_cohorts::AdmittedInstalledEntryExecution>,
+    psi: TerminalPsiIdentity,
+    target: NativeTarget,
+    entry: MachineId,
+    function: &SelectedFunction,
+) -> Result<(), Arc<str>> {
+    use selected_instructions::SelectedTerminator;
+    check_privileged_termination_header(execution, psi, target, entry)?;
     for block in &function.blocks {
         if block
             .instructions
@@ -2613,13 +3301,10 @@ fn collect_function_imports(
     (private_references, import_locators, has_aarch64_cpu_probe)
 }
 
-fn collect_function_fixed_activation_facts(
+fn collect_function_fixed_activation_bindings(
     function: &SelectedFunction,
-    machine_function: post_allocation_machine::PostAllocationMachineFunction<'_>,
-    owner_register_units: Option<&[RegisterUnitId]>,
 ) -> (
     Vec<target_vocabulary::NormalizedForeignCallBinding>,
-    bool,
     bool,
     Vec<BoundaryMachineId>,
 ) {
@@ -2643,6 +3328,21 @@ fn collect_function_fixed_activation_facts(
             }
         }
     }
+    (bindings, has_park, park_boundaries)
+}
+
+fn collect_function_fixed_activation_facts(
+    function: &SelectedFunction,
+    machine_function: post_allocation_machine::PostAllocationMachineFunction<'_>,
+    owner_register_units: Option<&[RegisterUnitId]>,
+) -> (
+    Vec<target_vocabulary::NormalizedForeignCallBinding>,
+    bool,
+    bool,
+    Vec<BoundaryMachineId>,
+) {
+    let (bindings, has_park, park_boundaries) =
+        collect_function_fixed_activation_bindings(function);
     let modifies_owner_register = owner_register_units.is_some_and(|units| {
         machine_function.instructions().any(|row| {
             row.unit_defs
@@ -2654,12 +3354,71 @@ fn collect_function_fixed_activation_facts(
     (bindings, modifies_owner_register, has_park, park_boundaries)
 }
 
+#[inline]
+fn check_fatal_fault_instruction(
+    machine: MachineId,
+    source: &selected_instructions::SelectedInstruction,
+    instruction: &post_allocation_machine::PostAllocationMachineInstruction<'_>,
+    ordered_machines: &[MachineId],
+) -> Option<StreamedFatalFaultCheck> {
+    use selected_instructions::MachineEncodedTrapBehavior as Trap;
+    let fail = |reason: &str| StreamedFatalFaultCheck::FaultSurface {
+        machine,
+        instruction: instruction.instruction,
+        detail: Arc::from(format!(
+            "{reason}; selected={:?}, encoded={:?}",
+            source.kind, instruction.alternative.encoded
+        )),
+    };
+    if let Some(target) = source.kind.call_target() {
+        let Some(callee) = target.machine() else {
+            return Some(fail("dynamic call has no closed fault analysis"));
+        };
+        if ordered_machines.binary_search(&callee).is_err() {
+            return Some(fail("callee is outside the exact retained body closure"));
+        }
+    }
+    match instruction.alternative.encoded.trap {
+        Trap::NeverV1 => None,
+        Trap::MayArchitecturalFaultV1 => {
+            let relative = matches!(
+                source.kind,
+                SelectedInstructionKind::Jump
+                    | SelectedInstructionKind::ConditionalBranchNonZero
+                    | SelectedInstructionKind::ConditionalBranchZero
+                    | SelectedInstructionKind::BranchIfNonZeroI64
+                    | SelectedInstructionKind::BranchIfZeroI64
+                    | SelectedInstructionKind::ConditionalBranchU64LessThan
+                    | SelectedInstructionKind::ConditionalBranchI64LessThan
+                    | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+                    | SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+                    | SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+                    | SelectedInstructionKind::ConditionalBranchU64GreaterThan
+            );
+            if !relative
+                && installation_admission::selected::fault_origins::classify(&source.kind)
+                    == machine_code::fault_origins::FaultOperation::Other
+            {
+                return Some(fail(
+                    "architectural fault source is not discharged by checked RAM/stack or CPL0",
+                ));
+            }
+            None
+        }
+        Trap::ExplicitCrashV1
+        | Trap::TrappingIntegerV1
+        | Trap::HostedExitReturnedV1
+        | Trap::HostedWriteFailureV1 => Some(fail(
+            "instruction retains an architectural trap or hosted failure route",
+        )),
+    }
+}
+
 fn check_fatal_fault_exclusion_function(
     selected: &SelectedFunction,
     machine_function: post_allocation_machine::PostAllocationMachineFunction<'_>,
     ordered_machines: &[MachineId],
 ) -> StreamedFatalFaultCheck {
-    use selected_instructions::MachineEncodedTrapBehavior as Trap;
     if !selected.normalized_foreign_calls.is_empty() {
         return StreamedFatalFaultCheck::ForeignDependency;
     }
@@ -2676,54 +3435,10 @@ fn check_fatal_fault_exclusion_function(
                 "installed physical instruction has no exact selected source",
             );
         };
-        let fail = |reason: &str| StreamedFatalFaultCheck::FaultSurface {
-            machine: selected.machine,
-            instruction: instruction.instruction,
-            detail: Arc::from(format!(
-                "{reason}; selected={:?}, encoded={:?}",
-                source.kind, instruction.alternative.encoded
-            )),
-        };
-        if let Some(target) = source.kind.call_target() {
-            let Some(callee) = target.machine() else {
-                return fail("dynamic call has no closed fault analysis");
-            };
-            if ordered_machines.binary_search(&callee).is_err() {
-                return fail("callee is outside the exact retained body closure");
-            }
-        }
-        match instruction.alternative.encoded.trap {
-            Trap::NeverV1 => {}
-            Trap::MayArchitecturalFaultV1 => {
-                let relative = matches!(
-                    source.kind,
-                    SelectedInstructionKind::Jump
-                        | SelectedInstructionKind::ConditionalBranchNonZero
-                        | SelectedInstructionKind::ConditionalBranchZero
-                        | SelectedInstructionKind::BranchIfNonZeroI64
-                        | SelectedInstructionKind::BranchIfZeroI64
-                        | SelectedInstructionKind::ConditionalBranchU64LessThan
-                        | SelectedInstructionKind::ConditionalBranchI64LessThan
-                        | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
-                        | SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
-                        | SelectedInstructionKind::ConditionalBranchU64LessOrEqual
-                        | SelectedInstructionKind::ConditionalBranchU64GreaterThan
-                );
-                if !relative
-                    && installation_admission::selected::fault_origins::classify(&source.kind)
-                        == machine_code::fault_origins::FaultOperation::Other
-                {
-                    return fail(
-                        "architectural fault source is not discharged by checked RAM/stack or CPL0",
-                    );
-                }
-            }
-            Trap::ExplicitCrashV1
-            | Trap::TrappingIntegerV1
-            | Trap::HostedExitReturnedV1
-            | Trap::HostedWriteFailureV1 => {
-                return fail("instruction retains an architectural trap or hosted failure route");
-            }
+        if let Some(failure) =
+            check_fatal_fault_instruction(selected.machine, source, &instruction, ordered_machines)
+        {
+            return failure;
         }
     }
     if physical_count != selected_count {
@@ -2734,34 +3449,42 @@ fn check_fatal_fault_exclusion_function(
     StreamedFatalFaultCheck::Verified
 }
 
+#[inline]
+fn record_instruction_traffic(
+    metrics: &mut AllocationTrafficMetrics,
+    instruction: &selected_instructions::SelectedInstruction,
+) {
+    metrics.total_instructions = metrics.total_instructions.saturating_add(1);
+    if let Some(selected_instructions::InstructionSlotRef::Frame(FrameSlotAccess {
+        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+        access,
+        ..
+    })) = instruction.kind.slot_ref()
+    {
+        match access {
+            FrameSlotAccessKind::Store { .. } => {
+                metrics.spill_stores = metrics.spill_stores.saturating_add(1);
+            }
+            FrameSlotAccessKind::Load { .. } => {
+                metrics.spill_reloads = metrics.spill_reloads.saturating_add(1);
+            }
+            FrameSlotAccessKind::Address => {}
+        }
+    }
+    if matches!(
+        instruction.kind,
+        SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::PackedCopy256Reg
+    ) {
+        metrics.register_copies = metrics.register_copies.saturating_add(1);
+    }
+}
+
 fn measure_function_traffic(function: &SelectedFunction) -> AllocationTrafficMetrics {
     let mut metrics = AllocationTrafficMetrics::default();
     for instruction in function.instructions_and_terminators() {
-        metrics.total_instructions = metrics.total_instructions.saturating_add(1);
-        if let Some(selected_instructions::InstructionSlotRef::Frame(FrameSlotAccess {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
-            access,
-            ..
-        })) = instruction.kind.slot_ref()
-        {
-            match access {
-                FrameSlotAccessKind::Store { .. } => {
-                    metrics.spill_stores = metrics.spill_stores.saturating_add(1);
-                }
-                FrameSlotAccessKind::Load { .. } => {
-                    metrics.spill_reloads = metrics.spill_reloads.saturating_add(1);
-                }
-                FrameSlotAccessKind::Address => {}
-            }
-        }
-        if matches!(
-            instruction.kind,
-            SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::PackedCopy128Reg
-                | SelectedInstructionKind::PackedCopy256Reg
-        ) {
-            metrics.register_copies = metrics.register_copies.saturating_add(1);
-        }
+        record_instruction_traffic(&mut metrics, instruction);
     }
     metrics
 }
@@ -2810,4 +3533,473 @@ fn audit_reuses_streamed_ranges_and_keeps_untouched_machine_facts() {
     let removed = retained_contracts(&base, vec![(updated, empty)]);
     assert!(removed.selected_value_ranges(updated).is_none());
     assert_eq!(removed.selected_value_ranges(retained), Some(old.as_ref()));
+}
+
+#[test]
+fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
+    use register_environment::baseline_target_register_environment;
+    use register_homes::{FunctionRegisterHomes, VirtualRegisterHome};
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedInstruction, SelectedInstructionProvenance,
+        SelectedLocalStorageSlot, SelectedOperand, SelectedTerminator, StackSlotReason,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerValue, OperationId, ScalarType, ValueId, WorkScheduleIdentity,
+    };
+    use terminal_psi::{SemanticFingerprint, VocabularyMarker};
+
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let physical = environment.physical();
+    let model = physical.model();
+    let rbx = model.view_named("rbx").unwrap();
+    let r12 = model.view_named("r12").unwrap();
+    let rax = model.view_named("rax").unwrap();
+    let rcx = model.view_named("rcx").unwrap();
+    let gpr_class = rax.class;
+    let u64_type = ScalarType::boolean_storage_type(64).unwrap();
+
+    let machine = MachineId::new(1).unwrap();
+    let psi = TerminalPsiIdentity {
+        vocabulary_marker: VocabularyMarker::CURRENT,
+        program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+    };
+    let contracts = Arc::new(SelectedProgramContracts::default());
+    let selections = OptimizationSelections::default();
+    let budget = OptimizationWorkBudget::new(100_000, 100_000, 100_000, 100_000, 100_000).unwrap();
+    let optimization_unit = OptimizationUnitIdentity::from_bytes([3; 32]);
+    let work_schedule = WorkScheduleIdentity::new(1).unwrap();
+    let custody = StagedOptimizedCustodyCore {
+        psi,
+        target,
+        entry: machine,
+        selection: selections.identity(),
+        budget_per_pass: budget,
+        optimization_unit,
+        work_schedule,
+        register_environment: environment.identity(),
+    };
+
+    let availability = materialize_availability_for_environment(
+        &environment,
+        AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews,
+        true,
+    )
+    .unwrap();
+    let declared_form_rules = DeclaredFormRules::resolve(&selections, target.architecture).unwrap();
+    let effect_catalog =
+        prepared_machine_effect_catalog(target, environment.constraints()).unwrap();
+    let view_info = build_view_info(physical);
+    let footprints = ViewUnitFootprints::from_model(model);
+    let abi_preservation = selected_abi_preservation(&environment).unwrap();
+    let abi = abi_preservation.kind;
+    let callee_saved_units = abi_preservation.convention.callee_saved.clone();
+    let native_callee_saved_set = UnitBitSet::from_units(&callee_saved_units);
+    let private_x64_callee_saved_set =
+        register_environment::private_x64_saved_units(physical).map(UnitBitSet::from_units);
+    let storage_catalog = selected_preservation_storage_catalog(&environment).unwrap();
+    let frame_constants =
+        crate::frame_layout::resolve_target_frame_constants(&environment, abi).unwrap();
+    let sp_units = model.view_named("rsp").unwrap().units.clone();
+    let mut sp_mask = RegisterMask::EMPTY;
+    for unit in &sp_units {
+        sp_mask.set(usize::from(unit.0));
+    }
+    let owner_register_units = Some(model.view_named("r12").unwrap().units.clone());
+    let owner_register_units_set = owner_register_units.as_deref().map(UnitBitSet::from_units);
+    let ipra_ctx = IpraContext::with_availability(&environment, &availability);
+
+    let session = PreparedAllocationSession {
+        psi,
+        work_schedule,
+        entry: machine,
+        target,
+        optimization_unit,
+        contracts: Arc::clone(&contracts),
+        ordered_machines: vec![machine],
+        environment: environment.clone(),
+        selections,
+        recovery_selections: Arc::from([]),
+        budget_per_pass: budget,
+        custody,
+        installations: None,
+        rule: None,
+        search: Default::default(),
+        availability,
+        declared_form_rules,
+        effect_catalog,
+        view_info,
+        footprints,
+        abi,
+        frame_constants,
+        stack_pointer_units_mask: Some(sp_mask),
+        link_units_mask: None,
+        demands_inline_units_ready: true,
+        callee_saved_units,
+        native_callee_saved_set,
+        private_x64_callee_saved_set,
+        storage_catalog,
+        physical_identity: [0; 32],
+        ipra_ctx,
+        owner_register_units,
+        owner_register_units_set,
+        fatal_fault_check: true,
+        retain_stage_inputs: false,
+        retain_readback: false,
+        has_fixed_activations: true,
+        collect_traffic_metrics: true,
+    };
+
+    let make_inst = |id: u32,
+                     kind: SelectedInstructionKind,
+                     semantic: selected_instructions::MachineSemanticKind,
+                     vregs: &[u32],
+                     provenance: SelectedInstructionProvenance| {
+        let (decl, spec, units) = session
+            .effect_catalog
+            .catalog()
+            .declarations
+            .iter()
+            .filter(|decl| decl.semantic == semantic)
+            .find_map(|decl| {
+                let (spec, units) = environment
+                    .constraints()
+                    .constraint_with_units(decl.constraint)?;
+                (spec.operands.len() == vregs.len()).then_some((decl, spec, units))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "no catalog declaration for {semantic:?} with {} operands",
+                    vregs.len()
+                )
+            });
+        let operands = spec
+            .operands
+            .iter()
+            .zip(vregs.iter().copied())
+            .map(|(op_spec, vreg)| SelectedOperand {
+                operand: op_spec.operand,
+                virtual_register: VirtualRegisterId(vreg),
+                access: op_spec.access,
+                class: op_spec.class,
+                fixed_view: op_spec.fixed_view,
+                tied_to: op_spec.tied_to,
+                early_clobber: op_spec.early_clobber,
+            })
+            .collect::<Vec<_>>()
+            .into();
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: decl.constraint,
+            operands,
+            implicit_uses: units.implicit_uses,
+            implicit_defs: units.implicit_defs,
+            clobbers: units.clobbers,
+            provenance,
+        }
+    };
+    let spill_slot = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(0),
+    };
+    let local_slot = LocalStorageSlotId::WideScratch {
+        operation: OperationId::new(1).unwrap(),
+        slot: 0,
+    };
+
+    let mut prov_port = SelectedInstructionProvenance::default();
+    prov_port.operations.push(OperationId::new(11).unwrap());
+    let mut prov_img = SelectedInstructionProvenance::default();
+    prov_img.operations.push(OperationId::new(12).unwrap());
+
+    use selected_instructions::MachineSemanticKind as Sem;
+    let insts = vec![
+        // 0: MaterializeI64 into callee-saved rbx (tests callee-saved write walk + IPRA).
+        make_inst(
+            0,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            Sem::MaterializeI64,
+            &[0],
+            SelectedInstructionProvenance::default(),
+        ),
+        // 1: CopyI64 into owner register r12 (tests copy traffic + owner register clobber).
+        make_inst(
+            1,
+            SelectedInstructionKind::CopyI64,
+            Sem::CopyI64,
+            &[0, 1],
+            SelectedInstructionProvenance::default(),
+        ),
+        // 2: FrameAddress of non-spill local slot (tests stable_address_loans + allocated_facts exposure).
+        make_inst(
+            2,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            Sem::FrameAddress,
+            &[2],
+            SelectedInstructionProvenance::default(),
+        ),
+        // 3: Spill store (tests spill_stores traffic).
+        make_inst(
+            3,
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(spill_slot),
+                byte_offset: 0,
+            },
+            Sem::Store64,
+            &[0, 2],
+            SelectedInstructionProvenance::default(),
+        ),
+        // 4: Spill reload (tests spill_reloads traffic).
+        make_inst(
+            4,
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(spill_slot),
+                byte_offset: 0,
+            },
+            Sem::Load64Frame,
+            &[3],
+            SelectedInstructionProvenance::default(),
+        ),
+        // 5: x86 bit-scan LeadingZerosU64 (tests allocated_facts scans).
+        make_inst(
+            5,
+            SelectedInstructionKind::LeadingZerosU64,
+            Sem::LeadingZerosU64,
+            &[3, 2],
+            SelectedInstructionProvenance::default(),
+        ),
+        // 6: ImageAddress PrivateFunction (tests private_references + image_origins).
+        make_inst(
+            6,
+            SelectedInstructionKind::ImageAddress {
+                reference: SelectedImageAddressReference::PrivateFunction {
+                    identity: function_identity::MachineFunctionIdentity::callback_thunk(psi, 0)
+                        .unwrap(),
+                },
+            },
+            Sem::ImageAddress,
+            &[2],
+            prov_img,
+        ),
+        // 7: PortWrite (tests port_writes).
+        make_inst(
+            7,
+            SelectedInstructionKind::PortWrite {
+                service: semantic_vocabulary::ServiceId::new(1).unwrap(),
+                port: 0x3f8,
+                value: 0x41,
+            },
+            Sem::PortWrite,
+            &[],
+            prov_port,
+        ),
+    ];
+    let term_inst = make_inst(
+        8,
+        SelectedInstructionKind::ReturnUnit,
+        Sem::ReturnUnit,
+        &[],
+        SelectedInstructionProvenance::default(),
+    );
+    let final_fn = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine,
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: vec![
+                SelectedLocalStorageSlot {
+                    id: spill_slot,
+                    byte_size: 8,
+                    alignment: 8,
+                    reason: StackSlotReason::RegisterSpill(VirtualRegisterId(0)),
+                },
+                SelectedLocalStorageSlot {
+                    id: local_slot,
+                    byte_size: 8,
+                    alignment: 8,
+                    reason: StackSlotReason::WideIntegerHome,
+                },
+            ],
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: (0..4)
+                .map(|id| VirtualRegister {
+                    id: VirtualRegisterId(id),
+                    scalar_type: u64_type,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(id),
+                        source_value: ValueId::new(id as u64 + 1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+                .collect(),
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: insts,
+            terminator: SelectedTerminator::Return {
+                instruction: term_inst,
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into(),
+    };
+    let homes = FunctionRegisterHomes {
+        machine,
+        assignments: vec![
+            VirtualRegisterHome {
+                virtual_register: VirtualRegisterId(0),
+                class: gpr_class,
+                view: rbx.id,
+            },
+            VirtualRegisterHome {
+                virtual_register: VirtualRegisterId(1),
+                class: gpr_class,
+                view: r12.id,
+            },
+            VirtualRegisterHome {
+                virtual_register: VirtualRegisterId(2),
+                class: gpr_class,
+                view: rax.id,
+            },
+            VirtualRegisterHome {
+                virtual_register: VirtualRegisterId(3),
+                class: gpr_class,
+                view: rcx.id,
+            },
+        ],
+    };
+
+    let effects = selected_instruction_analyses::PreparedFunctionEffects::for_streamed_function(
+        &final_fn,
+        &environment,
+        &session.effect_catalog,
+    )
+    .unwrap();
+    let mut scratch = session.new_worker_scratch();
+    let (machine_rows, _) = lower_single_function_rows(
+        0,
+        &final_fn,
+        &homes,
+        &effects,
+        physical,
+        &session.view_info,
+        &session.declared_form_rules,
+        &mut scratch.lowering,
+        &mut scratch.candidates,
+    )
+    .unwrap();
+    let machine_fn = machine_rows.functions().at(0);
+    let ipra = session.new_ipra_table();
+    let semantic = EmissionProgramFacts {
+        psi,
+        entry: machine,
+        functions: Arc::from([]),
+    };
+
+    let fused = session
+        .collect_post_allocation_facts_fused(
+            &final_fn,
+            &homes,
+            3,
+            machine_fn,
+            false,
+            &ipra,
+            true,
+            false,
+            &semantic,
+            true,
+            &mut scratch,
+        )
+        .unwrap()
+        .expect("aligned function must take the fused 1-pass sweep");
+    let indiv = session
+        .collect_post_allocation_facts_individual(
+            &final_fn,
+            &homes,
+            machine_fn,
+            false,
+            &ipra,
+            true,
+            false,
+            &semantic,
+            true,
+            &mut scratch,
+        )
+        .unwrap();
+
+    assert_eq!(fused.ipra_clobbers, indiv.ipra_clobbers);
+    assert_eq!(
+        fused.write_walk.requirements(),
+        indiv.write_walk.requirements()
+    );
+    let mut fused_trav = DirectTraversal::new(physical, &session.callee_saved_units);
+    fused_trav.merge_walk(fused.write_walk).unwrap();
+    let mut indiv_trav = DirectTraversal::new(physical, &session.callee_saved_units);
+    indiv_trav.merge_walk(indiv.write_walk).unwrap();
+    assert_eq!(
+        register_writes_work::usage(&fused_trav).unwrap(),
+        register_writes_work::usage(&indiv_trav).unwrap()
+    );
+    assert_eq!(
+        register_writes_work::extent(&fused_trav).unwrap(),
+        register_writes_work::extent(&indiv_trav).unwrap()
+    );
+    assert_eq!(fused.callee_save_storage, indiv.callee_save_storage);
+    assert_eq!(fused.demands, indiv.demands);
+    assert_eq!(fused.layout, indiv.layout);
+    assert_eq!(fused.protocol, indiv.protocol);
+    assert_eq!(fused.assembly_return_result, indiv.assembly_return_result);
+    assert_eq!(fused.termination_result, indiv.termination_result);
+    assert_eq!(fused.call_origins, indiv.call_origins);
+    assert_eq!(fused.foreign_calls, indiv.foreign_calls);
+    assert_eq!(fused.internal_calls, indiv.internal_calls);
+    assert_eq!(fused.boundary_settlements, indiv.boundary_settlements);
+    assert_eq!(fused.image_origins, indiv.image_origins);
+    assert_eq!(fused.temporary_stack, indiv.temporary_stack);
+    assert_eq!(fused.port_writes, indiv.port_writes);
+    assert_eq!(fused.private_references, indiv.private_references);
+    assert_eq!(fused.import_locators, indiv.import_locators);
+    assert_eq!(fused.has_aarch64_cpu_probe, indiv.has_aarch64_cpu_probe);
+    assert_eq!(
+        fused.fixed_activation_bindings,
+        indiv.fixed_activation_bindings
+    );
+    assert_eq!(fused.modifies_owner_register, indiv.modifies_owner_register);
+    assert!(fused.modifies_owner_register);
+    assert_eq!(
+        fused.has_park_fixed_activation,
+        indiv.has_park_fixed_activation
+    );
+    assert_eq!(fused.park_boundaries, indiv.park_boundaries);
+    assert_eq!(fused.fatal_fault_check, indiv.fatal_fault_check);
+    assert_eq!(fused.traffic.spill_stores, indiv.traffic.spill_stores);
+    assert_eq!(fused.traffic.spill_reloads, indiv.traffic.spill_reloads);
+    assert_eq!(fused.traffic.register_copies, indiv.traffic.register_copies);
+    assert_eq!(
+        fused.traffic.total_instructions,
+        indiv.traffic.total_instructions
+    );
+    assert_eq!(fused.traffic.spill_stores, 1);
+    assert_eq!(fused.traffic.spill_reloads, 1);
+    assert_eq!(fused.traffic.register_copies, 1);
+    assert_eq!(fused.traffic.total_instructions, 9);
+    assert_eq!(fused.demands.stable_address_loans, vec![local_slot]);
+    assert_eq!(fused.port_writes.as_ref().unwrap().len(), 1);
+    assert_eq!(fused.private_references.len(), 1);
 }

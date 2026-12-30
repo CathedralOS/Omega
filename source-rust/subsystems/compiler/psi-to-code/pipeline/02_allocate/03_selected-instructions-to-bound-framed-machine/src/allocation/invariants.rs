@@ -187,6 +187,7 @@ pub(crate) fn verify_selected_value_ranges_contracts(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_streamed_function_invariants(
     contracts: &selected_instructions::SelectedProgramContracts,
     value_ranges: Option<&selected_instructions::SelectedValueRanges>,
@@ -196,13 +197,21 @@ pub(crate) fn verify_streamed_function_invariants(
     environment: &ValidatedTargetRegisterEnvironment,
     footprints: &ViewUnitFootprints,
     scratch: &mut StreamedInvariantScratch,
+    skip_selected_invariants: bool,
 ) -> Result<(), PostAllocationInvariantError> {
-    verify_selected_function_invariants_with_scratch(function, &mut scratch.selected)
-        .map_err(PostAllocationInvariantError::Selected)?;
-    if let Some(value_ranges) =
-        value_ranges.or_else(|| contracts.selected_value_ranges(function.machine))
+    if !skip_selected_invariants {
+        verify_selected_function_invariants_with_scratch(function, &mut scratch.selected)
+            .map_err(PostAllocationInvariantError::Selected)?;
+        if let Some(value_ranges) =
+            value_ranges.or_else(|| contracts.selected_value_ranges(function.machine))
+        {
+            verify_selected_function_value_ranges(function, value_ranges)
+                .map_err(PostAllocationInvariantError::Selected)?;
+        }
+    } else if value_ranges.is_none()
+        && let Some(contract_ranges) = contracts.selected_value_ranges(function.machine)
     {
-        verify_selected_function_value_ranges(function, value_ranges)
+        verify_selected_function_value_ranges(function, contract_ranges)
             .map_err(PostAllocationInvariantError::Selected)?;
     }
     if function.machine != ranges.machine || function.machine != homes.machine {

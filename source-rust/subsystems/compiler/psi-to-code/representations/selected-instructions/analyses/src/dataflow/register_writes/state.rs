@@ -128,6 +128,166 @@ impl FunctionWriteWalk {
     }
 }
 
+/// Incremental single-function callee-saved write walker driven by a fused
+/// post-allocation sweep over `(block, instruction)` pairs, reusing a caller's
+/// dense `home_of` lookup and precomputed `UnitBitSet`.
+pub struct StreamedWriteWalk<'model> {
+    physical: &'model ValidatedPhysicalRegisterModel,
+    callee_saved: &'model UnitBitSet,
+    machine: semantic_vocabulary::MachineId,
+    hardware_entry: bool,
+    units: ModifiedUnitWitnesses,
+    block_count: u64,
+    instruction_count: u64,
+    operand_count: u64,
+    write_count: u64,
+    witness_count: u64,
+}
+
+impl<'model> StreamedWriteWalk<'model> {
+    pub fn begin(
+        physical: &'model ValidatedPhysicalRegisterModel,
+        callee_saved: &'model UnitBitSet,
+        machine: semantic_vocabulary::MachineId,
+        hardware_entry: bool,
+    ) -> Self {
+        Self {
+            physical,
+            callee_saved,
+            machine,
+            hardware_entry,
+            units: ModifiedUnitWitnesses::new(),
+            block_count: 0,
+            instruction_count: 0,
+            operand_count: 0,
+            write_count: 0,
+            witness_count: 0,
+        }
+    }
+
+    #[inline]
+    pub fn begin_block(&mut self) -> Result<(), AllocatedCalleeSavedRequirementError> {
+        if self.hardware_entry {
+            return Ok(());
+        }
+        self.block_count = add(self.block_count, 1)?;
+        Ok(())
+    }
+
+    #[inline]
+    pub fn visit_instruction(
+        &mut self,
+        block: SelectedBlockId,
+        instruction: &SelectedInstruction,
+        home_of: &[Option<(
+            register_model::RegisterClassId,
+            register_model::RegisterViewId,
+        )>],
+    ) -> Result<(), AllocatedCalleeSavedRequirementError> {
+        if self.hardware_entry {
+            return Ok(());
+        }
+        self.instruction_count = add(self.instruction_count, 1)?;
+        let model = self.physical.model();
+        for operand in &instruction.operands {
+            self.operand_count = add(self.operand_count, 1)?;
+            if !matches!(
+                operand.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                continue;
+            }
+            let Some((home_class, home_view)) = home_of
+                .get(operand.virtual_register.0 as usize)
+                .copied()
+                .flatten()
+            else {
+                return Err(AllocatedCalleeSavedRequirementError::MissingHome {
+                    function: self.machine,
+                    virtual_register: operand.virtual_register,
+                });
+            };
+            let view = if home_class == operand.class
+                && operand.fixed_view.is_none_or(|fixed| fixed == home_view)
+            {
+                model
+                    .view(home_view)
+                    .filter(|view| view.class == operand.class)
+            } else {
+                None
+            }
+            .ok_or(
+                AllocatedCalleeSavedRequirementError::UnknownOrIncompatibleView {
+                    function: self.machine,
+                    virtual_register: operand.virtual_register,
+                    view: home_view,
+                },
+            )?;
+            let witness = CalleeSavedModificationWitness::OperandDefinition {
+                block,
+                instruction: instruction.id,
+                operand: operand.operand,
+                virtual_register: operand.virtual_register,
+                home_view,
+                write_semantics: view.write_semantics,
+            };
+            self.scan_units(&view.write_units, witness)?;
+        }
+        self.scan_units(
+            &instruction.implicit_defs,
+            CalleeSavedModificationWitness::ImplicitDefinition {
+                block,
+                instruction: instruction.id,
+            },
+        )?;
+        self.scan_units(
+            &instruction.clobbers,
+            CalleeSavedModificationWitness::ImplicitClobber {
+                block,
+                instruction: instruction.id,
+            },
+        )
+    }
+
+    #[inline]
+    fn scan_units(
+        &mut self,
+        writes: &[RegisterUnitId],
+        witness: CalleeSavedModificationWitness,
+    ) -> Result<(), AllocatedCalleeSavedRequirementError> {
+        for &unit in writes {
+            self.write_count = add(self.write_count, 1)?;
+            if self.callee_saved.contains(unit) {
+                self.witness_count = add(self.witness_count, 1)?;
+                self.units.push(unit, witness);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> FunctionWriteWalk {
+        let sorted = self.units.into_sorted_units();
+        FunctionWriteWalk {
+            requirements: FunctionAllocatedCalleeSavedRequirements {
+                machine: self.machine,
+                modified_units: sorted
+                    .into_iter()
+                    .map(|(unit, witnesses)| AllocatedCalleeSavedUnitRequirement {
+                        unit,
+                        witnesses,
+                    })
+                    .collect(),
+            },
+            function_count: 1,
+            block_count: self.block_count,
+            instruction_count: self.instruction_count,
+            operand_count: self.operand_count,
+            write_count: self.write_count,
+            witness_count: self.witness_count,
+        }
+    }
+}
+
 pub struct DirectTraversal<'model> {
     // Target model and callee-saved membership filter.
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
