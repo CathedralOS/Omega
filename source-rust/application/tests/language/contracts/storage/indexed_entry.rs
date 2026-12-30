@@ -2,6 +2,37 @@
 // Changing the store to hit the observed cell must invalidate preservation.
 use super::program;
 
+#[test]
+fn a_named_indexed_postcondition_keeps_a_resultless_store_executable() {
+    let source = r"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let at_cell(bytes: @[u8; 64], position: u64, expected: u8): |proof|::Strict<0> =
+    bytes[position] == expected;
+
+machine write(bytes: @mutable [u8; 64], position: u64, value: u8)
+    requires position < 64
+    ensures at_cell(bytes, position, value)
+{
+    bytes[position] = value;
+}
+
+machine check_value(value: u8) crashes? Trap {
+    transition value == 7 { true -> {}, false -> { crash Trap; } }
+}
+
+machine main() crashes? Trap {
+    mutable bytes: [u8; 64];
+    write(@mutable bytes, 5, 7);
+    check_value(bytes[5]);
+}";
+    program::assert_silent_return(source);
+    let wrong = source.replace("bytes[position] = value", "bytes[position] = 0");
+    let (output, report) = program::invoke(&wrong, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
 const PRESERVE: &str = r"
 machine write_later(bytes: @mutable [u8; 64], index: u64, earlier: u64, value: u8)
     requires earlier < index && index < 64
@@ -130,14 +161,38 @@ fn a_forwarded_selector_keeps_the_header_snapshot_across_disjoint_writes() {
     program::assert_silent_return(SUFFIX);
 }
 
-#[test]
-fn an_inferred_input_snapshot_is_rechecked_on_every_arrival() {
-    let without_saved = SUFFIX
+fn preserving_suffix() -> String {
+    SUFFIX
         .replace(", saved: u8", "")
         .replace("requires bytes[earlier] == saved", "")
         .replace("== saved", "== old(bytes[earlier])")
         .replace(", saved)", ")")
-        .replace("let saved: u8 = bytes[1];", "");
+        .replace("let saved: u8 = bytes[1];", "")
+}
+
+#[test]
+fn a_recursive_call_uses_the_postcondition_for_the_forwarded_index() {
+    let helper = PRESERVE.split_once("machine main").unwrap().0;
+    let suffix = preserving_suffix().replace(
+        "bytes[position] = value;",
+        "write_later(bytes, position, earlier, value);",
+    );
+    program::assert_silent_return(&format!("{helper}{suffix}"));
+    let overwrite = helper
+        .replace(
+            "ensures bytes[earlier] == old(bytes[earlier])",
+            "ensures bytes[earlier] == value",
+        )
+        .replace("bytes[index] = value", "bytes[earlier] = value");
+    let (output, report) =
+        program::invoke(&format!("{overwrite}{suffix}"), &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
+#[test]
+fn an_inferred_input_snapshot_is_rechecked_on_every_arrival() {
+    let without_saved = preserving_suffix();
     program::assert_silent_return(&without_saved);
     let overwritten = without_saved.replace("bytes[position] = value", "bytes[earlier] = value");
     let (output, report) = program::invoke(&overwritten, &["--check", "--verify"]);
@@ -162,7 +217,9 @@ fn erased_snapshot_inputs_follow_their_own_arrival_arguments() {
 
 #[test]
 fn an_inclusive_bound_does_not_protect_the_selected_byte_on_the_backedge() {
-    let overlap = SUFFIX.replace("earlier < position", "earlier <= position");
+    // Keep the selector in bounds even at the terminal position so the
+    // failure is the overlapping store, not formation of the contract.
+    let overlap = SUFFIX.replace("earlier < position", "earlier < 64 && earlier <= position");
     let (output, report) = program::invoke(&overlap, &["--check", "--verify"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("cannot prove requires"), "{report}");

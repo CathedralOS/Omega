@@ -342,6 +342,11 @@ impl<'a> Storage<'a> {
             .map(|argument| self.argument(argument, concerns))
             .collect::<Checked<Vec<_>>>()?;
         Ok(AtJoin {
+            edge: if let ProgramPoint::Edge(edge) = point {
+                Some(edge)
+            } else {
+                None
+            },
             inputs: AtCall {
                 storage: self,
                 references,

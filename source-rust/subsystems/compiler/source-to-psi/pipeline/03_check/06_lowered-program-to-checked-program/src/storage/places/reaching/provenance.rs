@@ -102,7 +102,6 @@ impl<'a> Storage<'a> {
         leaf: &Lineage,
         budget: &Reaching,
     ) -> Option<ValueId> {
-        use terminal_semantics::plain_affine::IndexRelation;
         let observations = &self.observations[index(block.get())];
         if let Some(value) = observations.entry_value(leaf) {
             return Some(value);
@@ -115,40 +114,58 @@ impl<'a> Storage<'a> {
         {
             return None;
         }
-        let (use_block, _) = self.graph.locate(budget.used?).ok()?;
         let start = observations
             .at_entry
             .partition_point(|(path, _)| path.root < leaf.root);
+        observations.at_entry[start..]
+            .iter()
+            .take_while(|(path, _)| path.root == leaf.root)
+            .find_map(|(path, value)| {
+                self.same_indexed_snapshot(block, path, leaf, budget)
+                    .then_some(*value)
+            })
+    }
+
+    /// Two spellings of one cell can use different forwarded indices. Check
+    /// both evaluations at the observation point, including on loop backedges.
+    pub(super) fn same_indexed_snapshot(
+        &self,
+        block: BlockId,
+        path: &Lineage,
+        leaf: &Lineage,
+        budget: &Reaching,
+    ) -> bool {
+        use terminal_semantics::plain_affine::IndexRelation;
+        if path.root != leaf.root || path.segments.len() != leaf.segments.len() {
+            return false;
+        }
+        let Some((use_block, _)) = budget.used.and_then(|point| self.graph.locate(point).ok())
+        else {
+            return false;
+        };
         self.with_index_relations(|relations| {
             budget.crossed_entries.with_bool_slice(|crossed| {
-                observations.at_entry[start..]
-                    .iter()
-                    .take_while(|(path, _)| path.root == leaf.root)
-                    .find_map(|(path, value)| {
-                        if path.segments.len() != leaf.segments.len() {
-                            return None;
+                for (stored, requested) in path.segments.iter().zip(&leaf.segments) {
+                    for segment in [stored, requested] {
+                        if let Segment::RuntimeIndex { selector } = segment
+                            && !relations.same_evaluation(*selector, block, use_block, crossed)
+                        {
+                            return false;
                         }
-                        for (stored, requested) in path.segments.iter().zip(&leaf.segments) {
-                            for segment in [stored, requested] {
-                                if let Segment::RuntimeIndex { selector } = segment
-                                    && !relations
-                                        .same_evaluation(*selector, block, use_block, crossed)
-                                {
-                                    return None;
-                                }
-                            }
-                            if stored != requested
-                                && relations.relation(
-                                    block,
-                                    backing_index_selector(stored)?,
-                                    backing_index_selector(requested)?,
-                                ) != IndexRelation::Equal
-                            {
-                                return None;
-                            }
+                    }
+                    if stored != requested {
+                        let (Some(left), Some(right)) = (
+                            backing_index_selector(stored),
+                            backing_index_selector(requested),
+                        ) else {
+                            return false;
+                        };
+                        if relations.relation(block, left, right) != IndexRelation::Equal {
+                            return false;
                         }
-                        Some(*value)
-                    })
+                    }
+                }
+                true
             })
         })
     }

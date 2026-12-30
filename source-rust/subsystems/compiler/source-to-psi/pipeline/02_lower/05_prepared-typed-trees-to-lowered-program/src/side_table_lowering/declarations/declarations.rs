@@ -1487,6 +1487,9 @@ pub(crate) fn lower_declarations_and_signatures(
     }
     let is_quotient_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         let syntax = context.syntax;
+        if has_writable_parameter(syntax, decl) {
+            return false;
+        }
         let has_math_fact = |contracts_span| {
             syntax
                 .items

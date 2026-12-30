@@ -571,11 +571,46 @@ fn data_item_is_mathematical_only(
         })
 }
 
+/// Referent mutation is an operational obligation even for a resultless
+/// machine whose only clause is an application of a named predicate.
+pub(super) fn has_writable_parameter(
+    syntax: &syntax_trees::SyntaxTrees,
+    machine: &syntax_trees::item::Machine,
+) -> bool {
+    use language_core::{BindingRelevance, ReferenceAccess};
+    use syntax_trees::types::TypeReferenceNode;
+    syntax
+        .items
+        .state_handles(machine.states)
+        .iter()
+        .any(|&handle| {
+            let state = syntax.items.state(handle);
+            syntax
+                .items
+                .state_parameters(state.parameters)
+                .iter()
+                .any(|&parameter| {
+                    let formal = syntax.items.state_parameter(parameter);
+                    formal.relevance != BindingRelevance::Erased
+                        && matches!(
+                            syntax.type_references.type_reference(formal.type_reference),
+                            TypeReferenceNode::Reference {
+                                access: ReferenceAccess::Mutable | ReferenceAccess::WriteOnly,
+                                ..
+                            }
+                        )
+                })
+        })
+}
+
 pub(super) fn is_mathematical_proof_only_machine(
     context: &SideTableContext<'_>,
     machine_declaration: &syntax_trees::item::Machine,
 ) -> bool {
     let syntax = context.syntax;
+    if has_writable_parameter(syntax, machine_declaration) {
+        return false;
+    }
     if let &[state_handle] = syntax.items.state_handles(machine_declaration.states) {
         let state = syntax.items.state(state_handle);
         let mut visiting = Vec::new();

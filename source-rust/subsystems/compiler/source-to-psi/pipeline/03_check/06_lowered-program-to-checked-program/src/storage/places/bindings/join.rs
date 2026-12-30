@@ -6,6 +6,9 @@ use super::call::AtCall;
 /// Block contracts use the same captured storage reads as call contracts. Their
 /// scalar names are canonical IDs in this machine, rather than a callee lane.
 pub(crate) struct AtJoin<'s, 'a> {
+    /// The transfer being proved. Diagnostics may refer to its obligation
+    /// instead, and an observation at the header itself has no transfer.
+    pub(in crate::storage::places) edge: Option<EdgeId>,
     pub(in crate::storage::places) inputs: AtCall<'s, 'a>, // Structural argument bindings for the destination block's header parameters.
     pub(in crate::storage::places) renaming: &'s [(ValueId, ValueId)], // `(destination_param, incoming_actual)` scalar edge renaming pairs.
     /// The destination's entry reads, each standing on this edge for what
@@ -137,7 +140,7 @@ impl<'a> AtJoin<'_, 'a> {
             .checked(actual, storage.machine, inputs.concerns)
             .map_err(crate::Unbound::Refused)?;
         if actual == selector
-            && let Construct::Edge(edge) = inputs.concerns
+            && let Some(edge) = self.edge
             && let ValueOrigin::BlockParameter { block, .. } = row.origin
             && let Some(position) = storage
                 .block(block)
