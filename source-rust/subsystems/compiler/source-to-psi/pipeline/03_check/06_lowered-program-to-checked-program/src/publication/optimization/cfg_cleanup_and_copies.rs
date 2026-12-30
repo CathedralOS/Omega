@@ -2,12 +2,24 @@
 
 use super::*;
 
-/// Collects values referenced by proof tables, contracts, or qualification
-/// records so optimization keeps their definitions intact for re-checking.
-pub(super) fn protected_values(
+/// Collects values referenced by proof tables, contracts, or pre-indexed
+/// scalar qualification records so optimization keeps their definitions intact
+/// for re-checking.
+pub(super) fn protected_values_with_qualification_slice(
     machine: &TerminalMachine,
     tables: &MachineTables,
-    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+    qualification_values: &[ValueId],
+) -> IdSet<ValueId> {
+    let mut protected = protected_values_without_qualifications(machine, tables);
+    for &value_id in qualification_values {
+        protected.insert(value_id);
+    }
+    protected
+}
+
+fn protected_values_without_qualifications(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
 ) -> IdSet<ValueId> {
     let mut protected = IdSet::default();
     // Branch cleanup can unwrap the condition used to reach a crash. Its
@@ -115,18 +127,6 @@ pub(super) fn protected_values(
             });
         }
     }
-    for coercion in &scalar_qualifications.coercions {
-        if coercion.machine == machine.id {
-            protected.insert(coercion.source);
-            protected.insert(coercion.destination);
-        }
-    }
-    for returned in &scalar_qualifications.returns {
-        if returned.machine == machine.id {
-            protected.insert(returned.source);
-            protected.insert(returned.result);
-        }
-    }
     if let Some(terminal_psi::TerminalRankedScc::Natural(cycles)) = &machine.ranked_scc {
         for cycle in cycles {
             for (_, observation) in cycle.observations.iter() {
@@ -197,7 +197,17 @@ pub(super) fn block_index(id: BlockId) -> usize {
 /// Simplifies conditionals with negated conditions (swapping arms), constant
 /// conditions, or identical arms when any dropped edge has no proof check and
 /// its target stays reachable elsewhere.
+#[cfg(test)]
 pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut MachineTables) {
+    let mut snapshot = LazyMachineSnapshot::default();
+    cleanup_control_flow_lazy(machine, tables, &mut snapshot);
+}
+
+pub(super) fn cleanup_control_flow_lazy(
+    machine: &mut TerminalMachine,
+    tables: &mut MachineTables,
+    snapshot: &mut LazyMachineSnapshot,
+) {
     let mut boolean_constants: IdTable<ValueId, Option<bool>> =
         runtime_value_table(machine, tables, None);
     let mut boolean_unwraps: IdTable<ValueId, Option<(ValueId, bool)>> =
@@ -363,32 +373,54 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
     }
     let owed_edges = obligation_edges(machine, tables);
     let mut swapped_pairs: Vec<(EdgeId, EdgeId)> = Vec::new();
-    for block in &mut machine.blocks {
-        if let Terminator::Conditional {
-            condition,
-            when_true,
-            when_false,
-        } = &mut block.terminator
+    for block_slot in 0..machine.blocks.len() {
+        let unwrap_edit = match &machine.blocks[block_slot].terminator {
+            Terminator::Conditional {
+                condition,
+                when_true,
+                when_false,
+            }
             // Keep the branch condition when either outgoing edge forwards it
             // directly as a block argument (short-circuit `&&` / `||` joins).
             // Unwrapping cannot eliminate the defining op while the edge still
             // passes it, and would replace the direct `condition == true/false`
             // branch fact that join inference renames onto the join parameter.
-            && !when_true.arguments.contains(condition)
-            && !when_false.arguments.contains(condition)
-        {
-            let mut unwrapped = *condition;
-            let mut flipped = false;
-            let mut steps = 0usize;
-            while let Some(Some((inner, flips))) = boolean_unwraps.get(unwrapped).copied() {
-                if inner == unwrapped || steps >= 16 {
-                    break;
+            if !when_true.arguments.contains(condition)
+                && !when_false.arguments.contains(condition) =>
+            {
+                let mut unwrapped = *condition;
+                let mut flipped = false;
+                let mut steps = 0usize;
+                while let Some(Some((inner, flips))) = boolean_unwraps.get(unwrapped).copied() {
+                    if inner == unwrapped || steps >= 16 {
+                        break;
+                    }
+                    unwrapped = inner;
+                    flipped ^= flips;
+                    steps += 1;
                 }
-                unwrapped = inner;
-                flipped ^= flips;
-                steps += 1;
+                (unwrapped != *condition).then_some((unwrapped, flipped))
             }
-            if unwrapped != *condition {
+            Terminator::Conditional { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => None,
+        };
+        if let Some((unwrapped, flipped)) = unwrap_edit {
+            snapshot.ensure_machine(machine);
+            if let Terminator::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } = &mut machine.blocks[block_slot].terminator
+            {
                 *condition = unwrapped;
                 if flipped {
                     swapped_pairs.push((when_true.edge, when_false.edge));
@@ -396,19 +428,30 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
                 }
             }
         }
-        let take_true = match &block.terminator {
+        let fold_target = match &machine.blocks[block_slot].terminator {
             Terminator::Conditional {
                 condition,
                 when_true,
                 when_false,
             } => {
-                if let Some(Some(value)) = boolean_constants.get(*condition).copied() {
-                    Some(value)
-                } else if same_successor_effect(when_true, when_false) {
-                    Some(true)
-                } else {
-                    None
-                }
+                let take_true =
+                    if let Some(Some(value)) = boolean_constants.get(*condition).copied() {
+                        Some(value)
+                    } else if same_successor_effect(when_true, when_false) {
+                        Some(true)
+                    } else {
+                        None
+                    };
+                take_true.and_then(|take_true| {
+                    let (dead_edge, dead_target) = if take_true {
+                        (when_false.edge, when_false.target)
+                    } else {
+                        (when_true.edge, when_true.target)
+                    };
+                    let target_slot = block_index(dead_target);
+                    (!owed_edges.contains(dead_edge) && incoming_count[target_slot] > 1)
+                        .then_some((take_true, dead_edge, target_slot))
+                })
             }
             Terminator::EliminateEmpty { .. }
             | Terminator::InvokeNoNormal { .. }
@@ -421,46 +464,17 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
             | Terminator::Crash { .. }
             | Terminator::PrivilegeExit { .. } => None,
         };
-        let Some(take_true) = take_true else {
+        let Some((take_true, dead_edge, target_slot)) = fold_target else {
             continue;
         };
-        let (dead_edge, dead_target) = match &block.terminator {
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                if take_true {
-                    (when_false.edge, when_false.target)
-                } else {
-                    (when_true.edge, when_true.target)
-                }
-            }
-            Terminator::EliminateEmpty { .. }
-            | Terminator::InvokeNoNormal { .. }
-            | Terminator::ExternalCompletion { .. }
-            | Terminator::Jump { .. }
-            | Terminator::StructuralCase { .. }
-            | Terminator::Return { .. }
-            | Terminator::ReturnUnit { .. }
-            | Terminator::ReturnStructural { .. }
-            | Terminator::Crash { .. }
-            | Terminator::PrivilegeExit { .. } => unreachable!(),
-        };
-        if owed_edges.contains(dead_edge) {
-            continue;
-        }
-        let target_slot = block_index(dead_target);
-        if incoming_count[target_slot] <= 1 {
-            continue;
-        }
         incoming_count[target_slot] -= 1;
+        snapshot.ensure_machine(machine);
         let Terminator::Conditional {
             when_true,
             when_false,
             ..
         } = std::mem::replace(
-            &mut block.terminator,
+            &mut machine.blocks[block_slot].terminator,
             Terminator::ReturnUnit {
                 edge: dead_edge,
                 cleanup_actions: terminal_psi::ThinList::new(),
@@ -469,7 +483,7 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
         else {
             unreachable!()
         };
-        block.terminator = jump_from_successor(if take_true {
+        machine.blocks[block_slot].terminator = jump_from_successor(if take_true {
             when_true.into_inner()
         } else {
             when_false.into_inner()
@@ -497,13 +511,15 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
                         let new_id = terminal_semantics::control_graph::control_cycle_identity(
                             machine, cycle,
                         );
-                        for (_, row) in tables.obligations.iter_mut() {
-                            match &mut row.kind {
+                        let mut needs_obligation_update = false;
+                        for (_, row) in tables.obligations.iter() {
+                            match &row.kind {
                                 ObligationKind::WellFoundedness { component }
                                 | ObligationKind::RankComparison { component, .. }
                                     if *component == old_id =>
                                 {
-                                    *component = new_id;
+                                    needs_obligation_update = true;
+                                    break;
                                 }
                                 ObligationKind::Claim { .. }
                                 | ObligationKind::Loan { .. }
@@ -526,6 +542,40 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
                                 | ObligationKind::CrashCoverage { .. }
                                 | ObligationKind::WellFoundedness { .. }
                                 | ObligationKind::RankComparison { .. } => {}
+                            }
+                        }
+                        if needs_obligation_update {
+                            snapshot.ensure_obligations(tables);
+                            for (_, row) in tables.obligations.iter_mut() {
+                                match &mut row.kind {
+                                    ObligationKind::WellFoundedness { component }
+                                    | ObligationKind::RankComparison { component, .. }
+                                        if *component == old_id =>
+                                    {
+                                        *component = new_id;
+                                    }
+                                    ObligationKind::Claim { .. }
+                                    | ObligationKind::Loan { .. }
+                                    | ObligationKind::RestorationWindow { .. }
+                                    | ObligationKind::DomainDebt { .. }
+                                    | ObligationKind::EstablishmentDebt { .. }
+                                    | ObligationKind::ExecutableMembership { .. }
+                                    | ObligationKind::IrrefutableCase { .. }
+                                    | ObligationKind::IntegerWidthPositive { .. }
+                                    | ObligationKind::RecordIndexCompatibility { .. }
+                                    | ObligationKind::TheoremRequirement { .. }
+                                    | ObligationKind::CallRequirement { .. }
+                                    | ObligationKind::CollectionRequirement { .. }
+                                    | ObligationKind::OperationSafety { .. }
+                                    | ObligationKind::AssemblyInstructionContract { .. }
+                                    | ObligationKind::DataDomain { .. }
+                                    | ObligationKind::ArrivalInvariant { .. }
+                                    | ObligationKind::NormalGuarantee { .. }
+                                    | ObligationKind::PublishedGuarantee { .. }
+                                    | ObligationKind::CrashCoverage { .. }
+                                    | ObligationKind::WellFoundedness { .. }
+                                    | ObligationKind::RankComparison { .. } => {}
+                                }
                             }
                         }
                     }
@@ -561,13 +611,45 @@ pub(super) fn resolve_alias(
     value
 }
 
-pub(super) fn apply_substitutions(
+pub(super) fn apply_substitutions_lazy(
     machine: &mut TerminalMachine,
     aliases: &IdTable<ValueId, Option<ValueId>>,
     has_aliases: bool,
+    snapshot: &mut LazyMachineSnapshot,
 ) {
     if !has_aliases {
         return;
+    }
+    if !snapshot.has_machine() {
+        let mut will_change = false;
+        for block in &mut machine.blocks {
+            for operation in &mut block.operations {
+                operation.kind.map_scalar_uses(&mut |id| {
+                    if resolve_alias(id, aliases) != id {
+                        will_change = true;
+                    }
+                    id
+                });
+                if will_change {
+                    break;
+                }
+            }
+            if will_change {
+                break;
+            }
+            block.terminator.visit_scalar_uses(&mut |id| {
+                if resolve_alias(id, aliases) != id {
+                    will_change = true;
+                }
+            });
+            if will_change {
+                break;
+            }
+        }
+        if !will_change {
+            return;
+        }
+        snapshot.ensure_machine(machine);
     }
     let mut substitute = |id: ValueId| resolve_alias(id, aliases);
     for block in &mut machine.blocks {
@@ -614,12 +696,12 @@ pub(super) fn is_int_all_ones(scalar_type: ScalarType, value: IntegerValue) -> b
 /// `x & x` / `x | x`, pure integer constant identities such as `x +% 0`,
 /// `x *% 1`, `x & ~0`, `x | 0`, `x ^ 0`, `x <<% 0`, `x >>% 0`, and block
 /// parameters receiving the same machine parameter on every edge).
-pub(super) fn propagate_copies(
+pub(super) fn propagate_copies_lazy(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
-    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+    protected_cache: &mut LazyProtectedValues<'_>,
+    snapshot: &mut LazyMachineSnapshot,
 ) {
-    let protected = protected_values(machine, tables, scalar_qualifications);
     let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
         runtime_value_table(machine, tables, None);
     let mut involutions: IdTable<ValueId, Option<InvolutionDef>> =
@@ -946,9 +1028,6 @@ pub(super) fn propagate_copies(
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
-            if protected.contains(result.id) {
-                continue;
-            }
             let forwarded =
                 match operation.kind {
                     OperationKind::ScalarRepresentationView {
@@ -1253,6 +1332,7 @@ pub(super) fn propagate_copies(
                 let resolved_target = resolve_alias(target, &aliases);
                 if value_types.get(resolved_target).copied().flatten() == Some(result.value_type())
                     && resolved_target != result.id
+                    && !protected_cache.get(machine, tables).contains(result.id)
                     && let Some(slot) = aliases.get_mut(result.id)
                 {
                     *slot = Some(resolved_target);
@@ -1316,12 +1396,10 @@ pub(super) fn propagate_copies(
                 continue;
             }
             for (position, formal) in block.parameters.iter().enumerate() {
-                if protected.contains(formal.id) {
-                    continue;
-                }
                 if let UniformArg::Single(source) = param_lattice[param_start + position]
                     && machine_parameters.contains(source)
                     && value_types.get(source).copied().flatten() == Some(formal.value_type())
+                    && !protected_cache.get(machine, tables).contains(formal.id)
                     && let Some(slot) = aliases.get_mut(formal.id)
                 {
                     *slot = Some(source);
@@ -1331,5 +1409,5 @@ pub(super) fn propagate_copies(
         }
     }
 
-    apply_substitutions(machine, &aliases, has_aliases);
+    apply_substitutions_lazy(machine, &aliases, has_aliases, snapshot);
 }

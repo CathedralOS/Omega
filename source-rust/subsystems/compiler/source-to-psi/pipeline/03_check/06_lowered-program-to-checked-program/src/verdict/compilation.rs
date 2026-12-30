@@ -51,10 +51,10 @@ pub(crate) struct PassOneReuse {
     pub(crate) selection_witnesses: Vec<(usize, usize)>,
     pub(crate) form_templates: Vec<symbols::SymbolHandle>,
     pub(crate) laws: Vec<crate::laws::LawJudgment>,
-    // The discharge kernel releases checker input rows as machines finish.
-    // Retain the shared lowering columns, never the synthesized proof trees.
-    pub(crate) lowered_inputs:
-        arena::IdTable<semantic_vocabulary::MachineId, terminal_check_tables::MachineTables>,
+    // Pass 1 keeps all lowered columns intact when `retain_reuse` is enabled
+    // and records only non-empty pre-discharge `forwarded_suppliers` lengths
+    // so Pass 2 restores clean lowering inputs in-place with zero table clones.
+    pub(crate) lowered_forwarded_supplier_lens: Box<[(semantic_vocabulary::MachineId, usize)]>,
     // These inputs are consumed or extended by conclusion.
     pub(crate) provider_intents: Box<[terminal_psi::ProviderCandidateConformance]>,
     pub(crate) scalar_conditions: terminal_psi::ScalarConditions,
@@ -62,6 +62,39 @@ pub(crate) struct PassOneReuse {
     pub(crate) post_forms_exhausted_steps: usize, // Seeded into Pass 2 activity so optimization rechecking inherits the post-form budget floor.
     pub(crate) snapshots: Option<crate::PassOneSnapshots>, // Per-machine Pass 1 snapshots verified before reusing unchanged machines in Pass 2.
     pub(crate) reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>, // Warm Pass 1 analyses reused incrementally in Pass 2.
+}
+
+impl PassOneReuse {
+    /// Restores `machines` to the exact post-owned-cleanup, pre-discharge
+    /// lowered state before optimization runs: clears Pass 1's inferred
+    /// `knowledge`/`propositions` and truncates `forwarded_suppliers` back to
+    /// its pre-discharge lengths without cloning any `MachineTables`.
+    pub(crate) fn restore_lowered_inputs(
+        &self,
+        machines: &mut arena::IdTable<
+            semantic_vocabulary::MachineId,
+            terminal_check_tables::MachineTables,
+        >,
+    ) {
+        for (machine_id, tables) in machines.iter_mut() {
+            if !tables.knowledge.is_empty() {
+                tables.knowledge = Default::default();
+            }
+            if !tables.propositions.is_empty() {
+                tables.propositions = Default::default();
+            }
+            if !tables.forwarded_suppliers.is_empty() {
+                let keep = self
+                    .lowered_forwarded_supplier_lens
+                    .binary_search_by_key(&machine_id, |&(id, _)| id)
+                    .ok()
+                    .map_or(0, |position| {
+                        self.lowered_forwarded_supplier_lens[position].1
+                    });
+                tables.forwarded_suppliers.truncate(keep);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +204,7 @@ pub(crate) struct OptimizationChanges {
     pub(crate) rechecks: Vec<Recheck>,
     pub(crate) storage_scalar_changed: Box<[bool]>,
     pub(crate) ranked_scc_changed: Box<[bool]>,
+    pub(crate) opt_hints: Box<[Option<std::sync::Arc<crate::discharge::PassOneOptHints>>]>,
 }
 
 impl OptimizationChanges {
@@ -181,6 +215,7 @@ impl OptimizationChanges {
             rechecks,
             storage_scalar_changed: vec![true; count].into_boxed_slice(),
             ranked_scc_changed: vec![true; count].into_boxed_slice(),
+            opt_hints: vec![None; count].into_boxed_slice(),
         }
     }
 }
@@ -203,6 +238,7 @@ pub(crate) fn rejudge_optimized_closure(
         rechecks: changes,
         storage_scalar_changed,
         ranked_scc_changed,
+        opt_hints,
     } = opt_changes;
     let mut optimized = accepted.elaboration;
     // Conclusion publishes candidates and accepted callable headers.
@@ -366,7 +402,8 @@ pub(crate) fn rejudge_optimized_closure(
             accepted.semantic_facts,
             &body_changes,
             structural_changes,
-        );
+        )
+        .with_opt_hints(opt_hints);
         if snapshot_count >= 256 {
             worker_budget::purge_phase_memory();
         }
@@ -490,7 +527,7 @@ pub(crate) fn rejudge_optimized_closure(
                     crate::PassOneDischargeReuse::None,
                     crate::PassOneDischargeReuse::Reuse,
                 ),
-                capture_lowered_inputs: None,
+                capture_lowered_forwarded_suppliers: None,
                 proof_session,
                 verified_prelude: None,
                 policy,
@@ -636,7 +673,7 @@ pub(crate) fn judge_compilation_judgment(
     // The application can reuse the checked forms and witnesses above.
     let mut root_snapshots: Option<crate::PassOneSnapshots> = None;
     let mut root_reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses> = None;
-    let mut lowered_inputs = arena::IdTable::default();
+    let mut lowered_forwarded_supplier_lens = Vec::new();
     let mut provider_intents = Box::default();
     let mut scalar_conditions = terminal_psi::ScalarConditions::default();
     let mut proof_scope = terminal_psi::ProofApplicationScope::default();
@@ -674,7 +711,8 @@ pub(crate) fn judge_compilation_judgment(
                 ExamineOptions {
                     retention,
                     pass_one_reuse: reuse_mode,
-                    capture_lowered_inputs: retain_reuse.then_some(&mut lowered_inputs),
+                    capture_lowered_forwarded_suppliers: retain_reuse
+                        .then_some(&mut lowered_forwarded_supplier_lens),
                     proof_session,
                     verified_prelude,
                     policy,
@@ -796,7 +834,7 @@ pub(crate) fn judge_compilation_judgment(
                 selection_witnesses: prepared.selection_witnesses,
                 form_templates,
                 laws: reuse_laws,
-                lowered_inputs,
+                lowered_forwarded_supplier_lens: lowered_forwarded_supplier_lens.into_boxed_slice(),
                 provider_intents,
                 scalar_conditions,
                 proof_scope,
@@ -1253,7 +1291,7 @@ mod tests {
         // Even if Pass 1 snapshots from Default mode are handed to Pass 2 under FloorOnly,
         // `rejudge_optimized_closure` sets `machine_reuse = None` and carries zero seals/goals.
         let default_outcome = judge_pass_one(crate::ProofWorkPolicy::default());
-        let mut default_reuse = default_outcome.reuse.expect("default Pass 1 reuse");
+        let default_reuse = default_outcome.reuse.expect("default Pass 1 reuse");
         assert!(
             default_reuse
                 .snapshots
@@ -1273,7 +1311,7 @@ mod tests {
             other => panic!("expected accepted closure, got {other:?}"),
         };
         // Restore the original lowering inputs just as publication does before optimization.
-        accepted.elaboration.tables.machines = std::mem::take(&mut default_reuse.lowered_inputs);
+        default_reuse.restore_lowered_inputs(&mut accepted.elaboration.tables.machines);
         let machine_count = accepted.elaboration.module.machines.len();
         let (rejudged, _) = rejudge_optimized_closure(
             accepted,
@@ -1323,6 +1361,154 @@ mod tests {
                 pending.pass_one_seals.is_some() && pending.verified_goals.is_some()
             }),
             "FloorOnly must leave the supplied seals and verified goals untouched"
+        );
+    }
+
+    #[test]
+    fn pass_one_reuse_restores_lowered_tables_without_cloning_and_grafts_gvn_elision_certificates()
+    {
+        let source = "\
+            machine untouched(input: u64) -> u64 { input }\n\
+            machine pure_elision(left: u64, right: u64) -> bool8 {\n\
+                let less: bool8 = left < right;\n\
+                !less\n\
+            }\n\
+            machine checked_gvn_and_elision(left: u64, bound: u64) -> u64 {\n\
+                let first_inc: u64 = left +% 1u64;\n\
+                let second_inc: u64 = left +% 1u64;\n\
+                let too_big: bool8 = 100u64 < left;\n\
+                let ok: bool8 = !too_big;\n\
+                let out: u64 = match ok {\n\
+                    true -> second_inc + first_inc,\n\
+                    false -> bound,\n\
+                };\n\
+                out\n\
+            }\n\
+            machine entry(value: u64) -> u64 {\n\
+                let keep: bool8 = pure_elision(value, 5u64);\n\
+                let out: u64 = match keep {\n\
+                    true -> untouched(value) +% checked_gvn_and_elision(value, 7u64),\n\
+                    false -> untouched(value),\n\
+                };\n\
+                out\n\
+            }";
+        let compilation = terminal_check_tables::compilation::TerminalCompilation::Prepared(
+            terminal_check_tables::compilation::PreparedCompilation {
+                root_purpose: terminal_check_tables::RootPurpose::Execution,
+                synchronization_providers: Vec::new(),
+                arrivals: Vec::new(),
+                mathematics: terminal_check_tables::mathematics::MathematicalSignature::default(),
+                forms: Vec::new(),
+                witnesses: Vec::new(),
+                selection_witnesses: Vec::new(),
+                specializations: arena::IdTable::default(),
+                closure: Ok(crate::test_pipeline::lower_entry_with_core(source)),
+                further: Vec::new(),
+            },
+        );
+        let policy = crate::ProofWorkPolicy::default();
+        let accounting = crate::FactAccountingMode::Disabled;
+        let outcome = judge_compilation_judgment(
+            compilation,
+            CompilationJudgmentRequest {
+                policy,
+                options: CompilationJudgmentOptions::production(
+                    crate::AdvisoryRequest::Deferred,
+                    accounting,
+                ),
+                retain_reuse: true,
+                proof_session: None,
+                verified_prelude: None,
+                retained_analyses: None,
+            },
+        );
+        let mut accepted = match outcome.judgment.verdicts.into_iter().next().unwrap() {
+            Ok(RouteVerdict::Accepted(accepted)) => {
+                std::sync::Arc::try_unwrap(accepted).expect("sole owner of test closure")
+            }
+            other => panic!("expected accepted closure, got {other:?}"),
+        };
+        let reuse = outcome.reuse.expect("Pass 1 reuse captured");
+        let original_value_counts: Vec<usize> = accepted
+            .elaboration
+            .tables
+            .machines
+            .values()
+            .map(|tables| tables.values.len())
+            .collect();
+        let original_obligation_counts: Vec<usize> = accepted
+            .elaboration
+            .tables
+            .machines
+            .values()
+            .map(|tables| tables.obligations.len())
+            .collect();
+
+        // Simulate a forwarded supplier appended during Pass 1 and verify in-place
+        // restoration clears knowledge/propositions and restores exact lowered lengths.
+        if let Some((_, tables)) = accepted.elaboration.tables.machines.iter_mut().next() {
+            tables.forwarded_suppliers.push((
+                semantic_vocabulary::InvocationSite::Operation(
+                    semantic_vocabulary::OperationId::new(1).unwrap(),
+                ),
+                (0, 0),
+                (0, 0),
+            ));
+        }
+        reuse.restore_lowered_inputs(&mut accepted.elaboration.tables.machines);
+        for (slot, tables) in accepted.elaboration.tables.machines.values().enumerate() {
+            assert!(tables.knowledge.is_empty());
+            assert!(tables.propositions.is_empty());
+            assert_eq!(tables.values.len(), original_value_counts[slot]);
+            assert_eq!(tables.obligations.len(), original_obligation_counts[slot]);
+        }
+
+        let selections = optimization::PsiOptimizationSelections::new([
+            optimization::PsiOptimization::ControlFlowCleanup,
+            optimization::PsiOptimization::SparseConditionalConstantPropagation,
+            optimization::PsiOptimization::CopyPropagation,
+            optimization::PsiOptimization::GlobalValueNumbering,
+            optimization::PsiOptimization::DeadPureScalarElimination,
+            optimization::PsiOptimization::ProofCheckElision,
+            optimization::PsiOptimization::LoopInvariantScalarMotion,
+            optimization::PsiOptimization::StateSpecialization,
+            optimization::PsiOptimization::RepresentationSpecialization,
+        ])
+        .unwrap();
+        let monitor = crate::reports::slow_check::ClosureMonitor::start(&accepted.elaboration);
+        let changes = crate::publication::apply_closure_for_test(
+            &mut accepted.elaboration,
+            &selections,
+            monitor.handle(),
+        )
+        .expect("apply_closure succeeds");
+        let checked_slot = accepted
+            .elaboration
+            .module
+            .machines
+            .iter()
+            .position(|machine| {
+                machine.operations().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                    )
+                })
+            })
+            .expect("checked_gvn_and_elision machine");
+        assert!(
+            changes.opt_hints[checked_slot].is_some(),
+            "Pass 1 optimization must emit GVN/elision hints for checked_gvn_and_elision"
+        );
+        let (rejudged, _) =
+            rejudge_optimized_closure(accepted, &mut [], reuse, changes, policy, accounting, None);
+        assert!(
+            matches!(
+                rejudged.verdicts.first(),
+                Some(Ok(RouteVerdict::Accepted(_)))
+            ),
+            "Pass 2 rejudge failed: {:?}",
+            rejudged.verdicts.first()
         );
     }
 }

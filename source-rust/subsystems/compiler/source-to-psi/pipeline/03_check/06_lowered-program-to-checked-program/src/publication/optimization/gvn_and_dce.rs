@@ -237,12 +237,24 @@ pub(super) fn pure_expr_key(
 /// Deduplicates identical pure, check-free scalar expressions across the
 /// dominator tree by forwarding dominated duplicates to the dominating value.
 /// Bare constants stay block-local so live ranges do not stretch across loops.
+#[cfg(test)]
 pub(super) fn number_global_values(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
-    let protected = protected_values(machine, tables, scalar_qualifications);
+    let qualification_values = qualification_values_for_machine(machine.id, scalar_qualifications);
+    let mut protected = LazyProtectedValues::new(&qualification_values);
+    let mut snapshot = LazyMachineSnapshot::default();
+    number_global_values_lazy(machine, tables, &mut protected, &mut snapshot);
+}
+
+pub(super) fn number_global_values_lazy(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    protected_cache: &mut LazyProtectedValues<'_>,
+    snapshot: &mut LazyMachineSnapshot,
+) {
     let mut const_operands: IdTable<ValueId, Option<GvnOperand>> =
         runtime_value_table(machine, tables, None);
     for block in &machine.blocks {
@@ -392,6 +404,8 @@ pub(super) fn number_global_values(
     let mut inserted: Vec<(PureExprKey, QualifiedScalarType)> = Vec::new();
 
     let process_block = |block: &Block,
+                         machine_ref: &TerminalMachine,
+                         protected_cache: &mut LazyProtectedValues<'_>,
                          seen: &mut CseMap,
                          local_consts: &mut CseMap,
                          inserted: &mut Vec<(PureExprKey, QualifiedScalarType)>,
@@ -418,7 +432,7 @@ pub(super) fn number_global_values(
             let entry = (key, result.value_type());
             if key.is_constant() {
                 if let Some(&earlier) = local_consts.get(&entry) {
-                    if !protected.contains(result.id)
+                    if !protected_cache.get(machine_ref, tables).contains(result.id)
                         && let Some(slot) = aliases.get_mut(result.id)
                     {
                         *slot = Some(earlier);
@@ -428,7 +442,7 @@ pub(super) fn number_global_values(
                     local_consts.insert(entry, result.id);
                 }
             } else if let Some(&earlier) = seen.get(&entry) {
-                if !protected.contains(result.id)
+                if !protected_cache.get(machine_ref, tables).contains(result.id)
                     && let Some(slot) = aliases.get_mut(result.id)
                 {
                     *slot = Some(earlier);
@@ -482,6 +496,8 @@ pub(super) fn number_global_values(
                     let slot = block_index(block_id);
                     process_block(
                         &machine.blocks[slot],
+                        machine,
+                        protected_cache,
                         &mut seen,
                         &mut local_consts,
                         &mut inserted,
@@ -511,6 +527,8 @@ pub(super) fn number_global_values(
             inserted.clear();
             process_block(
                 block,
+                machine,
+                protected_cache,
                 &mut seen,
                 &mut local_consts,
                 &mut inserted,
@@ -519,7 +537,7 @@ pub(super) fn number_global_values(
             );
         }
     }
-    apply_substitutions(machine, &aliases, has_aliases);
+    apply_substitutions_lazy(machine, &aliases, has_aliases, snapshot);
 }
 
 pub(super) fn is_dead_eliminable_pure_scalar(kind: &OperationKind) -> bool {
@@ -533,16 +551,25 @@ pub(super) fn is_dead_eliminable_pure_scalar(kind: &OperationKind) -> bool {
 /// Replaces unused pure, check-free, non-constant scalar ops with a zero
 /// constant of the same type (to fixed point) in O(Ops) via a use-count
 /// worklist, preserving `ValueId` and source sites.
+#[cfg(test)]
 pub(super) fn eliminate_dead_pure_scalars(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
-    let protected = protected_values(machine, tables, scalar_qualifications);
+    let qualification_values = qualification_values_for_machine(machine.id, scalar_qualifications);
+    let mut protected = LazyProtectedValues::new(&qualification_values);
+    let mut snapshot = LazyMachineSnapshot::default();
+    eliminate_dead_pure_scalars_lazy(machine, tables, &mut protected, &mut snapshot);
+}
+
+pub(super) fn eliminate_dead_pure_scalars_lazy(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    protected_cache: &mut LazyProtectedValues<'_>,
+    snapshot: &mut LazyMachineSnapshot,
+) {
     let mut use_counts: IdTable<ValueId, u32> = runtime_value_table(machine, tables, 0u32);
-    for (id, count) in use_counts.iter_mut() {
-        *count = u32::from(protected.contains(id));
-    }
     let mut eliminable_defs: IdTable<ValueId, Option<(usize, usize)>> =
         runtime_value_table(machine, tables, None);
 
@@ -565,11 +592,10 @@ pub(super) fn eliminate_dead_pure_scalars(
                 *slot = Some((block_position, operation_position));
             }
         }
-        block.terminator.map_scalar_uses(&mut |id| {
+        block.terminator.visit_scalar_uses(&mut |id| {
             if let Some(count) = use_counts.get_mut(id) {
                 *count = count.saturating_add(1);
             }
-            id
         });
     }
 
@@ -579,7 +605,21 @@ pub(super) fn eliminate_dead_pure_scalars(
             worklist.push(value_id);
         }
     }
+    if worklist.is_empty() {
+        return;
+    }
+    let protected = protected_cache.get(machine, tables);
+    worklist.retain(|&value_id| !protected.contains(value_id));
+    if worklist.is_empty() {
+        return;
+    }
+    for (id, count) in use_counts.iter_mut() {
+        if protected.contains(id) {
+            *count = count.saturating_add(1);
+        }
+    }
 
+    snapshot.ensure_machine(machine);
     while let Some(value_id) = worklist.pop() {
         let Some((block_position, operation_position)) =
             eliminable_defs.get_mut(value_id).and_then(Option::take)
