@@ -119,7 +119,7 @@ machine publish_plan(
     buffer.input.structural_fields[4].name_len = 11;
     buffer.input.structural_fields[4].field_type = |fields|::FieldType::Structural { type_id: 5 };
     buffer.input.structural_field_count = 5;
-    |fixtures|::settings_fields(@mutable buffer.input, 7, 7);
+    |fixtures|::settings_fields(@mutable buffer.input, 7, 7, 1);
     buffer.input.structural_fields[13] = buffer.input.structural_fields[2];
     buffer.input.structural_fields[13].id = 1;
     buffer.input.structural_fields[13].name_start = path;
@@ -404,6 +404,7 @@ machine exercise(
         prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
         bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
     };
+    let saved_proof_path: |storage|::PathKey = session.proof_path;
     |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
     check(|tickets|::install(@mutable session.host.roots, @mutable session_buffers.activation, binding));
     session.last_activation = 17;
@@ -505,6 +506,7 @@ machine exercise(
     session.query_length = source.length;
     session.query_variant = source.variant;
     session.host.receiver_type = 3;
+    session.proof_path = saved_proof_path;
     session.host.registrations.owner.activation_id = 17;
     interpreter.waiting.serial = 4;
     interpreter.waiting.call.serial = 4;

@@ -114,7 +114,7 @@ machine declare_pair(
     input.boundary_struct_params[0] = |publish|::PublishedBoundaryStructuralParam {
         place_id: 1,
         position: 0,
-        structural_type: 1,
+        structural_type: 2,
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         access: |tags|::ACCESS_SHARED_BORROW
     };
@@ -157,7 +157,7 @@ machine declare_pair(
         scalar_param_count: 1,
         result: |calling|::BoundaryCallResultWire {
             tag: |tags|::CALL_RESULT_STRUCTURAL,
-            structural_type: 5,
+            structural_type: 6,
             multiplicity: |tags|::MULTIPLICITY_AFFINE,
             ..
         },
@@ -176,45 +176,58 @@ machine prepare_plan(
     |publish|::reset_publish_input(@mutable buffer.input);
     buffer.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::build");
+    let bytes: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Bytes");
     let setting: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::SettingsRef");
     let flag: |publish|::PublishedStructuralField = field(@mutable buffer.input, 61, "disabled", 0);
     let private_flag: |publish|::PublishedStructuralField = field(@mutable buffer.input, 81, "private_filesystem", 0);
-    let inputs: |publish|::PublishedStructuralField = field(@mutable buffer.input, 91, "inputs", 3);
+    let inputs: |publish|::PublishedStructuralField = field(@mutable buffer.input, 91, "inputs", 4);
     buffer.input.structural_fields[0] = flag;
     buffer.input.structural_field_count = 1;
-    |fixtures|::settings_fields(@mutable buffer.input, 1, 5);
+    |fixtures|::settings_fields(@mutable buffer.input, 2, 6, 1);
     buffer.input.structural_fields[9] = private_flag;
     buffer.input.structural_fields[10] = flag;
     buffer.input.structural_fields[11] = inputs;
     buffer.input.structural_field_count = 12;
-    let facet: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 1, "pkg::Tests", 0, 1);
-    let plan: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 2, "pkg::Plan", 1, 8);
-    let nested: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 3, "pkg::Inputs", 9, 1);
-    let settings: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 4, "pkg::Settings", 10, 2);
-    buffer.input.structural_types[0] = facet;
-    buffer.input.structural_types[1] = plan;
-    buffer.input.structural_types[2] = nested;
-    buffer.input.structural_types[3] = settings;
-    buffer.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
-        id: 5,
+    let facet: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 2, "pkg::Tests", 0, 1);
+    let plan: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 3, "pkg::Plan", 1, 8);
+    let nested: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 4, "pkg::Inputs", 9, 1);
+    let settings: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 5, "pkg::Settings", 10, 2);
+    buffer.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: bytes,
+        name_len: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    buffer.input.structural_types[1] = facet;
+    buffer.input.structural_types[2] = plan;
+    buffer.input.structural_types[3] = nested;
+    buffer.input.structural_types[4] = settings;
+    buffer.input.structural_types[5] = |publish|::PublishedStructuralTypeSpec {
+        id: 6,
         name_start: setting,
         name_len: 16,
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         no_code_affine_cleanup: true,
         shape_tag: |types|::TAG_REFERENCE,
-        target_type: 4,
+        target_type: 5,
         target_access: |tags|::ACCESS_MUTABLE_BORROW,
         has_target_access: true,
         ..
     };
-    buffer.input.structural_type_count = 5;
+    buffer.input.structural_type_count = 6;
     |fixtures|::settings_types(@mutable buffer.input);
     match with_requests {
         true -> declare_pair(@mutable buffer.input),
         false -> {}
     };
     check(|publish|::push_parameter_order(@mutable buffer.input, true));
-    check(|publish|::push_parameter_place(@mutable buffer.input, 0, 2, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
+    check(|publish|::push_parameter_place(@mutable buffer.input, 0, 3, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
     buffer.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
     buffer.input.blocks.count = 1;
     mutable key: [u8; 32];
@@ -273,10 +286,10 @@ public machine test_group_receiver_requires_sites_only_with_the_service(
     let plain: |publish|::CanonicalPublishResult = publish_plan(buffers, false);
     match invoke (buffers, plain) {
         |receiver|::Invocation::Completed { receiver_type, root_id, tests_disabled,.. } -> {
-            check(receiver_type == 2 && root_id != 0 && !tests_disabled);
+            check(receiver_type == 3 && root_id != 0 && !tests_disabled);
             let identity: u32 = buffers.scratch.structural_field_id_idx[1];
             check(identity != 0 && identity != 71);
-            check(|storage|::lookup_field_target_type(@buffers.vm, receiver_type, |storage|::empty_path(), identity) == 1);
+            check(|storage|::lookup_field_target_type(@buffers.vm, receiver_type, |storage|::empty_path(), identity) == 2);
         },
         _ -> {
             crash Trap;
@@ -318,7 +331,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(summary.counts.structural_type_count == buffers.input.structural_type_count && summary.counts.boundary_machine_count == 2);
             mutable host: |tickets|::Activation;
             let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, fingerprint: published.fingerprint };
-            |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 41, record_type: 2 });
+            |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 41, record_type: 3 });
             let semantic: @[u8] = |catalog|::semantic(@buffers.tables);
             let names: @[|prefix|::IdentitySlot] = @buffers.identities[..summary.identity_count];
             buffers.companion.entry_id = 1;
@@ -355,8 +368,8 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             ));
             host.owner = owner;
             let st_m1: @mutable [|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types_mut(@mutable buffers.session_buffers.catalog_bufs);
-            check(st_m1.length > 4);
-            st_m1[4].target_access = |tags|::ACCESS_SHARED_BORROW;
+            check(st_m1.length > 5);
+            st_m1[5].target_access = |tags|::ACCESS_SHARED_BORROW;
             check(!|adapter|::install(
                 @mutable host,
                 @mutable buffers.session_buffers.activation,
@@ -369,9 +382,9 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 |storage|::catalog_boundary_machines_prefix(@buffers.session_buffers.catalog_bufs, 2)
             ));
             let st_m2: @mutable [|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types_mut(@mutable buffers.session_buffers.catalog_bufs);
-            check(st_m2.length > 4);
-            st_m2[4].target_access = |tags|::ACCESS_MUTABLE_BORROW;
-            st_m2[4].target_type = 1;
+            check(st_m2.length > 5);
+            st_m2[5].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+            st_m2[5].target_type = 2;
             check(!|adapter|::install(
                 @mutable host,
                 @mutable buffers.session_buffers.activation,
@@ -384,8 +397,8 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 |storage|::catalog_boundary_machines_prefix(@buffers.session_buffers.catalog_bufs, 2)
             ));
             let st_m3: @mutable [|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types_mut(@mutable buffers.session_buffers.catalog_bufs);
-            check(st_m3.length > 4);
-            st_m3[4].target_type = 4;
+            check(st_m3.length > 5);
+            st_m3[5].target_type = 5;
             let declared: @[|calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines_prefix(@buffers.session_buffers.catalog_bufs, 2);
             buffers.companion.entry_id = 2;
             check(!|adapter|::install(
@@ -514,7 +527,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(host.group_layout.tests_field == buffers.scratch.structural_field_id_idx[1] && host.group_layout.tests_field != 71);
             buffers.vm.next_root_id = host.original.root;
             buffers.vm.field_map_count = 0;
-            check(|storage|::register_field_map(@mutable buffers.vm, 2, 71, buffers.scratch.structural_field_id_idx[1], 1, |storage|::plain_layout()));
+            check(|storage|::register_field_map(@mutable buffers.vm, 3, 71, buffers.scratch.structural_field_id_idx[1], 2, |storage|::plain_layout()));
             buffers.vm.waiting.summary = summary;
             exercise(@mutable buffers.vm, @mutable host, @mutable buffers.session_buffers.activation, owner);
             let root: u64 = host.groups[0].settings_root;
@@ -535,7 +548,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                     kind: |storage|::PLACE_HOME,
                     access: |tags|::ACCESS_MUTABLE_BORROW,
                     root_id: root,
-                    type_id: 4,
+                    type_id: 5,
                     ..
                 }
             );
@@ -664,7 +677,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @buffers.session_buffers.activation.streams,
                 owner.invocation,
                 41,
-                2,
+                3,
                 @mutable buffers.session.groups,
                 @mutable buffers.session_buffers.group_names,
                 @mutable buffers.session_buffers.groups_streams
@@ -687,7 +700,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @buffers.session_buffers.activation.streams,
                 10,
                 41,
-                2,
+                3,
                 @mutable buffers.session.groups,
                 @mutable buffers.session_buffers.group_names,
                 @mutable buffers.session_buffers.groups_streams
@@ -701,7 +714,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @buffers.session_buffers.activation.streams,
                 owner.invocation,
                 41,
-                2,
+                3,
                 @mutable buffers.session.groups,
                 @mutable buffers.session_buffers.group_names,
                 @mutable buffers.session_buffers.groups_streams
@@ -892,7 +905,7 @@ machine exercise(
             kind: |storage|::PLACE_HOME,
             access: |tags|::ACCESS_SHARED_BORROW,
             root_id: root,
-            type_id: 1,
+            type_id: 2,
             path: |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 71),
             ..
         }
@@ -929,7 +942,7 @@ machine exercise(
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
         scoped_reference: true,
         result_place: 3,
-        result_type: 5,
+        result_type: 6,
         ..
     };
     |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(0));
@@ -947,7 +960,7 @@ machine exercise(
     interpreter.waiting.call.scoped_reference = true;
     check(host.consumed == 0);
     match |adapter|::respond(host, activation_buffers, 9, interpreter) {
-        |requests|::Response::ScopedReference { serial, result_type } -> check(serial == 9 && result_type == 5),
+        |requests|::Response::ScopedReference { serial, result_type } -> check(serial == 9 && result_type == 6),
         _ -> {
             crash Trap;
         }
@@ -968,8 +981,8 @@ machine publish_registration(
 {
     prepare_plan(buffer, true);
     buffer.input.structural_fields[1].id = 2;
-    buffer.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    buffer.input.structural_types[4].descriptor_cleanup = true;
+    buffer.input.structural_types[4].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    buffer.input.structural_types[5].descriptor_cleanup = true;
     buffer.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |declaration_tags|::SEG_FIELD, u64_a: 2, .. };
     buffer.input.path_seg_count = 1;
     buffer.input.struct_args[0] = |publish|::PublishedStructArg {
@@ -996,7 +1009,7 @@ machine publish_registration(
     buffer.input.op_count = 1;
     buffer.input.args[0] = 1;
     buffer.input.arg_count = 1;
-    let carrier: u64 = |publish|::push_structural_call(@mutable buffer.input, 13, 5, 8, 0, 1, true);
+    let carrier: u64 = |publish|::push_structural_call(@mutable buffer.input, 13, 6, 8, 0, 1, true);
     check(carrier == 2 && |publish|::release_reference(@mutable buffer.input, 14, carrier));
     buffer.input.blocks.rows[0].op_count = 3;
     buffer.input.machines[0].structural_place_count = 2;

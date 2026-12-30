@@ -484,12 +484,34 @@ machine check(
     }
 }
 
+machine byte_member(
+    input: @mutable |publish|::CanonicalPublishInput,
+    id: u64,
+    name: @[u8],
+    carrier_type: u64
+)
+    crashes? Trap
+{
+    let slot: u64 = input.structural_field_count;
+    check(slot < input.structural_fields.length);
+    |fixture|::member(input, id, name, 0);
+    input.structural_fields[slot].inline_carrier = carrier_type;
+    input.structural_fields[slot].field_type = |fields|::FieldType::ByteSequence {
+        carrier: |fields|::ByteSequenceCarrierRecord {
+            tag: |fields|::TAG_CARRIER_BORROWED_VIEW,
+            access: |fields|::TAG_ACCESS_SHARED_BORROW,
+            capacity: 0
+        }
+    };
+}
+
 // All published Build receivers carry the same eight setting declarations.
 // The receiver's remaining fields and the settings types occupy separate rows.
 public machine settings_fields(
     input: @mutable |publish|::CanonicalPublishInput,
     tests_type: u64,
-    existing_types: u64
+    existing_types: u64,
+    bytes_type: u64
 )
     crashes? Trap
 {
@@ -501,7 +523,7 @@ public machine settings_fields(
     |fixture|::member(input, 73, "optimizations", existing_types + 4);
     |fixture|::member(input, 74, "x86_deployment_features", existing_types + 5);
     |fixture|::member(input, 75, "subsystem", existing_types + 6);
-    |fixture|::member(input, 76, "identifier", existing_types + 7);
+    byte_member(input, 76, "identifier", bytes_type);
     |fixture|::member(input, 77, "elf_interpreter", existing_types + 8);
     |fixture|::member(input, 78, "cpu_features", existing_types + 9);
 }
@@ -591,8 +613,8 @@ public machine settings_types(
         }
     );
     |fixture|::declare(input, "pkg::Elf", |publish|::PublishedStructuralTypeSpec { id: existing + 8, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 2,.. });
-    |fixture|::member(input, 1, "linux_arm64", existing + 7);
-    |fixture|::member(input, 2, "linux_x86_64", existing + 7);
+    byte_member(input, 1, "linux_arm64", existing + 7);
+    byte_member(input, 2, "linux_x86_64", existing + 7);
     |fixture|::declare(input, "pkg::Cpu", |publish|::PublishedStructuralTypeSpec { id: existing + 9, shape_tag: |types|::TAG_RECORD_PACKED,.. });
 }
 
@@ -639,7 +661,7 @@ machine program(
     buffers.input.structural_type_count = 2;
     tests_type(@mutable buffers.input, 3);
     |fixture|::member(@mutable buffers.input, 1, "arguments", 2);
-    settings_fields(@mutable buffers.input, 3, 4);
+    settings_fields(@mutable buffers.input, 3, 4, 1);
     buffers.input.structural_types[3] = |publish|::PublishedStructuralTypeSpec {
         id: 4,
         name_start: plan,
@@ -1022,6 +1044,10 @@ public machine test_unknown_or_incomplete_setting_subfields_fail_closed(
     let extra_plan_name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "extra_plan");
     buffers.input.structural_fields[1].name_start = extra_plan_name;
     buffers.input.structural_fields[1].name_len = 10u64;
+    buffers.input.structural_fields[1].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec {
+        kind: |publish|::SCALAR_KIND_UNSIGNED,
+        width: 64
+    });
     let unknown_plan_field: |publish|::CanonicalPublishResult = publish_program(buffers);
     check(invoke (buffers, unknown_plan_field, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
 
@@ -1035,7 +1061,7 @@ public machine test_unknown_or_incomplete_setting_subfields_fail_closed(
     _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let elf_extra: u64 = buffers.input.structural_field_count;
     check(elf_extra == 15u64);
-    |fixture|::member(@mutable buffers.input, 3, "extra_elf", 11);
+    byte_member(@mutable buffers.input, 3, "extra_elf", 11);
     buffers.input.structural_types[11].field_count = 3u64;
     let unknown_elf: |publish|::CanonicalPublishResult = publish_program(buffers);
     check(invoke (buffers, unknown_elf, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
