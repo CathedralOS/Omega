@@ -570,7 +570,9 @@ fn writable_referents_use_the_whole_branch_and_reject_back_edges() {
     ));
     declarations.push(structural_decl(
         1026,
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     ));
 
     let paths = carried_exclusive_referents(&declarations, identity(1), StructuralAccess::Owned)
@@ -604,7 +606,12 @@ fn writable_array_elements_are_checked_before_expanding_paths() {
         length,
     };
     let mut declarations = [
-        structural_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+        structural_decl(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        ),
         structural_decl(
             2,
             StructuralTypeShape::Reference {
@@ -670,7 +677,12 @@ fn writable_array_fields_keep_distinct_referents_and_views() {
     let identity = |value| StructuralTypeId::new(value).unwrap();
     let field = |value| StructuralFieldId::new(value).unwrap();
     let declarations = [
-        structural_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+        structural_decl(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        ),
         structural_decl(
             2,
             StructuralTypeShape::ElementView {
@@ -767,7 +779,9 @@ fn sum_reachability_follows_shared_rows_and_cycles_across_words() {
         .collect();
     declarations.push(structural_decl(
         identity(129).get(),
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     ));
     declarations.push(structural_decl(
         identity(130).get(),
@@ -815,7 +829,7 @@ fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
     let element = structural_decl(
         1,
         terminal_psi::StructuralTypeShape::PrimitiveScalar(
-            semantic_vocabulary::ScalarType::Boolean,
+            semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ),
     );
     let array = structural_decl(
@@ -869,7 +883,7 @@ fn without_runtime_coordinates_in_type_enforces_window_and_dynamic_slice_bounds(
     let element = structural_decl(
         1,
         terminal_psi::StructuralTypeShape::PrimitiveScalar(
-            semantic_vocabulary::ScalarType::Boolean,
+            semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ),
     );
     let array = structural_decl(
@@ -1008,7 +1022,9 @@ fn window_reference_resolves_each_capture_once_and_checks_view_authority() {
     use terminal_psi::{ArrayExtent, StructuralAccess, StructuralTypeShape};
     let element = structural_decl(
         1,
-        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     );
     let array = structural_decl(
         2,
@@ -1370,7 +1386,12 @@ fn access_through_a_window_keeps_the_field_of_the_selected_element() {
         StructuralRecordStorage, StructuralTypeShape,
     };
 
-    let flag = structural_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let flag = structural_decl(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
     let row = structural_decl(
         2,
         StructuralTypeShape::Record {
@@ -1536,7 +1557,12 @@ fn write_frame_actual_compatible_application_admits_lifetime_views_and_rejects_m
         3,
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 64 }),
     );
-    let word = structural_decl(4, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let word = structural_decl(
+        4,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
     let mut_word_view = structural_decl(
         5,
         StructuralTypeShape::ElementView {

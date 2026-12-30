@@ -237,7 +237,8 @@ impl Node {
             }
         };
         let valid = if boolean {
-            scalar == ScalarType::Boolean && self.width == 1
+            scalar == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                && self.width == 1
         } else {
             matches!(scalar, ScalarType::Integer(integer) if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64))
                 && self.width == 8

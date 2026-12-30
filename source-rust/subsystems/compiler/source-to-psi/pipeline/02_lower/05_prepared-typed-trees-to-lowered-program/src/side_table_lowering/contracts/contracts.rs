@@ -571,7 +571,10 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
         || !signature.ensures.is_empty()
         || !matches!(
             signature.result,
-            Some(ValueType::Scalar(ScalarType::Boolean, _))
+            Some(ValueType::Scalar(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                _
+            ))
         )
     {
         return Ok(());
@@ -854,11 +857,13 @@ fn bind_value_indices(
                 path,
                 scalar_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
-                version: ContentPlaceVersion::Current,
-                root: place,
-                path,
-            },
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                ScalarTerm::BooleanField {
+                    version: ContentPlaceVersion::Current,
+                    root: place,
+                    path,
+                }
+            }
             _ => return Err(invalid()),
         };
         clauses.push(crate::canonical::equal(actual, expected, scope.machine_id)?);

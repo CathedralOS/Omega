@@ -1086,7 +1086,9 @@ mod tests {
                 let definition = LegalizedValueDefinition {
                     value: ValueId::new(1).unwrap(),
                     definition_site: ValueDefinitionSite::FunctionParameter(0),
-                    scalar_type: ClosedScalarType::Boolean,
+                    scalar_type: ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                 };
                 let raw = builder
                     .register(

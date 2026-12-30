@@ -36,8 +36,8 @@ impl Default for NativeBorrowedStorageField {
             path: HandleSpan::empty(),
             repetitions: HandleSpan::empty(),
             byte_offset: 0,
-            logical_scalar: ScalarType::Boolean,
-            stored_scalar: ScalarType::Boolean,
+            logical_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }
     }
 }

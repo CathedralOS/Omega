@@ -183,7 +183,7 @@ fn encode_scalar(digest: &mut DomainDigestEncoder, scalar: ClosedScalarType) -> 
                 "direct syscall arguments cannot contain local callable descriptors".to_owned(),
             );
         }
-        ClosedScalarType::Boolean => digest.byte(0),
+        ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => digest.byte(0),
         ClosedScalarType::BooleanBits(width) => {
             digest.byte(3);
             digest.raw(&width.bits().to_be_bytes());

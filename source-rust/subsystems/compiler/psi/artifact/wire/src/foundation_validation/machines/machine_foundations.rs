@@ -1015,9 +1015,15 @@ mod normal_return_shape_tests {
         let query = Inhabitation::prepare(&TerminalContracts::new([])).unwrap();
         let mut machine = machine();
         validate_normal_return_shapes(&machine, &query).unwrap();
-        machine.result = TerminalMachineResult::Scalar(plain_value(2, ScalarType::Boolean));
+        machine.result = TerminalMachineResult::Scalar(plain_value(
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
-        machine.parameters.push(plain_value(1, ScalarType::Boolean));
+        machine.parameters.push(plain_value(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         machine.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(1).unwrap(),
@@ -1029,13 +1035,17 @@ mod normal_return_shape_tests {
         machine.result = TerminalMachineResult::Scalar(plain_value(2, u32_type()));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine.parameters.clear();
-        machine.result = TerminalMachineResult::Scalar(plain_value(1, ScalarType::Boolean));
+        machine.result = TerminalMachineResult::Scalar(plain_value(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         // Neither the result placeholder nor an erased proof input is an
         // executable scalar, even when its identity and type agree.
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
-        machine
-            .erased_scalar_formals
-            .push(plain_value(1, ScalarType::Boolean));
+        machine.erased_scalar_formals.push(plain_value(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
     }
 
@@ -1047,7 +1057,10 @@ mod normal_return_shape_tests {
         return_record(&mut machine, types[0].id);
         for result in [
             TerminalMachineResult::Unit,
-            TerminalMachineResult::Scalar(plain_value(1, ScalarType::Boolean)),
+            TerminalMachineResult::Scalar(plain_value(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
             structural_result(types[1].id),
         ] {
             machine.result = result;
@@ -1056,7 +1069,10 @@ mod normal_return_shape_tests {
         machine.structural_parameters[0].access = StructuralAccess::SharedBorrow;
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine.structural_parameters[0].access = StructuralAccess::Owned;
-        machine.result = TerminalMachineResult::Scalar(plain_value(1, ScalarType::Boolean));
+        machine.result = TerminalMachineResult::Scalar(plain_value(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         machine.structural_parameters[0].structural_type = types[1].id;
         // An unrelated empty declaration grants no authority to return
         // this inhabited record under a scalar result header.

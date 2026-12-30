@@ -1553,10 +1553,10 @@ fn machine_needs_ingress_scalar_premises(
         return true;
     }
     let has_bool_param_and_structural_result = machine.result.structural().is_some()
-        && machine
-            .parameters
-            .iter()
-            .any(|parameter| parameter.scalar_type == ScalarType::Boolean);
+        && machine.parameters.iter().any(|parameter| {
+            parameter.scalar_type
+                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        });
     let mut has_conditional = false;
     if machine
         .parameters

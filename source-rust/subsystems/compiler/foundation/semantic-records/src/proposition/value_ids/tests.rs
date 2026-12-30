@@ -14,9 +14,15 @@ fn visits_scalar_and_mathematical_values_in_occurrence_order() {
     let proposition = Proposition::Implication {
         premise: Box::new(Proposition::Equal(
             ScalarTerm::BooleanNot {
-                operand: Box::new(ScalarTerm::value(identifier(1), ScalarType::Boolean)),
+                operand: Box::new(ScalarTerm::value(
+                    identifier(1),
+                    ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+                )),
             },
-            ScalarTerm::value(identifier(2), ScalarType::Boolean),
+            ScalarTerm::value(
+                identifier(2),
+                ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+            ),
         )),
         conclusion: Box::new(Proposition::IntegerMathLessOrEqual(
             IntegerMathTerm::Add(
@@ -98,8 +104,14 @@ fn bounded_visits_charge_literals_operators_and_repeated_values() {
     let proposition = Proposition::Equal(
         ScalarTerm::BooleanNot {
             operand: Box::new(ScalarTerm::BooleanEqual {
-                left: Box::new(ScalarTerm::value(identifier(1), ScalarType::Boolean)),
-                right: Box::new(ScalarTerm::value(identifier(1), ScalarType::Boolean)),
+                left: Box::new(ScalarTerm::value(
+                    identifier(1),
+                    ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+                )),
+                right: Box::new(ScalarTerm::value(
+                    identifier(1),
+                    ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+                )),
             }),
         },
         ScalarTerm::Boolean(false),
@@ -138,7 +150,10 @@ fn wide_propositions_stop_at_the_budget_and_keep_occurrence_order() {
             (1..=65_536)
                 .map(|ordinal| {
                     Proposition::Equal(
-                        ScalarTerm::value(identifier(ordinal), ScalarType::Boolean),
+                        ScalarTerm::value(
+                            identifier(ordinal),
+                            ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+                        ),
                         ScalarTerm::Boolean(true),
                     )
                 })

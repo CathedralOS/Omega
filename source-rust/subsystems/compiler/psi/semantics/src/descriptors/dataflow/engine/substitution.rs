@@ -137,7 +137,7 @@ fn specialized_result(general: Arc<Summary>, mut checked: Arc<Summary>) -> Arc<S
 
 impl<'a> DescriptorDataflow<'a> {
     pub(super) fn call_boolean(&self, machine: MachineId, term: &ScalarTerm) -> Option<bool> {
-        if term.scalar_type() != ScalarType::Boolean {
+        if term.scalar_type() != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
             return None;
         }
         let Some(inputs) = self.call_inputs.filter(|inputs| inputs.machine == machine) else {
@@ -806,7 +806,7 @@ mod specialization_tests {
     fn boolean_formal(formal: ValueId) -> ScalarTerm {
         ScalarTerm::Value {
             id: formal,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }
     }
 

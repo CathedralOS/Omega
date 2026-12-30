@@ -274,11 +274,26 @@ fn a_payload_read_names_a_field_of_its_own_case() {
 #[test]
 fn a_boolean_payload_is_read_at_its_carrier() {
     let conclusion = prop_eq(
-        read(1, case_id(2), field_id(2), ScalarType::Boolean),
+        read(
+            1,
+            case_id(2),
+            field_id(2),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         ScalarTerm::Boolean(true),
     );
     assert_well_formed(
-        denote(&[subject(1, choice(ScalarType::Boolean))], &[], &conclusion).unwrap(),
+        denote(
+            &[subject(
+                1,
+                choice(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            )],
+            &[],
+            &conclusion,
+        )
+        .unwrap(),
         1,
     );
 }
@@ -286,11 +301,21 @@ fn a_boolean_payload_is_read_at_its_carrier() {
 #[test]
 fn a_payload_read_is_its_field_in_its_case() {
     let premise = prop_eq(
-        read(1, case_id(2), field_id(2), ScalarType::Boolean),
+        read(
+            1,
+            case_id(2),
+            field_id(2),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         ScalarTerm::Boolean(true),
     );
     let mut implication = denote(
-        &[subject(1, choice(ScalarType::Boolean))],
+        &[subject(
+            1,
+            choice(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )],
         &[premise],
         &Proposition::Truth,
     )
@@ -314,7 +339,12 @@ fn a_payload_read_is_its_field_in_its_case() {
 #[test]
 fn a_payload_read_at_another_carrier_is_refused() {
     let refused = refusal(denote(
-        &[subject(1, choice(ScalarType::Boolean))],
+        &[subject(
+            1,
+            choice(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )],
         &[],
         &nonzero(read(1, case_id(2), field_id(2), u8_scalar())),
     ));
@@ -447,7 +477,17 @@ fn an_identity_of_inputs_of_two_sums_is_refused() {
 fn different_sums_give_different_implications() {
     let conclusion = is_case(1, case_id(1));
     let one = denote(&[subject(1, choice(u8_scalar()))], &[], &conclusion).unwrap();
-    let other = denote(&[subject(1, choice(ScalarType::Boolean))], &[], &conclusion).unwrap();
+    let other = denote(
+        &[subject(
+            1,
+            choice(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )],
+        &[],
+        &conclusion,
+    )
+    .unwrap();
     let same = denote(&[subject(1, choice(u8_scalar()))], &[], &conclusion).unwrap();
     assert_eq!(
         format!("{:?}", one.signature),

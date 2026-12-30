@@ -475,7 +475,9 @@ impl IeeeFloatArithmeticOperation {
             | Self::IsFinite
             | Self::IsNormal
             | Self::IsSubnormal
-            | Self::Compare(_) => semantic_vocabulary::ScalarType::Boolean,
+            | Self::Compare(_) => semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             Self::Classify => semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(
                     semantic_vocabulary::IntegerSign::Unsigned,

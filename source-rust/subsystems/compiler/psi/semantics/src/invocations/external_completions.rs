@@ -253,7 +253,7 @@ mod tests {
     fn scalar_decl(id: u64) -> ValueDeclaration {
         ValueDeclaration {
             id: ValueId::new(id).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         }
     }

@@ -536,7 +536,10 @@ mod return_validation_tests {
             Ok(integer.clone())
         );
         assert!(matches!(
-            validate_scalar_return_value(integer, ScalarType::Boolean),
+            validate_scalar_return_value(
+                integer,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            ),
             Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
     }

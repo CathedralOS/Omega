@@ -407,7 +407,7 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
     join_rows.push((
         ValueId::new(3).unwrap(),
         ValueRow {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             origin: ValueOrigin::MachineParameter { position: 2 },
             rigid: None,
         },
@@ -419,8 +419,10 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
     .unwrap();
     let m = v(1);
     let joined = v(2);
-    let flag =
-        semantic_vocabulary::ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Boolean);
+    let flag = semantic_vocabulary::ScalarTerm::value(
+        ValueId::new(3).unwrap(),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let lit = |n: u128| {
         semantic_vocabulary::ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(n)).unwrap()
     };

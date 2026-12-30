@@ -1230,7 +1230,8 @@ mod tests {
             bindings: vec![target_vocabulary::ValueBinding {
                 parameter: ValueId::new(10).unwrap(),
                 argument: ValueId::new(11).unwrap(),
-                scalar_type: ClosedScalarType::Boolean.into(),
+                scalar_type: ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    .into(),
             }],
             structural_bindings: Vec::new(),
             work: Vec::new().into(),

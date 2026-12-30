@@ -551,7 +551,9 @@ mod tests {
             live_values: vec![TerminalSuspensionLiveValue {
                 place: TerminalSuspensionPlace::Scalar(ValueId::new(4).unwrap()),
                 value_type: TerminalSuspensionValueType::Scalar(
-                    semantic_vocabulary::ScalarType::Boolean,
+                    semantic_vocabulary::ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                 ),
                 storage: TerminalSuspensionStorage::Local,
                 claim_count: 0,

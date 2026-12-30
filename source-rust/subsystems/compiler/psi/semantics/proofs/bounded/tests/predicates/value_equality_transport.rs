@@ -20,9 +20,12 @@ use semantic_vocabulary::{
 };
 
 fn bool_context() -> PropositionContext {
-    PropositionContext::from_value_types(
-        (1..=32).map(|identity| (value_id(identity), ScalarType::Boolean)),
-    )
+    PropositionContext::from_value_types((1..=32).map(|identity| {
+        (
+            value_id(identity),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    }))
     .unwrap()
 }
 
@@ -663,8 +666,14 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
     let u64_ty = unsigned_type(64);
     let u64_scalar = ScalarType::Integer(u64_ty);
     let context = typed_context(&[
-        (1, ScalarType::Boolean),
-        (2, ScalarType::Boolean),
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (3, u64_scalar),
     ]);
     let kept = value(1);
@@ -676,11 +685,15 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
         Proposition::DeclarationIdentity(ClauseIdentity {
             values: vec![
                 ClauseValue {
-                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     operand: ClauseOperand::Scalar(kept.clone()),
                 },
                 ClauseValue {
-                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     operand: ClauseOperand::Scalar(arg_bool),
                 },
                 ClauseValue {
@@ -688,7 +701,9 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
                     operand: ClauseOperand::Scalar(arg_int),
                 },
                 ClauseValue {
-                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     operand: ClauseOperand::Application {
                         declaration: ClauseDeclaration::selected(
                             "BoolStep",
@@ -699,7 +714,9 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
                     },
                 },
                 ClauseValue {
-                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
                 },
             ],

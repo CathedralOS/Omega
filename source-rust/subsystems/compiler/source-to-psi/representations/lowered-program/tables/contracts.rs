@@ -673,14 +673,19 @@ mod static_record_instance_tests {
 
     #[test]
     fn static_signature_preserves_interleaved_erased_fields_and_late_runtime_values() {
-        let scalar = StaticValueType::Scalar(ScalarType::Boolean);
+        let scalar = StaticValueType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
         let record = StaticValueType::Record(StructuralTypeId::new(1).unwrap());
         let signature = StaticSignature {
             parameters: vec![scalar, record, record, scalar, scalar, scalar],
             erased: vec![1, 2, 4],
             borrowed: vec![StaticBorrowed {
                 position: 1,
-                proof_scalars: vec![ScalarType::Boolean; 3],
+                proof_scalars: vec![
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+                    3
+                ],
                 access: language_core::ReferenceAccess::Shared,
             }],
             result: Some(scalar),

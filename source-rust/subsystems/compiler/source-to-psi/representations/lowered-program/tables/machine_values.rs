@@ -318,7 +318,7 @@ mod tests {
 
     fn row(origin: ValueOrigin) -> ValueRow {
         ValueRow {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             origin,
             rigid: None,
         }

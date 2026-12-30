@@ -69,7 +69,10 @@ fn nonzero_is_an_ordinary_disjunction_over_the_exact_snapshot() {
 fn foreign_values_structural_observations_and_opaque_assumptions_reject() {
     for predicate in [
         Proposition::Equal(
-            ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Boolean),
+            ScalarTerm::value(
+                ValueId::new(2).unwrap(),
+                ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+            ),
             ScalarTerm::boolean(true),
         ),
         Proposition::Equal(
@@ -79,7 +82,10 @@ fn foreign_values_structural_observations_and_opaque_assumptions_reject() {
         Proposition::Atom(crate::PropositionId::new(1).unwrap()),
     ] {
         assert_eq!(
-            ScalarRefinement::new(ScalarType::Boolean, predicate),
+            ScalarRefinement::new(
+                ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+                predicate
+            ),
             Err(ScalarRefinementError::NotClosed),
         );
     }
@@ -91,7 +97,7 @@ fn a_subject_cannot_be_reinterpreted_at_another_carrier() {
     let subject = ScalarTerm::value(ScalarRefinement::SUBJECT, ScalarType::Integer(integer));
     assert!(matches!(
         ScalarRefinement::new(
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             Proposition::Equal(subject.clone(), subject)
         ),
         Err(ScalarRefinementError::InvalidPredicate(_)),

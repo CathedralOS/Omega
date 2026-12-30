@@ -125,7 +125,9 @@ pub(super) fn lower_authored_assembly(
     let u32_ty = ValueType::plain(u32_scalar);
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
     let u64_ty = ValueType::plain(u64_scalar);
-    let bool_type = ValueType::plain(ScalarType::Boolean);
+    let bool_type = ValueType::plain(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
 
     for reg_name in referenced_reg_names {
         if register_slots
@@ -581,7 +583,9 @@ fn lower_block_instructions(
     let u32_ty = ValueType::plain(u32_scalar);
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
     let u64_ty = ValueType::plain(u64_scalar);
-    let bool_type = ValueType::plain(ScalarType::Boolean);
+    let bool_type = ValueType::plain(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
 
     for instruction in block.instructions.iter() {
         let instr_source = SourceOrigin::of(instruction.source_span);

@@ -241,7 +241,7 @@ fn copy_recovery_requires_a_known_supported_payload_width() {
     };
     let mut register = VirtualRegister {
         id: VirtualRegisterId(0),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         class: RegisterClassId(0),
         origin: VirtualRegisterOrigin::InstructionScratch {
             instruction: SelectedInstructionId(0),

@@ -619,7 +619,8 @@ pub(super) fn boolean_case_exhaustion(goal: &Proposition) -> bool {
     fn boolean_case(case: &Proposition) -> Option<(&ScalarTerm, bool)> {
         if let Proposition::Equal(subject, ScalarTerm::Boolean(value))
         | Proposition::Equal(ScalarTerm::Boolean(value), subject) = case
-            && subject.scalar_type() == ScalarType::Boolean
+            && subject.scalar_type()
+                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         {
             Some((subject, *value))
         } else {

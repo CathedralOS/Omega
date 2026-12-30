@@ -192,7 +192,13 @@ impl TerminalExecution<'_> {
         dispatched_operation!(operation => IntegerEqual { left, right });
         self.require_boolean_result(operation)?;
         let ordering = self.integer_ordering(left, right)?;
-        self.store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(
+                ordering.is_eq(),
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
+        )
     }
 
     pub(crate) fn execute_integer_less_than(
@@ -214,7 +220,10 @@ impl TerminalExecution<'_> {
         } else {
             !ordering.is_gt()
         };
-        self.store_scalar(operation, TerminalScalarValue::Boolean(result))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(result, semantic_vocabulary::BooleanWidth::BYTE),
+        )
     }
 
     pub(crate) fn execute_integer_bitwise_not(
@@ -737,7 +746,7 @@ mod tests {
             id: OperationId::new(1).unwrap(),
             result: OperationResult::Scalar(ValueDeclaration {
                 id: ValueId::new(3).unwrap(),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
             }),
             kind,
@@ -1154,7 +1163,14 @@ mod tests {
                 Err(TerminalInterpretError::HostAddressMixed)
             );
             assert!(matches!(
-                cast_integer_value(cast_operation, signed, &TerminalScalarValue::Boolean(false)),
+                cast_integer_value(
+                    cast_operation,
+                    signed,
+                    &TerminalScalarValue::BooleanBits(
+                        false,
+                        semantic_vocabulary::BooleanWidth::BYTE
+                    )
+                ),
                 Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
             ));
             assert_eq!(

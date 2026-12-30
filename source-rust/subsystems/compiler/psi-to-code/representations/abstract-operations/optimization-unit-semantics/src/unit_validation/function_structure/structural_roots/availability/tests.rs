@@ -17,7 +17,7 @@ fn argument(number: u64) -> StructuralArgument {
 fn operation_inputs_retain_all_byte_observations() {
     let result = AbstractResult {
         value: ValueId::new(1).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     };
     let left = terminal_psi::control_flow::ByteSequenceOperand::Whole {
         source: argument(2),

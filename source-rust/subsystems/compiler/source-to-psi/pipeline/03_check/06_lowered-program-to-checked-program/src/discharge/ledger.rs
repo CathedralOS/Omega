@@ -2653,7 +2653,7 @@ mod tests {
         use terminal_psi::{ProofEvidenceEnvelope, ProofSystemMarker};
 
         let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let bool_type = ScalarType::Boolean;
+        let bool_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         let left_id = ValueId::new(1).unwrap();
         let right_id = ValueId::new(2).unwrap();
         let cmp_id = ValueId::new(8).unwrap();
@@ -2799,7 +2799,7 @@ mod tests {
         let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let u64_type = ScalarType::Integer(u64_int);
         let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
-        let bool_type = ScalarType::Boolean;
+        let bool_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
 
         let base_left = ValueId::new(1).unwrap();
         let base_right = ValueId::new(2).unwrap();

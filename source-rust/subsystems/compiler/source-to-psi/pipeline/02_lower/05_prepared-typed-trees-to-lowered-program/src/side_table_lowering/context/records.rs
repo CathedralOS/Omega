@@ -1742,7 +1742,9 @@ impl<'a> SideTableContext<'a> {
             id: self.allocate_field_id(),
             type_identity: std::sync::Arc::from(format!("evidence:{identity}")),
             identity: std::sync::Arc::from(identity),
-            value_type: ValueType::plain(ScalarType::Boolean),
+            value_type: ValueType::plain(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             evidence: true,
             value_parameter: None,
             case,
@@ -1772,7 +1774,8 @@ impl<'a> SideTableContext<'a> {
         if !matches!(
             value_type,
             ValueType::Scalar(
-                ScalarType::Integer(_) | ScalarType::Boolean,
+                ScalarType::Integer(_)
+                    | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 Qualification::NONE
             )
         ) {

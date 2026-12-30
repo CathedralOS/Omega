@@ -588,7 +588,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         };
-        if operand.result.and_then(ValueType::scalar) == Some(ScalarType::Boolean)
+        if operand.result.and_then(ValueType::scalar)
+            == Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))
             && matches!(
                 target_type.and_then(ValueType::scalar),
                 Some(ScalarType::Integer(_))

@@ -933,11 +933,13 @@ pub(super) fn validate_field_types(
                             path,
                             scalar_type,
                         },
-                        ScalarType::Boolean => ScalarTerm::BooleanField {
-                            version: ContentPlaceVersion::Current,
-                            root,
-                            path,
-                        },
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                            ScalarTerm::BooleanField {
+                                version: ContentPlaceVersion::Current,
+                                root,
+                                path,
+                            }
+                        }
                         _ if predicate.proposition == Proposition::Truth => continue,
                         _ => {
                             return malformed(

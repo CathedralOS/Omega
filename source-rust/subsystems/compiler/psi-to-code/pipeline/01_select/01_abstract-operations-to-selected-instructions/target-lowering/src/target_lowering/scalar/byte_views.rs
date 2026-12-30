@@ -164,7 +164,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
     } = operation
     {
         let invalid = || super::descriptor_operands::refusal(function, &operation);
-        if result.scalar_type != ScalarType::Boolean {
+        if result.scalar_type != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
             return Err(invalid());
         }
         validate_whole_operand(
@@ -196,7 +196,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
     } = operation
     {
         let invalid = || super::descriptor_operands::refusal(function, &operation);
-        if result.scalar_type != ScalarType::Boolean {
+        if result.scalar_type != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
             return Err(invalid());
         }
         for operand in [left, right] {

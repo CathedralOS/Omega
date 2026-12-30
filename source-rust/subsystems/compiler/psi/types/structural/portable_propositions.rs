@@ -196,7 +196,7 @@ where
 
     fn encode_scalar_type(&mut self, scalar_type: ScalarType) -> bool {
         match scalar_type {
-            ScalarType::Boolean => {
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
                 self.byte(0);
                 true
             }

@@ -46,7 +46,10 @@ fn fixture() -> (PropositionContext, Proposition, Vec<Proposition>) {
         (2, ScalarType::Integer(integer_type)),
         (3, ScalarType::Integer(integer_type)),
         (4, ScalarType::Integer(integer_type)),
-        (5, ScalarType::Boolean),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let condition = bool_var(5);
     let goal = prop_eq(
@@ -108,7 +111,16 @@ fn projected_float_bits_fold_equally_inside_a_value_definition() {
 
 #[test]
 fn value_substitution_preserves_boolean_structure_for_reusable_join_predicates() {
-    let context = typed_context(&[(1, ScalarType::Boolean), (2, ScalarType::Boolean)]);
+    let context = typed_context(&[
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+    ]);
     let first = bool_var(1);
     let definition = bool_not(bool_var(2));
     let equation = prop_eq(first.clone(), definition.clone());
@@ -123,7 +135,10 @@ fn value_substitution_preserves_boolean_structure_for_reusable_join_predicates()
 
 #[test]
 fn checked_equations_retain_their_order_and_charge_the_full_roster_to_each_query() {
-    let context = typed_context(&[(1, ScalarType::Boolean)]);
+    let context = typed_context(&[(
+        1,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    )]);
     let variable = bool_var(1);
     let true_equation = prop_eq(variable.clone(), ScalarTerm::Boolean(true));
     let false_equation = prop_eq(variable, ScalarTerm::Boolean(false));
@@ -267,9 +282,12 @@ fn wrong_carrier_and_changed_replay_context_reject() {
     let (context, goal, axioms) = fixture();
     let checked =
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms).unwrap();
-    let changed = PropositionContext::from_value_types(
-        (1..=5).map(|identity| (value_id(identity), ScalarType::Boolean)),
-    )
+    let changed = PropositionContext::from_value_types((1..=5).map(|identity| {
+        (
+            value_id(identity),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    }))
     .unwrap();
     assert!(matches!(
         checked.check_proof_evidence(&changed, &citation(&checked, 3)),

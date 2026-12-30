@@ -1191,7 +1191,10 @@ impl FlatFacts {
         let Proposition::Equal(result, comparison) = props[equation as usize] else {
             return None;
         };
-        if flag != result || flag.scalar_type() != ScalarType::Boolean {
+        if flag != result
+            || flag.scalar_type()
+                != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        {
             return None;
         }
         let (ScalarTerm::IntegerLessThan {
@@ -5037,11 +5040,21 @@ mod tests {
         let context = PropositionContext::from_value_types([
             (first, kind),
             (second, kind),
-            (flag, ScalarType::Boolean),
+            (
+                flag,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ])
         .unwrap();
-        let values = ProofValues::ScalarTypes(&[kind, kind, ScalarType::Boolean]);
-        let condition = ScalarTerm::value(flag, ScalarType::Boolean);
+        let values = ProofValues::ScalarTypes(&[
+            kind,
+            kind,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ]);
+        let condition = ScalarTerm::value(
+            flag,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let left = ScalarTerm::value(first, kind);
         let right = ScalarTerm::value(second, kind);
         let strict = Proposition::LessThan(left.clone(), right.clone());

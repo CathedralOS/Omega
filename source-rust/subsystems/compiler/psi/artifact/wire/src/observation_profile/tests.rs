@@ -83,14 +83,17 @@ fn rich_module() -> TerminalModule {
         2,
         identities.intern("host::log"),
         BoundaryCompletion::NormalReturn,
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     );
     call.crash_routes.push(CrashRouteBucket {
         cause: CrashCause::Abort,
         alternatives: vec![CrashRouteGuard::Truth],
     });
     let status = plain_value(1, fixed_int(IntegerSign::Signed, 32));
-    let flag = plain_value(2, ScalarType::Boolean);
+    let flag = plain_value(
+        2,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let source_i64 = plain_value(3, fixed_int(IntegerSign::Signed, 64));
     let raw_f32 = plain_value(4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary32));
     let exit = boundary_decl(
@@ -241,7 +244,10 @@ fn rich_profile_round_trips_all_seven_groups_and_verifies_byte_for_byte() {
 fn trapping_conversions_and_non_finite_floats_keep_exact_wire_denotations() {
     let source = plain_value(1, fixed_int(IntegerSign::Signed, 64));
     let raw = plain_value(2, ScalarType::IeeeFloat(IeeeFloatFormat::Binary32));
-    let eligible = plain_value(3, ScalarType::Boolean);
+    let eligible = plain_value(
+        3,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let module = single_block_module(
         vec![
             operation(
@@ -409,7 +415,7 @@ fn encoder_and_decoder_reject_abort_in_trapping_ops_bad_schemas_and_bad_order() 
             profile.external_event_sites[1].result =
                 ObservationResultSchema::Scalar(ObservationScalarSchema {
                     comparison: ObservationComparisonRule::Exact,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 });
         },
         ObservationProfileError::InvalidPortWriteSchema,
@@ -486,7 +492,7 @@ fn independent_verifier_rejects_every_changed_association() {
             |profile| {
                 profile.root.result = ObservationResultSchema::Scalar(ObservationScalarSchema {
                     comparison: ObservationComparisonRule::Exact,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 });
             },
             ObservationProfileMismatch::RootRow,

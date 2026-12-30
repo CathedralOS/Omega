@@ -617,8 +617,13 @@ mod tests {
 
         let mut sum = invariant_record(StructuralRecordStorage::Packed);
         sum.declaration_identity = TerminalIdentityIndex(17);
-        let mut field =
-            plain_structural_field(1, 3, StructuralFieldType::Scalar(ScalarType::Boolean));
+        let mut field = plain_structural_field(
+            1,
+            3,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         field.declaration_identity = TerminalIdentityIndex(19);
         let mut case = plain_structural_case(1, 2, vec![field]);
         case.declaration_identity = TerminalIdentityIndex(18);

@@ -133,7 +133,9 @@ mod tests {
             (
                 StructuralPathSegment::RepresentationView {
                     structural_type: StructuralTypeId::new(7).unwrap(),
-                    stored_scalar: Some(ScalarType::Boolean),
+                    stored_scalar: Some(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                 },
                 vec![8, 7, 0, 0, 0, 0, 0, 0, 0, 1, 0xa5],
             ),
@@ -146,7 +148,10 @@ mod tests {
                 &segment,
                 Vec::extend_from_slice,
                 |output, scalar| {
-                    assert_eq!(scalar, ScalarType::Boolean);
+                    assert_eq!(
+                        scalar,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    );
                     output.push(0xa5);
                 },
             );
@@ -159,7 +164,9 @@ mod tests {
     fn scalar_failure_propagates_from_a_representation_view() {
         let segment = StructuralPathSegment::RepresentationView {
             structural_type: StructuralTypeId::new(7).unwrap(),
-            stored_scalar: Some(ScalarType::Boolean),
+            stored_scalar: Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         };
         let mut bytes = Vec::new();
         let result = try_encode_structural_path_segment(

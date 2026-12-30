@@ -97,8 +97,8 @@ fn packed_bools(
         Vec::new(),
         2,
         [
-            TerminalScalarValue::Boolean(false),
-            TerminalScalarValue::Boolean(false),
+            TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
+            TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
         ]
         .map(Ok),
         account,
@@ -121,7 +121,10 @@ fn payload_is_funded_before_reading_elements_and_refusal_preserves_inspection() 
     let mut value = packed_bools(Some(&account));
     let inspected = value.clone();
     assert_eq!(sponsor.live_storage_cells(), 2);
-    assert_live_storage_exhausted(value.set_element(0, TerminalScalarValue::Boolean(true)));
+    assert_live_storage_exhausted(value.set_element(
+        0,
+        TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+    ));
     assert_eq!(value.elements().unwrap(), inspected.elements().unwrap());
     assert_eq!(sponsor.live_storage_cells(), 2);
     assert!(value.snapshot().is_err());
@@ -131,7 +134,10 @@ fn payload_is_funded_before_reading_elements_and_refusal_preserves_inspection() 
             1,
             std::iter::once_with(|| {
                 consumed.set(true);
-                Ok(TerminalScalarValue::Boolean(true))
+                Ok(TerminalScalarValue::BooleanBits(
+                    true,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))
             }),
             Some(&account),
         )
@@ -143,7 +149,10 @@ fn payload_is_funded_before_reading_elements_and_refusal_preserves_inspection() 
     );
     drop(inspected);
     value
-        .set_element(0, TerminalScalarValue::Boolean(true))
+        .set_element(
+            0,
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+        )
         .unwrap();
     assert_eq!(sponsor.live_storage_cells(), 2, "unique writes do not copy");
     drop(value);
@@ -162,14 +171,17 @@ fn snapshots_and_detached_writes_own_their_overlap_until_last_observation() {
     drop(copied);
     let inspected = value.clone();
     value
-        .set_element(0, TerminalScalarValue::Boolean(true))
+        .set_element(
+            0,
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+        )
         .unwrap();
     assert_eq!(value.storage_identity, Some(7));
     assert_eq!(
         inspected.elements().unwrap(),
         [
-            TerminalScalarValue::Boolean(false),
-            TerminalScalarValue::Boolean(false),
+            TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
+            TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
         ]
     );
     assert_eq!(sponsor.live_storage_cells(), 4);
@@ -189,8 +201,15 @@ fn empty_and_incomplete_payloads_do_not_leak_reservations() {
     assert!(ScalarArrayStorage::<TerminalScalarValue>::collect(2, [], Some(&account)).is_err());
     assert_eq!(sponsor.live_storage_cells(), 0);
     assert!(
-        ScalarArrayStorage::collect(0, [Ok(TerminalScalarValue::Boolean(false))], Some(&account))
-            .is_err()
+        ScalarArrayStorage::collect(
+            0,
+            [Ok(TerminalScalarValue::BooleanBits(
+                false,
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))],
+            Some(&account)
+        )
+        .is_err()
     );
     assert_eq!(sponsor.live_storage_cells(), 0);
 }
@@ -277,7 +296,10 @@ fn resident_mutation_detaches_local_cells_but_preserves_the_original_endpoint() 
     assert!(value.set_element(2, byte(1)).is_err());
     assert!(
         value
-            .set_element(0, TerminalScalarValue::Boolean(true))
+            .set_element(
+                0,
+                TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
+            )
             .is_err()
     );
     assert_eq!(home.value.borrow().clone(), byte(23));

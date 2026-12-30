@@ -710,7 +710,9 @@ impl<'a> Lowering<'a> {
         let operation = self.operation_identity(source);
         let result = self.emit(
             operation,
-            Some(ScalarType::Boolean),
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             OperationKind::ByteSequencePredicate { operand, predicate },
         )?;
         if let Some(home) = temporary {
@@ -835,7 +837,12 @@ impl<'a> Lowering<'a> {
             && data.is_copyable()
             && data.cleanup.is_none()
         {
-            return self.case_membership(left, *case, ScalarType::Boolean, source);
+            return self.case_membership(
+                left,
+                *case,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                source,
+            );
         }
         self.enum_equal(left, right, source)
     }
@@ -855,8 +862,12 @@ impl<'a> Lowering<'a> {
         let cases = self.record_type(left.record)?.cases();
         let mut observed = Vec::with_capacity(cases.len());
         for case in cases {
-            let Value::Scalar(value) =
-                self.case_membership_at(&left, case.id, ScalarType::Boolean, source)?
+            let Value::Scalar(value) = self.case_membership_at(
+                &left,
+                case.id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                source,
+            )?
             else {
                 return Err(self.internal("a case membership has no Boolean value"));
             };
@@ -878,13 +889,17 @@ impl<'a> Lowering<'a> {
         let (blocks, _) = continuing!(self.select_at(right, &roster, None, source, None));
         let join = self.block(source);
         let result = self.value(
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ValueOrigin::BlockParameter {
                 block: join,
                 position: 0,
             },
         );
-        self.parameter(join, result, ScalarType::Boolean)?;
+        self.parameter(
+            join,
+            result,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )?;
         for ((block, _), value) in blocks.into_iter().zip(observed) {
             self.enter(block);
             if !temporaries.is_empty() {
@@ -930,7 +945,9 @@ impl<'a> Lowering<'a> {
         let operation = self.operation_identity(source);
         self.emit(
             operation,
-            Some(ScalarType::Boolean),
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             OperationKind::ByteSequenceEqual { left, right },
         )
         .map(Reached::Value)

@@ -5381,7 +5381,10 @@ pub(crate) fn decide_case_goal(
 ) -> Checked<bool> {
     for name in &goal.names {
         let statement = Proposition::Equal(
-            ScalarTerm::value(*name, ScalarType::Boolean),
+            ScalarTerm::value(
+                *name,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         );
         let mut decision = DecisionContext {

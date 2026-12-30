@@ -55,10 +55,6 @@ pub enum ScalarType {
 }
 
 impl ScalarType {
-    /// Truth terms and legacy byte slots retain the original wire spelling.
-    #[allow(non_upper_case_globals)]
-    pub const Boolean: Self = Self::BooleanBits(BooleanWidth::BYTE);
-
     pub const BOOLEAN_STORAGE_BITS: u16 = 8;
 
     pub fn boolean_storage_type(width: u64) -> Option<Self> {

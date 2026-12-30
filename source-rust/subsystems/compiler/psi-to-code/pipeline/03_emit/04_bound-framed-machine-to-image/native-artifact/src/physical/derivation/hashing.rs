@@ -406,7 +406,7 @@ fn hash_scalar_type(digest: &mut DomainDigestEncoder, scalar_type: ScalarType) {
             digest.byte(4);
             digest.le(contract.get());
         }
-        ScalarType::Boolean => digest.byte(1),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => digest.byte(1),
         ScalarType::BooleanBits(width) => {
             digest.byte(5);
             digest.le(width.bits());

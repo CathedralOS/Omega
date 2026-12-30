@@ -209,14 +209,17 @@ pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::binding
 // "Boolean" for the byte-sized type. Never erase an explicit width.
 fn trace_type_matches(ty: ScalarType, kind: &str) -> bool {
     if kind == "Boolean" {
-        return ty == ScalarType::Boolean;
+        return ty == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     }
     format!("{ty:?}").replace(' ', "") == kind
 }
 
 #[test]
 fn legacy_boolean_trace_requires_byte_storage() {
-    assert!(trace_type_matches(ScalarType::Boolean, "Boolean"));
+    assert!(trace_type_matches(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        "Boolean"
+    ));
     let bit = ScalarType::boolean_storage_type(1).unwrap();
     assert!(!trace_type_matches(bit, "Boolean"));
     assert!(trace_type_matches(bit, "BooleanBits(BooleanWidth(1))"));

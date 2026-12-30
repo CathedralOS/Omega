@@ -631,7 +631,9 @@ mod tests {
                     fields: vec![
                         make_field(
                             1,
-                            StructuralFieldType::Scalar(ScalarType::Boolean),
+                            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )),
                             BindingRelevance::Relevant,
                         ),
                         make_field(

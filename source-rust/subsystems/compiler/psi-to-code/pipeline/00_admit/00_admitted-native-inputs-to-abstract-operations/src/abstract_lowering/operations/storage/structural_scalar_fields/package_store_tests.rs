@@ -23,7 +23,9 @@ fn only_the_checked_store_can_change_the_declared_callback_contract() {
     assert!(opened_store_contract(&field, Some(&receipt), ScalarType::Callable(crossed)).is_err());
     assert!(
         opened_store_contract(
-            &StructuralFieldType::Scalar(ScalarType::Boolean),
+            &StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            )),
             Some(&receipt),
             ScalarType::Callable(opened)
         )

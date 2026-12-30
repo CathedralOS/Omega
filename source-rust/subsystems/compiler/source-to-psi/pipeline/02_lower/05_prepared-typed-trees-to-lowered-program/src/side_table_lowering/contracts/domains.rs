@@ -84,7 +84,7 @@ pub(in super::super) fn scalar_type_to_type_id(
     scalar_type: ScalarType,
 ) -> Option<TypeId> {
     match scalar_type {
-        ScalarType::Boolean => Some(TypeId::BOOL),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => Some(TypeId::BOOL),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(TypeId::F32),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(TypeId::F64),
         ScalarType::Integer(int_ty) => {
@@ -244,11 +244,13 @@ fn bind_value_parameters_to_record_fields(
                 path,
                 scalar_type: integer_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
-                version: ContentPlaceVersion::Current,
-                root: root_place,
-                path,
-            },
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                ScalarTerm::BooleanField {
+                    version: ContentPlaceVersion::Current,
+                    root: root_place,
+                    path,
+                }
+            }
             ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
                 continue;
             }
@@ -350,7 +352,7 @@ pub(in super::super) fn applied_record_predicate(
                 canonical_const_bindings.push((
                     Arc::from(parameter.name.as_str(context.syntax)),
                     ScalarTerm::Boolean(*flag),
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 ));
                 raw_arguments[param_position] = 0;
             }
@@ -1236,11 +1238,13 @@ fn lower_nested_field_value_indices(
                 path: sibling_path,
                 scalar_type: integer_type,
             }),
-            ScalarType::Boolean => Some(ScalarTerm::BooleanField {
-                version: ContentPlaceVersion::Current,
-                root: root_place,
-                path: sibling_path,
-            }),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                Some(ScalarTerm::BooleanField {
+                    version: ContentPlaceVersion::Current,
+                    root: root_place,
+                    path: sibling_path,
+                })
+            }
             _ => None,
         }
     };
@@ -1333,11 +1337,13 @@ fn lower_nested_field_value_indices(
                 path: actual_path,
                 scalar_type: integer_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
-                version: ContentPlaceVersion::Current,
-                root: root_place,
-                path: actual_path,
-            },
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                ScalarTerm::BooleanField {
+                    version: ContentPlaceVersion::Current,
+                    root: root_place,
+                    path: actual_path,
+                }
+            }
             _ => return Err(invalid()),
         };
         out.push(crate::canonical::equal(actual, expected, scope.machine_id)?);

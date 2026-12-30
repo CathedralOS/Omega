@@ -18,7 +18,10 @@ fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradict
     let context = typed_context(&[
         (1, ScalarType::Integer(u64_type)),
         (2, ScalarType::Integer(u64_type)),
-        (3, ScalarType::Boolean),
+        (
+            3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
 
     // 1. `flag == true` with `flag == (left < right)` proves `left < right` with zero arithmetic law assumptions.
@@ -272,7 +275,10 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
         (1, ScalarType::Integer(i32_type)),
         (2, ScalarType::Integer(i32_type)),
         (3, ScalarType::Integer(i32_type)),
-        (4, ScalarType::Boolean),
+        (
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
 
     let flag_definition = prop_eq(
@@ -324,8 +330,14 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
     let boolean_input = bool_var(5);
     let hazard_context = typed_context(&[
         (1, ScalarType::Integer(i32_type)),
-        (4, ScalarType::Boolean),
-        (5, ScalarType::Boolean),
+        (
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let two_literal = signed_lit(i32_type, 2);
     let hazard_definition = prop_eq(
@@ -584,11 +596,26 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
         (10, ScalarType::Integer(i64_type)),
         (11, ScalarType::Integer(i64_type)),
         (12, ScalarType::Integer(i64_type)),
-        (14, ScalarType::Boolean),
-        (15, ScalarType::Boolean),
-        (16, ScalarType::Boolean),
-        (18, ScalarType::Boolean),
-        (19, ScalarType::Boolean),
+        (
+            14,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            15,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            16,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            18,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            19,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
 
     let (extra, v4, v5) = (

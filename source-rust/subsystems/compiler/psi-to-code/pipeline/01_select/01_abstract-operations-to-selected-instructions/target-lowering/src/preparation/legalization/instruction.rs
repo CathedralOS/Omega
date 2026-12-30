@@ -940,8 +940,12 @@ fn scalar<'facts>(
         },
         Scalar::Boolean(Boolean::Equal { left, right, .. }) => Kind::Compare {
             predicate: legalized_operations::LegalizedScalarComparison::Equal,
-            operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
-            right_operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
+            operand_type: semantic_vocabulary::ClosedScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
+            right_operand_type: semantic_vocabulary::ClosedScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             left: left.operand_value(),
             right: right.operand_value(),
         },
@@ -1268,9 +1272,11 @@ mod tests {
             value: ValueId::new(1).unwrap(),
             ordering: MemoryOrdering::NoOrdering,
         };
-        let storage =
-            target_operations::atomic_storage_integer_type_closed(event, ClosedScalarType::Boolean)
-                .unwrap();
+        let storage = target_operations::atomic_storage_integer_type_closed(
+            event,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+        .unwrap();
         assert!(
             types.integer(storage.as_checking()).is_none(),
             "the physical byte must not require a phantom semantic integer"
@@ -1300,7 +1306,9 @@ mod tests {
                 event,
                 operands: vec![
                     target_operations::TargetUnitScalarArgumentSource::BooleanImmediate {
-                        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         defining_operation: OperationId::new(3).unwrap(),
                         source_value: ValueId::new(1).unwrap(),
                         value: true,
@@ -1482,7 +1490,7 @@ mod tests {
                 operation,
                 result: Some(optimization_unit::ValueDefinition {
                     value: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     site: optimization_unit::ValueDefinitionSite::Node {
                         block: semantic_vocabulary::BlockId::new(1).unwrap(),
                         node: 0,
@@ -1529,7 +1537,7 @@ mod tests {
                 result_home: TargetUnitScalarHomeRequirement {
                     defining_operation: operation,
                     source_value: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     shape: ValueShape::integer(1, 1),
                 },
             },

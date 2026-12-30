@@ -215,7 +215,9 @@ fn reference_flow_module(record: bool) -> TerminalModule {
         declaration(
             scalar,
             true,
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ),
         declaration(
             reference,
@@ -286,7 +288,7 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
         OperationId::new(1).unwrap(),
         OperationResult::Scalar(ValueDeclaration {
             id: actual,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         }),
         OperationKind::BooleanConstant { value: true },
@@ -330,7 +332,7 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
     assert!(
         detail.contains(&format!(
             "scalar actuals [(ValueId(1), Some({:?}))]",
-            ScalarType::Boolean
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         )),
         "{detail}"
     );
@@ -354,7 +356,8 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
         unreachable!()
     };
     arguments.push(actual);
-    module.machines[0].blocks[1].parameters[0].scalar_type = ScalarType::Boolean;
+    module.machines[0].blocks[1].parameters[0].scalar_type =
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     assert!(terminal_reference_graph_from(&module, [MachineId::new(1).unwrap()]).is_ok());
 
     let bit = ScalarType::boolean_storage_type(1).unwrap();
@@ -482,7 +485,7 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(ValueDeclaration {
                     id: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
                 }),
                 OperationKind::BooleanConstant { value: true },
@@ -1721,7 +1724,9 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     let body = &mut alternatives.machines[0];
     body.parameters = vec![ValueDeclaration {
         id: semantic_vocabulary::ValueId::new(1).unwrap(),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         qualifications: ScalarQualificationSetId::ZERO,
     }];
     body.parameter_order = vec![terminal_psi::BoundaryParameterKind::Scalar];
@@ -2246,7 +2251,9 @@ fn moving_sequence_values_does_not_write_their_backing() {
         module.types.structural_types = vec![
             declaration(
                 element,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ),
             declaration(sequence, shape),
         ];
@@ -2385,7 +2392,9 @@ fn moving_sequence_values_does_not_write_their_backing() {
                     field(
                         sibling,
                         2,
-                        terminal_psi::StructuralFieldType::Scalar(ScalarType::Boolean),
+                        terminal_psi::StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )),
                     ),
                 ],
                 storage: terminal_psi::StructuralRecordStorage::Packed,
@@ -2526,7 +2535,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
             },
             ValueDeclaration {
                 id: value,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: ScalarQualificationSetId::ZERO,
             },
             ValueDeclaration {
@@ -2634,12 +2643,14 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
             ..crate::fixtures::structural_type(
                 carrier,
                 TerminalIdentityIndex(1),
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             )
         });
     let scalar = |id| ValueDeclaration {
         id: ValueId::new(id).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: ScalarQualificationSetId::ZERO,
     };
     let mut machine = machine(1);
@@ -2719,7 +2730,10 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
         captures.writes_at((entry, 1)).unwrap().as_ref().unwrap(),
         &vec![(
             DescriptorLocation::whole(home),
-            ScalarTerm::value(saved.id, ScalarType::Boolean)
+            ScalarTerm::value(
+                saved.id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            )
         )]
     );
     let edges = captures.arrivals_at((entry, 2)).unwrap();
@@ -2727,16 +2741,25 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
     assert_eq!(edges[0][0].0, formal.id);
     assert_eq!(
         edges[0][0].1.value_term(),
-        Some(ScalarTerm::value(saved.id, ScalarType::Boolean))
+        Some(ScalarTerm::value(
+            saved.id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        ))
     );
     assert_eq!(
         edges[1][0].1.value_term(),
-        Some(ScalarTerm::value(original.id, ScalarType::Boolean))
+        Some(ScalarTerm::value(
+            original.id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        ))
     );
     assert_ne!(
         edges[0][0].1.value_term(),
         Some(ScalarTerm::BooleanNot {
-            operand: Box::new(ScalarTerm::value(original.id, ScalarType::Boolean))
+            operand: Box::new(ScalarTerm::value(
+                original.id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            ))
         })
     );
     machine.blocks[0].operations[1].kind = OperationKind::WriteOnlyPrimitiveStore {

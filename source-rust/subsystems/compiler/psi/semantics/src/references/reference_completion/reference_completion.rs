@@ -188,7 +188,7 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
     let exit = BlockId::new(3).unwrap();
     let condition = ValueDeclaration {
         id: ValueId::new(1).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
     };
     let successor = |edge, target| SuccessorEdge {

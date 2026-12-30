@@ -287,9 +287,11 @@ fn scalar_value(
         format!("Terminal input scalar is not in its published type owner: {error:?}")
     })?;
     Ok(match (scalar, closed, value) {
-        (ScalarType::Boolean, ClosedScalarType::Boolean, BuildTimeValue::Bool(value)) => {
-            TerminalScalarValue::Boolean(*value)
-        }
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            BuildTimeValue::Bool(value),
+        ) => TerminalScalarValue::BooleanBits(*value, semantic_vocabulary::BooleanWidth::BYTE),
         (
             ScalarType::IeeeFloat(_),
             ClosedScalarType::IeeeFloat(format),

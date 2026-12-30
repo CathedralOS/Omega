@@ -1577,7 +1577,9 @@ fn admit_copy_kind(
     let payload = match (kind, register.scalar_type) {
         (
             SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,
-            ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+            ScalarType::Callable(_)
+            | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            | ScalarType::IeeeFloat(_),
         ) => true,
         (
             SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,

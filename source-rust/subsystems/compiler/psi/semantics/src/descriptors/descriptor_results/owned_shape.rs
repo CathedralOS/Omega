@@ -417,7 +417,9 @@ mod tests {
                     id: StructuralFieldId::new(1).unwrap(),
                     identity: TerminalIdentityIndex(1),
                     relevance: BindingRelevance::Relevant,
-                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     storage: None,
                 }],
                 storage: StructuralRecordStorage::Packed,

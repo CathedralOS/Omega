@@ -41,7 +41,10 @@ fn proof(premise: Proposition) -> ProofNode {
 #[test]
 fn boolean_and_mixed_carrier_equalities_do_not_establish_integer_order() {
     for (left, right) in [
-        (ScalarType::Boolean, ScalarType::Boolean),
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (
             integer_type(),
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap()),

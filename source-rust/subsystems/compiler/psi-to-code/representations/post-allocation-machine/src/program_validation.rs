@@ -578,7 +578,9 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 4,
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 semantic_vocabulary::ScalarType::Integer(
                     semantic_vocabulary::IntegerType::new(
                         semantic_vocabulary::IntegerSign::Unsigned,

@@ -1208,11 +1208,13 @@ impl<'a> Lowering<'a> {
                                     scalar_type,
                                 }
                             }
-                            ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-                                version: semantic_vocabulary::ContentPlaceVersion::Current,
-                                root: dest_root,
-                                path,
-                            },
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                                semantic_vocabulary::ScalarTerm::BooleanField {
+                                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                    root: dest_root,
+                                    path,
+                                }
+                            }
                             _ => {
                                 return Err(
                                     self.internal("value index has an unsupported scalar carrier")
@@ -1325,11 +1327,13 @@ impl<'a> Lowering<'a> {
                     path: path.clone(),
                     scalar_type,
                 },
-                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-                    version: semantic_vocabulary::ContentPlaceVersion::Current,
-                    root: subject,
-                    path: path.clone(),
-                },
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                    semantic_vocabulary::ScalarTerm::BooleanField {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: subject,
+                        path: path.clone(),
+                    }
+                }
                 _ => {
                     return Err(self.internal("value index has an unsupported scalar carrier"));
                 }
@@ -1346,11 +1350,13 @@ impl<'a> Lowering<'a> {
                     path,
                     scalar_type,
                 },
-                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-                    version: semantic_vocabulary::ContentPlaceVersion::Current,
-                    root: place,
-                    path,
-                },
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                    semantic_vocabulary::ScalarTerm::BooleanField {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: place,
+                        path,
+                    }
+                }
                 _ => unreachable!("checked above"),
             };
             predicate.push(crate::canonical::equal(actual, expected, id)?);

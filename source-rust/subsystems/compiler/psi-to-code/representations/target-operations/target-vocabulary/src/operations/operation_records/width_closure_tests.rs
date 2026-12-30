@@ -39,13 +39,19 @@ fn atomic_metadata_requires_closed_widths_and_keeps_ordering_and_kind() {
         ),
         None
     );
-    assert!(atomic_storage_integer_type(load, ScalarType::Boolean).is_some());
+    assert!(
+        atomic_storage_integer_type(
+            load,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        )
+        .is_some()
+    );
     assert_eq!(
         atomic_storage_integer_type(
             AtomicAccessEvent::Load {
                 ordering: MemoryOrdering::Publish
             },
-            ScalarType::Boolean
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         ),
         None
     );
@@ -55,7 +61,7 @@ fn atomic_metadata_requires_closed_widths_and_keeps_ordering_and_kind() {
                 ordering: MemoryOrdering::NoOrdering,
                 value: ValueId::FIRST
             },
-            ScalarType::Boolean
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         )
         .is_some()
     );
@@ -66,7 +72,7 @@ fn atomic_metadata_requires_closed_widths_and_keeps_ordering_and_kind() {
                 ordering: MemoryOrdering::NoOrdering,
                 operand: ValueId::FIRST,
             },
-            ScalarType::Boolean
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         ),
         None
     );

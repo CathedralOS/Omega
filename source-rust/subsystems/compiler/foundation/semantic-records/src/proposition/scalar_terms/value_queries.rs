@@ -29,7 +29,7 @@ impl ScalarTerm {
             | Self::BooleanEqual { .. }
             | Self::IntegerEqual { .. }
             | Self::IntegerLessThan { .. }
-            | Self::IntegerLessOrEqual { .. } => ScalarType::Boolean,
+            | Self::IntegerLessOrEqual { .. } => ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             Self::Integer { scalar_type, .. }
             | Self::WideInteger { scalar_type, .. }
             | Self::IntegerBitwiseNot { scalar_type, .. }

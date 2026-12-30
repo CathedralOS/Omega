@@ -327,7 +327,7 @@ fn make_bool_const(operation: OperationId, value: ValueId) -> LegalizedScalarIns
         operation,
         result: Some(LegalizedValueDefinition {
             value,
-            scalar_type: ClosedScalarType::Boolean,
+            scalar_type: ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             definition_site: ValueDefinitionSite::Node {
                 block: id(1),
                 node: 0,
@@ -2537,7 +2537,9 @@ fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
                         operation: id(6),
                         result: Some(LegalizedValueDefinition {
                             value: v_cond,
-                            scalar_type: ClosedScalarType::Boolean,
+                            scalar_type: ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                             definition_site: ValueDefinitionSite::Node {
                                 block: b_loop,
                                 node: 4,

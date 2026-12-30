@@ -406,7 +406,7 @@ fn kinds() -> Vec<OperationKind> {
             arguments: vec![value].into(),
             erased_arguments: vec![semantic_vocabulary::ScalarTerm::Application {
                 application: ScalarApplicationId::new(5).unwrap(),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             }]
             .into(),
             erased_proof_arguments: vec![semantic_vocabulary::ProofTerm::Formal { position: 0 }]

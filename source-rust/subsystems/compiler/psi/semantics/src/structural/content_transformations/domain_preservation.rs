@@ -61,7 +61,7 @@ fn visit_term_dependencies<'a>(
             subject,
             *root,
             path,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             on_dependency,
         ),
         ScalarTerm::IntegerField {

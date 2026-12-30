@@ -426,10 +426,10 @@ impl MachineTileScratch {
             }
         }
         let bool_result = machine.result.structural().is_some()
-            && machine
-                .parameters
-                .iter()
-                .any(|param| param.scalar_type == ScalarType::Boolean);
+            && machine.parameters.iter().any(|param| {
+                param.scalar_type
+                    == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            });
         let mut premises = machine
             .parameters
             .iter()

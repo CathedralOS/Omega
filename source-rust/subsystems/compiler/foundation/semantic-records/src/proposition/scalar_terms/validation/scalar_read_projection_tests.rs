@@ -11,7 +11,7 @@ fn predicate_reference_step_becomes_one_explicit_scalar_read_step() {
     ScalarTerm::structural_read(
         PlaceId::new(1).unwrap(),
         vec![projection],
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
     )
     .unwrap();
 }
@@ -23,7 +23,7 @@ fn scalar_read_rejects_the_duplicate_static_reference_spelling() {
         path: vec![ScalarReadProjection::Static(
             CanonicalStructuralPathSegment::Referent,
         )],
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
     };
     assert_eq!(
         term.validate(),

@@ -627,7 +627,10 @@ impl<'a> Prover<'a> {
             return false;
         };
         let opposite = Proposition::Equal(
-            ScalarTerm::value(value, ScalarType::Boolean),
+            ScalarTerm::value(
+                value,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(!wanted),
         );
         self.exact_fact(&opposite).is_some()

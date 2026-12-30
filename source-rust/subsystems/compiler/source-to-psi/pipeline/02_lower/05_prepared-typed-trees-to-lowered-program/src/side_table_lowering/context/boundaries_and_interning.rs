@@ -510,7 +510,9 @@ impl<'a> SideTableContext<'a> {
     ) -> Option<BoundaryMachineId> {
         let float_type = ValueType::plain(ScalarType::IeeeFloat(format));
         let result_type = if is_comparison {
-            ValueType::plain(ScalarType::Boolean)
+            ValueType::plain(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))
         } else {
             float_type
         };
@@ -691,7 +693,9 @@ impl<'a> SideTableContext<'a> {
     ) -> BoundaryMachineId {
         let float_type = ValueType::plain(ScalarType::IeeeFloat(format));
         let result_type = if is_comparison {
-            ValueType::plain(ScalarType::Boolean)
+            ValueType::plain(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))
         } else {
             float_type
         };

@@ -64,8 +64,12 @@ fn entry_bytes_must_establish_the_selected_records_own_requirements() {
     };
     let mut module = record(
         &[
-            StructuralFieldType::Scalar(ScalarType::Boolean),
-            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ],
         vec![Proposition::Equal(observed(first), observed(second))],
     );
@@ -120,7 +124,7 @@ fn entry_bytes_must_establish_the_selected_records_own_requirements() {
         .domains
         .push(terminal_psi::ScalarDomainDeclaration {
             id: domain,
-            carrier: ScalarType::Boolean,
+            carrier: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             semantic_domain: DomainSemanticId::new(2).unwrap(),
             identity: TerminalIdentityIndex(4),
             required_memberships: None,
@@ -143,7 +147,7 @@ fn entry_bytes_must_establish_the_selected_records_own_requirements() {
         .push(ScalarFieldQualification {
             field: second,
             value_type: QualifiedScalarType {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: set,
             },
         });
@@ -221,7 +225,9 @@ fn entry_integer_bytes_must_satisfy_the_field_range_and_refinement() {
 
 #[test]
 fn an_entry_loan_preserves_every_field_its_record_requirement_reads() {
-    let flag = StructuralFieldType::Scalar(ScalarType::Boolean);
+    let flag = StructuralFieldType::Scalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     let id = |number| StructuralFieldId::new(number).unwrap();
     let field = |number| ScalarTerm::BooleanField {
         version: ContentPlaceVersion::Current,
@@ -264,8 +270,12 @@ fn padding_zero_check_spans_bitset_word_boundaries() {
     use semantic_vocabulary::{AuthoredFieldStorage, AuthoredRecordStorage};
     let mut module = record(
         &[
-            StructuralFieldType::Scalar(ScalarType::Boolean),
-            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ],
         vec![],
     );
@@ -336,7 +346,9 @@ fn stored_boolean_carrier_cannot_masquerade_for_integer_field() {
         });
         fields[0].storage = Some(AuthoredFieldStorage::Scalar {
             byte_offset: 0,
-            stored_scalar: Some(ScalarType::Boolean),
+            stored_scalar: Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         });
     }
     let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
@@ -359,7 +371,12 @@ fn stored_integer_and_boolean_width_mismatch_rejected() {
         AuthoredFieldStorage, AuthoredRecordStorage, BooleanWidth, IntegerType,
     };
     let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let mut module = record(&[StructuralFieldType::Scalar(ScalarType::Boolean)], vec![]);
+    let mut module = record(
+        &[StructuralFieldType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ))],
+        vec![],
+    );
     if let StructuralTypeShape::Record { fields, storage } =
         &mut module.types.structural_types[0].shape
     {
@@ -457,7 +474,12 @@ fn private_entry_ram_rejects_additional_input_qualifications_and_ambiguous_schem
         "additional input qualifications cannot be established from raw private entry RAM"
     );
 
-    let module = record(&[StructuralFieldType::Scalar(ScalarType::Boolean)], vec![]);
+    let module = record(
+        &[StructuralFieldType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ))],
+        vec![],
+    );
     let schema = module.types.structural_types[0].clone();
     assert_eq!(
         unique_schema_declaration(std::slice::from_ref(&schema), schema.id),
@@ -474,8 +496,12 @@ fn private_entry_ram_rejects_additional_input_qualifications_and_ambiguous_schem
 fn initialize_record_rejects_erased_lifetimes_cleanup_quotient_and_duplicate_field_ids() {
     let base = record(
         &[
-            StructuralFieldType::Scalar(ScalarType::Boolean),
-            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ],
         vec![],
     );

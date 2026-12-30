@@ -136,7 +136,9 @@ fn exact_selected_rows_rejoin_declared_completion_without_wildcards() {
         .push(terminal_psi::RuntimeDomainMembership::Scalar {
             subject: semantic_vocabulary::ScalarTerm::value(
                 semantic_vocabulary::ValueId::new(1).unwrap(),
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
             domain: semantic_vocabulary::ScalarDomainId::new(1).unwrap(),
         });

@@ -1013,7 +1013,9 @@ fn inline_scalar_field_storage_view_admits_matching_byte_and_rejects_wider_field
         ..crate::fixtures::structural_type(
             identity(1),
             TerminalIdentityIndex(1),
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         )
     };
     let bool_ref = StructuralTypeDeclaration {

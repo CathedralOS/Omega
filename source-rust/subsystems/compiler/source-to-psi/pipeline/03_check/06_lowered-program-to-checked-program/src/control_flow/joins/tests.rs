@@ -467,7 +467,10 @@ fn arrival_retry_only_weakens_inferred_choices() {
 
     let fact = |n| {
         Proposition::Equal(
-            ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Boolean),
+            ScalarTerm::value(
+                ValueId::new(n).unwrap(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         )
     };
@@ -1221,7 +1224,10 @@ fn fit_inferred_predicate_trims_oversized_conjunction_arms_instead_of_dropping_d
 
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let unsigned_type = ScalarType::Integer(integer);
-    let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        ValueId::new(1).unwrap(),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let output = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_type);
     let lit = |number: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
 

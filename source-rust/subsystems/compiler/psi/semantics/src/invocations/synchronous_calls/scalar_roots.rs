@@ -280,7 +280,7 @@ mod tests {
             .scalar_applications
             .insert(ScalarApplication::Evaluate {
                 entry: TargetMachineCallable::Boundary(boundary),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             })
             .unwrap();
         let app2 = module
@@ -288,7 +288,7 @@ mod tests {
             .scalar_applications
             .insert(ScalarApplication::Evaluate {
                 entry: TargetMachineCallable::Machine(conditioned_target),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             })
             .unwrap();
 

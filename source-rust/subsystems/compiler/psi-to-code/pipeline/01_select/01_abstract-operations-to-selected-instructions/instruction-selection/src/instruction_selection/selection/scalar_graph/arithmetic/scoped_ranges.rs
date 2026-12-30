@@ -185,7 +185,9 @@ impl ScopedValueRanges {
                 if let Some(carrier) = carrier_range(result.scalar_type) {
                     value_entries.push(ValueSlotEntry::new(result.value, carrier));
                 }
-                if result.scalar_type != ClosedScalarType::Boolean {
+                if result.scalar_type
+                    != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                {
                     continue;
                 }
                 match *inst.kind() {
@@ -1225,7 +1227,8 @@ impl ScopedValueRanges {
 }
 
 fn is_ranged_scalar(value_type: ClosedScalarType) -> bool {
-    value_type == ClosedScalarType::Boolean || fixed_integer_word(value_type).is_some()
+    value_type == ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        || fixed_integer_word(value_type).is_some()
 }
 
 fn carrier_range(value_type: ClosedScalarType) -> Option<ValueRange> {

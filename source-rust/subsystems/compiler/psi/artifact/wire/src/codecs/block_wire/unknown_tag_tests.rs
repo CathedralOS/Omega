@@ -16,7 +16,7 @@ fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
         suspension_crossing: None,
         result: OperationResult::Scalar(ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         }),
         kind: OperationKind::BooleanConstant { value: true },

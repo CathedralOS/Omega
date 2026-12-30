@@ -51,11 +51,10 @@ pub fn representation_element_layout<'a>(
     element: StructuralTypeId,
 ) -> Option<RepresentationElementLayout> {
     let layout = crate::element_representation_layout(types, element)?;
-    if layout
-        .leaves
-        .iter()
-        .any(|leaf| leaf.bounds.is_some() || leaf.scalar_type == ScalarType::Boolean)
-    {
+    if layout.leaves.iter().any(|leaf| {
+        leaf.bounds.is_some()
+            || leaf.scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+    }) {
         return None;
     }
     Some(RepresentationElementLayout {

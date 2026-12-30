@@ -654,7 +654,8 @@ fn scalar_exit_rejoins_float_type_class_and_abi_home() {
                 scalar_return_view(physical, target, &registers, &instruction, integer.id).is_err()
             );
             instruction.operands[0].fixed_view = Some(floating.id);
-            registers[0].scalar_type = ScalarType::Boolean;
+            registers[0].scalar_type =
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
             assert!(
                 scalar_return_view(physical, target, &registers, &instruction, integer.id).is_err()
             );

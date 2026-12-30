@@ -486,7 +486,12 @@ mod authored_storage_envelope_tests {
         let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
         module.identities = identity_table(2);
         let catalog = super::StructuralCatalog::from(&module);
-        for scalar in [None, Some(ScalarType::Boolean)] {
+        for scalar in [
+            None,
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        ] {
             for index in [2, 0, 3, u32::MAX] {
                 let field = erased_field(StructuralFieldType::Erased {
                     type_identity: TerminalIdentityIndex(index),
@@ -501,8 +506,13 @@ mod authored_storage_envelope_tests {
 
     #[test]
     fn field_geometry_requires_the_record_envelope_in_every_field_roster() {
-        let mut field =
-            plain_structural_field(1, 291, StructuralFieldType::Scalar(ScalarType::Boolean));
+        let mut field = plain_structural_field(
+            1,
+            291,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         field.storage = Some(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
             [AuthoredBitFragment {
                 container_byte_offset: 0,

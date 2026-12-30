@@ -27,7 +27,9 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
             id: record,
             identity: TerminalIdentityIndex(1),
             declaration_identity: Default::default(),
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             quotient_carrier: None,
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Unrestricted,

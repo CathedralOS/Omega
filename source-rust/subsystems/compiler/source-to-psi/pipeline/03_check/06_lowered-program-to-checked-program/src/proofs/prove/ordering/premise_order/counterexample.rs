@@ -821,7 +821,7 @@ fn populate_boolean_literal(
             && slot.is_none()
         {
             *slot = Some((
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 IntegerValue::Unsigned(u128::from(holds)),
             ));
         }

@@ -261,12 +261,16 @@ mod tests {
         module
             .types
             .structural_types
-            .push(record(StructuralFieldType::Scalar(ScalarType::Boolean)));
+            .push(record(StructuralFieldType::Scalar(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )));
         assert!(read_only_numeric_storage(
             &StructuralTypeIndex::new(&module.types.structural_types),
             id
         ));
-        module.types.structural_types[0] = record(StructuralFieldType::Atomic(ScalarType::Boolean));
+        module.types.structural_types[0] = record(StructuralFieldType::Atomic(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         assert!(numeric_storage(&module.types.structural_types, id));
         assert!(!read_only_numeric_storage(
             &StructuralTypeIndex::new(&module.types.structural_types),

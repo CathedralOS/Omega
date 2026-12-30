@@ -223,7 +223,9 @@ impl<'a> CheckedAccess<'a> {
                     || word.sign() != semantic_vocabulary::IntegerSign::Unsigned
                     || word.bits() != 64
                     || instruction.result?.scalar_type
-                        != semantic_vocabulary::ClosedScalarType::Boolean
+                        != semantic_vocabulary::ClosedScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )
                 {
                     return None;
                 }

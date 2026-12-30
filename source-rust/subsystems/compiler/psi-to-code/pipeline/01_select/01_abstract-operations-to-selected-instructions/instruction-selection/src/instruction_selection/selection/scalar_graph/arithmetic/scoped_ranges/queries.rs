@@ -28,7 +28,9 @@ impl ScopedValueRanges {
             return None;
         };
         let result = instruction.result?;
-        if result.scalar_type != ClosedScalarType::Boolean {
+        if result.scalar_type
+            != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        {
             return None;
         }
         if !super::is_ranged_scalar(operand_type) || !super::is_ranged_scalar(right_operand_type) {
@@ -117,7 +119,9 @@ impl BooleanGuards {
                 let Some(result) = instruction.result else {
                     continue;
                 };
-                if result.scalar_type != ClosedScalarType::Boolean {
+                if result.scalar_type
+                    != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                {
                     continue;
                 }
                 match *instruction.kind() {
@@ -128,8 +132,10 @@ impl BooleanGuards {
                     }
                     LegalizedScalarInstructionKind::Compare {
                         predicate: super::LegalizedScalarComparison::Equal,
-                        operand_type: ClosedScalarType::Boolean,
-                        right_operand_type: ClosedScalarType::Boolean,
+                        operand_type:
+                            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        right_operand_type:
+                            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                         left,
                         right,
                     } if left != right => {

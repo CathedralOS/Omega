@@ -469,7 +469,9 @@ mod tests {
 
     #[test]
     fn forwarded_rank_inputs_require_one_exact_formal() {
-        let value_type = ValueType::plain(ScalarType::Boolean);
+        let value_type = ValueType::plain(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
         let slot = |slot| Expression {
             call_context: None,
             kind: ExpressionKind::Slot(slot),

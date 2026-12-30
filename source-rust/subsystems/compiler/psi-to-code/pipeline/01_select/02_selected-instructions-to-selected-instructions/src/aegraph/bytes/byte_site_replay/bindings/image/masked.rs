@@ -132,7 +132,10 @@ fn scalar_layout(value_type: ScalarType) -> (u64, u64) {
         assert!(matches!(bits, 8 | 16 | 32 | 64));
         u64::from(bits / 8)
     } else {
-        assert_eq!(value_type, ScalarType::Boolean);
+        assert_eq!(
+            value_type,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        );
         1
     };
     (size, size)

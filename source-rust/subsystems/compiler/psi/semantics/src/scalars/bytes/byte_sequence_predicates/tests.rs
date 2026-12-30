@@ -186,13 +186,13 @@ fn boolean_literals_keep_their_type_and_exact_zero_or_one_value() {
     for boolean in [false, true] {
         let operation = constant(
             1,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             OperationKind::BooleanConstant { value: boolean },
         );
         assert_eq!(
             scalar_operation_literal(&operation, ValueId::new(1).unwrap()),
             Some((
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 IntegerValue::Unsigned(u128::from(u8::from(boolean)))
             ))
         );
@@ -223,7 +223,7 @@ fn boolean_literals_keep_their_type_and_exact_zero_or_one_value() {
     );
     let wrong_type = constant(
         1,
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         OperationKind::IntegerConstant {
             value: IntegerValue::Unsigned(1),
         },
@@ -237,7 +237,10 @@ fn boolean_literals_keep_their_type_and_exact_zero_or_one_value() {
 fn boolean_forwarding_machine() -> TerminalMachine {
     let first = BlockId::new(1).unwrap();
     let second = BlockId::new(2).unwrap();
-    let formal = value(1, ScalarType::Boolean);
+    let formal = value(
+        1,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let mut entry = Block::plain(
         first,
         vec![formal],
@@ -253,12 +256,15 @@ fn boolean_forwarding_machine() -> TerminalMachine {
     );
     entry.operations.push(constant(
         2,
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         OperationKind::BooleanConstant { value: true },
     ));
     let join = Block::plain(
         second,
-        vec![value(3, ScalarType::Boolean)],
+        vec![value(
+            3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )],
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
             cleanup_actions: Vec::new().into(),
@@ -286,7 +292,10 @@ fn boolean_forwarding_machine() -> TerminalMachine {
 fn the_existing_machine_index_resolves_boolean_forwarding_without_rebinding_parameters() {
     let machine = boolean_forwarding_machine();
     let index = MachineScalarIndex::new(&machine);
-    let expected = Some((ScalarType::Boolean, IntegerValue::Unsigned(1)));
+    let expected = Some((
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        IntegerValue::Unsigned(1),
+    ));
     assert_eq!(index.constant_value(ValueId::new(2).unwrap()), expected);
     assert_eq!(index.constant_value(ValueId::new(3).unwrap()), expected);
     assert_eq!(index.constant_value(ValueId::new(1).unwrap()), None);
@@ -326,11 +335,15 @@ fn completion_operands_must_have_one_runtime_definition_dominating_the_exit() {
     let index = MachineScalarIndex::new(&machine);
     assert_eq!(
         index.scalar_type_at_block_end(sent, right),
-        Some(ScalarType::Boolean)
+        Some(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE
+        ))
     );
     assert_eq!(
         index.scalar_type_at_block_end(received, left),
-        Some(ScalarType::Boolean)
+        Some(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE
+        ))
     );
     assert_eq!(index.scalar_type_at_block_end(received, first), None);
     assert_eq!(index.scalar_type_at_block_end(received, right), None);
@@ -411,7 +424,8 @@ fn computed_scalars_follow_typed_operations_and_memoize_shared_inputs() {
     );
     assert!(scalar_operation_origin(&operations[2], id(99), &types).is_none());
     let mut wrong_types = types.clone();
-    *wrong_types.get_mut(id(2)).expect("value 2") = ScalarType::Boolean;
+    *wrong_types.get_mut(id(2)).expect("value 2") =
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     assert!(scalar_operation_origin(&operations[2], id(3), &wrong_types).is_none());
 }
 
@@ -548,11 +562,11 @@ fn mixed_boolean_incoming_values_do_not_prove_a_constant() {
         let actual = ScalarConstants::for_values((1..=3).map(|raw| ValueId::new(raw).unwrap()))
             .value(ValueId::new(3).unwrap(), |value| match value.get() {
                 1 => Some(ScalarConstantOrigin::Literal(
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     IntegerValue::Unsigned(1),
                 )),
                 2 => Some(ScalarConstantOrigin::Literal(
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     IntegerValue::Unsigned(u128::from(u8::from(equal))),
                 )),
                 3 => Some(ScalarConstantOrigin::Incoming(vec![
@@ -563,7 +577,10 @@ fn mixed_boolean_incoming_values_do_not_prove_a_constant() {
             });
         assert_eq!(
             actual,
-            equal.then_some((ScalarType::Boolean, IntegerValue::Unsigned(1)))
+            equal.then_some((
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                IntegerValue::Unsigned(1)
+            ))
         );
     }
 }

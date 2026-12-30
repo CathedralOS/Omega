@@ -1215,7 +1215,10 @@ impl<'a> Prover<'a> {
             if opposite.binary_search(&(id, !polarity)).is_err() {
                 return None;
             }
-            let subject = ScalarTerm::value(id, ScalarType::Boolean);
+            let subject = ScalarTerm::value(
+                id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            );
             let fixed = [false, true].into_iter().any(|literal| {
                 let value = ScalarTerm::Boolean(literal);
                 self.exact_fact(&Proposition::Equal(subject.clone(), value.clone()))
@@ -1226,7 +1229,13 @@ impl<'a> Prover<'a> {
             });
             (!fixed).then_some(id)
         })?;
-        self.split_boolean(ScalarTerm::value(id, ScalarType::Boolean), goal)
+        self.split_boolean(
+            ScalarTerm::value(
+                id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
+            goal,
+        )
     }
 
     fn split_boolean(&mut self, value: ScalarTerm, goal: &Proposition) -> Option<ProofNode> {
@@ -2025,7 +2034,10 @@ impl<'a> Prover<'a> {
                             | ScalarTerm::SaturatingIntegerMultiply { .. }
                             | ScalarTerm::ByteSequencePredicate { .. }
                             | ScalarTerm::IeeeFloatBits { .. } => {
-                                if *subject_type == ScalarType::Boolean
+                                if *subject_type
+                                    == ScalarType::BooleanBits(
+                                        semantic_vocabulary::BooleanWidth::BYTE,
+                                    )
                                     && let Some(eq_idx) = existing
                                     && self.facts[self.equations[eq_idx]].axiom.is_none()
                                     && crate::known::is_branch_fact(

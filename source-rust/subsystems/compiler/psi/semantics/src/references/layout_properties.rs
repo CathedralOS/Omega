@@ -716,7 +716,12 @@ mod tests {
         module.types.structural_types = vec![
             decl(1, StructuralTypeShape::PrimitiveScalar(u8_scalar())),
             decl(2, StructuralTypeShape::PrimitiveScalar(u32_scalar())),
-            decl(3, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            decl(
+                3,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             decl(
                 4,
                 StructuralTypeShape::Record {
@@ -742,7 +747,12 @@ mod tests {
                 StructuralTypeShape::Record {
                     fields: vec![
                         field(5, StructuralFieldType::Scalar(u8_scalar())),
-                        field(6, StructuralFieldType::Scalar(ScalarType::Boolean)),
+                        field(
+                            6,
+                            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )),
+                        ),
                     ],
                     storage: StructuralRecordStorage::Packed,
                 },

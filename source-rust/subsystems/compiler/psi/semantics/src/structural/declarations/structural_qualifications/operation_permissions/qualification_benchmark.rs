@@ -80,7 +80,7 @@ fn fixture(count: u64, depth: u64) -> TerminalModule {
             id: ScalarDomainId::new(1).unwrap(),
             semantic_domain: DomainSemanticId::new(1).unwrap(),
             identity: TerminalIdentityIndex(1),
-            carrier: ScalarType::Boolean,
+            carrier: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             predicate: None,
             establishment_routes: None,
             required_memberships: None,

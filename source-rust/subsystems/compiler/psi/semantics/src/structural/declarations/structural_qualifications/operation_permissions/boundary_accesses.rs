@@ -190,7 +190,9 @@ fn repeated_inline_fields_share_a_sparse_type_but_keep_their_storage() {
     let mut types = [
         declaration(
             child,
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ),
         declaration(
             root,

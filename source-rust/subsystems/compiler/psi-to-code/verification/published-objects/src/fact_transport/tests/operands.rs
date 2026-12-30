@@ -335,7 +335,14 @@ fn an_exact_temporary_needs_one_matching_typed_producer_and_two_known_inputs() {
         recover(&[&definition, &definition], add, u64_scalar()),
         None
     );
-    assert_eq!(recover(&[&definition], add, ScalarType::Boolean), None);
+    assert_eq!(
+        recover(
+            &[&definition],
+            add,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        ),
+        None
+    );
     for kind in [
         SelectedInstructionKind::ExactSubtractI64 {
             obligation,

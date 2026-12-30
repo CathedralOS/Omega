@@ -289,6 +289,12 @@ mod tests {
             .unwrap(),
             TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(nan))
         );
-        assert!(decode(ScalarType::Boolean, &[2]).is_err());
+        assert!(
+            decode(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                &[2]
+            )
+            .is_err()
+        );
     }
 }

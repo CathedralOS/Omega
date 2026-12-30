@@ -77,7 +77,11 @@ pub(crate) fn emit(
     let result = row
         .result
         .ok_or_else(|| failure("installation lost its Boolean refusal result"))?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+    if result.scalar_type
+        != semantic_vocabulary::ClosedScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )
+    {
         return Err(failure("installation refusal result is not Boolean"));
     }
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;

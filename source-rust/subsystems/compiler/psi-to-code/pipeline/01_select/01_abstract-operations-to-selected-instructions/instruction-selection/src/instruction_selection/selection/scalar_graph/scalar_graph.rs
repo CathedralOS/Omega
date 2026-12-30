@@ -170,7 +170,9 @@ impl ValueSequence<'_, '_> {
         let output = self.state.register(
             self.value,
             self.site,
-            semantic_vocabulary::ClosedScalarType::Boolean,
+            semantic_vocabulary::ClosedScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
         )?;
         let provenance = self.provenance();
         self.state.emit(

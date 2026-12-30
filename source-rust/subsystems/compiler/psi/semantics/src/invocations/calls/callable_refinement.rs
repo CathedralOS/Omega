@@ -1252,12 +1252,12 @@ mod correspondence_and_obligation_tests {
         let parameter_order = [BoundaryParameterKind::Scalar];
         let v1 = ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let v2 = ValueDeclaration {
             id: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let proof = MachineContract::empty(ContractId::new(1).unwrap());

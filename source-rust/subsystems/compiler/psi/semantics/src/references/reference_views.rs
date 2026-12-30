@@ -692,7 +692,7 @@ pub fn reference_storage_export_byte_width(
             || reference_storage_byte_width(stored) == Some(width)
     };
     for stored in [
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64),
     ] {

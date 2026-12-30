@@ -51,7 +51,10 @@ fn edge_module(conditional: bool) -> TerminalModule {
     let edge = EdgeId::new(1).unwrap();
     let taken_target = BlockId::new(3).unwrap();
     entry.terminator = if conditional {
-        let condition = declaration(5, ScalarType::Boolean);
+        let condition = declaration(
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let id = condition.id;
         entry.operations.push(Operation::unsuspended(
             OperationId::new(3).unwrap(),

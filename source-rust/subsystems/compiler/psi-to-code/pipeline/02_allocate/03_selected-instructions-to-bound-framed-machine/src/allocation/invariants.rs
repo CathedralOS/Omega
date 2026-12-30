@@ -948,7 +948,7 @@ mod tests {
         let machine = test_machine();
         let v0 = VirtualRegister {
             id: VirtualRegisterId(0),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             class,
             origin: VirtualRegisterOrigin::InstructionResult {
                 instruction: SelectedInstructionId(0),
@@ -959,7 +959,7 @@ mod tests {
         };
         let v1 = VirtualRegister {
             id: VirtualRegisterId(1),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             class,
             origin: VirtualRegisterOrigin::InstructionResult {
                 instruction: SelectedInstructionId(1),

@@ -54,10 +54,12 @@ impl<'a> ValueRef<'a> {
         let member = self.member(name)?;
         match (member.shape, member.observation()?) {
             (
-                TerminalBuildValueShape::Scalar(ScalarType::Boolean),
+                TerminalBuildValueShape::Scalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
                 TerminalStorageContents::Scalar {
                     value: TerminalScalarValue::BooleanBits(value, _),
-                    stored_scalar: ScalarType::Boolean,
+                    stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
             ) => Ok(*value),
             _ => Err(format!(

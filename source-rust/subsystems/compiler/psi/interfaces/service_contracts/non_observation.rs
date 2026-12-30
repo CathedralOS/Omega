@@ -271,7 +271,12 @@ mod tests {
 
     #[test]
     fn target_sum_write_only_borrow_in_shared_field_or_case_requires_checked_non_observation() {
-        let scalar = structural_type(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+        let scalar = structural_type(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         let write_only_reference = structural_type(
             2,
             StructuralTypeShape::Reference {
@@ -314,7 +319,9 @@ mod tests {
                 storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
                 fields: vec![structural_field(
                     3,
-                    StructuralFieldType::Scalar(ScalarType::Boolean),
+                    StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                 )],
                 cases: vec![StructuralCaseDeclaration {
                     declaration_identity: TerminalIdentityIndex::ABSENT,

@@ -49,7 +49,10 @@ mod tests {
     use semantic_vocabulary::{PlaceId, ScalarTerm, ScalarType, StructuralFieldId, ValueId};
 
     fn term_for(raw: u64) -> ScalarTerm {
-        ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean)
+        ScalarTerm::value(
+            ValueId::new(raw).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
     }
 
     #[test]

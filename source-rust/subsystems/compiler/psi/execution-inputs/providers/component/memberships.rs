@@ -620,7 +620,9 @@ mod tests {
                             identity: key,
                             relevance: BindingRelevance::Relevant,
                             field_type: StructuralFieldType::Scalar(
-                                semantic_vocabulary::ScalarType::Boolean,
+                                semantic_vocabulary::ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ),
                             ),
                             storage: None,
                         }],

@@ -999,10 +999,14 @@ fn instruction_normalizes_narrow_scalar(
     source_scalar_type: ScalarType,
 ) -> bool {
     match (source_scalar_type, &instruction.kind) {
-        (ScalarType::Boolean, SelectedInstructionKind::ZeroExtendU8) => true,
-        (ScalarType::Boolean, SelectedInstructionKind::ExtendIntegerWord(extension)) => {
-            !extension.is_signed() && extension.bits() == 8
-        }
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            SelectedInstructionKind::ZeroExtendU8,
+        ) => true,
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            SelectedInstructionKind::ExtendIntegerWord(extension),
+        ) => !extension.is_signed() && extension.bits() == 8,
         (ScalarType::Integer(integer_type), kind) => {
             match (integer_type.sign(), integer_type.bits(), kind) {
                 (IntegerSign::Signed, Some(8), SelectedInstructionKind::SignExtendI8)
@@ -2816,7 +2820,9 @@ mod tests {
                             operation: OperationId::new(2).unwrap(),
                             result: Some(LegalizedValueDefinition {
                                 value: cond_value,
-                                scalar_type: ClosedScalarType::Boolean,
+                                scalar_type: ClosedScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ),
                                 definition_site: ValueDefinitionSite::Node {
                                     block: entry_block,
                                     node: 1,
@@ -3319,7 +3325,9 @@ mod tests {
                         operation: OperationId::new(21).unwrap(),
                         result: Some(LegalizedValueDefinition {
                             value: compare_value,
-                            scalar_type: ClosedScalarType::Boolean,
+                            scalar_type: ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                             definition_site: ValueDefinitionSite::Node {
                                 block: block_one,
                                 node: 2,
@@ -3406,7 +3414,7 @@ mod tests {
             },
             VirtualRegister {
                 id: VirtualRegisterId(3),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 class: RegisterClassId(0),
                 origin: VirtualRegisterOrigin::InstructionResult {
                     instruction: SelectedInstructionId(2),

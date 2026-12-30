@@ -6,7 +6,10 @@ use semantic_vocabulary::ScalarType;
 fn condition(value: u64) -> Proposition {
     Proposition::Equal(
         ScalarTerm::Boolean(true),
-        ScalarTerm::value(ValueId::new(value).unwrap(), ScalarType::Boolean),
+        ScalarTerm::value(
+            ValueId::new(value).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     )
 }
 
@@ -61,7 +64,13 @@ fn arrival_keeps_unrelated_rows_and_substitutes_rebound_values() {
     let arrived = table
         .arrival_requirements(
             &[unrelated.clone(), rebound, retired],
-            &[(formal, ScalarTerm::value(actual, ScalarType::Boolean))],
+            &[(
+                formal,
+                ScalarTerm::value(
+                    actual,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
+            )],
             &[ValueId::new(3).unwrap(), formal],
         )
         .unwrap();
@@ -74,12 +83,24 @@ fn arrival_keeps_unrelated_rows_and_substitutes_rebound_values() {
             .collect::<Vec<_>>(),
         vec![
             Proposition::Equal(
-                ScalarTerm::value(formal, ScalarType::Boolean),
-                ScalarTerm::value(formal, ScalarType::Boolean),
+                ScalarTerm::value(
+                    formal,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                ),
+                ScalarTerm::value(
+                    formal,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                ),
             ),
             Proposition::Equal(
-                ScalarTerm::value(formal, ScalarType::Boolean),
-                ScalarTerm::value(actual, ScalarType::Boolean),
+                ScalarTerm::value(
+                    formal,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                ),
+                ScalarTerm::value(
+                    actual,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                ),
             ),
         ]
     );

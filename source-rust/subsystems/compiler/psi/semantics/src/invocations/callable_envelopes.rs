@@ -1172,7 +1172,12 @@ mod tests {
         let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
         let order = [Scalar, Structural, Scalar, Structural, Scalar, Scalar];
         let callable = ScalarType::Callable(CallableContractId::new(1).unwrap());
-        let scalars = [ScalarType::Boolean, callable, ScalarType::Boolean, callable];
+        let scalars = [
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            callable,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            callable,
+        ];
         let structure = |number, position| StructuralParameterDeclaration {
             place: PlaceId::new(number).unwrap(),
             position,
@@ -1235,7 +1240,7 @@ mod tests {
     fn boundary_formal_types_retain_callable_invocation_positions() {
         let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
         let types = [
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ScalarType::Callable(CallableContractId::new(1).unwrap()),
         ];
         let order = [BoundaryParameterKind::Scalar; 2];

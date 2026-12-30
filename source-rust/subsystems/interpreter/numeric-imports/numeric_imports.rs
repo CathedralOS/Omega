@@ -216,7 +216,10 @@ impl TerminalEffectHandler for NumericImport {
                             vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
                                 classification.fields[ordinal - 1],
                             )],
-                            TerminalScalarValue::Boolean(negative),
+                            TerminalScalarValue::BooleanBits(
+                                negative,
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                         )]
                     })
                     .unwrap_or_default(),
@@ -306,165 +309,181 @@ fn evaluate(
             .map_err(|_| rejected("float import requires floating operands"))
     };
     let first = decode(0)?;
-    let meaning = match realization.operation {
-        Operation::FromInteger(_) => {
-            return Err(rejected("integer conversion received floating operands"));
-        }
-        Operation::Negate => {
-            // Compile-time negation guarantees the negated meaning. A native sign-bit
-            // operation does not add a portable payload guarantee.
-            FloatSemantics::negate(format, &first)
-        }
-        Operation::Minimum | Operation::Maximum => {
-            let second = decode(1)?;
-            let take_first = if realization.operation == Operation::Minimum {
-                FloatSemantics::less(&first, &second)
-            } else {
-                FloatSemantics::greater(&first, &second)
-            };
-            return Ok(scalar(arguments[if take_first { 0 } else { 1 }].clone()));
-        }
-        Operation::Classify => {
-            return Err(rejected(
-                "structural classification entered scalar evaluation",
-            ));
-        }
-        Operation::IsNan => return Ok(scalar(TerminalScalarValue::Boolean(first.is_nan()))),
-        Operation::IsFinite => return Ok(scalar(TerminalScalarValue::Boolean(first.is_finite()))),
-        Operation::IsNormal => {
-            return Ok(scalar(TerminalScalarValue::Boolean(
-                FloatSemantics::is_normal(format, &first),
-            )));
-        }
-        Operation::IsSubnormal => {
-            return Ok(scalar(TerminalScalarValue::Boolean(
-                FloatSemantics::is_subnormal(format, &first),
-            )));
-        }
-        Operation::IsInfinite => {
-            return Ok(scalar(TerminalScalarValue::Boolean(first.is_infinite())));
-        }
-        Operation::TruncateToInteger { target, domain } => {
-            let target_type = target.integer_type();
-            let integer_format = FixedInteger::new(
-                if target.is_signed() {
-                    IntegerSign::Signed
+    let meaning =
+        match realization.operation {
+            Operation::FromInteger(_) => {
+                return Err(rejected("integer conversion received floating operands"));
+            }
+            Operation::Negate => {
+                // Compile-time negation guarantees the negated meaning. A native sign-bit
+                // operation does not add a portable payload guarantee.
+                FloatSemantics::negate(format, &first)
+            }
+            Operation::Minimum | Operation::Maximum => {
+                let second = decode(1)?;
+                let take_first = if realization.operation == Operation::Minimum {
+                    FloatSemantics::less(&first, &second)
                 } else {
-                    IntegerSign::Unsigned
-                },
-                u64::from(target.bits()),
-            )
-            .ok_or_else(|| rejected("numeric conversion target has zero width"))?;
-            let integer = match domain {
-                IeeeFloatToIntegerDomain::Saturating => {
-                    FloatSemantics::to_integer_saturating(&first, integer_format, 64).map_err(
-                        |error| {
-                            TerminalEffectRejection::new(format!(
-                                "native conversion endpoint refused: {error:?}"
-                            ))
-                        },
-                    )?
-                }
-                IeeeFloatToIntegerDomain::Exact => {
-                    FloatSemantics::to_integer_exact(&first, integer_format).map_err(|_| {
-                        rejected("exact float conversion violated its admitted precondition")
-                    })?
-                }
-                IeeeFloatToIntegerDomain::Trapping => {
-                    match FloatSemantics::to_integer_trapping(&first, integer_format) {
-                        Ok(integer) => integer,
-                        Err(_) => return Ok(TerminalEffectResult::Crash(CrashCause::Trap)),
-                    }
-                }
-            };
-            let value = if target.is_signed() {
-                IntegerValue::Signed(
-                    integer
-                        .to_i64()
-                        .map(i128::from)
-                        .ok_or_else(|| rejected("signed numeric result exceeds its carrier"))?,
-                )
-            } else {
-                IntegerValue::Unsigned(
-                    integer
-                        .to_u64()
-                        .map(u128::from)
-                        .ok_or_else(|| rejected("unsigned numeric result exceeds its carrier"))?,
-                )
-            };
-            if !target_type.admits(value) {
+                    FloatSemantics::greater(&first, &second)
+                };
+                return Ok(scalar(arguments[if take_first { 0 } else { 1 }].clone()));
+            }
+            Operation::Classify => {
                 return Err(rejected(
-                    "numeric conversion result exceeds its declared width",
+                    "structural classification entered scalar evaluation",
                 ));
             }
-            return Ok(scalar(TerminalScalarValue::Integer {
-                scalar_type: target_type,
-                value,
-            }));
-        }
-        Operation::ConvertFormat => FloatSemantics::convert(format, &first),
-        Operation::SquareRoot => FloatSemantics::square_root(format, &first),
-        Operation::DirectedSquareRoot { rounding } => {
-            directed_square_root(rounding)(format, &first)
-        }
-        Operation::MultiplyThenAdd => {
-            let second = decode(1)?;
-            let third = decode(2)?;
-            FloatSemantics::multiply_then_add(format, &first, &second, &third)
-        }
-        Operation::FusedMultiplyAdd | Operation::DirectedFusedMultiplyAdd { .. } => {
-            use IeeeFloatRoundingDirection as Direction;
-            let second = decode(1)?;
-            let third = decode(2)?;
-            let fuse = match realization.operation.rounding_direction() {
-                None => FloatSemantics::fused_multiply_add,
-                Some(Direction::TowardZero) => FloatSemantics::fused_multiply_add_toward_zero,
-                Some(Direction::TowardPositive) => {
-                    FloatSemantics::fused_multiply_add_toward_positive
+            Operation::IsNan => {
+                return Ok(scalar(TerminalScalarValue::BooleanBits(
+                    first.is_nan(),
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )));
+            }
+            Operation::IsFinite => {
+                return Ok(scalar(TerminalScalarValue::BooleanBits(
+                    first.is_finite(),
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )));
+            }
+            Operation::IsNormal => {
+                return Ok(scalar(TerminalScalarValue::BooleanBits(
+                    FloatSemantics::is_normal(format, &first),
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )));
+            }
+            Operation::IsSubnormal => {
+                return Ok(scalar(TerminalScalarValue::BooleanBits(
+                    FloatSemantics::is_subnormal(format, &first),
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )));
+            }
+            Operation::IsInfinite => {
+                return Ok(scalar(TerminalScalarValue::BooleanBits(
+                    first.is_infinite(),
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )));
+            }
+            Operation::TruncateToInteger { target, domain } => {
+                let target_type = target.integer_type();
+                let integer_format = FixedInteger::new(
+                    if target.is_signed() {
+                        IntegerSign::Signed
+                    } else {
+                        IntegerSign::Unsigned
+                    },
+                    u64::from(target.bits()),
+                )
+                .ok_or_else(|| rejected("numeric conversion target has zero width"))?;
+                let integer = match domain {
+                    IeeeFloatToIntegerDomain::Saturating => {
+                        FloatSemantics::to_integer_saturating(&first, integer_format, 64).map_err(
+                            |error| {
+                                TerminalEffectRejection::new(format!(
+                                    "native conversion endpoint refused: {error:?}"
+                                ))
+                            },
+                        )?
+                    }
+                    IeeeFloatToIntegerDomain::Exact => {
+                        FloatSemantics::to_integer_exact(&first, integer_format).map_err(|_| {
+                            rejected("exact float conversion violated its admitted precondition")
+                        })?
+                    }
+                    IeeeFloatToIntegerDomain::Trapping => {
+                        match FloatSemantics::to_integer_trapping(&first, integer_format) {
+                            Ok(integer) => integer,
+                            Err(_) => return Ok(TerminalEffectResult::Crash(CrashCause::Trap)),
+                        }
+                    }
+                };
+                let value =
+                    if target.is_signed() {
+                        IntegerValue::Signed(
+                            integer.to_i64().map(i128::from).ok_or_else(|| {
+                                rejected("signed numeric result exceeds its carrier")
+                            })?,
+                        )
+                    } else {
+                        IntegerValue::Unsigned(integer.to_u64().map(u128::from).ok_or_else(
+                            || rejected("unsigned numeric result exceeds its carrier"),
+                        )?)
+                    };
+                if !target_type.admits(value) {
+                    return Err(rejected(
+                        "numeric conversion result exceeds its declared width",
+                    ));
                 }
-                Some(Direction::TowardNegative) => {
-                    FloatSemantics::fused_multiply_add_toward_negative
-                }
-            };
-            fuse(format, &first, &second, &third)
-        }
-        Operation::Add => {
-            let second = decode(1)?;
-            FloatSemantics::add(format, &first, &second)
-        }
-        Operation::Subtract => {
-            let second = decode(1)?;
-            FloatSemantics::subtract(format, &first, &second)
-        }
-        Operation::Multiply => {
-            let second = decode(1)?;
-            FloatSemantics::multiply(format, &first, &second)
-        }
-        Operation::Divide => {
-            let second = decode(1)?;
-            FloatSemantics::divide(format, &first, &second)
-        }
-        Operation::Compare(comparison) => {
-            use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
-            let second = decode(1)?;
-            let holds = match comparison {
-                Relation::Equal => FloatSemantics::equal(&first, &second),
-                Relation::NotEqual => FloatSemantics::not_equal(&first, &second),
-                Relation::Less => FloatSemantics::less(&first, &second),
-                Relation::LessOrEqual => FloatSemantics::less_or_equal(&first, &second),
-                Relation::Greater => FloatSemantics::greater(&first, &second),
-                Relation::GreaterOrEqual => FloatSemantics::greater_or_equal(&first, &second),
-            };
-            return Ok(scalar(TerminalScalarValue::Boolean(holds)));
-        }
-        Operation::DirectedBinary {
-            operation,
-            rounding,
-        } => {
-            let second = decode(1)?;
-            directed(operation, rounding)(format, &first, &second)
-        }
-    };
+                return Ok(scalar(TerminalScalarValue::Integer {
+                    scalar_type: target_type,
+                    value,
+                }));
+            }
+            Operation::ConvertFormat => FloatSemantics::convert(format, &first),
+            Operation::SquareRoot => FloatSemantics::square_root(format, &first),
+            Operation::DirectedSquareRoot { rounding } => {
+                directed_square_root(rounding)(format, &first)
+            }
+            Operation::MultiplyThenAdd => {
+                let second = decode(1)?;
+                let third = decode(2)?;
+                FloatSemantics::multiply_then_add(format, &first, &second, &third)
+            }
+            Operation::FusedMultiplyAdd | Operation::DirectedFusedMultiplyAdd { .. } => {
+                use IeeeFloatRoundingDirection as Direction;
+                let second = decode(1)?;
+                let third = decode(2)?;
+                let fuse = match realization.operation.rounding_direction() {
+                    None => FloatSemantics::fused_multiply_add,
+                    Some(Direction::TowardZero) => FloatSemantics::fused_multiply_add_toward_zero,
+                    Some(Direction::TowardPositive) => {
+                        FloatSemantics::fused_multiply_add_toward_positive
+                    }
+                    Some(Direction::TowardNegative) => {
+                        FloatSemantics::fused_multiply_add_toward_negative
+                    }
+                };
+                fuse(format, &first, &second, &third)
+            }
+            Operation::Add => {
+                let second = decode(1)?;
+                FloatSemantics::add(format, &first, &second)
+            }
+            Operation::Subtract => {
+                let second = decode(1)?;
+                FloatSemantics::subtract(format, &first, &second)
+            }
+            Operation::Multiply => {
+                let second = decode(1)?;
+                FloatSemantics::multiply(format, &first, &second)
+            }
+            Operation::Divide => {
+                let second = decode(1)?;
+                FloatSemantics::divide(format, &first, &second)
+            }
+            Operation::Compare(comparison) => {
+                use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
+                let second = decode(1)?;
+                let holds = match comparison {
+                    Relation::Equal => FloatSemantics::equal(&first, &second),
+                    Relation::NotEqual => FloatSemantics::not_equal(&first, &second),
+                    Relation::Less => FloatSemantics::less(&first, &second),
+                    Relation::LessOrEqual => FloatSemantics::less_or_equal(&first, &second),
+                    Relation::Greater => FloatSemantics::greater(&first, &second),
+                    Relation::GreaterOrEqual => FloatSemantics::greater_or_equal(&first, &second),
+                };
+                return Ok(scalar(TerminalScalarValue::BooleanBits(
+                    holds,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )));
+            }
+            Operation::DirectedBinary {
+                operation,
+                rounding,
+            } => {
+                let second = decode(1)?;
+                directed(operation, rounding)(format, &first, &second)
+            }
+        };
     Ok(scalar(
         evaluation.arithmetic_result(realization.format, &meaning),
     ))
@@ -546,7 +565,7 @@ mod tests {
         assert_eq!(unknown, TerminalScalarValue::UndeterminedNaN(format));
         assert_eq!(
             run(Operation::IsNan, std::slice::from_ref(&unknown)),
-            TerminalScalarValue::Boolean(true)
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
         );
         assert_eq!(
             run(Operation::Minimum, &[unknown.clone(), bits.clone()]),

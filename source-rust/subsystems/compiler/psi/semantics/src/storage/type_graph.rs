@@ -380,7 +380,9 @@ mod tests {
             array(900, 20),
             declaration(
                 20,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ),
             array(10, 20),
         ];
@@ -458,7 +460,12 @@ mod tests {
                     cases: vec![case(5)],
                 },
             ),
-            declaration(4, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                4,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(
                 5,
                 StructuralTypeShape::Reference {
@@ -515,7 +522,9 @@ mod tests {
             array(20, 10),
             declaration(
                 900,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ),
         ];
         let graph = StorageTypeGraph::new(&rows).unwrap();
@@ -607,7 +616,9 @@ mod tests {
                 ),
                 declaration(
                     20,
-                    StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                    StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                 ),
             ];
             StorageTypeGraph::new(&rows).unwrap().validate_acyclic()
@@ -622,7 +633,9 @@ mod tests {
         let mut rows: Vec<_> = (1..4096).map(|raw| array(raw, raw + 1)).collect();
         rows.push(declaration(
             4096,
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ));
         assert_eq!(
             StorageTypeGraph::new(&rows).unwrap().validate_acyclic(),

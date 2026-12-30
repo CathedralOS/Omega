@@ -651,24 +651,56 @@ fn contracts_single_predecessor_jump_chain_preserving_work_and_edges() {
 fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
     let fixture = JumpTestFixture::macos_arm64();
     let virtual_registers = vec![
-        fixture.register(0, ScalarType::Boolean, entry_origin(0, 1)),
-        fixture.register(1, ScalarType::Boolean, scratch_origin(2, 0)),
-        fixture.register(2, ScalarType::Boolean, result_origin(3, 2)),
-        fixture.register(3, ScalarType::Boolean, result_origin(6, 3)),
-        fixture.register(4, ScalarType::Boolean, block_parameter_origin(3, 0, 4)),
+        fixture.register(
+            0,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            entry_origin(0, 1),
+        ),
+        fixture.register(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            scratch_origin(2, 0),
+        ),
+        fixture.register(
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            result_origin(3, 2),
+        ),
+        fixture.register(
+            3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            result_origin(6, 3),
+        ),
+        fixture.register(
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            block_parameter_origin(3, 0, 4),
+        ),
     ];
     let edge_transfer_to_join = continuation_successor(
         3,
         4,
         Some(12),
-        vec![register_binding(2, 2, 4, 4, ScalarType::Boolean)],
+        vec![register_binding(
+            2,
+            2,
+            4,
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )],
         true,
     );
     let second_arm_to_join = work_successor(
         3,
         4,
         13,
-        vec![register_binding(3, 3, 4, 4, ScalarType::Boolean)],
+        vec![register_binding(
+            3,
+            3,
+            4,
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )],
     );
 
     let mut function = build_function(
@@ -765,8 +797,16 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
     // so `T` stays in the fallthrough slot (`when_less`).
     let mut function = build_function(
         vec![
-            fixture.register(0, ScalarType::Boolean, entry_origin(0, 1)),
-            fixture.register(1, ScalarType::Boolean, result_origin(1, 2)),
+            fixture.register(
+                0,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                entry_origin(0, 1),
+            ),
+            fixture.register(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                result_origin(1, 2),
+            ),
         ],
         vec![
             source_block(
@@ -818,9 +858,21 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
     // `MaterializeBooleanEqual` must be preserved while only `CompareI64Zero` is removed.
     let mut live_function = build_function(
         vec![
-            fixture.register(0, ScalarType::Boolean, entry_origin(0, 1)),
-            fixture.register(1, ScalarType::Boolean, result_origin(1, 2)),
-            fixture.register(2, ScalarType::Boolean, block_parameter_origin(1, 0, 3)),
+            fixture.register(
+                0,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                entry_origin(0, 1),
+            ),
+            fixture.register(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                result_origin(1, 2),
+            ),
+            fixture.register(
+                2,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                block_parameter_origin(1, 0, 3),
+            ),
         ],
         vec![
             source_block(
@@ -842,7 +894,13 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
                         1,
                         2,
                         20,
-                        vec![register_binding(1, 2, 2, 3, ScalarType::Boolean)],
+                        vec![register_binding(
+                            1,
+                            2,
+                            2,
+                            3,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        )],
                     ),
                     work_edge(2, 3, 21),
                 ),
@@ -1475,10 +1533,26 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
     // promoted from EdgeTransfer to Source(target) so validate_transports accepts its Semantic jump.
     let virtual_registers = vec![
         fixture.u64_register(0, entry_origin(0, 1)),
-        fixture.register(1, ScalarType::Boolean, scratch_origin(2, 0)),
-        fixture.register(2, ScalarType::Boolean, result_origin(3, 2)),
-        fixture.register(3, ScalarType::Boolean, result_origin(6, 3)),
-        fixture.register(4, ScalarType::Boolean, block_parameter_origin(3, 0, 4)),
+        fixture.register(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            scratch_origin(2, 0),
+        ),
+        fixture.register(
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            result_origin(3, 2),
+        ),
+        fixture.register(
+            3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            result_origin(6, 3),
+        ),
+        fixture.register(
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            block_parameter_origin(3, 0, 4),
+        ),
         fixture.u64_register(5, block_parameter_origin(4, 0, 5)),
     ];
     let mut function = build_function(
@@ -1501,7 +1575,13 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
                         3,
                         4,
                         Some(10),
-                        vec![register_binding(2, 2, 4, 4, ScalarType::Boolean)],
+                        vec![register_binding(
+                            2,
+                            2,
+                            4,
+                            4,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        )],
                         false,
                     ),
                 ),
@@ -1524,7 +1604,13 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
                         3,
                         4,
                         Some(13),
-                        vec![register_binding(3, 3, 4, 4, ScalarType::Boolean)],
+                        vec![register_binding(
+                            3,
+                            3,
+                            4,
+                            4,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        )],
                     ),
                 ),
             ),
@@ -1593,7 +1679,11 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
     let mut case_dispatch_fn = build_function(
         vec![
             fixture.u64_register(0, entry_origin(0, 1)),
-            fixture.register(1, ScalarType::Boolean, result_origin(1, 2)),
+            fixture.register(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                result_origin(1, 2),
+            ),
         ],
         vec![
             source_block(

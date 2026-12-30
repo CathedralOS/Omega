@@ -448,7 +448,8 @@ impl<'source> Known<'source> {
                         | ScalarTerm::SaturatingIntegerMultiply { .. }
                         | ScalarTerm::ByteSequencePredicate { .. }
                         | ScalarTerm::IeeeFloatBits { .. } => {
-                            subject.scalar_type() == ScalarType::Boolean
+                            subject.scalar_type()
+                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                                 || (fact.axiom.is_some()
                                     && matches!(subject.scalar_type(), ScalarType::Integer(_)))
                         }
@@ -518,7 +519,8 @@ impl<'source> Known<'source> {
                 if let Proposition::Equal(
                     ScalarTerm::Value {
                         id,
-                        scalar_type: ScalarType::Boolean,
+                        scalar_type:
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     },
                     ScalarTerm::Boolean(value),
                 ) = fact.proposition()
@@ -547,24 +549,25 @@ impl<'source> Known<'source> {
             scratch
                 .inactive_implications
                 .extend(result.facts.iter().enumerate().map(|(index, fact)| {
-                    if discharged.get(index).copied().unwrap_or(false) {
-                        return true;
-                    }
-                    if let Proposition::Implication { premise, .. } = fact.proposition()
-                        && let Proposition::Equal(
-                            ScalarTerm::Value {
-                                id,
-                                scalar_type: ScalarType::Boolean,
-                            },
-                            ScalarTerm::Boolean(expected),
-                        ) = premise.as_ref()
-                        && let Ok(position) = bool_states.binary_search_by_key(id, |(vid, _)| *vid)
-                    {
-                        let opposite_only = if *expected { 2u8 } else { 1u8 };
-                        return bool_states[position].1 == opposite_only;
-                    }
-                    false
-                }));
+                if discharged.get(index).copied().unwrap_or(false) {
+                    return true;
+                }
+                if let Proposition::Implication { premise, .. } = fact.proposition()
+                    && let Proposition::Equal(
+                        ScalarTerm::Value {
+                            id,
+                            scalar_type:
+                                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        },
+                        ScalarTerm::Boolean(expected),
+                    ) = premise.as_ref()
+                    && let Ok(position) = bool_states.binary_search_by_key(id, |(vid, _)| *vid)
+                {
+                    let opposite_only = if *expected { 2u8 } else { 1u8 };
+                    return bool_states[position].1 == opposite_only;
+                }
+                false
+            }));
         }
         let inactive_implications = std::mem::take(&mut scratch.inactive_implications);
         // Rows for the values these facts name; every other value of the

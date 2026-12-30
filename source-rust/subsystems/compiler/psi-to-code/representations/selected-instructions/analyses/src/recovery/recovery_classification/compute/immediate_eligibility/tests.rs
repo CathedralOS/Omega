@@ -22,7 +22,7 @@ fn recovery_eligibility_requires_a_known_fixed_unsigned_64_width() {
         scalar(IntegerSign::Signed, 64),
         ScalarType::Integer(IntegerType::address(64).unwrap()),
         ScalarType::Integer(unknown),
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     ] {
         assert!(!is_fixed_unsigned_u64(candidate), "{candidate:?}");
     }

@@ -40,7 +40,8 @@ pub struct RigidType(pub u32);
 impl RigidType {
     /// What the lowered form declares a rigid value with. It is a stand-in
     /// for a missing sort, not a type: nothing may be concluded from it.
-    pub const DECLARED_AS: ScalarType = ScalarType::Boolean;
+    pub const DECLARED_AS: ScalarType =
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
 }
 
 /// Where a value is evaluated. Exactly one origin per value.

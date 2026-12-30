@@ -1507,7 +1507,7 @@ mod fused_validation_tests {
         let first = ValueId::new(1).unwrap();
         let second = ValueId::new(2).unwrap();
         let third = ValueId::new(3).unwrap();
-        let flag = ScalarType::Boolean;
+        let flag = ScalarType::BooleanBits(crate::BooleanWidth::BYTE);
         let word = ScalarType::Integer(IntegerType::new(crate::IntegerSign::Unsigned, 32).unwrap());
         let context =
             PropositionContext::from_value_types([(second, word), (first, flag), (first, flag)])
@@ -1554,7 +1554,7 @@ mod fused_validation_tests {
             context.validate(&mismatched),
             Err(PropositionError::MismatchedScalarTypes {
                 left: ScalarType::Integer(i32_ty),
-                right: ScalarType::Boolean,
+                right: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             })
         );
 
@@ -1617,7 +1617,7 @@ mod fused_validation_tests {
         let mismatched_value_type = Proposition::Equal(
             ScalarTerm::Value {
                 id: known_v,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             },
             ScalarTerm::Boolean(false),
         );
@@ -1626,7 +1626,7 @@ mod fused_validation_tests {
             Err(PropositionError::ValueTypeMismatch {
                 id: known_v,
                 expected: ScalarType::Integer(i32_ty),
-                actual: ScalarType::Boolean,
+                actual: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             })
         );
     }

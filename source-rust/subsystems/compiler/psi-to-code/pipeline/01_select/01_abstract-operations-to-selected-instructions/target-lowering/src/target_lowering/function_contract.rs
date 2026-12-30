@@ -182,7 +182,7 @@ mod tests {
                 subject: subject.clone(),
             },
             AbstractOperation::BooleanConstant {
-                result_type: ScalarType::Boolean,
+                result_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 psi_operation: following,
                 result: value,
                 value: true,
@@ -197,7 +197,7 @@ mod tests {
             .definitions
             .push(optimization_unit::ValueDefinition {
                 value,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 site: optimization_unit::ValueDefinitionSite::Node {
                     block: block_id,
                     node: 1,
@@ -213,7 +213,7 @@ mod tests {
                 subject,
             },
             TargetUnitOperation::BooleanConstant {
-                result_type: ScalarType::Boolean,
+                result_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 psi_operation: following,
                 result: value,
                 value: true,

@@ -466,7 +466,9 @@ mod tests {
         plain_structural_field(
             raw_id,
             name,
-            StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean),
+            StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         )
     }
 

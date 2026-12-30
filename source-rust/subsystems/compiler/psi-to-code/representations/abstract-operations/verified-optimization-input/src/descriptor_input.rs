@@ -418,7 +418,10 @@ mod width_closure_tests {
             );
         }
         for (scalar, bytes) in [
-            (ScalarType::Boolean, 1),
+            (
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                1,
+            ),
             (ScalarType::IeeeFloat(IeeeFloatFormat::Binary32), 4),
             (ScalarType::IeeeFloat(IeeeFloatFormat::Binary64), 8),
         ] {

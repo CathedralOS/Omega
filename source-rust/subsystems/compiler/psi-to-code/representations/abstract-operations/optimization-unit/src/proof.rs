@@ -1207,7 +1207,9 @@ mod tests {
         let receiving = SourceCheckedScalarReceiving {
             value: semantic_vocabulary::ValueId::new(5).unwrap(),
             restriction: terminal_psi::StructuralFieldType::Scalar(
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
         };
         for owner in owners {

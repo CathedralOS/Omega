@@ -510,7 +510,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         Ok(TransferredReply {
             source_claims: None,
             completed: CompletedReturn::plain(crate::TerminalExecutionResult::Scalar(
-                TerminalScalarValue::Boolean(false),
+                TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
             )),
         })
     };
@@ -551,7 +551,10 @@ fn publication_identity_follows_the_loan_not_its_handle() {
     };
     assert_eq!(
         ready.1.completed.value,
-        crate::TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(false))
+        crate::TerminalExecutionResult::Scalar(TerminalScalarValue::BooleanBits(
+            false,
+            semantic_vocabulary::BooleanWidth::BYTE
+        ))
     );
     let input = source(1);
     let receipt = terminal_psi::CompletionReceipt {
@@ -563,7 +566,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         site.operation,
         terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
             id: destination,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
         }),
         terminal_psi::OperationKind::BoundaryCall {
@@ -579,7 +582,10 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         .unwrap();
     assert_eq!(
         execution.values.get(&destination),
-        Some(&TerminalScalarValue::Boolean(false))
+        Some(&TerminalScalarValue::BooleanBits(
+            false,
+            semantic_vocabulary::BooleanWidth::BYTE
+        ))
     );
     assert!(!execution.structural_values.contains_key(&input.place));
     assert!(

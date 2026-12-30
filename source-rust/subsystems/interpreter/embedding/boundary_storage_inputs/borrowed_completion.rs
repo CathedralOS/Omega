@@ -483,9 +483,9 @@ fn completion_leaves_keep_value_order_and_count_after_a_case_change() {
             path: vec![FixedIndex(2)],
             kind: StorageLeafKind::Scalar {
                 destination: PrimitiveStorageEndpoint::Scalar(home()),
-                scalar: ScalarType::Boolean,
+                scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 restriction: None,
-                stored_scalar: ScalarType::Boolean,
+                stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
         },
     ];

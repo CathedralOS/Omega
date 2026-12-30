@@ -27,7 +27,7 @@ pub struct ElementRepresentationRelation {
 
 pub(crate) fn scalar_size(scalar: ScalarType) -> Option<u64> {
     match scalar {
-        ScalarType::Boolean => Some(1),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => Some(1),
         ScalarType::Integer(integer)
             if !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64)) =>
         {
@@ -232,7 +232,8 @@ fn bit_intervals(leaf: &ElementRepresentationLeaf) -> Option<BitIntervals> {
     let Some(bounds) = leaf.bounds else {
         return Some(BitIntervals::one((
             0,
-            if leaf.scalar_type == ScalarType::Boolean {
+            if leaf.scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            {
                 1
             } else {
                 mask

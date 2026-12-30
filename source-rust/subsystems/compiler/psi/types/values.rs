@@ -1950,7 +1950,9 @@ mod resolved_path_segment_tests {
             },
             ResolvedStructuralPathSegment::RepresentationView {
                 structural_type: StructuralTypeId::new(1).unwrap(),
-                stored_scalar: Some(ScalarType::Boolean),
+                stored_scalar: Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             },
             ResolvedStructuralPathSegment::RepresentationView {
                 structural_type: StructuralTypeId::new(2).unwrap(),

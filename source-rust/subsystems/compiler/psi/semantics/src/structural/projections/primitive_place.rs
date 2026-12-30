@@ -194,7 +194,10 @@ pub(crate) fn primitive_read_field<'a>(
 
 fn integer_or_boolean_field(field: &StructuralFieldType) -> Option<ScalarType> {
     match field {
-        StructuralFieldType::Scalar(ScalarType::Boolean | ScalarType::Integer(_))
+        StructuralFieldType::Scalar(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            | ScalarType::Integer(_),
+        )
         | StructuralFieldType::BoundedInteger(_)
         | StructuralFieldType::RefinedScalar(_) => field.scalar_type(),
         _ => None,
@@ -1382,18 +1385,35 @@ mod declaration_lookup_tests {
         let record = StructuralTypeShape::Record {
             storage: StructuralRecordStorage::Packed,
             fields: vec![
-                field(1, StructuralFieldType::Scalar(ScalarType::Boolean), Some(2)),
+                field(
+                    1,
+                    StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
+                    Some(2),
+                ),
                 field(2, StructuralFieldType::Structural(id(3)), None),
                 field(3, StructuralFieldType::Scalar(byte()), None),
                 field(4, StructuralFieldType::Structural(id(5)), None),
                 field(5, StructuralFieldType::Structural(id(42)), None),
                 field(6, StructuralFieldType::Scalar(byte()), Some(2)),
-                field(7, StructuralFieldType::Scalar(ScalarType::Boolean), Some(5)),
+                field(
+                    7,
+                    StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
+                    Some(5),
+                ),
             ],
         };
         vec![
             declaration(1, record),
-            declaration(2, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                2,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(
                 3,
                 StructuralTypeShape::FixedArray {
@@ -1402,8 +1422,18 @@ mod declaration_lookup_tests {
                 },
             ),
             declaration(4, StructuralTypeShape::PrimitiveScalar(byte())),
-            declaration(5, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
-            declaration(5, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                5,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
+            declaration(
+                5,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
         ]
     }
 
@@ -1797,7 +1827,12 @@ mod declaration_lookup_tests {
             vec![field_step(99)],
             vec![view(3, None), StructuralPathSegment::FixedIndex(0)],
             vec![view(5, None)],
-            vec![view(2, Some(ScalarType::Boolean))],
+            vec![view(
+                2,
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            )],
         ]
     }
 
@@ -1967,7 +2002,10 @@ mod declaration_lookup_tests {
         let values = MapValues(vec![
             (v_u64, u64_ty),
             (v_u32, u32_ty),
-            (v_bool, ScalarType::Boolean),
+            (
+                v_bool,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             (v_addr, addr_ty),
             (v_len, u64_ty),
         ]);

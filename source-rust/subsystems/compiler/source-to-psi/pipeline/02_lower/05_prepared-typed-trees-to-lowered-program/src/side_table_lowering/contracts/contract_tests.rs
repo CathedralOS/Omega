@@ -772,7 +772,7 @@ fn unresolved_contract_projection_points_to_the_member() {
     let scope = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),
         &[],
-        super::ScalarType::Boolean,
+        super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         Vec::new(),
     );
     let error = super::lower_scalar_term(&context, &scope, projection, None).unwrap_err();
@@ -1671,7 +1671,7 @@ fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
         let mut scope = super::ClauseScope::for_domain_entry(
             MachineId::new(1).unwrap(),
             &arguments,
-            super::ScalarType::Boolean,
+            super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             Vec::new(),
         );
         scope
@@ -1805,7 +1805,7 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
     let operand = make_name_at(&mut syntax, "witness", 10);
     let bundle = SideTableBundle::new(&syntax, 32);
     let context = bundle.context(&syntax);
-    let scalar = super::ScalarType::Boolean;
+    let scalar = super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let mut scope =
         super::ClauseScope::for_domain_entry(MachineId::new(1).unwrap(), &[], scalar, Vec::new());
     let value = super::ValueId::new(3).unwrap();
@@ -1829,7 +1829,7 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
 fn inline_value_arguments_restore_their_callers_constant_bindings() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let operand = make_name_at(&mut syntax, "Limit", 10);
-    let scalar = super::ScalarType::Boolean;
+    let scalar = super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let caller = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),
         &[],

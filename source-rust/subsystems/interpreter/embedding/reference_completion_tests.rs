@@ -388,7 +388,8 @@ fn resident_reference_reads_live_contents_and_refuses_shared_writes_and_stale_re
     assert_eq!(&copied_cell, cell);
     assert!(copied_cell.write(word(scalar(), 99)).is_err());
     assert_eq!(*home.value.borrow(), word(scalar(), 91));
-    *home.value.borrow_mut() = TerminalScalarValue::Boolean(true);
+    *home.value.borrow_mut() =
+        TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE);
     assert!(read(&execution, &result, &[], scalar()).is_err());
     *home.value.borrow_mut() = word(scalar(), 256);
     assert!(read(&execution, &result, &[], scalar()).is_err());
@@ -614,8 +615,11 @@ fn resident_roster_and_initial_values_refuse_before_storage_publication() {
             }
             5 => {
                 aggregate.fields[0].contents = TerminalStorageContents::Scalar {
-                    value: TerminalScalarValue::Boolean(true),
-                    stored_scalar: ScalarType::Boolean,
+                    value: TerminalScalarValue::BooleanBits(
+                        true,
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
+                    stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 }
             }
             6 => aggregate.structural_type = StructuralTypeId::new(1).unwrap(),
@@ -628,7 +632,7 @@ fn resident_roster_and_initial_values_refuse_before_storage_publication() {
             8 => {
                 aggregate.fields[0].contents = TerminalStorageContents::Scalar {
                     value: word(scalar(), 37),
-                    stored_scalar: ScalarType::Boolean,
+                    stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 }
             }
             _ => panic!("unexpected invalid case {invalid}"),
@@ -1525,7 +1529,9 @@ fn live_reference_owner_rejects_wrong_types_and_partial_or_reinterpreted_geometr
                 .fixture_module_mut();
             module.types.structural_types.push(ty(
                 3,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ));
             execution
                 .reference_referents
@@ -1567,7 +1573,7 @@ fn live_reference_owner_rejects_wrong_types_and_partial_or_reinterpreted_geometr
                 .encoding = Some(
                 crate::storage::primitive_storage::PrimitiveStorageEncoding {
                     source: scalar(),
-                    view: ScalarType::Boolean,
+                    view: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
             );
             execution
@@ -1580,7 +1586,9 @@ fn live_reference_owner_rejects_wrong_types_and_partial_or_reinterpreted_geometr
                 .fixture_module_mut();
             module.types.structural_types.push(ty(
                 3,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ));
             module.types.structural_types.push(ty(
                 4,

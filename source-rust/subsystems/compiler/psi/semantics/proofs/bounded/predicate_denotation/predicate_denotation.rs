@@ -373,7 +373,10 @@ fn normalize_cow<'a>(
             }
             Ok((Cow::Borrowed(proposition), false))
         }
-        Proposition::Equal(left, right) if left.scalar_type() == ScalarType::Boolean => {
+        Proposition::Equal(left, right)
+            if left.scalar_type()
+                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
+        {
             // Fast path: two distinct, already-ordered non-literal boolean atoms are already
             // canonical, so we skip constructing `boolean_equality`'s owned result.
             if boolean_atom(left)
@@ -638,7 +641,7 @@ fn boolean_atom(term: &ScalarTerm) -> bool {
     matches!(
         term,
         ScalarTerm::Value {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ..
         } | ScalarTerm::BooleanField { .. }
             | ScalarTerm::ByteSequencePredicate { .. }

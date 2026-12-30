@@ -34,7 +34,9 @@ fn source() -> AbstractOperationPlan {
                 structural_parameters: Vec::new(),
                 operations: vec![
                     Operation::BooleanConstant {
-                        result_type: semantic_vocabulary::ScalarType::Boolean,
+                        result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         psi_operation: OperationId::new(1).unwrap(),
                         result: ValueId::new(1).unwrap(),
                         value: true,

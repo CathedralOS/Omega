@@ -1050,7 +1050,7 @@ mod scalar_read_projection_tests {
         let term = ScalarTerm::structural_read(
             PlaceId::new(1).unwrap(),
             vec![ScalarReadProjection::Referent],
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         )
         .unwrap();
         let bytes = round_trip(&term);
@@ -1069,7 +1069,14 @@ mod scalar_read_projection_tests {
         ];
         let term = ScalarTerm::structural_read(root, path.clone(), count).unwrap();
         round_trip(&term);
-        assert!(ScalarTerm::structural_read(root, path.clone(), ScalarType::Boolean).is_err());
+        assert!(
+            ScalarTerm::structural_read(
+                root,
+                path.clone(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            )
+            .is_err()
+        );
         let mut continued = path;
         continued.push(ScalarReadProjection::Extent);
         assert!(ScalarTerm::structural_read(root, continued, count).is_err());
@@ -1082,7 +1089,7 @@ mod scalar_read_projection_tests {
             path: vec![ScalarReadProjection::Static(
                 CanonicalStructuralPathSegment::Referent,
             )],
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         };
         assert!(matches!(
             encode_scalar_term(&mut Writer::default(), &term),

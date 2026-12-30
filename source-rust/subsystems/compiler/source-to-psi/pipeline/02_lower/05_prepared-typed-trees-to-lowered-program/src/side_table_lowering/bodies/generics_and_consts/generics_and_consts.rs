@@ -1762,7 +1762,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             )),
             PreparedConstValue::Bool(value) => Ok(Some(Expression::new(
                 ExpressionKind::Boolean(value),
-                Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))),
                 source,
             ))),
             PreparedConstValue::FloatBits(bits) => {
@@ -2066,7 +2068,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         Some(Expression::new(
             ExpressionKind::Boolean(holds),
-            Some(ValueType::plain(ScalarType::Boolean)),
+            Some(ValueType::plain(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))),
             source,
         ))
     }

@@ -93,7 +93,7 @@ impl StructuralTypeDeclaration {
         nan.fields.is_empty()
             && [infinity, normal, subnormal, zero].iter().all(|case| {
                 matches!(case.fields.as_slice(), [field] if !field.relevance.is_erased()
-                && field.field_type == StructuralFieldType::Scalar(ScalarType::Boolean))
+                && field.field_type == StructuralFieldType::Scalar(ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)))
             })
     }
 }

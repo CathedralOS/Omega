@@ -108,7 +108,9 @@ fn echo_record() -> terminal_codec::CanonicalTerminalArtifact {
                     id: StructuralFieldId::new(1).unwrap(),
                     identity: labels.intern("available"),
                     relevance: Default::default(),
-                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     storage: None,
                 }],
                 storage: StructuralRecordStorage::Packed,

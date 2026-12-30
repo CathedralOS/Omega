@@ -49,7 +49,8 @@ impl Denotation {
                 relation
             } else if matches!(
                 current_scalar.scalar_type(),
-                ScalarType::Boolean | ScalarType::IeeeFloat(_)
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    | ScalarType::IeeeFloat(_)
             ) && let Some(read) = self.data_payload_read(current_scalar)?
             {
                 read
@@ -1182,17 +1183,35 @@ mod tests {
 
         let left_term = ScalarTerm::value(a_id, ScalarType::Integer(u64_ty));
         let right_term = ScalarTerm::value(b_id, ScalarType::Integer(u64_ty));
-        let eq_a = ScalarTerm::value(eq_a_id, ScalarType::Boolean);
-        let eq_b = ScalarTerm::value(eq_b_id, ScalarType::Boolean);
-        let same = ScalarTerm::value(same_id, ScalarType::Boolean);
+        let eq_a = ScalarTerm::value(
+            eq_a_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
+        let eq_b = ScalarTerm::value(
+            eq_b_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
+        let same = ScalarTerm::value(
+            same_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
 
         let context = PropositionContext::from_value_types([
             (a_id, ScalarType::Integer(u64_ty)),
             (b_id, ScalarType::Integer(u64_ty)),
-            (eq_a_id, ScalarType::Boolean),
-            (eq_b_id, ScalarType::Boolean),
-            (same_id, ScalarType::Boolean),
+            (
+                eq_a_id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
+            (
+                eq_b_id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
+            (
+                same_id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ])
         .unwrap();
 

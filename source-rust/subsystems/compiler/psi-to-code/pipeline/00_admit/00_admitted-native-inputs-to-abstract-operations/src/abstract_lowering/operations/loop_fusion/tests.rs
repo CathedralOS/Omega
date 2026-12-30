@@ -173,7 +173,9 @@ fn build_two_loop_function(
         }],
         operations: vec![
             AbstractOperation::IntegerLessThan {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(3),
                 result: v_cond1,
                 left: v_iv1,
@@ -300,7 +302,9 @@ fn build_two_loop_function(
         }],
         operations: vec![
             AbstractOperation::IntegerLessThan {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(11),
                 result: v_cond2,
                 left: v_iv2,
@@ -933,7 +937,9 @@ fn consumer_must_observe_the_producer_exit_predicate() {
         header.insert(
             1,
             AbstractOperation::BooleanNot {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(90),
                 result: negated,
                 operand: condition,
@@ -942,7 +948,9 @@ fn consumer_must_observe_the_producer_exit_predicate() {
         header.insert(
             2,
             AbstractOperation::IntegerLessThan {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(91),
                 result: invariant,
                 left: val(1),
@@ -952,7 +960,9 @@ fn consumer_must_observe_the_producer_exit_predicate() {
         function.blocks[5].operations.insert(
             0,
             AbstractOperation::BooleanNot {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(92),
                 result: val(92),
                 operand: predicate,
@@ -984,7 +994,9 @@ fn final_producer_counter_cannot_move_before_or_into_the_producer() {
         operations.insert(
             0,
             AbstractOperation::IntegerLessThan {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(99),
                 result: val(99),
                 left: counter,
@@ -1020,7 +1032,9 @@ fn consumer_parameter_distinguishes_the_final_counter_from_an_invariant() {
         consumer.operations.insert(
             0,
             AbstractOperation::IntegerLessThan {
-                result_type: semantic_vocabulary::ScalarType::Boolean,
+                result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 psi_operation: op_id(99),
                 result: val(99),
                 left: parameter,
@@ -1299,7 +1313,9 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 ],
                 operations: vec![
                     AbstractOperation::IntegerLessThan {
-                        result_type: semantic_vocabulary::ScalarType::Boolean,
+                        result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         psi_operation: op_id(1),
                         result: val(5),
                         left: val(4),
@@ -1589,7 +1605,9 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 ],
                 operations: vec![
                     AbstractOperation::IntegerLessThan {
-                        result_type: semantic_vocabulary::ScalarType::Boolean,
+                        result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         psi_operation: op_id(1),
                         result: val(5),
                         left: val(4),

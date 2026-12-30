@@ -444,7 +444,9 @@ fn emit_resident_slice(
 
 fn atomic_scalar_geometry(scalar: Option<ScalarType>, is_memory64: bool) -> (u8, u32, bool, bool) {
     match scalar {
-        Some(ScalarType::Boolean) => (1, 0, false, false),
+        Some(ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)) => {
+            (1, 0, false, false)
+        }
         Some(ScalarType::Integer(it)) => {
             let signed = it.sign() == IntegerSign::Signed;
             let bits = crate::wasm::lower::scalar::integer_bit_width(it, is_memory64);
@@ -773,7 +775,9 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 output_instructions.push(Instruction::LocalGet(prior_loc));
                 sign_extend_subword_atomic(byte_size, is_signed, output_instructions);
                 emit_scalar_store(
-                    scalar.unwrap_or(ScalarType::Boolean),
+                    scalar.unwrap_or(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     field_offset,
                     context.is_memory64,
                     output_instructions,
@@ -794,7 +798,9 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                     output_instructions.push(Instruction::LocalGet(rep_loc));
                 }
                 emit_scalar_store(
-                    scalar.unwrap_or(ScalarType::Boolean),
+                    scalar.unwrap_or(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     field_offset,
                     context.is_memory64,
                     output_instructions,

@@ -105,7 +105,7 @@ pub(crate) fn emit(
             let result = crate::instruction_selection::selection::construction::scalar_graph::no_normal::scratch(
                 builder,
                 output.class,
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 operands.len(),
             )?;
             operands.push(result);

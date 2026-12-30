@@ -175,7 +175,10 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                 1 => source.operation = op(99),
                 2 => source.result = None,
                 3 => source.result.as_mut().unwrap().value = val(99),
-                4 => source.result.as_mut().unwrap().scalar_type = ScalarType::Boolean,
+                4 => {
+                    source.result.as_mut().unwrap().scalar_type =
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                }
                 5 => {
                     source.result.as_mut().unwrap().site =
                         optimization_unit::ValueDefinitionSite::Node {

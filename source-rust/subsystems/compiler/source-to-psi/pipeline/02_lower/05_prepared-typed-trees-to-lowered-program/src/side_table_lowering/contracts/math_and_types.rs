@@ -1000,8 +1000,9 @@ pub(super) fn try_lower_boolean_equality_proposition(
         matches!(
             context.syntax.expressions.expression(operand),
             ExpressionNode::Call(_)
-        ) && infer_operand_scalar_hint(context, scope, operand)
-            .is_some_and(|scalar| scalar != ScalarType::Boolean)
+        ) && infer_operand_scalar_hint(context, scope, operand).is_some_and(|scalar| {
+            scalar != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        })
     }) {
         return Ok(None);
     }
@@ -1009,10 +1010,16 @@ pub(super) fn try_lower_boolean_equality_proposition(
     let right_is_prop = is_proposition_like_expr(context, right);
     let left_is_bool = !left_is_prop
         && left_bool.is_none()
-        && infer_operand_scalar_hint(context, scope, left) == Some(ScalarType::Boolean);
+        && infer_operand_scalar_hint(context, scope, left)
+            == Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ));
     let right_is_bool = !right_is_prop
         && right_bool.is_none()
-        && infer_operand_scalar_hint(context, scope, right) == Some(ScalarType::Boolean);
+        && infer_operand_scalar_hint(context, scope, right)
+            == Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ));
     if (left_is_prop && (right_is_prop || right_is_bool)) || (right_is_prop && left_is_bool) {
         let first = lower_proposition(context, scope, left)?;
         let second = lower_proposition(context, scope, right)?;
@@ -1305,10 +1312,22 @@ pub(super) fn try_eval_carrier_or_bounds_member(
         let integer_type = IntegerType::new(sign, bits).ok()?;
         if query == IntrinsicDeclaration::IntegerCarrier {
             return match member_name {
-                "integer" => Some((ScalarTerm::Boolean(true), ScalarType::Boolean)),
-                "signed" => Some((ScalarTerm::Boolean(signed), ScalarType::Boolean)),
-                "fixed_width" => Some((ScalarTerm::Boolean(true), ScalarType::Boolean)),
-                "qualified" => Some((ScalarTerm::Boolean(false), ScalarType::Boolean)),
+                "integer" => Some((
+                    ScalarTerm::Boolean(true),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
+                "signed" => Some((
+                    ScalarTerm::Boolean(signed),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
+                "fixed_width" => Some((
+                    ScalarTerm::Boolean(true),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
+                "qualified" => Some((
+                    ScalarTerm::Boolean(false),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
                 "width_bits" => {
                     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
                     let term =
@@ -1463,10 +1482,22 @@ pub(super) fn try_eval_carrier_or_bounds_member(
             .and_then(|integer_type| integer_type.bits())
             .unwrap_or(0);
         return match member_name {
-            "integer" => Some((ScalarTerm::Boolean(is_integer), ScalarType::Boolean)),
-            "signed" => Some((ScalarTerm::Boolean(is_signed), ScalarType::Boolean)),
-            "fixed_width" => Some((ScalarTerm::Boolean(is_fixed_width), ScalarType::Boolean)),
-            "qualified" => Some((ScalarTerm::Boolean(qualified), ScalarType::Boolean)),
+            "integer" => Some((
+                ScalarTerm::Boolean(is_integer),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
+            "signed" => Some((
+                ScalarTerm::Boolean(is_signed),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
+            "fixed_width" => Some((
+                ScalarTerm::Boolean(is_fixed_width),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
+            "qualified" => Some((
+                ScalarTerm::Boolean(qualified),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
             "width_bits" => {
                 let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
                 if let Some((_, _, Some(term))) = generic_width_info {
@@ -1848,7 +1879,9 @@ fn lower_open_callback_result_relation(
     let left =
         u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
     values.push(ClauseValue {
-        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         operand: ClauseOperand::Application {
             declaration: callback_result_relation_declaration(binder),
             arguments: argument_indices,
@@ -1857,7 +1890,9 @@ fn lower_open_callback_result_relation(
     let right =
         u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
     values.push(ClauseValue {
-        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
     });
     Ok(Proposition::DeclarationIdentity(ClauseIdentity {

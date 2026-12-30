@@ -656,7 +656,10 @@ mod tests {
             ),
             op(
                 11,
-                OperationResult::Scalar(val_decl(4, ScalarType::Boolean)),
+                OperationResult::Scalar(val_decl(
+                    4,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
                 OperationKind::IntegerLessThan {
                     left: counter_val,
                     right: len_val,
