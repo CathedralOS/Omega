@@ -38,9 +38,11 @@ public data ArrayHome [copy] {
     first_value: u32;
 }
 
-// The field table describes the layout once and carries per-field
-// forwarding state directly in the caller-sized `fields_buf` slice so
-// wide structs (> 64 or > 2048 fields) need no fixed inline cap on `RecordHome`.
+// `locals.layout.first[place - 1]` is deduplicated by structural type across
+// places in a machine, so each established `RecordHome` bump-allocates its own
+// private disjoint `[first_field .. first_field + count)` range in `fields_buf`
+// (sized dynamically per machine) to hold both field geometry and per-home
+// forwarding state without cross-home aliasing or fixed inline caps.
 public data FieldBytes [copy] {
     byte_offset: u32;
     byte_size: u32;
@@ -56,6 +58,7 @@ public data RecordHome [copy] {
     count: u64;
     slot: u32;
     alignment: u16;
+    first_field: u32;
 }
 
 public const LOCAL_HOMES_CAPACITY: u64 = |sets|::CAPACITY;
@@ -63,6 +66,7 @@ public const LOCAL_HOMES_CAPACITY: u64 = |sets|::CAPACITY;
 public data LocalFields {
     incoming: [|body|::ScalarType; 256];
     next_register: u64;
+    fields_used: u64;
     layout: |body|::FieldLayout;
 }
 
@@ -95,21 +99,31 @@ public machine reset_for_machine(
         true -> prev_places,
         false -> homes_buf.length
     };
-    let fields_length: u64 = match locals.layout.field_count <= fields_buf.length {
-        true -> locals.layout.field_count,
+    let prev_fields_used: u64 = match locals.fields_used >= locals.layout.field_count {
+        true -> locals.fields_used,
+        false -> locals.layout.field_count
+    };
+    let fields_length: u64 = match prev_fields_used <= fields_buf.length {
+        true -> prev_fields_used,
         false -> fields_buf.length
     };
     clear_incoming(@mutable locals.incoming[..], 0u64, incoming_limit);
     clear_zero_ext(zext, 0u64, register_limit);
-    match place_limit > 0u64 {
+    match fields_length > 0u64 {
         true -> {
             clear_fields(fields_buf, 0u64, fields_length);
+        },
+        false -> {}
+    };
+    match place_limit > 0u64 {
+        true -> {
             clear_homes(homes_buf, 0u64, place_limit);
             clear_arrays(arrays_buf, 0u64, place_limit);
         },
         false -> {}
     };
     copy_field_layout_prefix(@mutable locals.layout, layout);
+    locals.fields_used = 0u64;
     locals.next_register = next_register;
 
     machine clear_incoming(
@@ -407,7 +421,7 @@ machine field_at(
         place == 0 || place > homes_buffer.length || place > locals.layout.first.length -> LocalField { .. },
         position >= homes_buffer[place - 1].count -> LocalField { .. },
         _ -> {
-            let index: u64 = (locals.layout.first[place - 1] as u64) +| position;
+            let index: u64 = (homes_buffer[place - 1].first_field as u64) +| position;
             match index < fields_buffer.length {
                 false -> LocalField { .. },
                 true ->
@@ -578,17 +592,21 @@ machine establish(
         place == 0 || place > homes_buf.length || place > locals.layout.first.length || count == 0 -> false,
         homes_buf[place - 1].count != 0 -> false,
         _ -> {
-            let base: u64 = locals.layout.first[place - 1] as u64;
-            match base <= fields_buf.length && count <= fields_buf.length - base {
+            let layout_base: u64 = locals.layout.first[place - 1] as u64;
+            let home_base: u64 = locals.fields_used;
+            match layout_base <= locals.layout.fields.length && count <= locals.layout.fields.length - layout_base && home_base <= fields_buf.length
+                    && count <= fields_buf.length - home_base && home_base <= 0xffffffffu64 {
                 false -> false,
                 true -> {
-                    let alignment: u16 = plan_and_install(@locals.layout, fields_buf, place, base, count, 0u64, 0u64, 1u16);
+                    let alignment: u16 = plan_and_install(@locals.layout, fields_buf, place, layout_base, home_base, count, 0u64, 0u64, 1u16);
                     match alignment != 0u16 {
                         false -> false,
                         true -> {
                             homes_buf[place - 1].count = count;
                             homes_buf[place - 1].slot = place as u32;
                             homes_buf[place - 1].alignment = alignment;
+                            homes_buf[place - 1].first_field = home_base as u32;
+                            locals.fields_used = home_base + count;
                             true
                         }
                     }
@@ -602,19 +620,24 @@ machine establish(
         layout: @|body|::FieldLayout,
         fields_buffer: @mutable [FieldBytes],
         place: u64,
-        base: u64,
+        layout_base: u64,
+        home_base: u64,
         count: u64,
         index: u64,
         end: u64,
         alignment: u16
     ) -> u16
-        requires index <= count && base <= fields_buffer.length && count <= fields_buffer.length - base
+        requires index <= count
+            && layout_base <= layout.fields.length
+            && count <= layout.fields.length - layout_base
+            && home_base <= fields_buffer.length
+            && count <= fields_buffer.length - home_base
         terminates by count - index
     {
         let outcome: u16 = match index < count {
             false -> alignment,
             true -> {
-                let slot: u64 = base + index;
+                let slot: u64 = layout_base + index;
                 let has_record_array_key: bool8 = slot < layout.field_keys.length && layout.field_keys[slot].record_element != 0u64;
                 match has_record_array_key {
                     true -> {
@@ -622,10 +645,10 @@ machine establish(
                         match start_key.record_element != 1u64 || start_key.record_depth == 0u64 || start_key.record_depth > start_key.ids.length {
                             true -> 0u16,
                             false -> {
-                                let element_width: u64 = count_first_element_fields(@layout.field_keys[..], @start_key, base, count, index, index);
+                                let element_width: u64 = count_first_element_fields(@layout.field_keys[..], @start_key, layout_base, count, index, index);
                                 let total: u64 = match element_width == 0u64 {
                                     true -> 0u64,
-                                    false -> count_array_member_fields(@layout.field_keys[..], @start_key, base, count, index, element_width, index)
+                                    false -> count_array_member_fields(@layout.field_keys[..], @start_key, layout_base, count, index, element_width, index)
                                 };
                                 match element_width == 0u64 || total == 0u64 || total > count - index {
                                     true -> 0u16,
@@ -648,6 +671,7 @@ machine establish(
                                                     layout,
                                                     fields_buffer,
                                                     place,
+                                                    home_base,
                                                     index,
                                                     total,
                                                     element_width,
@@ -662,7 +686,17 @@ machine establish(
                                                             false -> alignment
                                                         };
                                                         let next_end: u64 = array_origin +| (extent *| element_stride);
-                                                        plan_and_install(layout, fields_buffer, place, base, count, index + total, next_end, maximum)
+                                                        plan_and_install(
+                                                            layout,
+                                                            fields_buffer,
+                                                            place,
+                                                            layout_base,
+                                                            home_base,
+                                                            count,
+                                                            index + total,
+                                                            next_end,
+                                                            maximum
+                                                        )
                                                     }
                                                 }
                                             }
@@ -683,11 +717,11 @@ machine establish(
                                 mutable stores: [|zeroed|::ZeroedStoreOp; 1];
                                 let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
                                 let store: |zeroed|::ZeroedStoreOp = stores[0u64];
-                                match !plan.valid || plan.store_count != 1u64 || base >= fields_buffer.length || index >= fields_buffer.length - base
+                                match !plan.valid || plan.store_count != 1u64 || home_base >= fields_buffer.length || index >= fields_buffer.length - home_base
                                         || store.width_bytes == 0 || store.width_bytes > 8 || store.byte_offset > 0xffffffffu64 - store.width_bytes {
                                     true -> 0u16,
                                     false -> {
-                                        fields_buffer[base + index] = FieldBytes {
+                                        fields_buffer[home_base + index] = FieldBytes {
                                             byte_offset: store.byte_offset as u32,
                                             byte_size: store.width_bytes as u32,
                                             ..
@@ -696,7 +730,7 @@ machine establish(
                                             true -> geometry.alignment,
                                             false -> alignment
                                         };
-                                        plan_and_install(layout, fields_buffer, place, base, count, index + 1u64, offset + width, maximum)
+                                        plan_and_install(layout, fields_buffer, place, layout_base, home_base, count, index + 1u64, offset + width, maximum)
                                     }
                                 }
                             }
@@ -717,18 +751,20 @@ machine aggregate_fields(
     layout: @|body|::FieldLayout,
     fields: @mutable [FieldBytes],
     place: u64,
+    home_base: u64,
     first: u64,
     count: u64,
     width: u64,
     projected: bool8
 ) -> u16 {
-    aggregate_fields_at(layout, fields, place, first, count, width, projected, 0u64)
+    aggregate_fields_at(layout, fields, place, home_base, first, count, width, projected, 0u64)
 }
 
 machine aggregate_fields_at(
     layout: @|body|::FieldLayout,
     fields: @mutable [FieldBytes],
     place: u64,
+    home_base: u64,
     first: u64,
     count: u64,
     width: u64,
@@ -738,17 +774,20 @@ machine aggregate_fields_at(
     let outcome: u16 = match {
         place == 0 || place > layout.first.length || width == 0 || width > count || count % width != 0 -> 0,
         _ -> {
-            let start: u64 = (layout.first[place - 1] as u64) +| first;
-            let limit: u64 = start +| count;
+            let layout_start: u64 = (layout.first[place - 1] as u64) +| first;
+            let layout_limit: u64 = layout_start +| count;
+            let home_start: u64 = home_base +| first;
+            let home_limit: u64 = home_start +| count;
             match {
-                start >= fields.length || start >= limit || limit > fields.length || limit > layout.field_count || limit > layout.fields.length -> 0,
-                limit - start != count || width > limit - start -> 0,
+                layout_start >= layout_limit || layout_limit > layout.field_count || layout_limit > layout.fields.length -> 0,
+                home_start >= fields.length || home_start >= home_limit || home_limit > fields.length -> 0,
+                layout_limit - layout_start != count || home_limit - home_start != count || width > home_limit - home_start -> 0,
                 _ -> {
                     let origin: u64 = match projected {
-                        true -> fields[start].byte_offset as u64,
+                        true -> fields[home_start].byte_offset as u64,
                         false -> initial_origin
                     };
-                    describe(@layout.fields[start..limit], @mutable fields[start..limit], width, projected, origin, 0, 0, 1)
+                    describe(@layout.fields[layout_start..layout_limit], @mutable fields[home_start..home_limit], width, projected, origin, 0, 0, 1)
                 }
             }
         }
@@ -822,23 +861,27 @@ machine aggregate_fields_at(
 }
 
 machine establish_record_array(
-    layout: @|body|::FieldLayout,
+    locals: @mutable LocalFields,
     fields: @mutable [FieldBytes],
     homes: @mutable [RecordHome],
     place: u64,
     count: u64,
     fields_per_element: u64
 ) -> bool8 {
+    let home_base: u64 = locals.fields_used;
     let outcome: bool8 = match {
-        place == 0 || place > homes.length || place > 0xffffffffu64 || homes[place - 1].count != 0 -> false,
+        place == 0 || place > homes.length || place > locals.layout.first.length || place > 0xffffffffu64 || homes[place - 1].count != 0 -> false,
+        count == 0 || home_base > fields.length || count > fields.length - home_base || home_base > 0xffffffffu64 -> false,
         _ -> {
-            let alignment: u16 = aggregate_fields(layout, fields, place, 0, count, fields_per_element, false);
+            let alignment: u16 = aggregate_fields(@locals.layout, fields, place, home_base, 0, count, fields_per_element, false);
             match alignment == 0 {
                 true -> false,
                 false -> {
                     homes[place - 1].alignment = alignment;
                     homes[place - 1].count = count;
                     homes[place - 1].slot = place as u32;
+                    homes[place - 1].first_field = home_base as u32;
+                    locals.fields_used = home_base + count;
                     true
                 }
             }
@@ -866,7 +909,7 @@ machine store_field(
         source_id == 0u64 || source_id >= zext.length || source_id > 0xffffffffu64 -> false,
         field.position >= homes_buffer[home].count -> false,
         _ -> {
-            let index: u64 = (locals.layout.first[home] as u64) +| field.position;
+            let index: u64 = (homes_buffer[home].first_field as u64) +| field.position;
             match index >= fields_buffer.length {
                 true -> false,
                 false -> {
@@ -914,7 +957,7 @@ machine reaching_value(
         field.place == 0 || home >= homes_buffer.length || home >= locals.layout.first.length || field.position >= homes_buffer[home].count ->
             |forwarding|::ForwardLookupResult { .. },
         _ -> {
-            let index: u64 = (locals.layout.first[home] as u64) +| field.position;
+            let index: u64 = (homes_buffer[home].first_field as u64) +| field.position;
             match index >= fields_buffer.length {
                 true -> |forwarding|::ForwardLookupResult { .. },
                 false -> {
@@ -2680,7 +2723,7 @@ machine bind_input(
         },
         |dense|::by_address(row) -> {
             let established: bool8 = match row.element_fields != 0 {
-                true -> establish_record_array(@locals.layout, fields_buf, homes_buf, row.place, row.count, row.element_fields),
+                true -> establish_record_array(locals, fields_buf, homes_buf, row.place, row.count, row.element_fields),
                 false -> establish(locals, zext, fields_buf, homes_buf, arrays_buf, row.place, row.count)
             };
             match row.place > 0 && row.place <= homes_buf.length && established {
@@ -2840,7 +2883,7 @@ machine indexed_address(
                 arrays[place - 1].live || outer_operand >= arguments.length || outer_extent == 0 || outer_fields == 0 || extent == 0 || width != 1 -> false,
                 row.element.outer_obligation == 0 || first >= row.projection.owner_width || inner_span > row.projection.owner_width - first -> false,
                 homes[place - 1].count != row.projection.owner_width -> false,
-                !contiguous_array(@locals.layout, @fields[..], place, first, extent) -> false,
+                !contiguous_array(@locals.layout, @fields[..], @homes[..], place, first, extent) -> false,
                 _ -> {
                     let selected: Location = location(locals, @zext[..], @fields[..], @homes[..], @arrays[..], place, row.projection.position);
                     let elem_shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, place, first));
@@ -2862,7 +2905,7 @@ machine indexed_address(
                                 outer_fields,
                                 elem_shape.alignment as u64
                             );
-                            let start_field: u64 = (locals.layout.first[place - 1] as u64) +| first;
+                            let start_field: u64 = (homes[place - 1].first_field as u64) +| first;
                             let first_field_info: LocalField = LocalField {
                                 byte_size: elem_shape.byte_size,
                                 byte_offset: selected_u32,
@@ -2944,7 +2987,7 @@ machine indexed_address(
             let primitive: bool8 = arrays[place - 1].live;
             let alignment: u16 = match primitive {
                 true -> 0,
-                false -> aggregate_fields(@locals.layout, fields, place, first, total, width, true)
+                false -> aggregate_fields(@locals.layout, fields, place, homes[place - 1].first_field as u64, first, total, width, true)
             };
             match {
                 primitive && (width != 1 || first != 0 || extent != (arrays[place - 1].extent as u64)) -> false,
@@ -3071,9 +3114,9 @@ machine reference(
                     false,
                 member_array && (selected.stride != 0 || row.place > locals.layout.first.length || row.array_extent > row.projection.owner_width -| field) ->
                     false,
-                row.element_fields != 0 && (selected.stride != 0 || row.count > row.projection.owner_width -| field || aggregate_fields(@locals.layout, fields_buffer, row.place, field, row.count, row.element_fields, true) == 0) ->
+                row.element_fields != 0 && (selected.stride != 0 || row.count > row.projection.owner_width -| field || aggregate_fields(@locals.layout, fields_buffer, row.place, homes_buffer[row.place - 1].first_field as u64, field, row.count, row.element_fields, true) == 0) ->
                     false,
-                member_array && !contiguous_array(@locals.layout, @fields_buffer[..], row.place, field, row.array_extent) -> false,
+                member_array && !contiguous_array(@locals.layout, @fields_buffer[..], @homes_buffer[..], row.place, field, row.array_extent) -> false,
                 selected.stride == 0 && row.projection.owner_width != homes_buffer[row.place - 1].count -> false,
                 selected.stride != 0 && row.projection.owner_width != (arrays_buffer[row.place - 1].extent as u64) -> false,
                 _ -> {
@@ -3847,13 +3890,24 @@ machine move_fields(
         homes_buffer[destination - 1].count != 0 -> false,
         _ -> {
             let count: u64 = homes_buffer[source - 1].count;
-            let source_base: u64 = locals.layout.first[source - 1] as u64;
-            let destination_base: u64 = locals.layout.first[destination - 1] as u64;
-            match source_base <= fields_buf.length && count <= fields_buf.length - source_base && destination_base <= fields_buf.length && count <= fields_buf.length - destination_base {
+            let source_base: u64 = homes_buffer[source - 1].first_field as u64;
+            let destination_base: u64 = match count == 0u64 {
+                true -> 0u64,
+                false -> locals.fields_used
+            };
+            match source_base <= fields_buf.length && count <= fields_buf.length - source_base && destination_base <= fields_buf.length && count <= fields_buf.length - destination_base
+                    && destination_base <= 0xffffffffu64 {
                 false -> false,
                 true -> {
                     copy_field_bytes(fields_buf, source_base, destination_base, count, 0u64);
                     homes_buffer[destination - 1] = homes_buffer[source - 1];
+                    homes_buffer[destination - 1].first_field = destination_base as u32;
+                    match count > 0u64 {
+                        true -> {
+                            locals.fields_used = destination_base + count;
+                        },
+                        false -> {}
+                    };
                     // Reference moves are linear, including after a block parameter.
                     // Other moves can leave the source live on a sibling path.
                     match homes_buffer[source - 1].reference {
@@ -4707,7 +4761,7 @@ machine member_stride(
         first.position >= homes[place - 1].count || index.extent - 1 >(homes[place - 1].count - first.position - 1) / index.element_fields -> 0,
         index.extent == 1 -> scalar_stride,
         _ -> {
-            let start: u64 = (layout.first[place - 1] as u64) +| first.position;
+            let start: u64 = (homes[place - 1].first_field as u64) +| first.position;
             let second: u64 = start +| index.element_fields;
             match {
                 second >= fields.length || fields[second].byte_offset <= first.byte_offset -> 0,
@@ -4727,14 +4781,16 @@ machine member_stride(
 machine contiguous_array(
     layout: @|body|::FieldLayout,
     fields: @[FieldBytes],
+    homes: @[RecordHome],
     place: u64,
     field: u64,
     extent: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        place == 0 || place > layout.first.length || extent == 0 -> false,
+        place == 0 || place > layout.first.length || place > homes.length || extent == 0 -> false,
+        field >= homes[place - 1].count || extent > homes[place - 1].count - field -> false,
         _ -> {
-            let start: u64 = (layout.first[place - 1] as u64) +| field;
+            let start: u64 = (homes[place - 1].first_field as u64) +| field;
             let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(layout, place, field));
             let stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
             match {
@@ -4847,8 +4903,8 @@ machine indexed_read(
         is_record_2d -> {
             let inner_stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
             let outer_span: u64 = (index.outer_extent -| 1) *| index.element_fields +| index.inner_extent;
-            let start_field: u64 = match place > 0 && place <= locals.layout.first.length {
-                true -> (locals.layout.first[place - 1] as u64) +| first.position,
+            let start_field: u64 = match place > 0 && place <= homes_buffer.length {
+                true -> (homes_buffer[place - 1].first_field as u64) +| first.position,
                 false -> fields_buffer.length
             };
             let second_field: u64 = start_field +| index.element_fields;
@@ -4856,7 +4912,7 @@ machine indexed_read(
                 index.outer_extent == 0 || index.inner_extent == 0 || inner_stride == 0 -> 0u64,
                 place == 0 || place > homes_buffer.length || first.place == 0 || first.byte_size != shape.byte_size -> 0u64,
                 first.position >= homes_buffer[place - 1].count || outer_span > homes_buffer[place - 1].count - first.position -> 0u64,
-                !contiguous_array(@locals.layout, @fields_buffer[..], place, first.position, index.inner_extent) -> 0u64,
+                !contiguous_array(@locals.layout, @fields_buffer[..], @homes_buffer[..], place, first.position, index.inner_extent) -> 0u64,
                 index.outer_extent == 1 -> inner_stride *| index.inner_extent,
                 second_field >= fields_buffer.length || fields_buffer[second_field].byte_offset <= first.byte_offset -> 0u64,
                 _ -> {
@@ -5042,7 +5098,16 @@ machine borrow_bytes(
             };
             mutable cursor: u64 = destination;
             let base: u64 = match first.place != 0 && count_fields <= homes_buffer[array - 1].count -| first.position && (index.element_fields == 0
-                    || aggregate_fields(@locals.layout, fields_buffer, array, first.position, count_fields, index.element_fields, true) != 0) {
+                    || aggregate_fields(
+                    @locals.layout,
+                    fields_buffer,
+                    array,
+                    homes_buffer[array - 1].first_field as u64,
+                    first.position,
+                    count_fields,
+                    index.element_fields,
+                    true
+                ) != 0) {
                 true -> record_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, array, entry, operations, @mutable cursor),
                 false -> 0
             };
@@ -5217,13 +5282,13 @@ machine store_element(
                 is_record_2d -> {
                     let inner_stride: u64 = |zeroed|::compute_aligned_stride(geometry.byte_size as u64, geometry.alignment as u64);
                     let outer_span: u64 = (index.outer_extent -| 1) *| index.element_fields +| index.inner_extent;
-                    let start_field: u64 = (locals.layout.first[place - 1] as u64) +| first.position;
+                    let start_field: u64 = (homes_buffer[place - 1].first_field as u64) +| first.position;
                     let second_field: u64 = start_field +| index.element_fields;
                     let outer_stride: u64 = match {
                         index.outer_extent == 0 || index.inner_extent == 0 || inner_stride == 0 || width == 0 || width > 8 -> 0u64,
                         place == 0 || place > homes_buffer.length || first.place == 0 || first.byte_size != geometry.byte_size -> 0u64,
                         first.position >= homes_buffer[place - 1].count || outer_span > homes_buffer[place - 1].count - first.position -> 0u64,
-                        !contiguous_array(@locals.layout, @fields_buffer[..], place, first.position, index.inner_extent) -> 0u64,
+                        !contiguous_array(@locals.layout, @fields_buffer[..], @homes_buffer[..], place, first.position, index.inner_extent) -> 0u64,
                         index.outer_extent == 1 -> inner_stride *| index.inner_extent,
                         second_field >= fields_buffer.length || fields_buffer[second_field].byte_offset <= first.byte_offset -> 0u64,
                         _ -> {
@@ -5908,7 +5973,7 @@ public machine lower(
         operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
             mutable cursor: u64 = dest;
             let total: u64 = operation.constant *| operation.right;
-            let ok: bool8 = unit && establish_record_array(@locals.layout, fields_buf, homes_buf, operation.left, total, operation.right) && initialize_elements(
+            let ok: bool8 = unit && establish_record_array(locals, fields_buf, homes_buf, operation.left, total, operation.right) && initialize_elements(
                 locals,
                 zext,
                 fields_buf,
@@ -6007,7 +6072,7 @@ public machine lower(
         operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             mutable cursor: u64 = dest;
             let established: bool8 = match operation.constant_high != 0 {
-                true -> establish_record_array(@locals.layout, fields_buf, homes_buf, operation.left, operation.constant, operation.constant_high),
+                true -> establish_record_array(locals, fields_buf, homes_buf, operation.left, operation.constant, operation.constant_high),
                 false -> establish(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operation.constant)
             };
             let ok: bool8 = unit && operation.right != 0u64 && established && materialize(
@@ -6090,7 +6155,7 @@ machine place_field_count(
             match start >= layout.field_count || start >= layout.fields.length {
                 true -> 0u64,
                 false -> {
-                    let end: u64 = next_place_start(layout, place, start, layout.field_count);
+                    let end: u64 = next_place_start(layout, 0u64, start, layout.field_count);
                     match end > start {
                         true -> end - start,
                         false -> 0u64
@@ -6120,6 +6185,40 @@ machine place_field_count(
                 };
                 next_place_start(layout, index + 1u64, start, next_best)
             }
+        };
+        outcome
+    }
+}
+
+// Computes the exact total disjoint `FieldBytes` slots needed across every
+// declared place in `layout`, including places that share `layout.first` via
+// type-level layout deduplication.
+public machine required_field_slots(
+    layout: @|body|::FieldLayout
+) -> u64 {
+    let place_limit: u64 = match layout.place_count <= layout.first.length {
+        true -> layout.place_count,
+        false -> layout.first.length
+    };
+    let summed: u64 = sum_places(layout, 0u64, place_limit, 0u64);
+    let outcome: u64 = match summed >= layout.field_count {
+        true -> summed,
+        false -> layout.field_count
+    };
+    outcome
+
+    machine sum_places(
+        layout: @|body|::FieldLayout,
+        index: u64,
+        limit: u64,
+        total: u64
+    ) -> u64
+        requires index <= limit && limit <= layout.first.length
+        terminates by limit - index
+    {
+        let outcome: u64 = match index == limit {
+            true -> total,
+            false -> sum_places(layout, index + 1u64, limit, total +| place_field_count(layout, index + 1u64))
         };
         outcome
     }

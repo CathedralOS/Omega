@@ -1230,7 +1230,15 @@ public machine test_field_runtime_index_record_array_write_and_read(
         @inputs[..],
         @no_blocks[..]
     ));
-    require_ok(homes_buffer[4].address == 1 && homes_buffer[4].alignment == 8 && fields_buffer[13].byte_offset == 16 && fields_buffer[14].byte_offset == 24);
+    let p5_home: u64 = homes_buffer[4].first_field as u64;
+    match p5_home <= 2044u64 {
+        true -> {
+            require_ok(homes_buffer[4].address == 1 && homes_buffer[4].alignment == 8 && fields_buffer[p5_home + 2u64].byte_offset == 16 && fields_buffer[p5_home + 3u64].byte_offset == 24);
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
     locals.layout.parameters.span = |record_inputs|::Span { .. };
     locals.layout.place_count = 4;
     locals.layout.field_count = 11;
@@ -1254,8 +1262,10 @@ public machine test_field_runtime_index_record_array_write_and_read(
         address: 2u64,
         count: 2u64,
         alignment: 8u16,
+        first_field: 5u32,
         ..
     };
+    locals.fields_used = 7u64;
     fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 1u32, .. };
     fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32, .. };
 
@@ -1951,7 +1961,14 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     let empty_arguments: [u64; 1] = [0u64];
     let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
 
-    homes_buffer[0u64] = |record_fields|::RecordHome { address: 4u64, count: 2u64, alignment: 8u16, .. };
+    homes_buffer[0u64] = |record_fields|::RecordHome {
+        address: 4u64,
+        count: 2u64,
+        alignment: 8u16,
+        first_field: 0u32,
+        ..
+    };
+    locals.fields_used = 2u64;
     fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 4u32, .. };
     fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32, .. };
 
@@ -1982,7 +1999,7 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(ok_step.ok && homes_buffer[1u64].count == 2u64 && homes_buffer[1u64].address == 4u64);
+    require_ok(ok_step.ok && homes_buffer[1u64].count == 2u64 && homes_buffer[1u64].address == 4u64 && homes_buffer[1u64].first_field == 2u32);
     require_ok(fields_buffer[2u64].byte_offset == 0u32 && fields_buffer[2u64].byte_size == 4u32);
     require_ok(fields_buffer[3u64].byte_offset == 8u32 && fields_buffer[3u64].byte_size == 8u32);
 
@@ -3611,7 +3628,8 @@ public machine test_zeroed_record_fields_accepts_caller_sized_field_slices_twins
     require_ok(tight_fields[2u64].byte_offset == 16u32 && tight_fields[2u64].byte_size == 8u32);
     require_ok(tight_fields[3u64].byte_offset == 24u32 && tight_fields[3u64].byte_size == 1u32);
 
-    // Positive twin B: oversized caller-owned 2560-element dynamic fields_buf (> 2048) binds place 2 cleanly.
+    // Positive twin B: oversized caller-owned 2560-element dynamic fields_buf (> 2048) binds place 2 beyond 2048 cleanly.
+    locals.fields_used = 2048u64;
     match |dynamic_buffer|::allocate_zeroed::<|record_fields|::FieldBytes>(2560u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> require_ok(false),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as wide_raw } -> {
@@ -3627,9 +3645,9 @@ public machine test_zeroed_record_fields_accepts_caller_sized_field_slices_twins
                 4u64
             );
             let wide_view: @[|record_fields|::FieldBytes] = |dynamic_buffer|::as_slice::<|record_fields|::FieldBytes>(@wide_fields);
-            let offsets_ok: bool8 = wide_view[2044u64].byte_offset == 0u32 && wide_view[2047u64].byte_offset == 24u32;
+            let offsets_ok: bool8 = homes_buffer[1u64].first_field == 2048u32 && wide_view[2048u64].byte_offset == 0u32 && wide_view[2051u64].byte_offset == 24u32;
             |dynamic_buffer|::release::<|record_fields|::FieldBytes>(move wide_fields);
-            require_ok(bound && offsets_ok && homes_buffer[1u64].count == 4u64);
+            require_ok(bound && offsets_ok && homes_buffer[1u64].count == 4u64 && locals.fields_used == 2052u64);
         }
     };
 }
@@ -6165,11 +6183,19 @@ public machine test_large_record_return_and_record_array_member_padding_twins(
     );
     require_ok(step_problem.ok && homes_buffer[1u64].count == 28u64 && homes_buffer[1u64].alignment == 8u16);
     // sites[0..2].x at 0, 32, 64; sites[0..2].radius at 24, 56, 88; demands[0].x at 96; budget at 160.
-    require_ok(fields_buffer[p2_base + 0u64].byte_offset == 0u32 && fields_buffer[p2_base + 4u64].byte_offset == 24u32);
-    require_ok(fields_buffer[p2_base + 5u64].byte_offset == 32u32 && fields_buffer[p2_base + 9u64].byte_offset == 56u32);
-    require_ok(fields_buffer[p2_base + 10u64].byte_offset == 64u32 && fields_buffer[p2_base + 14u64].byte_offset == 88u32);
-    require_ok(fields_buffer[p2_base + 15u64].byte_offset == 96u32 && fields_buffer[p2_base + 18u64].byte_offset == 112u32);
-    require_ok(fields_buffer[p2_base + 27u64].byte_offset == 160u32);
+    let p2_home: u64 = homes_buffer[1u64].first_field as u64;
+    match p2_home <= 2020u64 {
+        true -> {
+            require_ok(fields_buffer[p2_home + 0u64].byte_offset == 0u32 && fields_buffer[p2_home + 4u64].byte_offset == 24u32);
+            require_ok(fields_buffer[p2_home + 5u64].byte_offset == 32u32 && fields_buffer[p2_home + 9u64].byte_offset == 56u32);
+            require_ok(fields_buffer[p2_home + 10u64].byte_offset == 64u32 && fields_buffer[p2_home + 14u64].byte_offset == 88u32);
+            require_ok(fields_buffer[p2_home + 15u64].byte_offset == 96u32 && fields_buffer[p2_home + 18u64].byte_offset == 112u32);
+            require_ok(fields_buffer[p2_home + 27u64].byte_offset == 160u32);
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
 
     // Runtime indexed read of `problem.sites[site].x` computes uniform stride = 32 (not rejected by uniform_offsets).
     let site_idx_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
@@ -6249,9 +6275,17 @@ public machine test_large_record_return_and_record_array_member_padding_twins(
         @bufs.input_program,
         @mutable ad_ops_wide[..]
     );
+    let p3_home: u64 = homes_buffer[2u64].first_field as u64;
     require_ok(step_p3.ok && homes_buffer[2u64].alignment == 8u16);
-    require_ok(fields_buffer[p3_base].byte_offset == 0u32 && fields_buffer[p3_base + 1u64].byte_offset == 8u32 && fields_buffer[p3_base + 6u64].byte_offset == 40u32
-        && fields_buffer[p3_base + 11u64].byte_offset == 72u32 && fields_buffer[p3_base + 16u64].byte_offset == 104u32);
+    match p3_home <= 2031u64 {
+        true -> {
+            require_ok(fields_buffer[p3_home].byte_offset == 0u32 && fields_buffer[p3_home + 1u64].byte_offset == 8u32 && fields_buffer[p3_home + 6u64].byte_offset == 40u32
+                && fields_buffer[p3_home + 11u64].byte_offset == 72u32 && fields_buffer[p3_home + 16u64].byte_offset == 104u32);
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
 
     // --- Part 4: Fail-closed negative twins on malformed record-array member keys ---
     // Negative 1: record_element starts at 2 instead of 1 -> fails closed.
@@ -6473,5 +6507,615 @@ public machine test_large_record_return_and_record_array_member_padding_twins(
             },
             false -> {}
         };
+    }
+}
+
+// Positive + fail-closed negative twins proving per-home `RecordHome.first_field`
+// isolation when `native_record_places::record_layout` deduplicates `layout.first`
+// across identical structural types (ByteRead 2/3-case sum joins, two live structs
+// of the same type, `move_fields` sibling-path isolation, `required_field_slots`
+// + >2048 dynamic buffer growth, and capacity / double-establish refusals).
+public machine test_record_home_first_field_disjoint_aliasing_and_sum_join_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let i32_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
+    mutable empty_records: |record_inputs|::Table;
+    let empty_args: [u64; 1] = [0u64];
+
+    // -------------------------------------------------------------------------
+    // Twin 1 (Positive): ByteRead 3-case sum (Eof / Byte(i32) / Error) joining
+    // across Jump into block parameter Place 4 when all 4 places share
+    // `layout.first[p] == 0` (exact `Console::read_byte` regression shape).
+    // -------------------------------------------------------------------------
+    mutable locals: |record_fields|::LocalFields;
+    mutable zext: [u8; 128];
+    mutable fields_buf: [|record_fields|::FieldBytes; 16];
+    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    locals.next_register = 30u64;
+    locals.layout.place_count = 4u64;
+    locals.layout.field_count = 2u64;
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.first[1u64] = 0u16;
+    locals.layout.first[2u64] = 0u16;
+    locals.layout.first[3u64] = 0u16;
+    locals.layout.fields[0u64] = u64_ty;
+    locals.layout.fields[1u64] = i32_ty;
+    require_ok(|record_fields|::required_field_slots(@locals.layout) == 8u64);
+
+    // Pre-bind join block parameter Place 4 to parameter registers 20 (tag), 21 (payload).
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        4u64,
+        20u64,
+        2u64
+    ));
+    require_ok(homes_buf[3u64].first_field == 0u32 && locals.fields_used == 2u64);
+
+    // Branch A: Place 1 = ByteRead::Byte { value: reg 5 } (both fields written).
+    let byte_args: [u64; 1] = [5u64];
+    let establish_byte: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_ESTABLISH_STRUCTURAL_CASE,
+        left: 1u64,
+        right: 2u64,
+        constant: 2u64,
+        constant_high: 1u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_byte: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @byte_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        establish_byte,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_byte.ok && homes_buf[0u64].first_field == 2u32 && locals.fields_used == 4u64);
+
+    // Branch B: Place 2 = ByteRead::Eof (payloadless EstablishScalarCase; field 1 unwritten).
+    let establish_eof: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_ESTABLISH_SCALAR_CASE,
+        left: 2u64,
+        right: 1u64,
+        constant: 2u64,
+        constant_high: 1u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_eof: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        establish_eof,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_byte.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_eof.ok && homes_buf[1u64].first_field == 4u32 && locals.fields_used == 6u64);
+
+    // Branch C: Place 3 = ByteRead::Error (payloadless EstablishScalarCase; field 1 unwritten).
+    let establish_err: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_ESTABLISH_SCALAR_CASE,
+        left: 3u64,
+        right: 3u64,
+        constant: 2u64,
+        constant_high: 1u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_err: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        establish_err,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_eof.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_err.ok && homes_buf[2u64].first_field == 6u32 && locals.fields_used == 8u64);
+
+    // Edge bindings for all 3 branches -> join Place 4 must preserve Place 4's
+    // parameter registers (20, 21) and never fail or self-bind.
+    mutable edge_records: |record_inputs|::Table = |record_inputs|::Table { count: 4u64, .. };
+    mutable edge_rows: [|record_inputs|::Input; 4] = [
+        |record_inputs|::Input { place: 4u64, storage: 1u64, count: 2u64, .. },
+        |record_inputs|::Input { place: 1u64, storage: 1u64, count: 2u64, .. },
+        |record_inputs|::Input { place: 2u64, storage: 1u64, count: 2u64, .. },
+        |record_inputs|::Input { place: 3u64, storage: 1u64, count: 2u64, .. }
+    ];
+    let formal_span: |record_inputs|::Span = |record_inputs|::Span { first: 0u16, count: 1u16, fields: 2u16, .. };
+    mutable bindings: |abstract_ir|::ScalarBindings;
+    mutable binding_rows: [|abstract_ir|::ScalarBinding; 8];
+    mutable op_cursor: u64 = step_err.next_dest;
+
+    require_ok(|record_fields|::edge_bindings(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        @edge_records,
+        @edge_rows[..],
+        @empty_args[..],
+        |record_inputs|::Span { first: 1u16, count: 1u16, fields: 2u16, .. },
+        formal_span,
+        @mutable bufs.ad_ops[..],
+        @mutable op_cursor,
+        @mutable bindings,
+        @mutable binding_rows[..]
+    ));
+    require_ok(bindings.count == 2u64 && binding_rows[0u64].parameter == 20u32 && binding_rows[1u64].parameter == 21u32);
+    require_ok(binding_rows[0u64].argument != 20u32 && binding_rows[1u64].argument == 5u32);
+
+    let cursor_before_eof: u64 = op_cursor;
+    require_ok(|record_fields|::edge_bindings(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        @edge_records,
+        @edge_rows[..],
+        @empty_args[..],
+        |record_inputs|::Span { first: 2u16, count: 1u16, fields: 2u16, .. },
+        formal_span,
+        @mutable bufs.ad_ops[..],
+        @mutable op_cursor,
+        @mutable bindings,
+        @mutable binding_rows[..]
+    ));
+    require_ok(bindings.count == 4u64 && binding_rows[2u64].parameter == 20u32 && binding_rows[3u64].parameter == 21u32);
+    require_ok(cursor_before_eof < bufs.ad_ops.length && op_cursor == cursor_before_eof +| 1u64 && bufs.ad_ops[cursor_before_eof].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+
+    let cursor_before_err: u64 = op_cursor;
+    require_ok(|record_fields|::edge_bindings(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        @edge_records,
+        @edge_rows[..],
+        @empty_args[..],
+        |record_inputs|::Span { first: 3u16, count: 1u16, fields: 2u16, .. },
+        formal_span,
+        @mutable bufs.ad_ops[..],
+        @mutable op_cursor,
+        @mutable bindings,
+        @mutable binding_rows[..]
+    ));
+    require_ok(bindings.count == 6u64 && binding_rows[4u64].parameter == 20u32 && binding_rows[5u64].parameter == 21u32);
+    require_ok(cursor_before_err < bufs.ad_ops.length && op_cursor == cursor_before_err +| 1u64 && bufs.ad_ops[cursor_before_err].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+
+    // -------------------------------------------------------------------------
+    // Twin 2 (Positive): Two live locals of the same struct type sharing
+    // `layout.first == 0` forward independent field values without clobbering.
+    // -------------------------------------------------------------------------
+    mutable pair_layout: |scalar_body|::FieldLayout;
+    pair_layout.place_count = 3u64;
+    pair_layout.field_count = 2u64;
+    pair_layout.first[0u64] = 0u16;
+    pair_layout.first[1u64] = 0u16;
+    pair_layout.first[2u64] = 0u16;
+    pair_layout.fields[0u64] = u64_ty;
+    pair_layout.fields[1u64] = i32_ty;
+    |record_fields|::reset_for_machine(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        4u64,
+        64u64,
+        0u64,
+        @pair_layout,
+        40u64
+    );
+    require_ok(locals.fields_used == 0u64 && !fields_buf[0u64].written && !fields_buf[7u64].written);
+
+    let pair_args: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
+    let establish_a: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 10u64,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 1u64,
+        right: 1u64,
+        constant: 2u64,
+        argument_start: 0u64,
+        argument_count: 2u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let establish_b: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 11u64,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 2u64,
+        right: 1u64,
+        constant: 2u64,
+        argument_start: 2u64,
+        argument_count: 2u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_a: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        establish_a,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    let step_b: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        establish_b,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_a.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_a.ok && step_b.ok && homes_buf[0u64].first_field == 0u32 && homes_buf[1u64].first_field == 2u32);
+
+    // Overwrite b.x with reg 14 and verify a.x still forwards reg 10 while b.x forwards reg 14.
+    let store_bx: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 12u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 2u64,
+        right: 14u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_store_bx: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        store_bx,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_b.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_store_bx.ok);
+
+    let read_ax: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 13u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 45u64, scalar_type: u64_ty },
+        ..
+    };
+    let step_read_ax: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        read_ax,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        step_store_bx.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_read_ax.ok && step_store_bx.next_dest < bufs.ad_ops.length && bufs.ad_ops[step_store_bx.next_dest].left_value_id == 10u64);
+
+    let read_bx: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 14u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 2u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 46u64, scalar_type: u64_ty },
+        ..
+    };
+    let step_read_bx: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        read_bx,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        step_read_ax.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_read_bx.ok && step_read_ax.next_dest < bufs.ad_ops.length && bufs.ad_ops[step_read_ax.next_dest].left_value_id == 14u64);
+
+    // -------------------------------------------------------------------------
+    // Twin 3 (Positive): `move_fields` into Place 3 (same `layout.first == 0`)
+    // allocates a fresh disjoint slice so mutating Place 3 never clobbers Place 1.
+    // -------------------------------------------------------------------------
+    let move_a_to_c: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 15u64,
+        kind: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        left: 3u64,
+        right: 1u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_move: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        move_a_to_c,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_read_bx.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_move.ok && homes_buf[2u64].first_field == 4u32 && locals.fields_used == 6u64);
+
+    let store_cx: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 16u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 3u64,
+        right: 15u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_store_cx: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        store_cx,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_move.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_store_cx.ok && fields_buf[0u64].value_register == 10u32 && fields_buf[4u64].value_register == 15u32);
+
+    // -------------------------------------------------------------------------
+    // Twin 4 (Positive): `required_field_slots` handles out-of-order reused
+    // `layout.first` spans and scales past 2048 slots in DynamicBuffer.
+    // -------------------------------------------------------------------------
+    mutable mixed_layout: |scalar_body|::FieldLayout;
+    mixed_layout.place_count = 4u64;
+    mixed_layout.field_count = 5u64;
+    mixed_layout.first[0u64] = 0u16;
+    mixed_layout.first[1u64] = 3u16;
+    mixed_layout.first[2u64] = 0u16;
+    mixed_layout.first[3u64] = 3u16;
+    require_ok(|record_fields|::required_field_slots(@mixed_layout) == 10u64);
+
+    mutable wide_locals: |record_fields|::LocalFields;
+    mutable wide_zext: [u8; 2560];
+    mutable wide_homes: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable wide_arrays: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    wide_locals.layout.place_count = 6u64;
+    wide_locals.layout.field_count = 400u64;
+    fill_u64_fields(@mutable wide_locals.layout, 0u64, 400u64, u64_ty);
+    let wide_needed: u64 = |record_fields|::required_field_slots(@wide_locals.layout);
+    require_ok(wide_needed == 2400u64);
+    match |dynamic_buffer|::allocate_zeroed::<|record_fields|::FieldBytes>(wide_needed) {
+        |dynamic_buffer|::CreateOutcome::Failed -> require_ok(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as wide_raw } -> {
+            mutable wide_fields: |dynamic_buffer|::DynamicBuffer<|record_fields|::FieldBytes> = move wide_raw;
+            let bound_all: bool8 = bind_six_wide(
+                @mutable wide_locals,
+                @mutable wide_zext[..],
+                |dynamic_buffer|::as_mut_slice::<|record_fields|::FieldBytes>(@mutable wide_fields),
+                @mutable wide_homes[..],
+                @mutable wide_arrays[..],
+                0u64
+            );
+            |dynamic_buffer|::release::<|record_fields|::FieldBytes>(move wide_fields);
+            require_ok(bound_all && wide_locals.fields_used == 2400u64 && wide_homes[5u64].first_field == 2000u32);
+        }
+    };
+
+    // -------------------------------------------------------------------------
+    // Twin 5 (Fail-Closed Negative Twins):
+    //   (a) Double establish on already-established Place 1 fails closed without
+    //       bumping `fields_used` or clobbering Place 1's `first_field`.
+    //   (b) Tight 2-slot `fields_buf`: second home & `move_fields` fail closed.
+    // -------------------------------------------------------------------------
+    let saved_used: u64 = locals.fields_used;
+    let double_establish: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        establish_a,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_store_cx.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!double_establish.ok && locals.fields_used == saved_used && homes_buf[0u64].first_field == 0u32 && fields_buf[0u64].value_register == 10u32);
+
+    mutable tight_locals: |record_fields|::LocalFields;
+    mutable tight_zext: [u8; 64];
+    mutable tight_fields: [|record_fields|::FieldBytes; 2];
+    mutable tight_homes: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable tight_arrays: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    tight_locals.layout.place_count = 3u64;
+    tight_locals.layout.field_count = 2u64;
+    tight_locals.layout.first[0u64] = 0u16;
+    tight_locals.layout.first[1u64] = 0u16;
+    tight_locals.layout.first[2u64] = 0u16;
+    tight_locals.layout.fields[0u64] = u64_ty;
+    tight_locals.layout.fields[1u64] = i32_ty;
+    require_ok(|record_fields|::bind_record(
+        @mutable tight_locals,
+        @mutable tight_zext[..],
+        @mutable tight_fields[..],
+        @mutable tight_homes[..],
+        @mutable tight_arrays[..],
+        1u64,
+        10u64,
+        2u64
+    ));
+    require_ok(!|record_fields|::bind_record(
+        @mutable tight_locals,
+        @mutable tight_zext[..],
+        @mutable tight_fields[..],
+        @mutable tight_homes[..],
+        @mutable tight_arrays[..],
+        2u64,
+        20u64,
+        2u64
+    ));
+    require_ok(tight_homes[1u64].count == 0u64 && tight_locals.fields_used == 2u64 && tight_fields[0u64].value_register == 10u32);
+
+    let tight_move: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @pair_args[..],
+        @mutable tight_locals,
+        @mutable tight_zext[..],
+        @mutable tight_fields[..],
+        @mutable tight_homes[..],
+        @mutable tight_arrays[..],
+        move_a_to_c,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!tight_move.ok && tight_homes[2u64].count == 0u64 && tight_locals.fields_used == 2u64 && tight_fields[0u64].value_register == 10u32);
+
+    machine fill_u64_fields(
+        layout: @mutable |scalar_body|::FieldLayout,
+        index: u64,
+        limit: u64,
+        ty: |scalar_body|::ScalarType
+    )
+        requires index <= limit && limit <= layout.fields.length
+        terminates by limit - index
+    {
+        match index < limit {
+            true -> {
+                layout.fields[index] = ty;
+                fill_u64_fields(layout, index + 1u64, limit, ty)
+            },
+            false -> {}
+        };
+    }
+
+    machine bind_six_wide(
+        locals: @mutable |record_fields|::LocalFields,
+        zext: @mutable [u8],
+        fields: @mutable [|record_fields|::FieldBytes],
+        homes: @mutable [|record_fields|::RecordHome],
+        arrays: @mutable [|record_fields|::ArrayHome],
+        index: u64
+    ) -> bool8
+        requires zext.length <= |abstract_ir|::VALUE_ID_END
+            && homes.length == |record_fields|::LOCAL_HOMES_CAPACITY
+            && arrays.length == |record_fields|::LOCAL_HOMES_CAPACITY
+            && index <= 6u64
+        terminates by 6u64 - index
+    {
+        let outcome: bool8 = match index == 6u64 {
+            true -> true,
+            false -> {
+                let register: u64 = 1u64 +| (index *| 400u64);
+                match |record_fields|::bind_record(locals, zext, fields, homes, arrays, index + 1u64, register, 400u64) {
+                    false -> false,
+                    true -> bind_six_wide(locals, zext, fields, homes, arrays, index + 1u64)
+                }
+            }
+        };
+        outcome
     }
 }
