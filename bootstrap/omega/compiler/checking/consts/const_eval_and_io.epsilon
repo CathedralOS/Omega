@@ -1681,30 +1681,27 @@ machine omega_i128_can_negate(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
 
 
 machine OmegaScalarCompiler::clear_unit_checking_tables(@mutable self) {
-    transition true { true -> exprs(0) }
-    machine exprs(idx: i32) {
-        transition idx < self.parser.expression_count {
-            true -> expr_one(idx)
-            _ -> stmts(0)
+    transition true { true -> extend(self.checking_defaults.expression_count) }
+    machine extend(index: i32) {
+        transition index < self.parser.expression_count {
+            true -> initialize(index)
+            _ -> reset(index)
         }
     }
-    machine expr_one(idx: i32) {
-        self.value_kinds[idx] = OmegaCheckedValueKind::Unchecked;
-        self.value_payloads[idx] = -1;
-        self.place_roots[idx] = -1;
-        self.place_fields[idx] = -1;
-        self.index_plans[idx].schema = 0;
-        transition true { true -> exprs(idx + 1) }
+    machine initialize(index: i32) {
+        self.checking_defaults.kinds[index] = OmegaCheckedValueKind::Unchecked;
+        self.checking_defaults.missing[index] = -1;
+        self.checking_defaults.roots[index] = -1;
+        transition true { true -> extend(index + 1) }
     }
-    machine stmts(idx: i32) {
-        transition idx < self.parser.statement_count {
-            true -> stmt_one(idx)
-            _ -> {}
-        }
-    }
-    machine stmt_one(idx: i32) {
-        self.enclosing_match_edges[idx] = 0;
-        transition true { true -> stmts(idx + 1) }
+    machine reset(count: i32) {
+        self.checking_defaults.expression_count = count;
+        self.value_kinds = self.checking_defaults.kinds;
+        self.value_payloads = self.checking_defaults.missing;
+        self.place_roots = self.checking_defaults.roots;
+        self.place_fields = self.checking_defaults.missing;
+        self.index_plans = self.checking_defaults.plans;
+        self.enclosing_match_edges = self.checking_defaults.edges;
     }
 }
 

@@ -324,7 +324,19 @@ data OmegaRecordApplication {
     second: i32;
 }
 
+// Array assignment shares immutable tree roots. Grow the negative sentinel
+// prefixes once, then let each unit or specialization write its own rows.
+data OmegaCheckingDefaults {
+    expression_count: i32;
+    kinds: [OmegaCheckedValueKind; 65536];
+    missing: [i32; 65536];
+    roots: [i32; 393216];
+    plans: [OmegaIndexPlan; 65536];
+    edges: [i32; 32768];
+}
+
 data OmegaScalarCompiler {
+    checking_defaults: OmegaCheckingDefaults;
     aliases_ready: i32;
     aliases: [OmegaAliasResolution; 4096];
     application_count: i32;
@@ -440,6 +452,7 @@ data OmegaScalarCompiler {
     // Every realizable value in this profile has strictly positive storage.
     data_layouts: [OmegaDataLayoutStatus; 16384];
     data_fields_retained: [i32; 16384];
+    checked_data_lifetime_end: i32;
     data_sizes: [i32; 16384];
     data_copy: [i32; 16384];
     // Slots 0..131072 name record fields; the upper half names case payload fields.
@@ -584,6 +597,9 @@ data OmegaScalarCompiler {
     mono_data_tmpl_of_decl: [i32; 16384];
     mono_data_instances: [OmegaMonoDataInstance; 8192];
     mono_data_instance_count: i32;
+    empty_mono_heads: [i32; 8192];
+    mono_data_heads: [i32; 8192];
+    mono_data_links: [i32; 8192];
     mono_data_of_slot: [i32; 16384];
     mono_field_top: i32;
     mono_case_top: i32;
@@ -596,6 +612,8 @@ data OmegaScalarCompiler {
     mono_machine_param_node_count: i32;
     mono_machines: [OmegaMonoMachine; 8192];
     mono_machine_count: i32;
+    mono_machine_heads: [i32; 8192];
+    mono_machine_links: [i32; 8192];
     mono_state_next: i32;
     mono_param_next: i32;
     mono_state_local_row: [i32; 32768];
@@ -737,14 +755,14 @@ machine OmegaScalarCompiler::record_internal(@mutable self) {
 
 // Clear per-unit full-parse failure cache at the start of a v3 audit run.
 machine OmegaScalarCompiler::clear_audit_failed_units(@mutable self) {
-    transition self.audit_mode {
-        1 -> clear(0)
-        _ -> {}
+    transition self.audit_mode == 1 {
+        true -> clear(0)
+        false -> {}
     }
     machine clear(unit: i32) {
         transition (unit < self.parser.sources.unit_count) && (unit < 16384) {
             true -> zero(unit)
-            _ -> {}
+            false -> {}
         }
     }
     machine zero(unit: i32) {
