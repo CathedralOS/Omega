@@ -301,6 +301,11 @@ public machine test_inline_and_canonical_vectors(
     // Canonical compressed vectors.
     require_ok(verify_vector(bufs, 129, 0, "\x81\x01\x08\x1f\x2a\x6d\0\0\0\0\0"));
     require_ok(verify_vector(bufs, 257, 0, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\0"));
+    // A word of 1 looks like a valid prior match at offset zero. A fresh
+    // dictionary must hide even plausible positions behind its bucket heads.
+    let slots: u64 = |packed|::dictionary_slots(517);
+    require_ok(slots <= bufs.dictionary.length);
+    fill_u32(@mutable bufs.dictionary[..slots], 1u32, slots);
     require_ok(verify_vector(
         bufs,
         517,
@@ -519,7 +524,7 @@ public machine test_varint_operations_and_columns(
     mutable sizes: [u64; 5] = [64u64, 256u64, 2048u64, 512u64, 4096u64];
     check_epoch_series(bufs, @sizes[..], @mutable write_epoch, @mutable read_epoch, 0u64);
 
-    // Near-wraparound epoch must trigger one full clear and remain bit-exact with fresh write/read.
+    // Near-wraparound epoch must trigger a reset of every active bucket and remain bit-exact with fresh write/read.
     mutable wrap_write_epoch: |packed|::DictEpoch = |packed|::DictEpoch { base: 4294967000u32, cleared_slots: 256u64 };
     mutable wrap_read_epoch: |packed|::DictEpoch = |packed|::DictEpoch { base: 4294967000u32, cleared_slots: 256u64 };
     check_epoch_series(bufs, @sizes[..], @mutable wrap_write_epoch, @mutable wrap_read_epoch, 0u64);
