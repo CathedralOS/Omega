@@ -323,6 +323,34 @@ public machine test_shared_bool8_slice()
     expect_exit(move buffers, 42u32);
 }
 
+public machine test_shared_bool16_slice()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[2] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_shared_bool16_slice_refuses_oob()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_check_refused(
+        @mutable buffers,
+        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[3] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}"
+    );
+    |fixture|::release_alpha_entry_bufs(move buffers);
+}
+
 public machine test_mutable_bool8_field_slice()
     satisfies AlphaExecutionTests::run
     terminates?
