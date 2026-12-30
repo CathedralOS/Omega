@@ -211,4 +211,9 @@ machine main() crashes? Trap {
 }
 "#;
     program::assert_silent_return(source);
+    let mismatch = source.replace("receive::<App>", "receive::<u32>");
+    program::assert_check_refused(
+        &mismatch,
+        &["does not satisfy the callback binder", "deliver::F"],
+    );
 }
