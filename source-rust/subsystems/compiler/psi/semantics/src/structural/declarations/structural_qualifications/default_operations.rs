@@ -3,9 +3,211 @@
 
 use super::*;
 
+/// Keep the pure cases exhaustive. Conditional effects (including atomic
+/// reads and exclusive arguments) use the canonical storage visitor.
+#[inline]
+fn needs_default_requirements(kind: &OperationKind) -> bool {
+    match kind {
+        OperationKind::EstablishReference {
+            storage: Some(_), ..
+        }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ElementViewWrite { .. } => true,
+        OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. } => operation_writes_default_storage(kind),
+        OperationKind::EstablishReference { storage: None, .. }
+        | OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicFence { .. } => false,
+    }
+}
+
+fn strip_views(mut path: &[StructuralPathSegment]) -> &[StructuralPathSegment] {
+    while let Some((StructuralPathSegment::RepresentationView { .. }, parent)) = path.split_last() {
+        path = parent;
+    }
+    path
+}
+
+// Direct projections borrow the operation's path. Captured paths must
+// all resolve successfully before their changes can be reported.
+enum BackingPaths<'path> {
+    Direct(Option<(PlaceId, &'path [StructuralPathSegment])>),
+    Captured(std::vec::IntoIter<(PlaceId, Vec<StructuralPathSegment>)>),
+}
+
+impl<'path> Iterator for BackingPaths<'path> {
+    type Item = (PlaceId, std::borrow::Cow<'path, [StructuralPathSegment]>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        use std::borrow::Cow;
+        match self {
+            Self::Direct(path) => path.take().map(|(root, path)| (root, Cow::Borrowed(path))),
+            Self::Captured(paths) => paths.next().map(|(root, path)| (root, Cow::Owned(path))),
+        }
+    }
+}
+
+enum ChangeKind<'path> {
+    Containing {
+        changes_member: bool,
+    },
+    Replaced {
+        displayed_root: PlaceId,
+        displayed_path: &'path [StructuralPathSegment],
+        call_argument: Option<usize>,
+    },
+}
+
+impl Changed<'_> {
+    /// Lenders may own a reconstructed path. Expose it like a direct projection.
+    fn visit(
+        &self,
+        visit: &mut impl FnMut(PlaceId, &[StructuralPathSegment], ChangeKind<'_>) -> Judged<()>,
+    ) -> Judged<()> {
+        match *self {
+            Changed::Containing {
+                root,
+                ref path,
+                changes_member,
+            } => visit(root, path, ChangeKind::Containing { changes_member }),
+            Changed::Replaced {
+                root,
+                ref path,
+                displayed_root,
+                displayed_path,
+                call_argument,
+            } => visit(
+                root,
+                path,
+                ChangeKind::Replaced {
+                    displayed_root,
+                    displayed_path,
+                    call_argument,
+                },
+            ),
+        }
+    }
+}
+
 impl<'a> DefaultRequirements<'a> {
     /// Reconstruct each operation's required clauses from its declared type
     /// and exact backing. The producer and checker use the same stable order.
+    #[inline]
     pub fn operation(
         &self,
         module: &TerminalModule,
@@ -13,55 +215,70 @@ impl<'a> DefaultRequirements<'a> {
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     ) -> Judged<Vec<DefaultRequirement>> {
+        if !needs_default_requirements(&operation.kind) {
+            return Ok(Vec::new());
+        }
+        self.operation_requirements::<true>(module, operation, before, references)
+    }
+
+    fn operation_requirements<const BORROW_DIRECT: bool>(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Judged<Vec<DefaultRequirement>> {
         let mut result = self.declared_operation(operation)?;
-        self.changed_storage(module, operation, before, references, &mut |changed| {
-            match changed {
-                Changed::Containing {
-                    root,
-                    path,
-                    changes_member,
-                } => self.append_unique(&mut result, self.owners(root, &path, changes_member)?),
-                Changed::Replaced {
-                    displayed_root,
-                    displayed_path,
-                    root,
-                    path,
-                    call_argument,
-                } => {
-                    // Moving a whole value into vacant storage brings its checked
-                    // qualifications with it. A distinct lender or enclosing value
-                    // may still have obligations hidden by the displayed destination.
-                    let delivers_to_backing = matches!(
-                        &operation.kind,
-                        OperationKind::StoreStructuralField {
-                            disposition: terminal_psi::StructuralStoreDisposition::Vacant,
-                            field: None,
-                            value,
-                            ..
-                        } if value.access == terminal_psi::StructuralAccess::Owned
-                    ) && root == displayed_root
-                        && path == displayed_path;
-                    if !delivers_to_backing {
-                        let delivered = self.delivered_domains(
-                            module,
-                            operation,
-                            displayed_root,
-                            displayed_path,
-                            call_argument,
-                        );
-                        self.append_lost_with_delivered(&mut result, &delivered, root, &path)?;
-                        self.append_lost_element_domains(
-                            &mut result,
-                            displayed_root,
-                            displayed_path,
-                            root,
-                            &path,
-                        )?;
+        self.changed_storage::<BORROW_DIRECT>(
+            module,
+            operation,
+            before,
+            references,
+            &mut |root, path, changed| {
+                match changed {
+                    ChangeKind::Containing { changes_member } => {
+                        self.append_unique(&mut result, self.owners(root, path, changes_member)?)
+                    }
+                    ChangeKind::Replaced {
+                        displayed_root,
+                        displayed_path,
+                        call_argument,
+                    } => {
+                        // Moving a whole value into vacant storage brings its checked
+                        // qualifications with it. A distinct lender or enclosing value
+                        // may still have obligations hidden by the displayed destination.
+                        let delivers_to_backing = matches!(
+                            &operation.kind,
+                            OperationKind::StoreStructuralField {
+                                disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                                field: None,
+                                value,
+                                ..
+                            } if value.access == terminal_psi::StructuralAccess::Owned
+                        ) && root == displayed_root
+                            && path == displayed_path;
+                        if !delivers_to_backing {
+                            let delivered = self.delivered_domains(
+                                module,
+                                operation,
+                                displayed_root,
+                                displayed_path,
+                                call_argument,
+                            );
+                            self.append_lost_with_delivered(&mut result, &delivered, root, path)?;
+                            self.append_lost_element_domains(
+                                &mut result,
+                                displayed_root,
+                                displayed_path,
+                                root,
+                                path,
+                            )?;
+                        }
                     }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         Ok(result)
     }
 
@@ -99,7 +316,7 @@ impl<'a> DefaultRequirements<'a> {
     /// the actual backing storage, when this machine is not an authorized
     /// issuer for that domain (`wiki/spec/language/domains.md#mutable-views`).
     ///
-    /// Partial field mutations (`Changed::Containing`) keep the same issued
+    /// Partial field mutations (`ChangeKind::Containing`) keep the same issued
     /// value and are governed separately by the domain's field writer policy
     /// (`operation_permissions`).
     pub(super) fn unauthorized_routed_replacement(
@@ -114,90 +331,94 @@ impl<'a> DefaultRequirements<'a> {
             return Ok(None);
         }
         let mut unauthorized = None;
-        self.changed_storage(module, operation, before, references, &mut |changed| {
-            if unauthorized.is_some() {
-                return Ok(());
-            }
-            let Changed::Replaced {
-                displayed_root,
-                displayed_path,
-                root,
-                path,
-                call_argument,
-            } = changed
-            else {
-                return Ok(());
-            };
-            let delivers_to_backing = matches!(
-                &operation.kind,
-                OperationKind::StoreStructuralField {
-                    disposition: terminal_psi::StructuralStoreDisposition::Vacant,
-                    field: None,
-                    value,
-                    ..
-                } if value.access == terminal_psi::StructuralAccess::Owned
-            ) && root == displayed_root
-                && path == displayed_path;
-            if delivers_to_backing {
-                return Ok(());
-            }
-            let backing = self.declared.at(root, &path);
-            if routed_domains.any_routed(&backing.whole, &[]) {
-                let delivered = self.delivered_domains(
-                    module,
-                    operation,
+        self.changed_storage::<true>(
+            module,
+            operation,
+            before,
+            references,
+            &mut |root, path, changed| {
+                if unauthorized.is_some() {
+                    return Ok(());
+                }
+                let ChangeKind::Replaced {
                     displayed_root,
                     displayed_path,
                     call_argument,
-                );
-                if let Some(denied) = self.unauthorized_routed_domain(
-                    module,
-                    routed_domains,
-                    &backing.whole,
-                    &delivered,
-                ) {
-                    unauthorized = Some(denied);
+                } = changed
+                else {
+                    return Ok(());
+                };
+                let delivers_to_backing = matches!(
+                    &operation.kind,
+                    OperationKind::StoreStructuralField {
+                        disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                        field: None,
+                        value,
+                        ..
+                    } if value.access == terminal_psi::StructuralAccess::Owned
+                ) && root == displayed_root
+                    && path == displayed_path;
+                if delivers_to_backing {
                     return Ok(());
                 }
-            }
-            if routed_domains.any_routed(&[], &backing.projected) {
-                let disp_base_len = displayed_path.len();
-                let mut disp_sub = displayed_path.to_vec();
-                let mut ref_sub = Vec::with_capacity(disp_base_len + 1);
-                ref_sub.extend_from_slice(displayed_path);
-                ref_sub.push(StructuralPathSegment::Referent);
-                let ref_base_len = ref_sub.len();
-                for row in &backing.projected {
-                    if !routed_domains.is_routed(row.domain) {
-                        continue;
-                    }
-                    disp_sub.truncate(disp_base_len);
-                    disp_sub.extend_from_slice(&row.path);
-                    let mut delivered = self.declared.at(displayed_root, &disp_sub).whole;
-                    ref_sub.truncate(ref_base_len);
-                    ref_sub.extend_from_slice(&row.path);
-                    delivered.extend(self.declared.at(displayed_root, &ref_sub).whole);
-                    if let Some(argument_index) = call_argument {
-                        delivered.extend(call_restored_domains_at(
-                            module,
-                            operation,
-                            argument_index,
-                            &row.path,
-                        ));
-                    }
+                let backing = self.declared.at(root, path);
+                if routed_domains.any_routed(&backing.whole, &[]) {
+                    let delivered = self.delivered_domains(
+                        module,
+                        operation,
+                        displayed_root,
+                        displayed_path,
+                        call_argument,
+                    );
                     if let Some(denied) = self.unauthorized_routed_domain(
                         module,
                         routed_domains,
-                        &[row.domain],
+                        &backing.whole,
                         &delivered,
                     ) {
                         unauthorized = Some(denied);
                         return Ok(());
                     }
                 }
-            }
-            Ok(())
-        })?;
+                if routed_domains.any_routed(&[], &backing.projected) {
+                    let disp_base_len = displayed_path.len();
+                    let mut disp_sub = displayed_path.to_vec();
+                    let mut ref_sub = Vec::with_capacity(disp_base_len + 1);
+                    ref_sub.extend_from_slice(displayed_path);
+                    ref_sub.push(StructuralPathSegment::Referent);
+                    let ref_base_len = ref_sub.len();
+                    for row in &backing.projected {
+                        if !routed_domains.is_routed(row.domain) {
+                            continue;
+                        }
+                        disp_sub.truncate(disp_base_len);
+                        disp_sub.extend_from_slice(&row.path);
+                        let mut delivered = self.declared.at(displayed_root, &disp_sub).whole;
+                        ref_sub.truncate(ref_base_len);
+                        ref_sub.extend_from_slice(&row.path);
+                        delivered.extend(self.declared.at(displayed_root, &ref_sub).whole);
+                        if let Some(argument_index) = call_argument {
+                            delivered.extend(call_restored_domains_at(
+                                module,
+                                operation,
+                                argument_index,
+                                &row.path,
+                            ));
+                        }
+                        if let Some(denied) = self.unauthorized_routed_domain(
+                            module,
+                            routed_domains,
+                            &[row.domain],
+                            &delivered,
+                        ) {
+                            unauthorized = Some(denied);
+                            return Ok(());
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?;
         Ok(unauthorized)
     }
 
@@ -241,13 +462,13 @@ impl<'a> DefaultRequirements<'a> {
 
     /// Visit the existing storage `operation` changes, resolved through each
     /// captured address to the lender that actually holds it.
-    pub(super) fn changed_storage(
+    fn changed_storage<const BORROW_DIRECT: bool>(
         &self,
         module: &TerminalModule,
         operation: &Operation,
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
-        visit: &mut (impl FnMut(Changed<'_>) -> Judged<()> + ?Sized),
+        visit: &mut impl FnMut(PlaceId, &[StructuralPathSegment], ChangeKind<'_>) -> Judged<()>,
     ) -> Judged<()> {
         use terminal_psi::StructuralStorageUse;
         // A plain view can still lend storage whose owner has a domain. Keep
@@ -259,11 +480,11 @@ impl<'a> DefaultRequirements<'a> {
             let (root, path, payload, selects_field) = match used {
                 StructuralStorageUse::Projection(projection) => (
                     projection.root,
-                    projection.path.to_vec(),
+                    projection.path,
                     false,
                     projection.field.is_some(),
                 ),
-                StructuralStorageUse::Place(root) => (root, Vec::new(), true, false),
+                StructuralStorageUse::Place(root) => (root, &[][..], true, false),
                 StructuralStorageUse::Element { descriptor, path } => {
                     let selected = if descriptor.field.is_some() {
                         let ty = self.carrier(descriptor.root, &[])?;
@@ -284,7 +505,7 @@ impl<'a> DefaultRequirements<'a> {
                     } else {
                         descriptor.path.to_vec()
                     };
-                    for (root, mut selected) in self.backings(
+                    for (root, selected) in self.backings::<BORROW_DIRECT>(
                         module,
                         descriptor.root,
                         &selected,
@@ -292,26 +513,29 @@ impl<'a> DefaultRequirements<'a> {
                         WindowWrite::Store(path),
                         before,
                         references,
-                        visit,
+                        &mut |changed| changed.visit(visit),
                     )? {
+                        let mut selected = selected.into_owned();
                         selected.extend_from_slice(path);
                         if path.is_empty() {
                             let mut disp_elem = descriptor.path.to_vec();
                             disp_elem.push(StructuralPathSegment::AllElements);
-                            visit(Changed::Replaced {
+                            Changed::Replaced {
                                 displayed_root: descriptor.root,
                                 displayed_path: &disp_elem,
                                 root,
                                 path: selected.clone(),
                                 call_argument: None,
-                            })?;
+                            }
+                            .visit(visit)?;
                         }
                         let changes_member = selected.pop().is_some();
-                        visit(Changed::Containing {
+                        Changed::Containing {
                             changes_member,
                             root,
                             path: selected,
-                        })?;
+                        }
+                        .visit(visit)?;
                     }
                     return Ok(());
                 }
@@ -326,49 +550,44 @@ impl<'a> DefaultRequirements<'a> {
                     | OperationKind::StructuralByteViewFieldStore { field: None, .. }
                     | OperationKind::AtomicAccess { .. }
             );
-            for (owner, mut selected) in self.backings(
+            for (owner, selected) in self.backings::<BORROW_DIRECT>(
                 module,
                 root,
-                &path,
+                path,
                 payload,
                 WindowWrite::Store(&[]),
                 before,
                 references,
-                visit,
+                &mut |changed| changed.visit(visit),
             )? {
-                let stripped_view = matches!(
-                    selected.last(),
-                    Some(StructuralPathSegment::RepresentationView { .. })
-                );
-                while matches!(
-                    selected.last(),
-                    Some(StructuralPathSegment::RepresentationView { .. })
-                ) {
-                    selected.pop();
-                }
+                let mut storage = strip_views(&selected);
+                let stripped_view = storage.len() != selected.len();
                 if replaces_whole {
-                    // A plain byte of a byte view, stored through its captured
-                    // element, has no clause of its own; its owners keep theirs.
-                    if !self.plain_view_byte(owner, &selected)
-                        && (!stripped_view || self.carrier(owner, &selected).is_ok())
+                    if !self.plain_view_byte(owner, storage)
+                        && (!stripped_view || self.carrier(owner, storage).is_ok())
                     {
-                        visit(Changed::Replaced {
-                            displayed_root: root,
-                            displayed_path: &path,
-                            root: owner,
-                            path: selected.clone(),
-                            call_argument: None,
-                        })?;
+                        visit(
+                            owner,
+                            storage,
+                            ChangeKind::Replaced {
+                                displayed_root: root,
+                                displayed_path: path,
+                                call_argument: None,
+                            },
+                        )?;
                     }
-                    if selected.pop().is_none() {
+                    let Some((_, parent)) = storage.split_last() else {
                         continue;
-                    }
+                    };
+                    storage = parent;
                 }
-                visit(Changed::Containing {
-                    changes_member: replaces_whole || (selects_field && !stripped_view),
-                    root: owner,
-                    path: selected,
-                })?;
+                visit(
+                    owner,
+                    storage,
+                    ChangeKind::Containing {
+                        changes_member: replaces_whole || (selects_field && !stripped_view),
+                    },
+                )?;
             }
             Ok(())
         })?;
@@ -380,7 +599,7 @@ impl<'a> DefaultRequirements<'a> {
             ) {
                 continue;
             }
-            for (root, mut path) in self.backings(
+            for (root, selected) in self.backings::<BORROW_DIRECT>(
                 module,
                 argument.place,
                 &argument.path,
@@ -388,39 +607,33 @@ impl<'a> DefaultRequirements<'a> {
                 WindowWrite::ExclusiveCall(self.carrier(argument.place, &argument.path)?),
                 before,
                 references,
-                visit,
+                &mut |changed| changed.visit(visit),
             )? {
-                let stripped_view = matches!(
-                    path.last(),
-                    Some(StructuralPathSegment::RepresentationView { .. })
-                );
-                while matches!(
-                    path.last(),
-                    Some(StructuralPathSegment::RepresentationView { .. })
-                ) {
-                    path.pop();
-                }
-                // A plain byte of a byte view has no clause to lose while it
-                // is lent. Its view and that view's owners keep theirs below.
-                if !self.plain_view_byte(root, &path)
-                    && (!stripped_view || self.carrier(root, &path).is_ok())
+                let path = strip_views(&selected);
+                let stripped_view = path.len() != selected.len();
+                // The callee maintains its displayed domains. Each possible
+                // lender still owes its own hidden and enclosing rules.
+                if !self.plain_view_byte(root, path)
+                    && (!stripped_view || self.carrier(root, path).is_ok())
                 {
-                    // The callee maintains its displayed domains. Each possible
-                    // lender still owes its own hidden and enclosing rules.
-                    visit(Changed::Replaced {
-                        displayed_root: argument.place,
-                        displayed_path: &argument.path,
-                        root,
-                        path: path.clone(),
-                        call_argument: Some(argument_index),
-                    })?;
-                }
-                if path.pop().is_some() {
-                    visit(Changed::Containing {
+                    visit(
                         root,
                         path,
-                        changes_member: true,
-                    })?;
+                        ChangeKind::Replaced {
+                            displayed_root: argument.place,
+                            displayed_path: &argument.path,
+                            call_argument: Some(argument_index),
+                        },
+                    )?;
+                }
+                if let Some((_, parent)) = path.split_last() {
+                    visit(
+                        root,
+                        parent,
+                        ChangeKind::Containing {
+                            changes_member: true,
+                        },
+                    )?;
                 }
             }
         }
@@ -598,31 +811,50 @@ impl<'a> DefaultRequirements<'a> {
         }
     }
 
-    pub(super) fn backings(
+    fn direct_backing(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        payload: bool,
+    ) -> Judged<bool> {
+        if self.declared.row(root).is_none() {
+            return Err(self.error("a default write has no declared source"));
+        }
+        if path.contains(&StructuralPathSegment::Referent)
+            || self.declared.is_borrowed_block_parameter(root)
+            || (payload && self.is_descriptor(self.carrier(root, path)?))
+        {
+            return Ok(false);
+        }
+        self.check_window_element_domains(root, path)?;
+        Ok(true)
+    }
+
+    fn backings<'path, const BORROW_DIRECT: bool>(
         &self,
         module: &TerminalModule,
         root: PlaceId,
-        path: &[StructuralPathSegment],
+        path: &'path [StructuralPathSegment],
         payload: bool,
         write: WindowWrite<'_>,
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
         visit: &mut (impl FnMut(Changed<'_>) -> Judged<()> + ?Sized),
-    ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
+    ) -> Judged<BackingPaths<'path>> {
         use crate::descriptor_results::DescriptorCallOrigin;
+        if self.direct_backing(root, path, payload)? {
+            return Ok(if BORROW_DIRECT {
+                BackingPaths::Direct(Some((root, path)))
+            } else {
+                BackingPaths::Captured(vec![(root, path.to_vec())].into_iter())
+            });
+        }
         let value_type = self
             .declared
             .row(root)
             .map(|row| row.1)
             .ok_or_else(|| self.error("a default write has no declared source"))?;
         let borrowed_arrival = self.declared.is_borrowed_block_parameter(root);
-        if !path.contains(&StructuralPathSegment::Referent)
-            && !borrowed_arrival
-            && !(payload && self.is_descriptor(self.carrier(root, path)?))
-        {
-            self.check_window_element_domains(root, path)?;
-            return Ok(vec![(root, path.to_vec())]);
-        }
         // A provider-owned referent has displayed defaults but no enclosing
         // guest object. A mutable lender tied to an exclusive input is not
         // enough to establish this distinction.
@@ -676,7 +908,7 @@ impl<'a> DefaultRequirements<'a> {
                 crate::BorrowedLoanSource::Provider
             )
         {
-            return Ok(Vec::new());
+            return Ok(BackingPaths::Captured(Vec::new().into_iter()));
         }
         let split = path
             .iter()
@@ -801,7 +1033,7 @@ impl<'a> DefaultRequirements<'a> {
             }
             backings.push((root, selected));
         }
-        Ok(backings)
+        Ok(BackingPaths::Captured(backings.into_iter()))
     }
 
     /// A write through a different presentation need not preserve a qualification
@@ -966,196 +1198,74 @@ impl<'a> DefaultRequirements<'a> {
         operation: &Operation,
     ) -> Judged<Vec<DefaultRequirement>> {
         let mut result = Vec::new();
-        match &operation.kind {
-            OperationKind::EstablishRecord { .. }
-            | OperationKind::EstablishScalarCase { .. }
-            | OperationKind::EstablishStructuralCase { .. } => {
-                let produced = operation
-                    .result
-                    .structural()
-                    .ok_or_else(|| self.error("a construction produces no storage"))?;
+        if let OperationKind::EstablishRecord { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. } = &operation.kind
+        {
+            let produced = operation
+                .result
+                .structural()
+                .ok_or_else(|| self.error("a construction produces no storage"))?;
+            return self.at(
+                produced.place,
+                &[],
+                produced.structural_type,
+                DefaultDemand::Restoration,
+            );
+        } else if let OperationKind::EstablishZeroedStructural {} = &operation.kind {
+            let produced = operation
+                .result
+                .structural()
+                .ok_or_else(|| self.error("a zero establishment produces no storage"))?;
+            if !zero_defaults_supported(self.types, produced.structural_type) {
+                return Err(self.error("zero storage has no supported default inventory"));
+            }
+            self.walk(
+                produced.place,
+                &mut Vec::new(),
+                produced.structural_type,
+                DefaultDemand::Restoration,
+                &mut Vec::new(),
+                &mut result,
+            )?;
+            return Ok(result);
+        } else if let OperationKind::EstablishReference {
+            storage: Some(_), ..
+        } = &operation.kind
+        {
+            let produced = operation
+                .result
+                .structural()
+                .ok_or_else(|| self.error("a storage view produces no reference"))?;
+            if let StructuralTypeShape::Reference {
+                referent,
+                access:
+                    terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+            } = self.declaration(produced.structural_type)?.shape
+            {
                 return self.at(
                     produced.place,
-                    &[],
-                    produced.structural_type,
+                    &[StructuralPathSegment::Referent],
+                    referent,
                     DefaultDemand::Restoration,
                 );
             }
-            OperationKind::EstablishZeroedStructural {} => {
-                let produced = operation
-                    .result
-                    .structural()
-                    .ok_or_else(|| self.error("a zero establishment produces no storage"))?;
-                if !zero_defaults_supported(self.types, produced.structural_type) {
-                    return Err(self.error("zero storage has no supported default inventory"));
-                }
-                self.walk(
-                    produced.place,
-                    &mut Vec::new(),
-                    produced.structural_type,
-                    DefaultDemand::Restoration,
-                    &mut Vec::new(),
-                    &mut result,
-                )?;
-                return Ok(result);
-            }
-            OperationKind::EstablishReference {
-                storage: Some(_), ..
-            } => {
-                let produced = operation
-                    .result
-                    .structural()
-                    .ok_or_else(|| self.error("a storage view produces no reference"))?;
-                if let StructuralTypeShape::Reference {
-                    referent,
-                    access:
-                        terminal_psi::StructuralAccess::MutableBorrow
-                        | terminal_psi::StructuralAccess::WriteOnlyBorrow,
-                } = self.declaration(produced.structural_type)?.shape
-                {
-                    return self.at(
-                        produced.place,
-                        &[StructuralPathSegment::Referent],
-                        referent,
-                        DefaultDemand::Restoration,
-                    );
-                }
-            }
-            // The remaining operations owe only the defaults of displayed containers.
-            OperationKind::EstablishReference { storage: None, .. }
-            | OperationKind::CpuSupports { .. }
-            | OperationKind::ActivateTaskRegister { .. }
-            | OperationKind::PackedIntegerUnary { .. }
-            | OperationKind::PackedIntegerBinary { .. }
-            | OperationKind::PackedIntegerTernary { .. }
-            | OperationKind::PackedFloatUnary { .. }
-            | OperationKind::PackedFloatBinary { .. }
-            | OperationKind::PackedFloatTernary { .. }
-            | OperationKind::ReadTaskRegister { .. }
-            | OperationKind::ReloadSegmentDescriptors { .. }
-            | OperationKind::ReadSegmentSelector { .. }
-            | OperationKind::ReadScalarApplication { .. }
-            | OperationKind::EstablishNativeCodeLayout { .. }
-            | OperationKind::MachineAddress { .. }
-            | OperationKind::BorrowAt { .. }
-            | OperationKind::UpgradeMutability { .. }
-            | OperationKind::StorageAddress { .. }
-            | OperationKind::StorageAlignment { .. }
-            | OperationKind::FixedArrayLength { .. }
-            | OperationKind::GlobalDescriptorTable { .. }
-            | OperationKind::FxState { .. }
-            | OperationKind::EstablishAccessReference { .. }
-            | OperationKind::ReleaseReference { .. }
-            | OperationKind::EstablishScalarArray { .. }
-            | OperationKind::EstablishActivationClaim { .. }
-            | OperationKind::ReleaseActivationClaim { .. }
-            | OperationKind::SplitActivationClaim { .. }
-            | OperationKind::MergeActivationClaim { .. }
-            | OperationKind::EstablishStructuralArray { .. }
-            | OperationKind::EstablishStructuralLocal { .. }
-            | OperationKind::EstablishPrimitiveLocal { .. }
-            | OperationKind::PrimitiveScalarRead { .. }
-            | OperationKind::StructuralByteSequenceFieldLength { .. }
-            | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-            | OperationKind::WriteOnlyPrimitiveStore { .. }
-            | OperationKind::ByteSequenceStore { .. }
-            | OperationKind::StructuralByteSequenceFieldStore { .. }
-            | OperationKind::StructuralByteViewFieldStore { .. }
-            | OperationKind::StructuralByteSequenceFieldRead { .. }
-            | OperationKind::StructuralScalarFieldStore { .. }
-            | OperationKind::MoveStructuralField { .. }
-            | OperationKind::StoreStructuralField { .. }
-            | OperationKind::StructuralCaseMembership { .. }
-            | OperationKind::MoveStructuralValue { .. }
-            | OperationKind::DecomposeStructuralValue { .. }
-            | OperationKind::TransformContent { .. }
-            | OperationKind::StructuralLeafCopy { .. }
-            | OperationKind::StructuralCaseLeafCopy { .. }
-            | OperationKind::EstablishByteSequenceConcatenation { .. }
-            | OperationKind::EstablishByteSequenceLiteral { .. }
-            | OperationKind::ByteSequenceLength { .. }
-            | OperationKind::ByteSequenceRead { .. }
-            | OperationKind::ByteSequenceWrite { .. }
-            | OperationKind::ByteSequenceSubslice { .. }
-            | OperationKind::ByteSequencePredicate { .. }
-            | OperationKind::ByteSequenceEqual { .. }
-            | OperationKind::EstablishElementView { .. }
-            | OperationKind::EstablishMutableElementView { .. }
-            | OperationKind::ElementViewLength { .. }
-            | OperationKind::ElementViewRead { .. }
-            | OperationKind::ElementViewSubslice { .. }
-            | OperationKind::ElementViewFixedArray { .. }
-            | OperationKind::ElementViewWrite { .. }
-            | OperationKind::EstablishTrivialAffineLocal { .. }
-            | OperationKind::SelectMachine { .. }
-            | OperationKind::CallMachine { .. }
-            | OperationKind::Call { .. }
-            | OperationKind::CallUnit { .. }
-            | OperationKind::CallStructuralScalar { .. }
-            | OperationKind::CallStructural { .. }
-            | OperationKind::CallStructuralWithScalarArguments { .. }
-            | OperationKind::BoundaryCall { .. }
-            | OperationKind::PortWrite { .. }
-            | OperationKind::RegisterAccess { .. }
-            | OperationKind::IntegerConstant { .. }
-            | OperationKind::BooleanConstant { .. }
-            | OperationKind::IeeeFloatConstant { .. }
-            | OperationKind::FloatResultPolicy { .. }
-            | OperationKind::IeeeFloatCompare { .. }
-            | OperationKind::ScalarRepresentationView { .. }
-            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
-            | OperationKind::ScalarStructuralField { .. }
-            | OperationKind::BooleanNot { .. }
-            | OperationKind::BooleanEqual { .. }
-            | OperationKind::IntegerEqual { .. }
-            | OperationKind::IntegerLessThan { .. }
-            | OperationKind::IntegerLessOrEqual { .. }
-            | OperationKind::IntegerBitwiseNot { .. }
-            | OperationKind::IntegerBitOp { .. }
-            | OperationKind::IntegerWiden { .. }
-            | OperationKind::IntegerExactCast { .. }
-            | OperationKind::IntegerBitwiseAnd { .. }
-            | OperationKind::IntegerBitwiseOr { .. }
-            | OperationKind::IntegerBitwiseXor { .. }
-            | OperationKind::WrappingIntegerShiftLeft { .. }
-            | OperationKind::WrappingIntegerShiftRight { .. }
-            | OperationKind::ExactIntegerShiftLeft { .. }
-            | OperationKind::ExactIntegerShiftRight { .. }
-            | OperationKind::ExactIntegerAdd { .. }
-            | OperationKind::ExactIntegerSubtract { .. }
-            | OperationKind::ExactIntegerMultiply { .. }
-            | OperationKind::ExactIntegerDivide { .. }
-            | OperationKind::ExactIntegerRemainder { .. }
-            | OperationKind::WrappingIntegerDivide { .. }
-            | OperationKind::WrappingIntegerRemainder { .. }
-            | OperationKind::SaturatingIntegerDivide { .. }
-            | OperationKind::SaturatingIntegerRemainder { .. }
-            | OperationKind::WrappingIntegerAdd { .. }
-            | OperationKind::SaturatingIntegerAdd { .. }
-            | OperationKind::WrappingIntegerSubtract { .. }
-            | OperationKind::SaturatingIntegerSubtract { .. }
-            | OperationKind::WrappingIntegerMultiply { .. }
-            | OperationKind::SaturatingIntegerMultiply { .. }
-            | OperationKind::TrappingInteger { .. }
-            | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => {}
         }
-        for (root, path) in self.displayed_containers(operation) {
-            result.extend(self.owners(root, &path, true)?);
-        }
+        self.displayed_containers(operation, |root, path| {
+            result.extend(self.owners(root, path, true)?);
+            Ok(())
+        })?;
         Ok(result)
     }
 
-    /// The displayed values that contain what a store or an exclusive loan
-    /// changes: each is named by its path, and every prefix of that path is
-    /// a containing value too. A store that replaces a whole value starts at
-    /// that value's parent.
-    pub(super) fn displayed_containers(
+    /// Whole replacements and exclusive loans owe their strict containers.
+    fn displayed_containers(
         &self,
         operation: &Operation,
-    ) -> Vec<(PlaceId, Vec<StructuralPathSegment>)> {
-        let (root, mut path, strict) = match &operation.kind {
+        mut visit: impl FnMut(PlaceId, &[StructuralPathSegment]) -> Judged<()>,
+    ) -> Judged<()> {
+        let (root, path, strict) = match &operation.kind {
             OperationKind::StructuralScalarFieldStore {
                 destination, path, ..
             }
@@ -1170,7 +1280,7 @@ impl<'a> DefaultRequirements<'a> {
                 path,
                 field: Some(_),
                 ..
-            } => (*destination, path.clone(), false),
+            } => (*destination, path.as_slice(), false),
             OperationKind::WriteOnlyPrimitiveStore {
                 destination, path, ..
             }
@@ -1179,46 +1289,28 @@ impl<'a> DefaultRequirements<'a> {
                 path,
                 field: None,
                 ..
-            } => (*destination, path.clone(), true),
+            } => (*destination, path.as_slice(), true),
             kind => {
-                // A callee may change an exclusively lent subplace. The
-                // formal's own domains are restored at handback; each strict
-                // containing owner owes its defaults at this call instead.
-                return kind
-                    .structural_arguments()
-                    .iter()
-                    .filter(|argument| {
-                        matches!(
-                            argument.access,
-                            terminal_psi::StructuralAccess::MutableBorrow
-                                | terminal_psi::StructuralAccess::WriteOnlyBorrow
-                        )
-                    })
-                    .filter_map(|argument| {
-                        let mut path = argument.path.clone();
-                        while matches!(
-                            path.last(),
-                            Some(StructuralPathSegment::RepresentationView { .. })
-                        ) {
-                            path.pop();
-                        }
-                        path.pop().map(|_| (argument.place, path.into_vec()))
-                    })
-                    .collect();
+                for argument in kind.structural_arguments() {
+                    if matches!(
+                        argument.access,
+                        terminal_psi::StructuralAccess::MutableBorrow
+                            | terminal_psi::StructuralAccess::WriteOnlyBorrow
+                    ) && let Some((_, parent)) = strip_views(&argument.path).split_last()
+                    {
+                        visit(argument.place, parent)?;
+                    }
+                }
+                return Ok(());
             }
         };
-        if strict {
-            while matches!(
-                path.last(),
-                Some(StructuralPathSegment::RepresentationView { .. })
-            ) {
-                path.pop();
-            }
-            if path.pop().is_none() {
-                return Vec::new();
-            }
+        if !strict {
+            return visit(root, path);
         }
-        vec![(root, path)]
+        if let Some((_, parent)) = strip_views(path).split_last() {
+            visit(root, parent)?;
+        }
+        Ok(())
     }
 
     pub(super) fn owners(
@@ -1242,7 +1334,8 @@ impl<'a> DefaultRequirements<'a> {
             // strips that view, the scalar at the end of the backing path
             // owes restoration of its own defaults without selecting a member.
             let changes_child = changes_member || !relative.is_empty();
-            let crosses_leaf = match self.declaration(carrier)?.shape {
+            let declaration = self.declaration(carrier)?;
+            let crosses_leaf = match declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(_) => changes_child,
                 StructuralTypeShape::AtomicCell(_) => true,
                 _ => false,
@@ -1254,6 +1347,9 @@ impl<'a> DefaultRequirements<'a> {
                 )
             {
                 return Err(self.error("a default store owner crosses a scalar leaf"));
+            }
+            if declaration.requires.is_empty() && !self.has_declared_memberships(root, prefix) {
+                continue;
             }
             let demand = if changes_child
                 && !relative.iter().any(|step| {
@@ -1279,5 +1375,133 @@ impl<'a> DefaultRequirements<'a> {
         required
             .clause_with_index(self.types, self.type_index, self.domains)
             .map_err(|detail| self.error(detail))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::default_requirement_tests::{machine, types};
+    use super::*;
+    use semantic_vocabulary::{ObligationId, OperationId, ValueId};
+    use terminal_psi::{OperationResult, StructuralAccess};
+
+    fn compare(
+        defaults: &DefaultRequirements<'_>,
+        kind: OperationKind,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        let module = TerminalModule::for_entry(defaults.machine.id);
+        let operation =
+            Operation::unsuspended(OperationId::new(1).unwrap(), OperationResult::Unit, kind);
+        let before = (defaults.machine.entry, 0);
+        let analysis = || {
+            crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                defaults.types,
+                &[],
+            )
+        };
+        let actual = defaults.operation(&module, &operation, before, &mut analysis());
+        assert_eq!(
+            actual,
+            defaults.operation_requirements::<false>(&module, &operation, before, &mut analysis())
+        );
+        actual
+    }
+
+    fn store(path: Vec<StructuralPathSegment>) -> OperationKind {
+        OperationKind::WriteOnlyPrimitiveStore {
+            destination: PlaceId::new(2).unwrap(),
+            path,
+            value: ValueId::new(1).unwrap(),
+            range_obligation: None,
+        }
+    }
+
+    #[test]
+    fn scalar_reads_and_direct_stores_match_full_requirements() {
+        let mut types = types(2);
+        types[1].requires.push(Proposition::Truth);
+        let mut machine = machine();
+        machine.structural_parameters[0].access = StructuralAccess::Owned;
+        let defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
+        let root = PlaceId::new(2).unwrap();
+        let index = StructuralPathSegment::FixedIndex(0);
+        for kind in [
+            OperationKind::BooleanConstant { value: true },
+            OperationKind::PrimitiveScalarRead {
+                source: root,
+                path: vec![index.clone()],
+            },
+        ] {
+            assert!(!needs_default_requirements(&kind));
+            assert!(compare(&defaults, kind).unwrap().is_empty());
+        }
+        assert!(
+            defaults
+                .direct_backing(root, std::slice::from_ref(&index), false)
+                .unwrap()
+        );
+        let owed = compare(&defaults, store(vec![index.clone()])).unwrap();
+        assert_eq!(owed.len(), 1);
+        assert_eq!(owed[0].origin, DefaultClause::Type(0));
+        assert!(compare(&defaults, store(vec![index.clone(), index])).is_err());
+    }
+
+    #[test]
+    fn direct_range_writes_still_check_element_domains() {
+        let types = types(4);
+        let domains = [super::super::default_requirement_tests::domain(types[0].id)];
+        let mut machine = machine();
+        machine.structural_parameters[0]
+            .projected_qualifications
+            .push(StructuralPathQualification {
+                path: [StructuralPathSegment::FixedIndex(1)].into(),
+                domain: domains[0].id,
+            });
+        let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
+        let range = StructuralPathSegment::FixedRange { start: 1, end: 3 };
+        let error = compare(&defaults, store(vec![range])).unwrap_err();
+        assert_eq!(
+            error.detail,
+            "a write through a fixed range must restore its backing element's declared domain"
+        );
+    }
+
+    #[test]
+    fn captured_writes_still_require_lender_evidence() {
+        let mut types = types(2);
+        let machine = machine();
+        let root = PlaceId::new(2).unwrap();
+        let mut defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
+        defaults.declared.borrowed_block_params.push(root);
+        assert!(!defaults.direct_backing(root, &[], false).unwrap());
+        assert!(compare(&defaults, store(Vec::new())).is_err());
+
+        types[1].shape = StructuralTypeShape::Reference {
+            referent: types[0].id,
+            access: StructuralAccess::MutableBorrow,
+        };
+        let defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
+        let path = vec![StructuralPathSegment::Referent];
+        assert!(!defaults.direct_backing(root, &path, false).unwrap());
+        assert!(compare(&defaults, store(path)).is_err());
+
+        types[1].shape =
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            });
+        let defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
+        assert!(!defaults.direct_backing(root, &[], true).unwrap());
+        assert!(
+            compare(
+                &defaults,
+                OperationKind::ByteSequenceStore {
+                    destination: root,
+                    source: root,
+                    length: ValueId::new(1).unwrap(),
+                    obligation: ObligationId::new(1).unwrap()
+                }
+            )
+            .is_err()
+        );
     }
 }
