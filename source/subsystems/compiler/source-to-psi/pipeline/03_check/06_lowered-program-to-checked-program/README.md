@@ -167,7 +167,9 @@ A dominating case test authorizes a scalar payload copy from the same mutable pa
 
 ## Fixed array returns
 
-[Return checking (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.
+Compare the declared result with the [lowered array type](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values).
+For example, `[u8; 2]` and `[u16; 1]` have the same byte size but different
+element types and counts. See [result checks](results/result_checks.omg).
 
 ## Quotient and remainder
 
@@ -175,11 +177,12 @@ A dominating case test authorizes a scalar payload copy from the same mutable pa
 
 [Integer bounds](proofs/bounds/arithmetic/integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
 
-## Projected call invalidation
+## Projected writes
 
-[Call checking (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/check_calls.omg) can use a [lowered write footprint](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md) for a matching whole reborrow of the original parameter. The borrow and parent must have exact, unaliased roots. The checker retains only the scalar slots that lowering proved disjoint from all possible writes. Other fields lose their facts.
-
-Unclassified calls and projections keep whole-root invalidation. The ordinary loan, case, invariant and parameter-write checks still apply.
+[Instruction checking](engine/check_instruction.omg) delegates projected stores
+to [borrow checking](borrows/borrow_checks.omg). A field write through a
+partially moved root must restore the missing value. Otherwise the checker
+reports an uninitialized local.
 
 ## Unsigned result promises
 

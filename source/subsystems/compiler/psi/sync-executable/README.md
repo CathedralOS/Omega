@@ -1,10 +1,9 @@
 # PSISYNC producers
 
-The Omega examples below document the archived Mark 3 implementation.
-For current code see [synchronization](../semantics/storage/synchronization/README.md)
+For Omega code see [synchronization](../semantics/storage/synchronization/README.md)
 and the [interpreter](../../../interpreter/README.md).
 
-Both v1 producers preserve complete, closed workers for the dedicated
+The [Rust v1 encoder](../../../../../source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/sync_executable.rs) preserves complete, closed workers for the dedicated
 [PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/23ee0e759ba1742975a203a3ed31e45ff9a4be1d/soundness/synchronization/PSISYNC.md).
 A successful encode establishes representability only. The independent
 Lean loader checks the exact translation, ownership and rank evidence
@@ -38,19 +37,6 @@ Ordinary Rust-hosted Psi now checks the
 before dispatch. Direct and saved launches each need a fresh installation.
 The serial profile rejects the atomic example above at invocation.
 Publication is still useful for inspection and translation validation.
-
-Self-host [report.omg (Mark 3)](../../../../../__recycling/mark3/source/subsystems/compiler/psi/sync-executable/report.omg) distinguishes compiler and saved
-operation numbers. Progress capture stores a per-body summary, including
-the local plain path. Psi assembly and decode rebuild the operation
-summary in memory. It is absent from the wire encoding.
-
-Before publishing a checked machine, the self-host Psi assembler
-compares the entire instruction tape with the newly appended operations.
-It rejects unknown rows, erased synchronization and any difference in
-the ordered sequence of tracked effects. The comparison resolves both
-operands of a relocated compare-and-exchange pair. It checks atomic
-order fields and requires the result form used by the compiler.
-An early exit cannot discard an unexamined fence.
 
 Self-host native and Wasm admission screen the entire instruction
 table, including erased rows. Raw Psi launch and resume screen each
@@ -88,7 +74,7 @@ for the Lean absence check, corpus measurements and runtime assumptions.
 The [source compiler](https://github.com/CathedralOS/omega-proofs/blob/45ffb90303cc051c8204842a60e82392fa703c5b/soundness/synchronization/PSISYNC-V6.md)
 can independently extract a restricted local AtomicBool worker from
 an entire Omega file. It accepts true publication, a private receive fence
-and a final checked receive load. The Rust and self-host producer tests
+and a final checked receive load. The Rust producer tests
 use the same 16-byte proposal for the single-publication example. An
 optional proposal must match every executable byte before issuance.
 
@@ -116,8 +102,8 @@ source and deployment generation again at launch.
 ## Certified production entry
 
 Use the [PSISYNC v3 host](https://github.com/CathedralOS/omega-proofs/blob/6d12b9e2b1f4649cae08212172648676c3630194/soundness/synchronization/PSISYNC-V3.md)
-for a production claim. It accepts the unchanged v1 and v2 images from
-both producers and the ordinary saved synchronization image. The 15
+for a production claim. It accepts the unchanged v1 and v2 images
+and the ordinary saved synchronization image. The 15
 ranks are a proposal. Production requires the complete certificate and
 independent inputs on each invocation.
 
@@ -155,16 +141,12 @@ the v3 guarantee.
   with a slice of complete instruction slices and 15 proposed ranks.
   Keep the returned executable and certificate separate. Never derive a
   worker by filtering protocol events. That loses calls and control flow.
-* In Omega call `begin_image` with the expected number of workers,
-  `append_worker` once per one-block unit-returning `TerminalMachine` in
-  order, then `finish_image`. Stop on any failure. Use exactly the returned
-  length of `image.bytes` and all of `image.ranks`. Zero length means failure.
 * The caller supplies a canonical reference independently. One line names
   one worker. The production drivers have no automatic route into this
   profile. There is no permission to substitute a regular interpreter,
   native executable or Wasm module after a successful check.
 
-The following two workers are the shared fixture in both producer tests.
+The following two workers form the v1 test fixture.
 
 ```text
 acquire:1 acquire:2 release:2 release:1 return
@@ -201,31 +183,6 @@ zeros. The checker conservatively requires a previous completion by the
 same worker for each wait. It checks all workers even if the scheduler
 could finish one before starting another.
 
-## Ordinary self-host Psi
-
-The self-host [publisher (Mark 3)](../../../../../__recycling/mark3/source/subsystems/interpreter/psi_wire_eval.omg) checks
-the entire live instruction span before appending a synchronization body.
-The original tags 170–173 in [psi.omg (Mark 3)](../../../../../__recycling/mark3/source/subsystems/compiler/psi/psi.omg) map to saved operation
-tags 188–191 in the same order. Saved tags 170 and 171 already represent
-record and subslice construction. [The codec (Mark 3)](../../../../../__recycling/mark3/source/subsystems/interpreter/psi_wire_codec.omg)
-keeps format 321 and chooses vocabulary 144 for these modules. Unaffected
-modules retain vocabulary 143. Readers reject an operation and vocabulary
-mismatch, invalid resource IDs, erased effects and unsupported mixtures.
-
-Wire tag 188 in vocabulary 143 denotes a scalar square root with a
-floating-point destination. The reader maps it to internal tag 192.
-A lock acquisition in vocabulary 144 has no destination and remains 188.
-Both formats keep their original wire bytes. The reader rejects 192 on
-the wire and checks the vocabulary against the complete decoded table.
-
-The independent saved validator accepts entry 1, one unit machine, one
-block, 1–63 synchronization instructions and a unit return. It checks
-canonical bytes including the absence of extra declarations and metadata.
-It rejects callbacks, interrupt uses, try-locks, masked acquisitions,
-resets and nonzero secondary operands. The general interpreter refuses
-these modules before starting, stepping or resuming. It has no local
-implementation of the four synchronization effects.
-
 ## Execute an admitted worker
 
 Build the standalone Lean kernel in the companion omega-proofs checkout.
@@ -247,22 +204,6 @@ produces the ordinary image from either encoder. The theorem requires
 no observed execution. Running the host trusts compilation of the Lean
 kernel, the runtime, file I/O and host environment.
 
-## Compare ordinary decoding
-
-The optional Linux x86-64 [adapter (Mark 3)](../../../../../__recycling/mark3/source/application/psi-sync-runner/main.omg)
-accepts a zero selector byte followed by the original saved image. It
-submits a complete PSISYNC request without executing any guest step.
-Lean rejects a failed decoder or any discrepancy with its verified fetch
-before dispatching the worker. Build the adapter in the Omega checkout
-and set `PROOFS` to the companion omega-proofs checkout.
-
-```sh
-build=$(mktemp -d)
-omega --no-opt --target linux_x86_64 --build-dir "$build" source/application/psi-sync-runner/build.omg
-cd "$PROOFS"
-python3 -B verify_soundness.py --psi-sync --interpreter "$build/omega-program"
-```
-
 ## Structured workers in PSISYNC v2
 
 The [v2 specification and proofs](https://github.com/CathedralOS/omega-proofs/blob/5c8842d8f140db38945e0e87899de56b9244c5f8/soundness/synchronization/PSISYNC-V2.md)
@@ -273,10 +214,6 @@ version. The saved PSITERM encoding above remains unchanged.
 * In Rust use `terminal_semantics::synchronization::sync_executable_v2`.
   Build a `Worker` tree for each worker and call `encode` with the trees
   and 15 ranks.
-* In Omega use [structured.omg (Mark 3)](../../../../../__recycling/mark3/source/subsystems/compiler/psi/sync-executable/structured.omg) with the v1 `Image` type.
-  Use its `begin_image`, `append_worker` and `finish_image` functions.
-  Supply one prefix-ordered slice of `Node` values per worker with zero
-  flags. Stop on any failure.
 
 Every worker has 1–64 nodes including every return. An ordinary effect
 takes one continuation. Try-lock (176) takes success and failure trees.
@@ -285,7 +222,7 @@ starts by acquiring the named lock. The independent checker validates
 both branches, including skipped handlers. A nested activation cannot
 release any suspended activation's locks.
 
-Both producers test the following two workers with ranks 2, 1 and thirteen
+The [Rust v2 encoder](../../../../../source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/sync_executable_v2.rs) tests the following two workers with ranks 2, 1 and thirteen
 zeros. Run either delivery policy in the companion proofs checkout.
 
 ```text

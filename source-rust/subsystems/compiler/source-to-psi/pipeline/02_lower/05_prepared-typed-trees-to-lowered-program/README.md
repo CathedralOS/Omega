@@ -20,10 +20,10 @@ When [record lowering](src/side_table_lowering/context/records.rs) specializes a
 
 Casts and width queries consume typed references and applied call arguments. Domain diagnostics receive the integer width separately from its display label.
 
-The [Build lowering pass](src/side_table_lowering/build_ops.rs) carries the
+The [Build lowering pass](src/side_table_lowering/environment/build_ops.rs) carries the
 resolved readiness service and the authenticated native binding author on the
 selection. A readiness call alone can require a service declaration, even in
-an untaken arm. [Native services](src/side_table_lowering/native_services.rs)
+an untaken arm. [Native services](src/side_table_lowering/platform/native_services.rs)
 retain calling-parent spans and resolved symbols on lowered policy requests.
 Layout storage uses the declaration of its schema and the schema's field order.
 The checker receives these facts with the lowered program.
@@ -61,9 +61,9 @@ All machine states receive executable plans. Only authored state names
 participate in sibling-state lookup, so a call to an outer declaration
 named `entry` keeps the target selected by resolution.
 
-[Checked assembly](src/side_table_lowering/authored_assembly.rs) uses the same service identity for `popfq` and a reach bound to the built-in `MachineControl`. A block contract reads an integer record field through the formal’s current place, its canonical field path and the declared integer type. Lowering rejects payload projections without an active case.
+[Checked assembly](src/side_table_lowering/platform/authored_assembly.rs) uses the same service identity for `popfq` and a reach bound to the built-in `MachineControl`. A block contract reads an integer record field through the formal’s current place, its canonical field path and the declared integer type. Lowering rejects payload projections without an active case.
 
-For a symbolic array length, [lowering](src/side_table_lowering/context.rs) reads the prepared value for that symbol or the argument at the matching parameter position. Boundary method arguments follow the receiver arguments. An unbound extent stops lowering.
+For a symbolic array length, [lowering](src/side_table_lowering/context/type_lowering/callable_and_collections.rs) reads the prepared value for that symbol or the argument at the matching parameter position. Boundary method arguments follow the receiver arguments. An unbound extent stops lowering.
 
 An executable layout query checks the stored fields of its subject for extent calls that Stage 04 marked as lacking a unique provider. References and views do not store their referents by value. Entryless declarations keep pending calls until a consumer demands their layout.
 
@@ -87,11 +87,9 @@ field's checked signedness and validate its range. A set high bit in a
 
 For CPU feature queries, each deployment supplies a normalized Build policy. Lowering folds guaranteed and disabled queries in both executable expressions and contracts. Runtime queries retain the ISA and feature in Psi. Packed operations carry their non-guaranteed catalog requirements into the checking tables with a Trap coverage obligation at the instruction.
 
-This stage accepts frozen `SyntaxTrees` plus the Stage 02–04 additive side tables (`ResolvedSideTable`, `TypedSideTable`, and `PreparedSideTable` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs)). It lowers those inputs through [side_table_lowering](src/side_table_lowering/side_table_lowering.rs) and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [bodies/casts.rs](src/side_table_lowering/bodies/casts.rs) reads the Stage 02/03 resolved domain symbols instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
+This stage accepts frozen `SyntaxTrees` plus the Stage 02–04 additive side tables (`ResolvedSideTable`, `TypedSideTable`, and `PreparedSideTable` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs)). It lowers those inputs through [side_table_lowering](src/side_table_lowering/side_table_lowering.rs) and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [bodies/values/casts.rs](src/side_table_lowering/bodies/values/casts.rs) reads the Stage 02/03 resolved domain symbols instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
 records (literals, field reads, stores, whole copies) and sums (case literals,
-case tests, dispatch and `match` with payload bindings). It is the second
-piece of [check on the lowered form](../../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
-it proves nothing and reads no checker fact. It records every proof
+case tests, dispatch and `match` with payload bindings). Stage 05 reads no checker facts. It records every proof
 obligation the lowered form implies and leaves all of them for stage 06 to
 discharge. The product driver runs this stage before stage 06; source outside
 what it supports is refused. To check a source program without running its
@@ -99,12 +97,12 @@ Build, see
 [Running the checker on a source program](../../03_check/06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
 For [fixed layout storage](../../../../../../../wiki/spec/layouts/plans.md#representation-applications),
-[record lowering](src/side_table_lowering/context.rs) keeps the identity of each
+[record lowering](src/side_table_lowering/context/records.rs) keeps the identity of each
 `LayoutStorage<Value, Policy>` application and derives its multiplicity from
 `Value`. Stage 02 identifies the core constructor by symbol, so a user declaration
 with the same name keeps its own permissions.
 
-For a call through a generic implementation parameter, [machine planning](src/side_table_lowering/declarations.rs)
+For a call through a generic implementation parameter, [machine planning](src/side_table_lowering/declarations/declarations.rs)
 follows the concrete member selected for each reachable specialization. The
 written trait requirement alone cannot identify the implementation body.
 For a finite service ceiling, lowering checks the forwarded descriptor against
@@ -176,14 +174,12 @@ arms and records the goal at each constructor. The statement binds the
 declared universe levels, carrier types and erased value. Executable machines
 still require an available value for a dispatch.
 
-Data that contains itself by value has no storage, so a machine over it never
-runs. Such declarations take a second route: [mathematics.rs](src/compilation/mathematics.rs)
-reads them with the same reader, in a reader of its own so none of them is
-lowered, and [read/typing/signature/signature.rs](src/read/typing/signature/signature.rs) turns what was read
-into the compilation's
+Data that contains itself by value has no finite storage layout.
+[Declaration indexing](src/side_table_lowering/declarations/data_and_indexing.rs)
+identifies proof-only machines. The [signature reader](src/read/typing/signature/signature.rs)
+records mathematical definitions in the
 [mathematical signature](../../../representations/lowered-program/README.md#the-mathematical-signature).
-[read/clauses/proof_stratum.rs](src/read/clauses/proof_stratum.rs) decides which declarations
-those are. A recursive proof family can use a static machine parameter. An
+A recursive proof family can use a static machine parameter. An
 ordinary field or case declaration cannot use that parameter to select a
 finite layout. An opaque boundary declaration can use it to identify the
 worker whose execution the provider owns. A result that contains such an
@@ -224,7 +220,7 @@ what the body has cited. A mathematical machine may be generic over other
 machines (`cauchy_at<machine Sequence, machine Modulus>`). Nothing
 instantiates it: it is read once, each machine parameter becomes one more
 formal of the definition or law, of that machine's function type, and a call
-of the parameter is an application of that formal (`read/typing/generics/templates.rs`). Its
+of the parameter is an application of that formal. Its
 body is not lowered. A body of `let`s, citations and one value is read with
 the machine's contract, through the clause reader, each `let` standing for
 its value; any other body is refused. A clause that calls a machine with a
@@ -238,8 +234,7 @@ premises are then owed at those machines. A generic machine whose body
 dispatches is lowered instead, with every machine declared inside it: a call
 of a machine parameter, or of a generic machine at some machines, is an
 `ExpressionKind::Applied` the signature reader applies to the parameter's
-variable or to the passed definitions (`read/typing/generics/templates.rs`,
-`mathematical_application`). So is a generic machine that states nothing,
+variable or to the passed definitions. So is a generic machine that states nothing,
 which a law reads in place, and any other generic body the clause reader
 cannot read as terms. A generic machine's machine parameters are arguments
 of every definition the signature makes for it: its definition by cases,
@@ -294,7 +289,7 @@ An operation on a quotient is a machine whose whole body is
 `Quotient::lift::<op, respects>(..)`, `Quotient::lift::<op, respects,
 transports>(..)` or `Quotient::define::<op, respects>(..)`, with the
 machine's formals, or values computed from them, as arguments. Its body is
-not lowered (`lifted_operation` in `read/typing/quotients.rs`). Where the kernel's
+not lowered. Where the kernel's
 `lift` gives a definition (one class in, a class or plain data out, and an
 operation on representatives that requires nothing) the signature defines
 the machine as that `lift`, so a clause may apply it; any other application
@@ -470,8 +465,7 @@ and nothing reads it, so the two readers split the work:
   no statements: its body is an induction over evidence, which nothing runs,
   and stage 06 takes the signature's proof of the theorem as the proof of
   its guarantee (`Discharged::Law`). Because that machine does no work, the
-  reader turns the call into a theorem application that names it
-  (`cite_theorem` in `read/bodies/statements.rs`), and lowering emits a jump that
+  reader turns the call into a theorem application that names it, and lowering emits a jump that
   owes the theorem's `requires` on its edge and has its `ensures` after it,
   as for a proof formal. The rule calls this erasing a fact-only call.
 - The mathematical reader checks every use of the evidence
@@ -522,34 +516,22 @@ borrowed defaults. [`publication/`](src/publication) assembles calling policies,
 claims, proof scope, service reach and the source's remaining questions for the
 next stage to judge.
 
-Both steps are split by construct family. `read/read.rs` holds the shared `Program`
-and `Slot`, and each family is a module beside it:
-[machine](src/read/bodies/machine/machine.rs) (admission, signatures, the body driver),
-[types](src/read/typing/types.rs), [contracts](src/read/clauses/contracts/contracts.rs),
-[clause terms](src/read/clauses/clause_terms.rs),
-[statements](src/read/bodies/statements.rs), [expressions](src/read/bodies/expressions/expressions.rs),
-[calls](src/read/invocations/calls/calls.rs), [transitions](src/read/bodies/transitions.rs),
-[places](src/read/storage/places.rs) (data declarations, record and case literals,
-member paths, case tests, case patterns and record patterns) and [subjects](src/read/supply/subjects.rs)
-(which declarations a compilation must judge besides those its entries call). `lower.rs` holds the `Lowering` state, the per-machine entry point and
+[read.rs](src/read/read.rs) connects access views, type families, field openings,
+services and signatures. [Body lowering](src/side_table_lowering/bodies/bodies.rs)
+handles [statements](src/side_table_lowering/bodies/control/statements.rs),
+[expressions](src/side_table_lowering/bodies/control/expressions.rs) and
+[calls](src/side_table_lowering/bodies/invocations/calls.rs).
+[lower.rs](src/lower/lower.rs) holds the `Lowering` state, the per-machine entry point and
 `finish`, beside [control](src/lower/control/control.rs) (blocks, edges, arms, crashes,
 returns), [operations](src/lower/operations.rs), [calls](src/lower/calls.rs)
 and [places](src/lower/places.rs) (roots, projections, the write log, record
 and case construction, field and payload reads, whole copies, the dispatch
 terminator).
 
-Every term a clause writes is read by one function, `clause_term` in
-[read/clauses/clause_terms.rs](src/read/clauses/clause_terms.rs): an operand of a comparison
-in a `requires` or `ensures`, a data or domain predicate, the body of a
-transparent `let` definition, a logical invocation input, an argument of a
-clause call and an operand of Identity. The caller says which sort of term it
-needs (`ClauseUse`: a carrier value, a mathematical integer, an operand of
-Identity or of a clause application, a proposition, a proof-relevant type),
-and the clause's `ClauseScope` says what each name denotes where the clause
-stands: a formal's input value, a logical input (`LogicalScope::input`), a
-value parameter bound to its argument, `result`, or a field of the value a
-data clause is about. So a term form read once is read in every clause; `!b`,
-for example, is a Boolean operand (`a == !b`) as well as a whole clause, and
+[Contract lowering](src/side_table_lowering/contracts/propositions.rs) resolves
+places and lowers scalar terms and propositions. A clause can refer to formal
+inputs, logical inputs, bound arguments, `result` or fields in scope.
+For example, `!b` is a Boolean operand (`a == !b`) as well as a whole clause, and
 so is a comparison (`flag == (a < b)`): it is the Boolean value it computes,
 with `>` and `>=` read as `<` and `<=` of the exchanged operands and `!=` as
 the negation of `==`. For a negated integer order, the reader publishes the bound that
@@ -642,8 +624,6 @@ requirement's `Identity::<T>` names the implementation's type at the
 implementation's header, where stage 02 wrote it (`copied_requirement`).
 What an operation ensures does not stop a clause naming it; a precondition
 does.
-`tools/ratchets/clause_term_readers.txt` counts the functions in `read/` that
-return a clause term, so the number can only fall.
 
 Evaluating an expression gives either a value or an explicit outcome saying
 the path ended (for example, at a call that never returns). Calls,
@@ -652,7 +632,7 @@ branch keeps whichever paths still reach its join. A real refusal stays an
 error, whatever its diagnostic text says.
 
 The reader also knows each supplied value's type. The shared
-[receiving-type diagnostics](src/read/bodies/rejections.rs) reject, at the supplied
+receiving-type diagnostics reject, at the supplied
 expression, a different scalar carrier, an incompatible declared domain or an
 unrelated declared result lifetime. Match arms use the same code, so a known
 carrier mismatch is not reported as an unsupported construct. When exactly
@@ -701,7 +681,7 @@ their complete declared contracts; retaining one does not supply an executable
 implementation or prove its obligations. A
 refusal anywhere in the compilation refuses the whole compilation.
 For an [assembly-bodied machine](../../../../../../../wiki/spec/language/assembly.md#explicit-control-flow),
-[the instruction reader](src/read/bodies/assembly.rs) tracks which working-register
+[assembly lowering](src/side_table_lowering/platform/authored_assembly.rs) tracks which working-register
 slots a reached move has initialized. An explicit `transition -> finish;`
 carries those values as scalar parameters of the next Psi block. A local
 `requires` becomes an ordinary block invariant. Every incoming edge must prove
@@ -904,12 +884,11 @@ names that field. Passing the enclosing record into a helper substitutes the
 actual record at the helper's parameter path; it does not charge its siblings.
 
 A machine that states `satisfies Trait::requirement` owes the same witness
-wherever it is judged, as a supply, a subject declaration or a callee
-(`read/bodies/machine/machine.rs`, `satisfied_requirements`). A clause of a trait with
+wherever it is judged, as a supply, a subject declaration or a callee. A clause of a trait with
 parameters, of an operator or a top-level requirement, or one that carries a
 native binding or an alias, refuses the machine by name.
 
-`read/supply/subjects.rs` decides which package a declaration belongs to from the
+Lowering decides which package a declaration belongs to from the
 source file of its symbol. A toolchain file or a file of another admitted
 package is a dependency, judged only when something reaches it; any other
 Product-scope file belongs to the subject. A declaration with no source file
@@ -1222,8 +1201,7 @@ clauses because its operation may crash.
 
 A comparison is mathematical when an `embed` stands on either side beneath
 binary operators only (`mathematical`). `embed` is the builtin by the symbol
-stage 02 resolved the call to, never by its spelling. Each side is read by
-`clause_term` as a mathematical integer (`ClauseUse::Integer`), the same way
+stage 02 resolved the call to, never by its spelling. Lowering treats both sides as mathematical integers
 in a machine contract, a data or domain predicate and the body of a
 transparent `let` definition:
 
@@ -1281,9 +1259,7 @@ A scalar formal or local may be `[erased]`
 ([proof contracts](../../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
 "The binding remains in checking and semantic identity but contributes no
 runtime field, address, read, or cleanup. It may supply proof computation or
-static authorization; it cannot determine runtime data or control."). This is
-the first slice of the
-[proofs, evidence and quotients lane](../../../../../../../wiki/drafts/designs/proofs_evidence_lane.md).
+static authorization; it cannot determine runtime data or control.").
 
 - **An erased scalar formal** has a value identity, so `requires` and `ensures`
   clauses name it like any formal, and no runtime lane: Terminal Psi declares
@@ -1394,7 +1370,7 @@ local `Terminates` summary".
 The `fields` query consumes the prepared type operand and constructs the same
 immutable schema graph as `schema`. Both operations check the lexical
 author's authority for the selected type. The core library reads the graph's
-field descriptions in declaration order. [Reflection lowering](src/read/typing/reflection.rs)
+field descriptions in declaration order.
 
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
@@ -1497,8 +1473,7 @@ another literal), or else the declaration being read, meaning the data
 declaration the member belongs to or the machine whose signature or body it
 is in. A tag that owner has no
 binder for, in a data application or on a reference such as `@'a [u8]`, is
-the program's error and is rejected, not refused as an unserved type
-(`read/storage/places.rs`, `reference_lifetime_declared`).
+the program's error and is rejected.
 
 A call instantiates the callee's lifetime parameters once for that invocation.
 A named result type or static argument can fix the required lifetime before
@@ -1696,11 +1671,10 @@ typed declaration to identify its implementation. This covers both a machine
 with a written conformance and a member defined inside an implementation.
 The cast check and the published route use the same declaration lookup.
 
-- **Types** are scalar only through `SymbolTable::builtin_type_atom` on the
-  resolved symbol of a `Named` type, using the shared builtin classification
-  in `symbols`. A `Named` type with an invalid symbol is refused as a spelling; a
-  declaration spelled `u32` is a different symbol and is refused as nominal.
-  Integer literals take their type from the landing stage 04 recorded.
+- **Scalar types** come from the typed side table. [Type lowering](src/side_table_lowering/context/type_lowering.rs)
+  looks up each `TypeId` in the type pool and selects the carrier from the
+  row's kind and width. A declaration named `u32` cannot select an integer
+  carrier by spelling alone.
 - **Record types** are the `StructuralTypeId` minted for a `SymbolKind::Data`
   symbol's declaration the first time a type names it, a nested record before
   its owner. Nothing here reads a type's name, so data declared in another
@@ -1753,17 +1727,9 @@ The cast check and the published route use the same declaration lookup.
   identity. An erased scalar formal is a value after the result pseudo-value
   and travels in neither lane.
 - **Callees** are `MachineId`s reached from a `SymbolKind::Machine` symbol.
-  `read/bodies/machine/machine.rs` `reserve_row` gives each one a row in every machine table
-  at once, and only the row's owner answers for it: `machine_symbol`,
-  `machine_signature` and `machine_names` refuse an identity that holds no
-  row, such as a diagnostic identity from `next_identity` or a row
-  `abandon_row` removed. Readers call those accessors rather than refusing a
-  missing row with a message of their own. When a selection requires a typed
-  machine declaration, `required_machine` looks up its exact symbol.
-  In `read/storage/places.rs`, `push_record_row` gives each storage type and its
-  source the same record ID. The reader retrieves them with `record_type`
-  and `record_source`. The signature reader retrieves bodies through
-  `read/typing/signature/signature.rs` `Converter::body`.
+  [Declaration lowering](src/side_table_lowering/declarations/declarations.rs)
+  assigns machine identities before [body lowering](src/side_table_lowering/bodies/bodies.rs)
+  resolves calls.
 - No table here is keyed by text; text appears only in `Refusal::detail`.
 
 ## Evaluation order and control
@@ -1968,13 +1934,12 @@ position, and any statement after one, is refused, not dropped.
 
 ## Rankings
 
-The reader keeps the body's private measure in `Signature.ranking`, separate
-from its published termination promise. [read/clauses/rankings.rs](src/read/clauses/rankings.rs)
-checks the selected view and its subject using ordinary expression and
-collection formation. A measure is evaluated even in an acyclic body: an
+[Body lowering](src/side_table_lowering/bodies/control/rankings.rs) translates
+user measures and loop distances into ranking expressions. A measure is
+evaluated even in an acyclic body. An
 expression such as `n - 1` still owes its arithmetic safety proof.
 
-[lower/ranking.rs](src/lower/ranking.rs) observes each member's measure in
+[lower/machine_order_and_ranking/ranking.rs](src/lower/machine_order_and_ranking/ranking.rs) observes each member's measure in
 its own head bindings and again on the exact scalar and structural arguments
 of a terminal transfer. Length measurements retain the actual descriptor path.
 Each reconstructed cyclic component receives one rank tuple per block, a
@@ -2116,8 +2081,7 @@ by `PrimitiveScalarRead`; every other scalar local stays an SSA value.
 **Data `requires`.** A declaration's `requires` is the type's default domain
 ([dependent values](../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
 "A data declaration's field qualifications and `requires` clauses define its
-default domain"). The reader reads each clause with the clause reader the
-machine contracts use (`read/clauses/contracts/contracts.rs`, whose terms `clause_term` reads), with `self`, its fields named
+default domain"). [Contract lowering](src/side_table_lowering/contracts/contracts.rs) reads these clauses with `self`, its fields named
 bare, and member paths beneath them in scope, and with two forms a machine
 contract does not have: `self in S::C` and `||`. A clause is kept in
 `RecordType::requires` in the form Terminal Psi gives a clause over storage:
@@ -2132,7 +2096,7 @@ from the unsealed module's declarations.
 
 **Domain predicates.** A named domain's `requires`
 ([domains](../../../../../../../wiki/spec/language/domains.md#declaration-and-membership))
-is not a kind of fact of its own. `read/clauses/predicates.rs` states each clause as
+is not a kind of fact of its own. [Domain lowering](src/side_table_lowering/contracts/domains.rs) states each clause as
 the contract the place declared in the domain already has, with the domain's
 `self` standing for that place:
 
