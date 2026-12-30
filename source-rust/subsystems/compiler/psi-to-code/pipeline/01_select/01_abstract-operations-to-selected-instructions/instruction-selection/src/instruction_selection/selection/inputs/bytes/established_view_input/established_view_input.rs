@@ -62,7 +62,7 @@ pub(crate) fn requires_descriptor(
                 | LegalizedScalarInstructionKind::UpgradeMutability { source: argument, .. }
                 | LegalizedScalarInstructionKind::EstablishAccessReference { source: argument, .. } =>
                     argument.place == place
-                        && crate::instruction_selection::selection::reference_input::establishment(source, row).is_some_and(|address|
+                        && crate::instruction_selection::selection::reference_input::establishment(source, row.structural(), row.result, row.operation).is_some_and(|address|
                             address.place == place && address.pointer_slots.is_empty()),
                 LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewLength { source, .. }

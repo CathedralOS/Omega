@@ -6,7 +6,7 @@ use super::*;
 impl Selector<'_> {
     pub(super) fn operation(
         &mut self,
-        instruction: &LegalizedScalarInstruction,
+        instruction: NativeRow<'_>,
         next: Option<&Terminator>,
     ) -> Result<(), String> {
         let definition = || {
@@ -16,7 +16,8 @@ impl Selector<'_> {
                 .ok_or("missing Alpha scalar result")
         };
         let result = || definition().map(|result| result.value);
-        match &instruction.kind {
+        let kind = instruction.kind();
+        match kind.as_ref() {
             Operation::Constant(value) => {
                 let destination = result()?;
                 if self.is_wide_value(destination) {
@@ -114,11 +115,11 @@ impl Selector<'_> {
                     }
                 };
                 let right = matches!(
-                    instruction.kind,
+                    *kind,
                     Operation::WrappingShiftRight { .. } | Operation::ExactShiftRight { .. }
                 );
                 let wrapping = matches!(
-                    instruction.kind,
+                    *kind,
                     Operation::WrappingShiftLeft { .. } | Operation::WrappingShiftRight { .. }
                 );
                 self.shift(

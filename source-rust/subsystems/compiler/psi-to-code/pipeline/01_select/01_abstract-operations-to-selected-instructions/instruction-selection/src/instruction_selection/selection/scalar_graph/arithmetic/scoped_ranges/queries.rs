@@ -14,20 +14,20 @@ impl ScopedValueRanges {
 
     /// Read the Boolean established at the comparison's definition. A later
     /// branch that tests this result cannot justify folding its own condition.
-    pub(crate) fn decided_comparison<'row>(
+    pub(crate) fn decided_comparison(
         &self,
-        instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+        kind: &LegalizedScalarInstructionKind,
+        result: Option<legalized_operations::LegalizedValueDefinition>,
     ) -> Option<bool> {
-        let instruction = instruction.into();
         let LegalizedScalarInstructionKind::Compare {
             operand_type,
             right_operand_type,
             ..
-        } = *instruction.kind()
+        } = *kind
         else {
             return None;
         };
-        let result = instruction.result?;
+        let result = result?;
         if result.scalar_type
             != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         {

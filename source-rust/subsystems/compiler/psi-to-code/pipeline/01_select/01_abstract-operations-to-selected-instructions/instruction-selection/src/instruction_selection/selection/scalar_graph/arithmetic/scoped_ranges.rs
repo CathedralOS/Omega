@@ -88,13 +88,15 @@ pub(crate) struct ScopedValueRanges {
 impl ScopedValueRanges {
     #[cfg(test)]
     pub(crate) fn analyze(
-        source: &legalized_operations::LegalizedScalarFunction,
+        source: &crate::test_support::fixtures::FunctionFixture,
         machine_ranges: Option<&MachineValueRanges>,
         all_proved_ranges: Option<&ProvedValueRanges>,
     ) -> Self {
         let mut scratch = ScopedRangesScratch::default();
         Self::analyze_with_scratch(
-            &legalized_operations::native_geometry::NativeBody::new(source),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(source.clone()),
+            ),
             machine_ranges,
             all_proved_ranges,
             &mut scratch,

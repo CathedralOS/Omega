@@ -252,7 +252,11 @@ pub(crate) fn required_values(
                             ..
                         }
                     )
-                    && ranges.is_some_and(|ranges| ranges.decided_comparison(instruction).is_some())
+                    && ranges.is_some_and(|ranges| {
+                        ranges
+                            .decided_comparison(&instruction.kind(), instruction.result)
+                            .is_some()
+                    })
                 {
                     continue;
                 }
@@ -385,10 +389,9 @@ mod tests {
     use super::required_values;
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarArgument, LegalizedScalarBlock, LegalizedScalarCall,
-        LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
-        LegalizedValueDefinition,
+        LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::EffectLink;
     use semantic_vocabulary::{
@@ -491,7 +494,7 @@ mod tests {
     fn mk_function(
         instructions: Vec<LegalizedScalarInstruction>,
         terminator: LegalizedScalarTerminator,
-    ) -> LegalizedScalarFunction {
+    ) -> crate::test_support::fixtures::FunctionFixture {
         let call_plan = evaluate_call_plan(
             CallingPolicy::Aapcs64,
             &CallSignature {
@@ -500,7 +503,7 @@ mod tests {
             },
         )
         .unwrap();
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -508,7 +511,7 @@ mod tests {
             parameters: Vec::new(),
             structural: None,
             entry_block: BlockId::new(1).unwrap(),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: BlockId::new(1).unwrap(),
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -543,7 +546,9 @@ mod tests {
             },
         );
         let invoke_req = required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&invoke_fn),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(invoke_fn.clone()),
+            ),
             &[],
             Default::default(),
         );
@@ -592,7 +597,9 @@ mod tests {
             },
         );
         let cleanup_req = required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&cleanup_fn),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(cleanup_fn.clone()),
+            ),
             &[],
             Default::default(),
         );

@@ -9,311 +9,7 @@
 pub(crate) use super::scalar_graph;
 pub(crate) use crate::input::BoundExecutionPlan;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
-#[cfg(feature = "test-support")]
-pub(crate) use selected_instructions::SelectedInstructionPlan;
-
-#[cfg(feature = "test-support")]
-pub(crate) use crate::instruction_selection::selection::constraints::require_key_rows;
-
 pub(crate) mod caller_ranges;
-
-#[cfg(feature = "test-support")]
-pub(super) fn build_plan(
-    legalized: &BoundExecutionPlan<'_>,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-) -> Result<SelectedInstructionPlan, SelectedInstructionError> {
-    let sources: Vec<_> = legalized.plan().scalar_functions.iter().collect();
-    let target = legalized.plan();
-    if target.target != environment.target() {
-        return Err(SelectedInstructionError::custody());
-    }
-    let catalog = environment.constraints();
-    let constraints = &environment.selected_keys();
-    require_key_rows(constraints, catalog)?;
-    let native_geometry = legalized_operations::native_geometry::FrozenNativeGeometries::new(
-        sources.iter().map(|source| source.native_layout_inputs()),
-        target.target,
-    )
-    .map_err(|_| SelectedInstructionError::custody())?;
-    let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
-    let PlanStreamingFacts {
-        dispatch,
-        external_entries,
-        ..
-    } = scan_plan_streaming_facts_in::<crate::SingleRange>(legalized, &sources, &[]);
-    let backings_result =
-        super::foreign_scalar_backings::ForeignScalarBackingsIndex::new_in::<crate::SingleRange>(
-            target,
-            sources.clone(),
-            &[],
-            legalized.callable_invocations(),
-            &external_entries,
-        );
-    let contracts_result = selected_instructions::SelectedProgramContracts::new(
-        target.borrowed_storage_layouts.clone(),
-        target.profile,
-        std::sync::Arc::clone(&target.function_abis),
-        target.publication.clone(),
-        target.execution.clone(),
-    )
-    .map_err(SelectedInstructionError::custody_because);
-    let proofs = {
-        let index = backings_result?;
-        let parts = legalized_operations::function_ranges::map_ranges::<crate::SingleRange, _>(
-            sources.len(),
-            |range| {
-                let analysis = super::foreign_scalar_backings::BackingAnalysis::with_index(
-                    std::sync::Arc::clone(&index),
-                    &native_geometry,
-                );
-                range
-                    .map(|index| analysis.proofs(index))
-                    .collect::<Result<Vec<_>, _>>()
-            },
-        );
-        let mut proofs = Vec::with_capacity(sources.len());
-        for part in parts {
-            proofs.extend(part?);
-        }
-        proofs
-    };
-    let base_contracts = contracts_result?
-        .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
-        .with_x86_deployment_features(legalized.x86_deployment_features)
-        .with_optional_microarch_profile(legalized.microarch_profile)
-        .with_pgo_profile(optimization_core::PgoProfile::default())
-        .with_auto_vectorization(legalized.allow_auto_vectorize)
-        .with_proved_value_ranges(target.proved_value_ranges.clone())
-        .with_inlined_origins(std::sync::Arc::clone(&target.inlined_origins))
-        .with_entry_exclusions(external_entries, legalized.callable_invocations());
-    let mut selection = *legalized;
-    let defer_loops = dispatch
-        && legalized.allow_auto_vectorize
-        && legalized.allow_opportunistic_vector_registers;
-    let defer_contracts = scalar_graph::ContractDeferral {
-        provenance: false,
-        structural: false,
-    };
-    selection.allow_auto_vectorize &= !defer_loops;
-    use selected_instruction_analyses::feature_availability::{
-        X86DispatchAnalysis, dispatch_entries,
-    };
-    let catalog = environment.constraints();
-    let materialize_class = scalar_graph::row(catalog, constraints.materialize_i64)
-        .map_err(|_| SelectedInstructionError::custody())?
-        .operands
-        .first()
-        .map(|operand| operand.class)
-        .ok_or_else(SelectedInstructionError::custody)?;
-    let target_facts = scalar_graph::TargetSelectionFacts {
-        materialize_class,
-        immediate_capabilities: scalar_graph::integer_arithmetic::ImmediateCapabilities {
-            architecture: environment.target().architecture,
-            add_i64_immediate: catalog.constraint(constraints.add_i64_immediate).is_some(),
-            subtract_i64_immediate: catalog
-                .constraint(constraints.subtract_i64_immediate)
-                .is_some(),
-            compare_i64_immediate: catalog
-                .constraint(constraints.compare_i64_immediate)
-                .is_some(),
-        },
-        float_reg_keys: scalar_graph::ieee_float_arithmetic::NativeFloatRegKeys::resolve(
-            environment.target().architecture,
-            constraints,
-            catalog,
-        ),
-    };
-    let expected = caller_ranges::expected_sites(&base_contracts, legalized);
-    let record = |facts: &mut caller_ranges::CallerFacts,
-                  bundle: &scalar_graph::fact_transport::SelectedFunctionBundle| {
-        if !expected.is_empty() {
-            facts.record(bundle, &base_contracts, legalized, environment);
-        }
-    };
-    let analysis = dispatch.then(|| X86DispatchAnalysis::new(Some(&base_contracts), None));
-    let mut jobs: Vec<_> = sources.iter().enumerate().collect();
-    let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
-        &mut jobs,
-        |chunk| {
-            let mut instructions = Vec::new();
-            let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
-            let mut summaries = Vec::new();
-            let mut callers = caller_ranges::CallerFacts::default();
-            let bundles = chunk
-                .iter_mut()
-                .map(|(ordinal, input)| {
-                    let index = *ordinal;
-                    let source = **input;
-                    let backings =
-                        super::foreign_scalar_backings::ForeignScalarBackings(&proofs[index]);
-                    let (declarations, inputs) = source.native_layout_inputs();
-                    let normalize_entry_integers =
-                        base_contracts.requires_entry_integer_normalization(source.machine);
-                    let bundle = scalar_graph::build(
-                        index,
-                        source,
-                        &native_geometry
-                            .get(declarations, inputs)
-                            .ok_or_else(SelectedInstructionError::custody)?,
-                        scalar_graph::SelectionContext {
-                            constraints,
-                            environment,
-                            call_key_index: &call_key_index,
-                            backings: &backings,
-                            input: &selection,
-                            wide_features: None,
-                            normalize_entry_integers,
-                            defer_contracts,
-                            target_facts,
-                        },
-                        &mut cleanup_scratch,
-                        &mut instructions,
-                    )?;
-                    if let Some(analysis) = &analysis {
-                        summaries.push(analysis.summarize(&bundle.function));
-                    } else {
-                        record(&mut callers, &bundle);
-                    }
-
-                    Ok::<_, SelectedInstructionError>(bundle)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok::<_, SelectedInstructionError>((bundles, summaries, callers))
-        },
-    );
-    drop(jobs);
-    let mut bundles = Vec::with_capacity(sources.len());
-    let mut summaries = Vec::new();
-    let mut facts = Vec::new();
-    for part in parts {
-        let (functions, dispatch_facts, callers) = part?;
-        if !dispatch {
-            facts.push(callers);
-        }
-        bundles.extend(functions);
-        summaries.extend(dispatch_facts);
-    }
-    bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
-    let mut entries = Vec::new();
-    if dispatch {
-        summaries.sort_unstable_by_key(|summary| summary.machine());
-        entries = dispatch_entries(&summaries, &base_contracts);
-        drop(summaries);
-        // Feature proofs are in machine order. Reassociate the mutable slots
-        // with source ordinals so failures stay in source order and replacement
-        // drops the old graph immediately, even if every function changes.
-        let mut inputs: Vec<_> = sources.iter().enumerate().collect();
-        inputs.sort_unstable_by_key(|(_, source)| source.machine);
-        let mut jobs: Vec<_> = inputs
-            .into_iter()
-            .zip(bundles.iter_mut().zip(&entries))
-            .collect();
-        jobs.sort_unstable_by_key(|((index, _), _)| *index);
-        let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
-            &mut jobs,
-            |chunk| {
-                let mut instructions = Vec::new();
-                let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
-                // Rebuild the complete bundle before refining ranges. A different register
-                // width changes scratch registers, instruction identities and projections.
-                let mut callers = caller_ranges::CallerFacts::default();
-                for ((ordinal, input), (bundle, entry)) in chunk {
-                    let index = *ordinal;
-                    let source = **input;
-                    let backings =
-                        super::foreign_scalar_backings::ForeignScalarBackings(&proofs[index]);
-                    if bundle.function.machine != source.machine {
-                        return Err(SelectedInstructionError::custody());
-                    }
-                    let proof = scalar_graph::WideFeatures {
-                        entry: **entry,
-                        blocks: &bundle.local_wide_features,
-                    };
-                    if !needs_wide_reselect(source, legalized.x86_deployment_features, Some(&proof))
-                    {
-                        record(&mut callers, bundle);
-
-                        continue;
-                    }
-                    let (declarations, inputs) = source.native_layout_inputs();
-                    let replacement = scalar_graph::build(
-                        index,
-                        source,
-                        &native_geometry
-                            .get(declarations, inputs)
-                            .ok_or_else(SelectedInstructionError::custody)?,
-                        scalar_graph::SelectionContext {
-                            constraints,
-                            environment,
-                            call_key_index: &call_key_index,
-                            backings: &backings,
-                            input: &selection,
-                            wide_features: Some(proof),
-                            normalize_entry_integers: base_contracts
-                                .requires_entry_integer_normalization(source.machine),
-                            defer_contracts,
-                            target_facts,
-                        },
-                        &mut reselect_scratch,
-                        &mut instructions,
-                    )?;
-
-                    **bundle = replacement;
-                    record(&mut callers, bundle);
-                }
-                Ok::<_, SelectedInstructionError>(callers)
-            },
-        );
-        for part in parts {
-            facts.push(part?);
-        }
-    }
-    let updates =
-        caller_ranges::resolve(&expected, facts).ok_or_else(SelectedInstructionError::custody)?;
-    if defer_loops {
-        let mut jobs: Vec<_> = bundles.iter_mut().zip(entries).collect();
-        let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
-            &mut jobs,
-            |chunk| {
-                for (bundle, entry) in chunk {
-                    updates.apply(bundle);
-                    let mut input = *legalized;
-                    input.x86_deployment_features = *entry;
-                    vectorize_deferred_loops(bundle, &input, constraints, environment)?;
-                }
-                Ok::<_, SelectedInstructionError>(())
-            },
-        );
-        for part in parts {
-            part?;
-        }
-    }
-    // Move straight into the paged selected store without staging another
-    // program-sized Vec of function headers.
-    let mut selected_value_ranges = Vec::new();
-    let functions = bundles
-        .into_iter()
-        .map(|mut bundle| {
-            if !defer_loops {
-                updates.apply(&mut bundle);
-            }
-            if let Some(ranges) = bundle.transport.selected_value_ranges {
-                selected_value_ranges.push((bundle.function.machine, ranges));
-            }
-            bundle.function
-        })
-        .collect();
-    let contracts =
-        std::sync::Arc::new(base_contracts.with_selected_value_ranges(selected_value_ranges));
-    Ok(SelectedInstructionPlan {
-        contracts,
-        psi: target.psi,
-        work_schedule: target.work_schedule,
-        target: target.target,
-        entry: target.entry,
-        functions,
-    })
-}
 
 /// Deferred selection has already projected scalar and caller facts by the
 /// time dispatch proves which vector widths are available.
@@ -357,24 +53,6 @@ fn block_needs_wide_reselect<'a>(
         })
 }
 
-#[cfg(feature = "test-support")]
-pub(crate) fn needs_wide_reselect(
-    source: &legalized_operations::LegalizedScalarFunction,
-    deployment: target::X86FeatureSet,
-    proof: Option<&scalar_graph::WideFeatures<'_>>,
-) -> bool {
-    let deployment = deployment.with_implied();
-    source.blocks.iter().enumerate().any(|(index, block)| {
-        let available = proof.map(|proof| proof.at(index).with_implied());
-        block_needs_wide_reselect(
-            block.structural_parameters.is_empty(),
-            block.instructions.iter().map(|row| &row.kind),
-            deployment,
-            available,
-        )
-    })
-}
-
 pub(crate) fn needs_wide_reselect_slab(
     slab: &legalized_operations::LegalizedSlab,
     deployment: target::X86FeatureSet,
@@ -410,7 +88,6 @@ pub(crate) fn scan_plan_streaming_facts_in<
     Workers: legalized_operations::function_ranges::FunctionRanges,
 >(
     legalized: &BoundExecutionPlan<'_>,
-    sources: &[&legalized_operations::LegalizedScalarFunction],
     slabs: &[&legalized_operations::LegalizedSlab],
 ) -> PlanStreamingFacts {
     use legalized_operations::LegalizedScalarInstructionKind;
@@ -433,26 +110,19 @@ pub(crate) fn scan_plan_streaming_facts_in<
         entries.push(machine);
     }
     let parts =
-        legalized_operations::function_ranges::map_ranges::<Workers, _>(sources.len(), |range| {
+        legalized_operations::function_ranges::map_ranges::<Workers, _>(slabs.len(), |range| {
             let mut local_entries = Vec::new();
             let mut local_code_layout = Vec::new();
             let mut local_dispatch = false;
             let mut local_probe = false;
             let mut local_fixed_activations = false;
             for index in range {
-                let function = sources[index];
-                let slab = slabs.get(index);
-                if let Some(body) = slab {
-                    local_fixed_activations |= body
-                        .cold_foreign_calls
-                        .iter()
-                        .any(|call| call.binding.fixed_activation().is_some());
-                }
-                for kind in function
-                    .instructions()
-                    .map(|row| &row.kind)
-                    .chain(slab.into_iter().flat_map(|body| &body.cold_structural))
-                {
+                let body = slabs[index];
+                local_fixed_activations |= body
+                    .cold_foreign_calls
+                    .iter()
+                    .any(|call| call.binding.fixed_activation().is_some());
+                for kind in &body.cold_structural {
                     match kind {
                         // MachineAddress reads the entry from the same native layout
                         // record. Both queries need instruction spans after streaming.
@@ -463,13 +133,6 @@ pub(crate) fn scan_plan_streaming_facts_in<
                         } => {
                             local_entries.push(*machine);
                             local_code_layout.push(*machine);
-                        }
-                        LegalizedScalarInstructionKind::NormalizedForeignCall(call)
-                            if !local_fixed_activations =>
-                        {
-                            if call.binding.fixed_activation().is_some() {
-                                local_fixed_activations = true;
-                            }
                         }
                         LegalizedScalarInstructionKind::RegisterAccess { event, .. } => {
                             if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {

@@ -12,7 +12,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 use crate::instruction_selection::selection::primitive_local_input::{
-    read_geometry, read_storage_codec, read_storage_fragments,
+    read_geometry_parts, read_storage_codec_parts, read_storage_fragments,
 };
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
 use selected_instructions::{LocalStorageSlotId, SelectedInstructionKind};
@@ -105,7 +105,7 @@ pub(crate) fn read(
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let (place, byte_offset, pointer_slots) =
-        read_geometry(source, row).ok_or_else(|| invalid())?;
+        read_geometry_parts(source, &row.kind, row.result).ok_or_else(|| invalid())?;
     let definition = row.result.ok_or_else(|| invalid())?;
     // Reading the length of a view with an empty path inspects the descriptor header
     // itself rather than dereferencing its backing data pointer.
@@ -371,7 +371,7 @@ pub(crate) fn read(
     let (pointer, leaf_index) =
         cross_references(builder, row, place, pointer, indices, pointer_slots)?;
     let indices = &indices[leaf_index..];
-    if let Some(fragments) = read_storage_fragments(source, row) {
+    if let Some(fragments) = read_storage_fragments(source, &row.kind) {
         let pointer = scale(builder, row, place, byte_offset, pointer, indices)?;
         return super::super::fragmented_scalar::read(
             builder,
@@ -381,7 +381,7 @@ pub(crate) fn read(
             fragments,
         );
     }
-    let codec = read_storage_codec(source, row).ok_or_else(|| invalid())?;
+    let codec = read_storage_codec_parts(source, &row.kind, row.result).ok_or_else(|| invalid())?;
     let canonical =
         runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
             .ok_or_else(|| invalid())?;
@@ -521,10 +521,10 @@ fn read_from_fragments(
         return Err(invalid());
     }
     let definition = row.result.ok_or_else(invalid)?;
-    if read_storage_fragments(source, row).is_some() {
+    if read_storage_fragments(source, &row.kind).is_some() {
         return Err(invalid());
     }
-    let codec = read_storage_codec(source, row).ok_or_else(invalid)?;
+    let codec = read_storage_codec_parts(source, &row.kind, row.result).ok_or_else(invalid)?;
     let canonical =
         runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
             .ok_or_else(invalid)?;
@@ -880,11 +880,12 @@ fn projected_address(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let (place, byte_offset, slots) = read_geometry(source, row).ok_or_else(|| {
-        SelectedInstructionError::custody_because(
-            "storage address lost its checked referent geometry",
-        )
-    })?;
+    let (place, byte_offset, slots) = read_geometry_parts(source, &row.kind, row.result)
+        .ok_or_else(|| {
+            SelectedInstructionError::custody_because(
+                "storage address lost its checked referent geometry",
+            )
+        })?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -1028,7 +1029,7 @@ pub(crate) fn global_descriptor_table(
         return Err(invalid());
     }
     let address = projected_address(source, builder, row)?;
-    let (_, offset, _) = read_geometry(source, row).ok_or_else(invalid)?;
+    let (_, offset, _) = read_geometry_parts(source, &row.kind, row.result).ok_or_else(invalid)?;
     memory(builder, row, place, offset, byte_count, role)?;
     let access_prov = super::super::provenance_for(builder, row);
     builder.emit(

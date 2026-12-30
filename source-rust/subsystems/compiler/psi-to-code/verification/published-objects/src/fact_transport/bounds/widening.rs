@@ -2,9 +2,9 @@
 
 #![deny(clippy::wildcard_enum_match_arm)]
 use super::{build_vreg_source_value_table, extract_selected_exact_instruction};
-use legalized_operations::{
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-};
+#[cfg(test)]
+use legalized_operations::LegalizedScalarInstruction;
+use legalized_operations::{LegalizedScalarInstructionKind, native_geometry::NativeRow};
 use operation_evidence::provenance::ValueDefinitionSite;
 use selected_instructions::{
     SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
@@ -20,11 +20,11 @@ type VerifiedSite = (MachineId, OperationId, ObligationId, [u8; 32]);
 
 type SelectedRead = (ValueId, Option<(ScalarType, ValueDefinitionSite)>);
 
-fn widening(row: &LegalizedScalarInstruction) -> Option<(ValueId, ValueId, ClosedScalarType)> {
+fn widening(row: NativeRow<'_>) -> Option<(ValueId, ValueId, ClosedScalarType)> {
     let LegalizedScalarInstructionKind::IntegerWiden {
         operand,
         source_type,
-    } = row.kind
+    } = *row.kind()
     else {
         return None;
     };
@@ -217,7 +217,7 @@ fn compute_unnormalized_entry_taint(selected: &SelectedFunction) -> Vec<bool> {
 }
 
 pub(super) fn collect(
-    function: &LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
     inlined_origins: Option<&abstract_operations::InlinedProvenanceOrigins>,
     plan: &SelectedInstructionPlan,
     single_edge: &[(MachineId, ValueId, ValueId)],
@@ -226,7 +226,7 @@ pub(super) fn collect(
     let machine = function.machine;
     if !function.instructions().any(|row| {
         matches!(
-            row.kind,
+            *row.kind(),
             LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::IntegerExactCast { .. }
         )
@@ -295,11 +295,8 @@ pub(super) fn collect(
         .chain(
             function
                 .block_parameters()
-                .chain(
-                    function
-                        .instructions()
-                        .filter_map(|row| row.result.as_ref()),
-                )
+                .copied()
+                .chain(function.instructions().filter_map(|row| row.result))
                 .map(|row| (row.value, row.scalar_type, row.definition_site)),
         )
         .collect();
@@ -322,7 +319,7 @@ pub(super) fn collect(
 fn verified_aliases<'a>(
     machine: MachineId,
     inlined_origins: Option<&abstract_operations::InlinedProvenanceOrigins>,
-    instructions: impl Iterator<Item = &'a LegalizedScalarInstruction>,
+    instructions: impl Iterator<Item = NativeRow<'a>>,
     single_edge: &[(MachineId, ValueId, ValueId)],
     evidence: &[VerifiedSite],
     definitions: &[(ValueId, ClosedScalarType, ValueDefinitionSite)],
@@ -367,7 +364,7 @@ fn verified_aliases<'a>(
             source_type,
             obligation,
             accepted_fact,
-        } = row.kind
+        } = *row.kind()
         else {
             continue;
         };
@@ -464,7 +461,7 @@ mod tests {
         let result = ValueId::new(2).unwrap();
         let integer = |sign, bits| ClosedIntegerType::new(sign, bits).unwrap();
         let conversion = |source_type, target| {
-            widening(&LegalizedScalarInstruction {
+            let row = LegalizedScalarInstruction {
                 operation: OperationId::new(1).unwrap(),
                 result: Some(LegalizedValueDefinition {
                     value: result,
@@ -484,7 +481,12 @@ mod tests {
                     output: 0,
                 },
                 ownership: Vec::new().into(),
-            })
+            };
+            widening(
+                crate::fact_transport::fixture_instruction(&row)
+                    .rows(0)
+                    .at(0),
+            )
         };
         for sign in [Unsigned, Signed] {
             let narrow = integer(sign, 32);
@@ -544,7 +546,11 @@ mod tests {
             verified_aliases(
                 machine,
                 None,
-                std::iter::once(&cast),
+                std::iter::once(
+                    crate::fact_transport::fixture_instruction(&cast)
+                        .rows(0)
+                        .at(0),
+                ),
                 &[],
                 seals,
                 &definitions,

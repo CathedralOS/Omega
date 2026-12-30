@@ -20,8 +20,12 @@ pub(crate) fn establish(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let fields = crate::instruction_selection::selection::record_input::fields(source, row)
-        .ok_or_else(|| invalid())?;
+    let fields = crate::instruction_selection::selection::record_input::fields(
+        source,
+        Some(&row.kind),
+        row.result,
+    )
+    .ok_or_else(|| invalid())?;
     let LegalizedScalarInstructionKind::EstablishRecord {
         result,
         fields: initializers,

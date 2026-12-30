@@ -274,7 +274,12 @@ impl<'a> ImmediateConstants<'a> {
             publication,
             byte_slice_aliases,
             absorbed_branch_constants,
-            super::scoped_ranges::ScopedValueRanges::analyze(source, proved_ranges, None),
+            super::scoped_ranges::ScopedValueRanges::analyze_with_scratch(
+                source,
+                proved_ranges,
+                None,
+                &mut Default::default(),
+            ),
             ImmediateFoldingPolicy::all(),
         )
     }
@@ -430,7 +435,8 @@ impl<'a> ImmediateConstants<'a> {
                 && (!is_branch_compare || block.terminator.cleanup_calls().next().is_none());
             let Some(constant_value) = selected_constant_for(
                 &FoldInput {
-                    row: instruction,
+                    operation: instruction.operation,
+                    result: instruction.result,
                     kind: &instruction.kind(),
                 },
                 &constants,
@@ -688,24 +694,19 @@ fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
 }
 
 struct FoldInput<'a> {
-    row: legalized_operations::native_geometry::NativeRow<'a>,
+    operation: semantic_vocabulary::OperationId,
+    result: Option<legalized_operations::LegalizedValueDefinition>,
     kind: &'a LegalizedScalarInstructionKind,
 }
 impl<'a> From<&'a legalized_operations::LegalizedScalarInstruction> for FoldInput<'a> {
     fn from(input: &'a legalized_operations::LegalizedScalarInstruction) -> Self {
         Self {
-            row: input.into(),
+            operation: input.operation,
+            result: input.result,
             kind: &input.kind,
         }
     }
 }
-impl<'a> std::ops::Deref for FoldInput<'a> {
-    type Target = legalized_operations::native_geometry::NativeRow<'a>;
-    fn deref(&self) -> &Self::Target {
-        &self.row
-    }
-}
-
 fn match_exact_add_subtract_immediate<'a>(
     instruction: &FoldInput<'_>,
     constants: &ConstantTable<'a>,
@@ -1034,7 +1035,7 @@ fn match_static_compare<'b, 'a>(
     if constants.get(left).is_some() && constants.get(right).is_some() {
         return None;
     }
-    let decided = scoped_ranges.decided_comparison(instruction.row)?;
+    let decided = scoped_ranges.decided_comparison(instruction.kind, instruction.result)?;
     let folded_entry = constants.get(right).or_else(|| constants.get(left));
     Some((decided, folded_entry))
 }

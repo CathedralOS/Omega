@@ -4,9 +4,8 @@
 use super::*;
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
 use legalized_operations::{
-    LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
-    LegalizedStructuralContract,
+    LegalizedScalarInstruction, LegalizedScalarReturn, LegalizedScalarReturnValue,
+    LegalizedScalarTerminator, LegalizedStructuralContract,
 };
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType,
@@ -38,7 +37,7 @@ fn result() -> StructuralOperationResult {
 
 // These rows exercise only the current-form storage-origin query. The
 // unused binding commitments are fixture data, not an admitted product.
-fn fixture(bits: u16) -> LegalizedScalarFunction {
+fn fixture(bits: u16) -> crate::test_support::fixtures::FunctionFixture {
     let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, bits).unwrap());
     let declarations = [
         StructuralTypeShape::PrimitiveScalar(scalar),
@@ -120,7 +119,7 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
         callbacks: std::sync::Arc::from([]),
         descriptor_input: None,
     };
-    LegalizedScalarFunction {
+    crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -149,7 +148,7 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
             published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: BlockId::new(1).unwrap(),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(1).unwrap(),
             parameters: Vec::new(),
             structural_parameters: std::sync::Arc::from([]),
@@ -178,7 +177,9 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
     }
 }
 
-fn call(function: &mut LegalizedScalarFunction) -> &mut LegalizedNormalizedForeignCall {
+fn call(
+    function: &mut crate::test_support::fixtures::FunctionFixture,
+) -> &mut LegalizedNormalizedForeignCall {
     let I::NormalizedForeignCall(call) = &mut function.blocks[0].instructions[0].kind else {
         panic!("foreign result fixture");
     };
@@ -186,7 +187,7 @@ fn call(function: &mut LegalizedScalarFunction) -> &mut LegalizedNormalizedForei
 }
 
 fn origins(
-    function: &LegalizedScalarFunction,
+    function: &crate::test_support::fixtures::FunctionFixture,
     path: Vec<StructuralPathSegment>,
 ) -> Result<Option<Vec<ScalarStorageOrigin>>, SelectedInstructionError> {
     let declarations = &function.structural.as_ref().unwrap().structural_types;
@@ -196,7 +197,10 @@ fn origins(
     )
     .unwrap();
     scalar_storage_origins(
-        &crate::instruction_selection::native_geometry::NativeInput::new(function, &geometry),
+        &crate::instruction_selection::native_geometry::NativeInput::new(
+            &crate::test_support::fixture_slab(function.clone()),
+            &geometry,
+        ),
         &StructuralArgument {
             place: result().place,
             access: StructuralAccess::SharedBorrow,
@@ -540,8 +544,9 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
         target::NativeTarget::macos_x64(),
     )
     .unwrap();
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let input =
-        crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+        crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
     let rebased_coordinate =
         reference_backing_coordinate(&input, reference_id, &parent, &suffix).unwrap();
     assert_eq!(rebased_coordinate.place, parameter_place);
@@ -554,8 +559,9 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
         target::NativeTarget::macos_x64(),
     )
     .unwrap();
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let input =
-        crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+        crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
     assert!(matches!(
         reference_backing_coordinate(&input, reference_id, &parent, &suffix),
         Err(SelectedInstructionError::SourceCustodyMismatch { .. })

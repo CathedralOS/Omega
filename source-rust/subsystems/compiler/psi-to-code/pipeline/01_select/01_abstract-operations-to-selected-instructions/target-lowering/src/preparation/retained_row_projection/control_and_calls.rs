@@ -331,8 +331,6 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
         retained.target_operation_count(),
         prepared.target_operation_count()
     );
-    let mut prepared = prepared;
-    prepared.materialize_scalar_functions::<legalized_operations::function_ranges::SingleRange>();
     assert_eq!(retained, prepared);
 
     // The selector-free helper has a representable operand. Only separately

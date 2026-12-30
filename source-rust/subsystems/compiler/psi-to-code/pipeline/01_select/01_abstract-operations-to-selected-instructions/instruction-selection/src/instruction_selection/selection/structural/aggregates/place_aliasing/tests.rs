@@ -7,10 +7,9 @@ use calling_conventions::{
     CallSignature, CallingPolicy, ValueClass, ValueShape, evaluate_call_plan,
 };
 use legalized_operations::{
-    LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-    LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
-    LegalizedStructuralContract,
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
+    LegalizedScalarReturnValue, LegalizedScalarSuccessor, LegalizedScalarTerminator,
+    LegalizedStructuralBinding, LegalizedStructuralContract,
 };
 use operation_evidence::provenance::EffectLink;
 use operation_operands::structural_stores::{StructuralCopyPath, StructuralWindowRoot};
@@ -112,7 +111,7 @@ fn test_shape() -> ValueShape {
 fn analyze_blocks(
     element_type: StructuralTypeId,
     array_type: StructuralTypeId,
-    blocks: Vec<LegalizedScalarBlock>,
+    blocks: Vec<crate::test_support::fixtures::BlockFixture>,
 ) -> PlaceAliasingFacts {
     let entry_block = blocks[0].id;
     let call_plan = evaluate_call_plan(
@@ -123,7 +122,7 @@ fn analyze_blocks(
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -141,13 +140,14 @@ fn analyze_blocks(
         }),
         blocks,
     };
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let geometries = NativeGeometries::new(
-        std::iter::once(function.native_layout_inputs()),
+        std::iter::once(fixture.header().native_layout_inputs()),
         NativeTarget::host(),
     )
     .unwrap();
-    let (declaration, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     PlaceAliasingFacts::analyze(&source, false)
 }
 
@@ -182,7 +182,7 @@ fn deferred_local_aliases_across_single_predecessor_jump() {
         element_type,
         structural_type_id,
         vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -222,7 +222,7 @@ fn deferred_local_aliases_across_single_predecessor_jump() {
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -293,7 +293,7 @@ fn deferred_local_rejects_second_store_or_intervening_read() {
     let two_stores = analyze_blocks(
         element_type,
         structural_type_id,
-        vec![LegalizedScalarBlock {
+        vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -329,7 +329,7 @@ fn deferred_local_rejects_second_store_or_intervening_read() {
     let intervening = analyze_blocks(
         element_type,
         structural_type_id,
-        vec![LegalizedScalarBlock {
+        vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -390,7 +390,7 @@ fn linear_and_block_parameter_places_never_alias() {
         element_type,
         structural_type_id,
         vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -444,7 +444,7 @@ fn linear_and_block_parameter_places_never_alias() {
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([StructuralParameterDeclaration {
@@ -613,7 +613,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
         descriptor_origins: std::sync::Arc::from([]),
         access_bindings: std::sync::Arc::from([]),
     };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -644,7 +644,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
         }),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -677,13 +677,14 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
             terminator: ret_unit(1),
         }],
     };
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let geometries = NativeGeometries::new(
-        std::iter::once(function.native_layout_inputs()),
+        std::iter::once(fixture.header().native_layout_inputs()),
         NativeTarget::host(),
     )
     .unwrap();
-    let (declaration, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(facts.is_fragment_eligible(frag_place));
     assert!(facts.is_immutable_result(borrowed_place));
@@ -859,7 +860,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             },
         )
     };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -897,7 +898,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
         }),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -933,13 +934,14 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             terminator: ret_unit(1),
         }],
     };
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let geometries = NativeGeometries::new(
-        std::iter::once(function.native_layout_inputs()),
+        std::iter::once(fixture.header().native_layout_inputs()),
         NativeTarget::host(),
     )
     .unwrap();
-    let (declaration, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     // Positive: `good_dest` is overwritten by a full-extent store from a fragment-backed
     // call result with no intervening mention, so its zero-fill is dead.
@@ -964,7 +966,9 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
     let op_local = OperationId::new(2).unwrap();
     let op_copy = OperationId::new(6).unwrap();
 
-    let make_fn = |return_shape: ValueShape, extra_use: bool| -> LegalizedScalarFunction {
+    let make_fn = |return_shape: ValueShape,
+                   extra_use: bool|
+     -> crate::test_support::fixtures::FunctionFixture {
         let mut instructions = vec![
             test_instruction(
                 1,
@@ -1084,7 +1088,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                 },
             });
         }
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1100,7 +1104,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -1132,19 +1136,27 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
     // Positive: 16B aggregate returned in two 64-bit GPRs through a deferred local.
     let target = NativeTarget::macos_arm64();
     let positive = make_fn(shape, false);
-    let geometries =
-        NativeGeometries::new(std::iter::once(positive.native_layout_inputs()), target).unwrap();
-    let (declaration, inputs) = positive.native_layout_inputs();
-    let source = NativeFunction::new(&positive, geometries.get(declaration, inputs).unwrap());
+    let fixture = crate::test_support::fixture_slab(positive.clone());
+    let geometries = NativeGeometries::new(
+        std::iter::once(fixture.header().native_layout_inputs()),
+        target,
+    )
+    .unwrap();
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(facts.packed_result_returns_in_gprs(&source, op_packed, packed, 16));
 
     // Negative: extra non-return borrow of `packed` requires a real stack slot.
     let extra = make_fn(shape, true);
-    let geometries =
-        NativeGeometries::new(std::iter::once(extra.native_layout_inputs()), target).unwrap();
-    let (declaration, inputs) = extra.native_layout_inputs();
-    let source = NativeFunction::new(&extra, geometries.get(declaration, inputs).unwrap());
+    let fixture = crate::test_support::fixture_slab(extra.clone());
+    let geometries = NativeGeometries::new(
+        std::iter::once(fixture.header().native_layout_inputs()),
+        target,
+    )
+    .unwrap();
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(!facts.packed_result_returns_in_gprs(&source, op_packed, packed, 16));
 
@@ -1157,10 +1169,14 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
         },
         false,
     );
-    let geometries =
-        NativeGeometries::new(std::iter::once(hfa.native_layout_inputs()), target).unwrap();
-    let (declaration, inputs) = hfa.native_layout_inputs();
-    let source = NativeFunction::new(&hfa, geometries.get(declaration, inputs).unwrap());
+    let fixture = crate::test_support::fixture_slab(hfa.clone());
+    let geometries = NativeGeometries::new(
+        std::iter::once(fixture.header().native_layout_inputs()),
+        target,
+    )
+    .unwrap();
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(!facts.packed_result_returns_in_gprs(&source, op_packed, packed, 16));
 }
@@ -1258,7 +1274,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
         let target = NativeTarget::host();
         let call_plan =
             evaluate_call_plan(CallingPolicy::native_for_target(target), &signature).unwrap();
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1297,7 +1313,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: block_1,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -1328,7 +1344,7 @@ work: Vec::new().into(),
 ownership: Vec::new().into(),
                     },
                 },
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: block_2,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -1370,25 +1386,27 @@ ownership: Vec::new().into(),
 
     // Positive: `prod_tmp` -> deferred store into `prod_local` (established in b1) -> packed add in b2.
     let positive = make_fn(false);
+    let fixture = crate::test_support::fixture_slab(positive.clone());
     let geometries = NativeGeometries::new(
-        std::iter::once(positive.native_layout_inputs()),
+        std::iter::once(fixture.header().native_layout_inputs()),
         NativeTarget::host(),
     )
     .unwrap();
-    let (declaration, inputs) = positive.native_layout_inputs();
-    let source = NativeFunction::new(&positive, geometries.get(declaration, inputs).unwrap());
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(facts.packed_result_is_local_vector_only(&source, op_udot, prod_tmp, admits));
 
     // Negative: `prod_local` escapes into the block terminator `Return`.
     let escaping = make_fn(true);
+    let fixture = crate::test_support::fixture_slab(escaping.clone());
     let geometries = NativeGeometries::new(
-        std::iter::once(escaping.native_layout_inputs()),
+        std::iter::once(fixture.header().native_layout_inputs()),
         NativeTarget::host(),
     )
     .unwrap();
-    let (declaration, inputs) = escaping.native_layout_inputs();
-    let source = NativeFunction::new(&escaping, geometries.get(declaration, inputs).unwrap());
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(!facts.packed_result_is_local_vector_only(&source, op_udot, prod_tmp, admits));
 }
@@ -1542,7 +1560,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
         } else {
             LegalizedScalarTerminator::Return(returned)
         };
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1565,7 +1583,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -1573,13 +1591,14 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                 terminator,
             }],
         };
+        let fixture = crate::test_support::fixture_slab(function.clone());
         let geometries = NativeGeometries::new(
-            std::iter::once(function.native_layout_inputs()),
+            std::iter::once(fixture.header().native_layout_inputs()),
             NativeTarget::host(),
         )
         .unwrap();
-        let (declaration, inputs) = function.native_layout_inputs();
-        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+        let (declaration, inputs) = fixture.header().native_layout_inputs();
+        let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
         PlaceAliasingFacts::analyze(&source, false)
     };
 
@@ -1754,7 +1773,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     let facts = analyze_blocks(
         element_type,
         array_type,
-        vec![LegalizedScalarBlock {
+        vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -1774,7 +1793,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     let facts = analyze_blocks(
         element_type,
         array_type,
-        vec![LegalizedScalarBlock {
+        vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -1793,7 +1812,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     let facts = analyze_blocks(
         element_type,
         array_type,
-        vec![LegalizedScalarBlock {
+        vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -1813,7 +1832,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
         element_type,
         array_type,
         vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -1834,7 +1853,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -1919,7 +1938,7 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
     .unwrap();
 
     let analyze_case = |instructions: Vec<LegalizedScalarInstruction>| {
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1935,7 +1954,7 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([parameter_declaration.clone()]),
@@ -1943,13 +1962,14 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
                 terminator: ret_unit(1),
             }],
         };
+        let fixture = crate::test_support::fixture_slab(function.clone());
         let geometries = NativeGeometries::new(
-            std::iter::once(function.native_layout_inputs()),
+            std::iter::once(fixture.header().native_layout_inputs()),
             NativeTarget::host(),
         )
         .unwrap();
-        let (declaration, inputs) = function.native_layout_inputs();
-        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+        let (declaration, inputs) = fixture.header().native_layout_inputs();
+        let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
         PlaceAliasingFacts::analyze(&source, false)
     };
 
@@ -2110,7 +2130,7 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
             projected_qualifications: Vec::new().into(),
             additional_input_qualifications: Vec::new().into(),
         };
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -2139,7 +2159,7 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -2147,14 +2167,15 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
                 terminator: ret_unit(1),
             }],
         };
+        let fixture = crate::test_support::fixture_slab(function.clone());
         let geometries = NativeGeometries::new(
-            std::iter::once(function.native_layout_inputs()),
+            std::iter::once(fixture.header().native_layout_inputs()),
             NativeTarget::linux_x64(),
         )
         .unwrap();
-        let (declaration, inputs) = function.native_layout_inputs();
+        let (declaration, inputs) = fixture.header().native_layout_inputs();
         PlaceAliasingFacts::analyze(
-            &NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap()),
+            &NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap()),
             false,
         )
     };
@@ -2300,7 +2321,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -2316,7 +2337,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
         }),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_id,
             parameters: Vec::new(),
             structural_parameters: Arc::from([destination_parameter]),
@@ -2332,13 +2353,14 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
             terminator: ret_unit(1),
         }],
     };
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let geometries = NativeGeometries::new(
-        std::iter::once(function.native_layout_inputs()),
+        std::iter::once(fixture.header().native_layout_inputs()),
         NativeTarget::host(),
     )
     .unwrap();
-    let (declaration, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&source, true);
     assert!(facts.has_mention_index());
     assert!(facts.is_direct_zero_store_establish(zero_op, zero_place));

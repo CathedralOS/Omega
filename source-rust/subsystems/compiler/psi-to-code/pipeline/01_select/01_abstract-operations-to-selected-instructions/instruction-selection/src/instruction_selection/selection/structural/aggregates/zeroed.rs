@@ -14,8 +14,12 @@ pub(crate) fn establish(
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (established, shape) =
-        crate::instruction_selection::selection::zeroed_structural_input::home(source, row)
-            .ok_or(SelectedInstructionError::custody())?;
+        crate::instruction_selection::selection::zeroed_structural_input::home(
+            source,
+            Some(&row.kind),
+            row.result,
+        )
+        .ok_or(SelectedInstructionError::custody())?;
     if builder
         .transport
         .place_aliasing
@@ -213,9 +217,8 @@ mod tests {
     use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-        LegalizedScalarTerminator, LegalizedStructuralContract,
+        LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
+        LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedStructuralContract,
     };
     use operation_evidence::provenance::EffectLink;
     use selected_instructions::{SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind};
@@ -353,7 +356,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let function = LegalizedScalarFunction {
+            let function = crate::test_support::fixtures::FunctionFixture {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -369,7 +372,7 @@ mod tests {
                     block_entry_claims: std::sync::Arc::from([]),
                     published_service_ceiling: std::sync::Arc::from([]),
                 }),
-                blocks: vec![LegalizedScalarBlock {
+                blocks: vec![crate::test_support::fixtures::BlockFixture {
                     id: block_id,
                     parameters: Vec::new(),
                     structural_parameters: Default::default(),
@@ -386,12 +389,15 @@ mod tests {
                     }),
                 }],
             };
-            let geometries =
-                NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
-                    .unwrap();
-            let (declaration, inputs) = function.native_layout_inputs();
+            let fixture = crate::test_support::fixture_slab(function.clone());
+            let geometries = NativeGeometries::new(
+                std::iter::once(fixture.header().native_layout_inputs()),
+                target,
+            )
+            .unwrap();
+            let (declaration, inputs) = fixture.header().native_layout_inputs();
             let source =
-                NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+                NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
             establish(&source, &row, builder).unwrap();
             kinds = builder.instructions.iter().map(|ins| ins.kind).collect();
         });
@@ -786,7 +792,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let function = LegalizedScalarFunction {
+            let function = crate::test_support::fixtures::FunctionFixture {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -802,7 +808,7 @@ mod tests {
                     block_entry_claims: std::sync::Arc::from([]),
                     published_service_ceiling: std::sync::Arc::from([]),
                 }),
-                blocks: vec![LegalizedScalarBlock {
+                blocks: vec![crate::test_support::fixtures::BlockFixture {
                     id: block_id,
                     parameters: Vec::new(),
                     structural_parameters: std::sync::Arc::from([parameter_declaration]),
@@ -819,12 +825,15 @@ mod tests {
                     }),
                 }],
             };
-            let geometries =
-                NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
-                    .unwrap();
-            let (declaration, inputs) = function.native_layout_inputs();
+            let fixture = crate::test_support::fixture_slab(function.clone());
+            let geometries = NativeGeometries::new(
+                std::iter::once(fixture.header().native_layout_inputs()),
+                target,
+            )
+            .unwrap();
+            let (declaration, inputs) = fixture.header().native_layout_inputs();
             let source =
-                NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+                NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
             builder.transport.place_aliasing =
                 crate::instruction_selection::selection::structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(&source, false);
             let parameter_pointer =

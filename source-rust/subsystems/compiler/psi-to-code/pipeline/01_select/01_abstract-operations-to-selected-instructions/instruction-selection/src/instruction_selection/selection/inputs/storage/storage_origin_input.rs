@@ -847,9 +847,13 @@ fn collect_calls(
                     }
                 }
                 I::BorrowAt { .. } => {
-                    let (result, _, _, codec) =
-                        super::super::reference_input::native_address(function, row)
-                            .ok_or_else(SelectedInstructionError::custody)?;
+                    let (result, _, _, codec) = super::super::reference_input::native_address(
+                        function,
+                        row.structural(),
+                        row.result,
+                        row.operation,
+                    )
+                    .ok_or_else(SelectedInstructionError::custody)?;
                     if result.place != place || result.structural_type != structural_type {
                         return Err(SelectedInstructionError::custody());
                     }
@@ -884,7 +888,7 @@ fn collect_calls(
                     let known_width = if coordinate.path.is_empty()
                         || coordinate.path == [terminal_psi::StructuralPathSegment::Referent]
                     {
-                        establishment(function, row)
+                        establishment(function, row.structural(), row.result, row.operation)
                             .filter(|address| !address.load_codec)
                             .and_then(|address| address.codec)
                             .map(|codec| u32::from(codec.byte_size()))

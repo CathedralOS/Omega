@@ -258,26 +258,6 @@ pub(crate) struct SelectionContext<'a> {
     pub(crate) target_facts: TargetSelectionFacts,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn build(
-    function: usize,
-    source: &legalized_operations::LegalizedScalarFunction,
-    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
-    context: SelectionContext<'_>,
-    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
-    instructions: &mut Vec<SelectedInstruction>,
-) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
-    build_with_facts(
-        function,
-        legalized_operations::native_geometry::NativeBody::new(source),
-        geometry,
-        context,
-        cleanup_scratch,
-        instructions,
-        None,
-    )
-}
-
 struct BodyFacts {
     float: bool,
     call: bool,
@@ -319,7 +299,7 @@ pub(crate) fn build_from_slab(
         context,
         cleanup_scratch,
         instructions,
-        Some(facts),
+        facts,
     )
 }
 
@@ -330,7 +310,7 @@ fn build_with_facts(
     context: SelectionContext<'_>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
-    facts: Option<BodyFacts>,
+    facts: BodyFacts,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source =
         crate::instruction_selection::native_geometry::NativeInput::with_body(source, geometry);
@@ -366,7 +346,7 @@ fn select_function(
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
-    facts: Option<BodyFacts>,
+    facts: BodyFacts,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let SelectionContext {
         constraints,
@@ -466,9 +446,9 @@ fn select_function(
                 semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
             )
         });
-    has_any_scalar_float |= facts.as_ref().is_some_and(|facts| facts.float);
-    let mut has_call_or_invoke = facts.as_ref().is_some_and(|facts| facts.call);
-    let mut has_u64_pow2_const = facts.as_ref().is_some_and(|facts| facts.power_of_two);
+    has_any_scalar_float |= facts.float;
+    let mut has_call_or_invoke = facts.call;
+    let has_u64_pow2_const = facts.power_of_two;
     let mut has_conditional_terminator = false;
     let check_float = target_facts.float_reg_keys.is_some();
     for block in &source.blocks {
@@ -498,42 +478,6 @@ fn select_function(
             )
         {
             has_call_or_invoke = true;
-        }
-        if facts.is_some() {
-            continue;
-        }
-        for row in block.instructions.iter() {
-            if check_float
-                && !has_any_scalar_float
-                && row.result.is_some_and(|result| {
-                    matches!(
-                        result.scalar_type,
-                        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
-                    )
-                })
-            {
-                has_any_scalar_float = true;
-            }
-            if !has_call_or_invoke
-                && matches!(
-                    *row.kind(),
-                    LegalizedScalarInstructionKind::Call(_)
-                        | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-                        | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
-                )
-            {
-                has_call_or_invoke = true;
-            }
-            if input.remainder_mask
-                && !has_u64_pow2_const
-                && let LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(divisor)) =
-                    *row.kind()
-                && let Ok(divisor) = u64::try_from(divisor)
-                && divisor.is_power_of_two()
-                && row.result.is_some()
-            {
-                has_u64_pow2_const = true;
-            }
         }
     }
     let call_tables = if has_call_or_invoke {
@@ -642,10 +586,7 @@ fn select_function(
     } else {
         ieee_float_arithmetic::ScalarFloatPlan::empty_with_keys(target_facts.float_reg_keys)
     };
-    builder.conversion_alias_plan = if facts
-        .as_ref()
-        .is_none_or(|facts| facts.conversion_candidate)
-    {
+    builder.conversion_alias_plan = if facts.conversion_candidate {
         integer_conversion::ConversionAliasPlan::analyze(
             source,
             &assembly_values,
@@ -692,7 +633,7 @@ fn select_function(
         power_of_two_multiply_or_divide: input.target_instruction_fusion,
         static_compare: input.target_scalar_cleanup,
     };
-    let immediate_constants = if facts.as_ref().is_none_or(|facts| facts.constants) {
+    let immediate_constants = if facts.constants {
         integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
             source,
             immediate_capabilities,
@@ -1113,7 +1054,7 @@ fn select_function(
                 continue;
             }
             let operation_storage = input_row.instruction(&cleanup_scratch.emission);
-            let operation = operation_storage.as_ref();
+            let operation = &operation_storage;
             if let LegalizedScalarInstructionKind::PortWrite {
                 service,
                 port,
@@ -1560,7 +1501,7 @@ fn select_function(
                     LegalizedScalarInstructionKind::Compare { .. } => {
                         if immediate_constants
                             .boolean_guards()
-                            .get(operation)
+                            .get(input_row)
                             .is_some()
                         {
                             continue;
@@ -1894,7 +1835,7 @@ fn select_function(
     }
     let local_wide_features = if wide_features.is_none()
         && environment.target().architecture == target::Architecture::X86_64
-        && facts.as_ref().is_none_or(|facts| facts.packed_op)
+        && facts.packed_op
         && source.blocks.iter().any(|block| {
             block
                 .instructions

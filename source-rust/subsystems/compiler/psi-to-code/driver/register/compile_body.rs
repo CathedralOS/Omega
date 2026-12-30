@@ -1,6 +1,6 @@
 //! Run stages 03 through 15 for application entries and private callables.
 //! Hosted `x86_64` and `aarch64` bodies stream stages 04 through 08 per function
-//! (in bottom-up IPRA waves when IPRA is active) so `LegalizedScalarFunction`,
+//! (in bottom-up IPRA waves when IPRA is active) so `LegalizedSlab`,
 //! `SelectedFunction`, `FunctionLiveness`, `FunctionLiveRanges`,
 //! `FunctionRegisterHomes`, `MachineRows`, `SelectedFormEncoding`,
 //! `ResolvedSelectedFunctionLayout`, and `FunctionFragment` are dropped
@@ -226,7 +226,7 @@ pub(crate) trait FunctionEmitter: Send + Sized {
     type Selected;
     fn select(
         &mut self,
-        source: &legalized_operations::LegalizedScalarFunction,
+        source: &legalized_operations::LegalizedSlab,
     ) -> Result<Self::Selected, String>;
     fn count(function: &Self::Selected) -> u64;
     fn optimize(function: &mut Self::Selected);
@@ -241,12 +241,12 @@ pub(crate) struct EmittedRange<Output> {
 }
 
 enum Sources<'a> {
-    Owned(&'a mut [legalized_operations::LegalizedScalarFunction]),
-    Retained(&'a [legalized_operations::LegalizedScalarFunction]),
+    Owned(&'a mut [legalized_operations::LegalizedSlab]),
+    Retained(&'a [legalized_operations::LegalizedSlab]),
 }
 
 impl Sources<'_> {
-    fn rows(&self) -> &[legalized_operations::LegalizedScalarFunction] {
+    fn rows(&self) -> &[legalized_operations::LegalizedSlab] {
         match self {
             Self::Owned(rows) => rows,
             Self::Retained(rows) => rows,
@@ -271,11 +271,7 @@ pub(crate) fn stream_functions<Output: FunctionEmitter>(
                 StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
                 || output.select(source),
                 |result| {
-                    let count = source
-                        .blocks
-                        .iter()
-                        .map(|block| block.instructions.len() as u64)
-                        .sum();
+                    let count = source.ops.len() as u64;
                     match result {
                         Ok(function) => BoundaryCounts::new(
                             count,
@@ -288,10 +284,7 @@ pub(crate) fn stream_functions<Output: FunctionEmitter>(
                 },
             )?;
             if let Sources::Owned(rows) = &mut sources {
-                let consumed = &mut rows[index];
-                consumed.blocks = Vec::new();
-                consumed.structural = None;
-                consumed.provenance = Default::default();
+                rows[index] = Default::default();
             }
             if allocation_error.is_some() {
                 continue;
@@ -342,14 +335,14 @@ pub(crate) fn stream_functions<Output: FunctionEmitter>(
     };
     let outcomes = match Arc::try_unwrap(plan) {
         Ok(prepared) => {
-            let mut functions = prepared.into_plan().scalar_functions;
+            let mut functions = prepared.into_streaming_parts().1;
             legalized_operations::function_ranges::map_chunks_mut::<super::RegisterWorkers, _, _>(
                 &mut functions,
                 |rows| run(Sources::Owned(rows)),
             )
         }
         Err(retained) => {
-            let functions = &retained.plan().scalar_functions;
+            let functions = retained.scalar_slabs();
             map_ranges::<super::RegisterWorkers, _>(functions.len(), |range| {
                 run(Sources::Retained(&functions[range]))
             })
@@ -1052,7 +1045,7 @@ pub(crate) fn stream_physical_body(
 
                 let step_result = (|| -> Result<_, BodyEmissionError> {
                     let timings = &scratch.timings;
-                    // Stage 04: TargetOperations -> SelectedInstructions (drops LegalizedScalarFunction)
+                    // Stage 04: TargetOperations -> SelectedInstructions (drops LegalizedSlab)
                     #[cfg(not(feature = "dag-bytes"))]
                     let sel_out = timings
                         .measure_counted(

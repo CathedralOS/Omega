@@ -124,7 +124,7 @@ pub(super) fn analyze_float64_values(
         for (def_index, instruction) in block.instructions.iter().enumerate() {
             let def_u32 = def_index as u32;
             let is_fp_candidate = matches!(
-                classify_supported_float_op(instruction, target),
+                classify_supported_float_op(&instruction.kind(), target),
                 Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
             );
             let is_call_candidate = matches!(
@@ -178,7 +178,8 @@ pub(super) fn analyze_float64_values(
                 continue;
             }
             let inst_u32 = index as u32;
-            let is_supported_fp = classify_supported_float_op(instruction, target).is_some();
+            let is_supported_fp =
+                classify_supported_float_op(&instruction.kind(), target).is_some();
             let call_ref = instruction.call();
             let is_supported_float_store = matches!(
                 *instruction.kind(),

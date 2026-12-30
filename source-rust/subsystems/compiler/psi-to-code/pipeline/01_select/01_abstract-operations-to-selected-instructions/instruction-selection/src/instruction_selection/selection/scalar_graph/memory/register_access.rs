@@ -257,11 +257,11 @@ mod tests {
         use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
         use crate::instruction_selection::selection::byte_view_homes::ByteViewHomes;
         use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
-        use legalized_operations::LegalizedScalarFunction;
+
         use semantic_vocabulary::{BlockId, PlaceId};
 
         for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
-            let function = LegalizedScalarFunction {
+            let function = crate::test_support::fixtures::FunctionFixture {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -279,7 +279,8 @@ mod tests {
                 blocks: vec![],
             };
             let geometry = NativeGeometry::new(&[], target).unwrap();
-            let source = NativeFunction::new(&function, &geometry);
+            let fixture = crate::test_support::fixture_slab(function.clone());
+            let source = NativeFunction::new(&fixture, &geometry);
             with_builder(target, |builder, base_row| {
                 let root = PlaceId::new(1).unwrap();
                 let backing_pointer = transport_register(builder, root, 0).unwrap();

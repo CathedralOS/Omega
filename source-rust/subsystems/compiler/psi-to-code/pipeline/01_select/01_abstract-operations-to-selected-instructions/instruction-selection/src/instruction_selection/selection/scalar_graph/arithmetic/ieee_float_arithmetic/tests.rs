@@ -64,7 +64,7 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
     let v_mul = ValueId::new(3).unwrap();
     let v_add = ValueId::new(4).unwrap();
     let v_cmp = ValueId::new(5).unwrap();
-    let block = LegalizedScalarBlock {
+    let block = crate::test_support::fixtures::BlockFixture {
         id: BlockId::new(1).unwrap(),
         parameters: vec![],
         structural_parameters: Vec::new().into(),
@@ -104,7 +104,7 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -115,7 +115,9 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
         blocks: vec![block],
     };
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         &[],
         Default::default(),
     );
@@ -123,7 +125,9 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_keys = arm_env.selected_keys();
     let arm_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -142,7 +146,9 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
     let x86_env = register_environment::baseline_target_register_environment(x86_target).unwrap();
     let x86_keys = x86_env.selected_keys();
     let x86_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         x86_target,
         &x86_keys,
         x86_env.constraints(),
@@ -175,7 +181,7 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
     let block_1 = BlockId::new(1).unwrap();
     let block_2 = BlockId::new(2).unwrap();
     let block_3 = BlockId::new(3).unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -189,7 +195,7 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
         entry_block: block_1,
         structural: None,
         blocks: vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: vec![],
                 structural_parameters: Vec::new().into(),
@@ -224,7 +230,7 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
                     ownership: vec![].into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: vec![],
                 structural_parameters: Vec::new().into(),
@@ -243,7 +249,7 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
                     ownership: vec![].into(),
                 }),
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_3,
                 parameters: vec![],
                 structural_parameters: Vec::new().into(),
@@ -270,14 +276,18 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
         ],
     };
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         &[],
         Default::default(),
     );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_keys = arm_env.selected_keys();
     let plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -289,7 +299,9 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
     assert!(plan.is_vec_only(v_sum));
     // Disabling entry vector parameters (e.g. hardware entries) keeps v_param in GPR.
     let no_entry_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -348,7 +360,7 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
         },
         ownership: vec![].into(),
     };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -361,7 +373,7 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
         }],
         entry_block: block_1,
         structural: None,
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -392,14 +404,18 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
         }],
     };
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         &[],
         Default::default(),
     );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_keys = arm_env.selected_keys();
     let plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -447,7 +463,7 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
             },
             ownership: vec![].into(),
         };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -460,7 +476,7 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
         }],
         entry_block: block_1,
         structural: None,
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -493,13 +509,17 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
         }],
     };
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         &[],
         Default::default(),
     );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -516,7 +536,9 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
     // On x86-64, `+0.0` (`vpxor xmm, xmm, xmm`) stays vec_only, while `1.5` stays GPR.
     let x64_env = register_environment::baseline_target_register_environment(x64_target).unwrap();
     let x64_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         x64_target,
         &x64_env.selected_keys(),
         x64_env.constraints(),
@@ -555,7 +577,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
     let v_loop = ValueId::new(2).unwrap();
     let v_sum = ValueId::new(3).unwrap();
     let v_called = ValueId::new(4).unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -569,7 +591,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
         entry_block: block_1,
         structural: None,
         blocks: vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: vec![],
                 structural_parameters: Vec::new().into(),
@@ -594,7 +616,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
                     ownership: vec![].into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: vec![LegalizedValueDefinition {
                     value: v_loop,
@@ -671,13 +693,17 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
         ],
     };
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         &[],
         Default::default(),
     );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -694,7 +720,9 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
 
     // Negative: pinned values must not be promoted to `FLOAT64`.
     let pinned_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -709,7 +737,9 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
     // in XMM (`v_sum` stays vec-only).
     let x64_env = register_environment::baseline_target_register_environment(x64_target).unwrap();
     let x64_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         x64_target,
         &x64_env.selected_keys(),
         x64_env.constraints(),
@@ -744,7 +774,9 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
         }
     }
     let win_x64_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&win_x64_func),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(win_x64_func.clone()),
+        ),
         win_x64_target,
         &win_x64_env.selected_keys(),
         win_x64_env.constraints(),
@@ -773,7 +805,9 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
         }
     }
     let win_sysv_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&win_sysv_func),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(win_sysv_func.clone()),
+        ),
         win_x64_target,
         &win_x64_env.selected_keys(),
         win_x64_env.constraints(),
@@ -869,7 +903,7 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
     let v_loop = ValueId::new(2).unwrap();
     let v_sum = ValueId::new(3).unwrap();
     let v_after = ValueId::new(4).unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -883,7 +917,7 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
         entry_block: block_1,
         structural: None,
         blocks: vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: vec![],
                 structural_parameters: Vec::new().into(),
@@ -942,7 +976,7 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
                     ownership: vec![].into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: vec![LegalizedValueDefinition {
                     value: v_loop,
@@ -976,13 +1010,17 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
         ],
     };
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         &[],
         Default::default(),
     );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -1000,7 +1038,9 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
     // so cross-block float64 residency must stay disabled.
     let x64_env = register_environment::baseline_target_register_environment(x64_target).unwrap();
     let x64_plan = ScalarFloatPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(function.clone()),
+        ),
         x64_target,
         &x64_env.selected_keys(),
         x64_env.constraints(),

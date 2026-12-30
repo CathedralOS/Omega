@@ -134,12 +134,12 @@ fn backing() -> AccessReferenceBacking {
 fn storage_view_function(
     byte_length: u64,
     misaligned: bool,
-) -> legalized_operations::LegalizedScalarFunction {
+) -> crate::test_support::fixtures::FunctionFixture {
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarFunction,
-        LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
-        LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedStructuralContract,
+        LegalizedCallUnitParameter, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+        LegalizedStructuralContract,
     };
     use operation_evidence::provenance::EffectLink;
     use semantic_vocabulary::{
@@ -315,7 +315,7 @@ fn storage_view_function(
         },
         ownership: Vec::new().into(),
     };
-    LegalizedScalarFunction {
+    crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(2).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -354,7 +354,7 @@ fn storage_view_function(
         }),
         call_plan,
         entry_block: BlockId::new(1).unwrap(),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(1).unwrap(),
             parameters: Vec::new(),
             structural_parameters: Vec::new().into(),
@@ -384,7 +384,8 @@ fn storage_view_establishment_keeps_prepared_native_geometry() {
         let function = storage_view_function(length, misaligned);
         let catalog = &function.structural.as_ref().unwrap().structural_types;
         let geometry = NativeGeometry::new(catalog, target::NativeTarget::linux_x64()).unwrap();
-        let prepared = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let prepared = NativeFunction::new(&fixture, &geometry);
         let row = &function.blocks[0].instructions[0];
         let LegalizedScalarInstructionKind::EstablishReference {
             result,
@@ -441,8 +442,13 @@ fn storage_view_establishment_keeps_prepared_native_geometry() {
             .unwrap();
             assert!(
                 super::establishment(
-                    &NativeFunction::new(&wrong_shape, &wrong_geometry),
-                    &wrong_shape.blocks[0].instructions[0]
+                    &NativeFunction::new(
+                        &crate::test_support::fixture_slab(wrong_shape.clone()),
+                        &wrong_geometry
+                    ),
+                    Some(&wrong_shape.blocks[0].instructions[0].kind),
+                    wrong_shape.blocks[0].instructions[0].result,
+                    wrong_shape.blocks[0].instructions[0].operation
                 )
                 .is_none()
             );
@@ -460,13 +466,18 @@ fn storage_view_establishment_keeps_prepared_native_geometry() {
             .unwrap();
             assert!(
                 super::establishment(
-                    &NativeFunction::new(&owned_source, &owned_geometry),
-                    &owned_source.blocks[0].instructions[0]
+                    &NativeFunction::new(
+                        &crate::test_support::fixture_slab(owned_source.clone()),
+                        &owned_geometry
+                    ),
+                    Some(&owned_source.blocks[0].instructions[0].kind),
+                    owned_source.blocks[0].instructions[0].result,
+                    owned_source.blocks[0].instructions[0].operation
                 )
                 .is_none()
             );
         }
-        let address = super::establishment(&prepared, row);
+        let address = super::establishment(&prepared, Some(&row.kind), row.result, row.operation);
         if accepted {
             let address =
                 address.expect("aligned 32-byte field needs its prepared native geometry");
@@ -506,7 +517,8 @@ fn storage_view_ranges_keep_exact_extent_and_projection() {
             target::NativeTarget::linux_x64(),
         )
         .unwrap();
-        let prepared = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let prepared = NativeFunction::new(&fixture, &geometry);
         let row = &function.blocks[0].instructions[0];
         let LegalizedScalarInstructionKind::EstablishReference { source, .. } = &row.kind else {
             unreachable!()
@@ -527,7 +539,7 @@ fn storage_view_ranges_keep_exact_extent_and_projection() {
             assert!(projected.is_none());
             assert!(region.is_none());
         }
-        let address = super::establishment(&prepared, row);
+        let address = super::establishment(&prepared, Some(&row.kind), row.result, row.operation);
         assert_eq!(address.is_some(), accepted, "range end {end}");
         if let Some(address) = address {
             assert_eq!(address.byte_offset, 16);
@@ -575,8 +587,17 @@ fn storage_view_geometry_does_not_grant_validity_or_missing_layout() {
                 calling_conventions::ValueShape::integer(32, 8)
             );
         }
-        let prepared = NativeFunction::new(&function, &geometry);
-        assert!(super::establishment(&prepared, &function.blocks[0].instructions[0]).is_none());
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let prepared = NativeFunction::new(&fixture, &geometry);
+        assert!(
+            super::establishment(
+                &prepared,
+                Some(&function.blocks[0].instructions[0].kind),
+                function.blocks[0].instructions[0].result,
+                function.blocks[0].instructions[0].operation
+            )
+            .is_none()
+        );
     }
 }
 
@@ -655,7 +676,8 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
         ),
         destination,
     };
-    let checked = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let checked = NativeFunction::new(&fixture, &geometry);
     let validate = |source: &NativeFunction<'_>, argument: &TargetStructuralArgument| {
         super::validate_loan(
             source,
@@ -703,7 +725,8 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
     argument.opened_referent = None;
     assert!(validate(&checked, &argument).is_none());
     let ordinary = NativeGeometry::new(&types, target).unwrap();
-    let ordinary = NativeFunction::new(&function, &ordinary);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let ordinary = NativeFunction::new(&fixture, &ordinary);
     assert!(validate(&ordinary, &argument).is_none());
     argument.derivation = indirect(16 + 8);
     validate(&ordinary, &argument).unwrap();
@@ -941,7 +964,8 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
         std::sync::Arc::make_mut(&mut function.blocks[1].structural_parameters)[0].access = access;
         function.blocks[1].instructions[0].kind =
             LegalizedScalarInstructionKind::Call(call.clone().into());
-        let source = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let source = NativeFunction::new(&fixture, &geometry);
         validate_with_resolved_key(
             0,
             &source,
@@ -1105,7 +1129,8 @@ fn slice_field_loan_rejects_an_inline_address_or_a_changed_selector() {
         source: contract.parameters[0].target.placement.clone().into(),
         destination: plan.parameters[0].clone(),
     };
-    let source = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     let operand = LegalizedRuntimeIndexOperand {
         operand: operation_operands::values::AbstractResult {
             value: index,

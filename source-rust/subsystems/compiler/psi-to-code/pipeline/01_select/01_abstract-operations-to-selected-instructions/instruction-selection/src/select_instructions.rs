@@ -22,8 +22,6 @@ pub use selected::OptimizedSelectionPipelineError;
 pub use selected_instruction_body::SelectedInstructionBody;
 
 pub use legalized_operations::function_ranges::FunctionRanges;
-#[cfg(feature = "test-support")]
-use legalized_operations::function_ranges::SingleRange;
 
 pub(crate) fn issue_joined_body_facts(
     semantic: target_vocabulary::publication::SemanticEmissionFacts,

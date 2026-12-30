@@ -642,7 +642,11 @@ pub(super) fn multi_field_vector_record_sources<'op>(
     {
         return None;
     }
-    let record_fields = crate::instruction_selection::selection::record_input::fields(source, row)?;
+    let record_fields = crate::instruction_selection::selection::record_input::fields(
+        source,
+        row.structural(),
+        row.result,
+    )?;
     if record_fields.len() != chunk_count {
         return None;
     }
@@ -1027,7 +1031,8 @@ pub(super) fn instruction_admits_vector_place<'op>(
                     let Some(record_fields) =
                         crate::instruction_selection::selection::record_input::fields(
                             source,
-                            instruction,
+                            instruction.structural(),
+                            instruction.result,
                         )
                     else {
                         return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
@@ -1079,9 +1084,11 @@ pub(super) fn instruction_admits_vector_place<'op>(
             // Memory-backed record (`result.place` is not promoted to vector SSA):
             // `record::establish` stores each owned, unprojected vector field directly
             // via `leaf_copy::copy_operand` -> `emit_store_from_packed_vectors`.
-            let Some(record_fields) =
-                crate::instruction_selection::selection::record_input::fields(source, instruction)
-            else {
+            let Some(record_fields) = crate::instruction_selection::selection::record_input::fields(
+                source,
+                instruction.structural(),
+                instruction.result,
+            ) else {
                 return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
             };
             if record_fields.len() != fields.len() {

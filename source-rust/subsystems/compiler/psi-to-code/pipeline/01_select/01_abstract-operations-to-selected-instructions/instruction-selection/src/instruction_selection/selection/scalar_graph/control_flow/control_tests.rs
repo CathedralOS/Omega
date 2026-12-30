@@ -34,69 +34,72 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
         },
     )
     .unwrap();
-    let make_block = |unused_binding_target_used: bool| LegalizedScalarBlock {
-        id: BlockId::new(1).unwrap(),
-        parameters: vec![],
-        structural_parameters: Vec::new().into(),
-        instructions: vec![LegalizedScalarInstruction {
-            operation: OperationId::new(1).unwrap(),
-            result: Some(LegalizedValueDefinition {
-                value: v_cond,
-                scalar_type: bool_type,
-                definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
-                    block: BlockId::new(1).unwrap(),
-                    node: 0,
+    let make_block =
+        |unused_binding_target_used: bool| crate::test_support::fixtures::BlockFixture {
+            id: BlockId::new(1).unwrap(),
+            parameters: vec![],
+            structural_parameters: Vec::new().into(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: OperationId::new(1).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: v_cond,
+                    scalar_type: bool_type,
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 0,
+                    },
+                }),
+                kind: LegalizedScalarInstructionKind::Compare {
+                    predicate: LegalizedScalarComparison::LessOrEqual,
+                    operand_type: i64_ty,
+                    right_operand_type: i64_ty,
+                    left: v_lhs,
+                    right: v_rhs,
                 },
-            }),
-            kind: LegalizedScalarInstructionKind::Compare {
-                predicate: LegalizedScalarComparison::LessOrEqual,
-                operand_type: i64_ty,
-                right_operand_type: i64_ty,
-                left: v_lhs,
-                right: v_rhs,
-            },
-            work: vec![].into(),
-            effect,
-            ownership: vec![].into(),
-        }],
-        terminator: LegalizedScalarTerminator::Conditional {
-            condition: v_cond,
-            when_true: LegalizedScalarSuccessor {
-                edge: EdgeId::new(1).unwrap(),
-                target: BlockId::new(2).unwrap(),
-                bindings: vec![ValueBinding {
-                    parameter: v_param,
-                    argument: v_cond,
-                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                }],
-                structural_bindings: vec![],
                 work: vec![].into(),
-                cleanup_calls: vec![].into(),
-            },
-            when_false: LegalizedScalarSuccessor {
-                edge: EdgeId::new(2).unwrap(),
-                target: BlockId::new(3).unwrap(),
-                bindings: if unused_binding_target_used {
-                    vec![ValueBinding {
+                effect,
+                ownership: vec![].into(),
+            }],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                    bindings: vec![ValueBinding {
                         parameter: v_param,
-                        argument: v_lhs,
-                        scalar_type: ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Signed, 64).unwrap(),
+                        argument: v_cond,
+                        scalar_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
                         ),
-                    }]
-                } else {
-                    vec![]
+                    }],
+                    structural_bindings: vec![],
+                    work: vec![].into(),
+                    cleanup_calls: vec![].into(),
                 },
-                structural_bindings: vec![],
-                work: vec![].into(),
-                cleanup_calls: vec![].into(),
+                when_false: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: BlockId::new(3).unwrap(),
+                    bindings: if unused_binding_target_used {
+                        vec![ValueBinding {
+                            parameter: v_param,
+                            argument: v_lhs,
+                            scalar_type: ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Signed, 64).unwrap(),
+                            ),
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    structural_bindings: vec![],
+                    work: vec![].into(),
+                    cleanup_calls: vec![].into(),
+                },
+                effect,
+                ownership: vec![].into(),
             },
-            effect,
-            ownership: vec![].into(),
-        },
-    };
+        };
     let block = make_block(false);
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -107,68 +110,64 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
         blocks: vec![block.clone()],
     };
     let geometry = NativeGeometry::new(&[], HOST()).unwrap();
-    let source = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
 
     // Positive: `v_param` is unused in the join block, so `Compare(LessOrEqual)` fuses into the branch suffix.
     assert_eq!(
-        branch_suffix_start(
-            &source,
-            &legalized_operations::native_geometry::NativeBlock::new(&block),
-            |_| false
-        ),
+        branch_suffix_start(&source, &source.blocks[0], |_| false),
         0
     );
 
     // Positive (short-circuit): `v_param` is required, and `v_cond` is only forwarded as a
     // `Boolean` binding on `when_true`, so Stage 05 materializes `1` on that edge and fuses `Compare`.
     assert_eq!(
-        branch_suffix_start(
-            &source,
-            &legalized_operations::native_geometry::NativeBlock::new(&block),
-            |value_id| value_id == v_param
-        ),
+        branch_suffix_start(&source, &source.blocks[0], |value_id| value_id == v_param),
         0
     );
 
     // Negative: when another block reads `v_cond` directly outside the conditional edge bindings,
     // `Compare` must materialize the boolean value first.
     let mut with_external_use = function.clone();
-    with_external_use.blocks.push(LegalizedScalarBlock {
-        id: BlockId::new(2).unwrap(),
-        parameters: vec![],
-        structural_parameters: Vec::new().into(),
-        instructions: vec![LegalizedScalarInstruction {
-            operation: OperationId::new(2).unwrap(),
-            result: Some(LegalizedValueDefinition {
-                value: ValueId::new(5).unwrap(),
-                scalar_type: bool_type,
-                definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
-                    block: BlockId::new(2).unwrap(),
-                    node: 0,
+    with_external_use
+        .blocks
+        .push(crate::test_support::fixtures::BlockFixture {
+            id: BlockId::new(2).unwrap(),
+            parameters: vec![],
+            structural_parameters: Vec::new().into(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: OperationId::new(2).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: ValueId::new(5).unwrap(),
+                    scalar_type: bool_type,
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: BlockId::new(2).unwrap(),
+                        node: 0,
+                    },
+                }),
+                kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_cond },
+                work: vec![].into(),
+                effect,
+                ownership: vec![].into(),
+            }],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(3).unwrap(),
+                value: LegalizedScalarReturnValue::Value {
+                    value: ValueId::new(5).unwrap(),
+                    scalar_type: bool_type,
                 },
+                work: vec![].into(),
+                effect,
+                ownership: vec![].into(),
             }),
-            kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_cond },
-            work: vec![].into(),
-            effect,
-            ownership: vec![].into(),
-        }],
-        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-            edge: EdgeId::new(3).unwrap(),
-            value: LegalizedScalarReturnValue::Value {
-                value: ValueId::new(5).unwrap(),
-                scalar_type: bool_type,
-            },
-            work: vec![].into(),
-            effect,
-            ownership: vec![].into(),
-        }),
-    });
-    let external_source = NativeFunction::new(&with_external_use, &geometry);
+        });
+    let fixture = crate::test_support::fixture_slab(with_external_use.clone());
+    let external_source = NativeFunction::new(&fixture, &geometry);
     let v_ext = ValueId::new(5).unwrap();
     assert_eq!(
         branch_suffix_start(
             &external_source,
-            &legalized_operations::native_geometry::NativeBlock::new(&block),
+            &external_source.blocks[0],
             |value_id| value_id == v_param || value_id == v_ext
         ),
         1
@@ -198,7 +197,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
     )
     .unwrap();
     let build = |return_not: bool| {
-        let entry = LegalizedScalarBlock {
+        let entry = crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(1).unwrap(),
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -245,7 +244,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                 ownership: vec![].into(),
             },
         };
-        let true_block = LegalizedScalarBlock {
+        let true_block = crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(2).unwrap(),
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -261,7 +260,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                 ownership: vec![].into(),
             }),
         };
-        let false_block = LegalizedScalarBlock {
+        let false_block = crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(3).unwrap(),
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -298,7 +297,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                 ownership: vec![].into(),
             }),
         };
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -314,16 +313,22 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
     // Positive: dead `BooleanNot(v_cond)` in the false block is not required and does not block branch fusion.
     let dead_fn = build(false);
     let dead_req = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&dead_fn),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(dead_fn.clone()),
+        ),
         &[],
         Default::default(),
     );
     assert!(!dead_req.contains(&v_not));
-    let dead_src = NativeFunction::new(&dead_fn, &geometry);
+    let fixture = crate::test_support::fixture_slab(dead_fn.clone());
+    let dead_src = NativeFunction::new(&fixture, &geometry);
     assert_eq!(
         branch_suffix_start(
             &dead_src,
-            &legalized_operations::native_geometry::NativeBlock::new(&dead_fn.blocks[0]),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(dead_fn.clone())
+            )
+            .blocks[0],
             |value_id| dead_req.contains(&value_id)
         ),
         0
@@ -332,16 +337,22 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
     // Negative: live `BooleanNot(v_cond)` returned by the false block keeps `v_cond` materialized.
     let live_fn = build(true);
     let live_req = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&live_fn),
+        &legalized_operations::native_geometry::NativeBody::from_slab(
+            &crate::test_support::fixture_slab(live_fn.clone()),
+        ),
         &[],
         Default::default(),
     );
     assert!(live_req.contains(&v_not));
-    let live_src = NativeFunction::new(&live_fn, &geometry);
+    let fixture = crate::test_support::fixture_slab(live_fn.clone());
+    let live_src = NativeFunction::new(&fixture, &geometry);
     assert_eq!(
         branch_suffix_start(
             &live_src,
-            &legalized_operations::native_geometry::NativeBlock::new(&live_fn.blocks[0]),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(live_fn.clone())
+            )
+            .blocks[0],
             |value_id| live_req.contains(&value_id)
         ),
         1
@@ -412,7 +423,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
         let operands: Vec<ValueId> = (1..=kind.input_count() as u64)
             .map(|raw_id| ValueId::new(raw_id).unwrap())
             .collect();
-        let block = LegalizedScalarBlock {
+        let block = crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(1).unwrap(),
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -468,7 +479,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 locations: vec![ValueLocation::stack(0, 0, 8, 8)],
             },
         };
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -506,9 +517,10 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
         PrivilegeExitKind::InterruptReturnFullContext,
         PrivilegeExitKind::SystemReturnFullContext,
     ] {
-        let (function, block) = make_function(kind, true);
+        let (function, _) = make_function(kind, true);
         let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
-        let source = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let source = NativeFunction::new(&fixture, &geometry);
         with_builder(NativeTarget::linux_x64(), |builder, _| {
             let mut expected_regs = Vec::new();
             for raw_id in 1..=kind.input_count() as u64 {
@@ -538,7 +550,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 &super::BranchPlan::default(),
                 0,
                 &source,
-                &legalized_operations::native_geometry::NativeBlock::new(&block),
+                &source.blocks[0],
                 &[],
                 builder,
                 &x64_env,
@@ -589,7 +601,8 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
 
         // Negative: AArch64 refuses x86-64 full-context privilege exits.
         let arm_geometry = NativeGeometry::new(&types, NativeTarget::linux_arm64()).unwrap();
-        let arm_source = NativeFunction::new(&function, &arm_geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let arm_source = NativeFunction::new(&fixture, &arm_geometry);
         with_builder(NativeTarget::linux_arm64(), |builder, _| {
             for raw_id in 1..=kind.input_count() as u64 {
                 let value_id = ValueId::new(raw_id).unwrap();
@@ -615,7 +628,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                     &super::BranchPlan::default(),
                     0,
                     &arm_source,
-                    &legalized_operations::native_geometry::NativeBlock::new(&block),
+                    &arm_source.blocks[0],
                     &[],
                     builder,
                     &arm_env
@@ -626,10 +639,10 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
     }
 
     // Negative: full-context exit missing its register-block borrow is refused.
-    let (missing_fn, missing_block) =
-        make_function(PrivilegeExitKind::SystemReturnFullContext, false);
+    let (missing_fn, _) = make_function(PrivilegeExitKind::SystemReturnFullContext, false);
     let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
-    let source = NativeFunction::new(&missing_fn, &geometry);
+    let fixture = crate::test_support::fixture_slab(missing_fn.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     with_builder(NativeTarget::linux_x64(), |builder, _| {
         for raw_id in 1..=3u64 {
             let value_id = ValueId::new(raw_id).unwrap();
@@ -644,7 +657,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 &super::BranchPlan::default(),
                 0,
                 &source,
-                &legalized_operations::native_geometry::NativeBlock::new(&missing_block),
+                &source.blocks[0],
                 &[],
                 builder,
                 &x64_env
@@ -661,8 +674,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
         CallSignature, CallingPolicy, ValuePlacement, ValueShape, evaluate_call_plan,
     };
     use legalized_operations::{
-        LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarFunction,
-        LegalizedScalarTerminator, LegalizedStructuralContract,
+        LegalizedCallUnitParameter, LegalizedScalarTerminator, LegalizedStructuralContract,
     };
     use operation_evidence::provenance::EffectLink;
     use selected_instructions::{FrameStorageSlotId, SelectedInstructionKind};
@@ -756,7 +768,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
     let frame_place = PlaceId::new(1).unwrap();
     let ack_place = PlaceId::new(2).unwrap();
     let make_fn = |frame_ty: StructuralTypeId, frame_bytes: u32, with_ack: bool| {
-        let block = LegalizedScalarBlock {
+        let block = crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(1).unwrap(),
             parameters: vec![],
             structural_parameters: Vec::new().into(),
@@ -851,7 +863,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                 kind: StructuralPlaceKind::Parameter { position: 1 },
             });
         }
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -889,7 +901,8 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
     ] {
         let function = make_fn(frame_ty, bytes, with_ack);
         let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
-        let source = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let source = NativeFunction::new(&fixture, &geometry);
         with_builder(NativeTarget::linux_x64(), |builder, _| {
             crate::instruction_selection::selection::structural::entry(
                 0,
@@ -914,7 +927,8 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
 
         // Negative: ARM64 refuses x86-64 exact-control hardware entries.
         let arm_geometry = NativeGeometry::new(&types, NativeTarget::linux_arm64()).unwrap();
-        let arm_source = NativeFunction::new(&function, &arm_geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let arm_source = NativeFunction::new(&fixture, &arm_geometry);
         with_builder(NativeTarget::linux_arm64(), |builder, _| {
             assert!(
                 crate::instruction_selection::selection::structural::entry(
@@ -932,7 +946,8 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
     // Negative: 6-qword IDT arrival with a 5-qword (40-byte) frame rejects.
     let bad_function = make_fn(frame5_ty, 40, false);
     let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
-    let source = NativeFunction::new(&bad_function, &geometry);
+    let fixture = crate::test_support::fixture_slab(bad_function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     with_builder(NativeTarget::linux_x64(), |builder, _| {
         assert!(
             crate::instruction_selection::selection::structural::entry(
@@ -966,7 +981,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
     let block_1 = BlockId::new(1).unwrap();
     let block_2 = BlockId::new(2).unwrap();
     let block_3 = BlockId::new(3).unwrap();
-    let make_block = |cmp: Rel| LegalizedScalarBlock {
+    let make_block = |cmp: Rel| crate::test_support::fixtures::BlockFixture {
         id: block_1,
         parameters: vec![],
         structural_parameters: Default::default(),
@@ -1026,7 +1041,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
     let geometry = NativeGeometry::new(&[], NativeTarget::macos_arm64()).unwrap();
     let run = |cmp: Rel, target: Option<NativeTarget>| {
         let block = make_block(cmp);
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1036,11 +1051,12 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
             structural: None,
             blocks: vec![block],
         };
-        let source = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let source = NativeFunction::new(&fixture, &geometry);
         super::plan_branch(
             &BooleanGuards::analyze(&source),
             &source,
-            &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+            &source.blocks[0],
             target,
             |_| true,
             &mut Vec::new(),
@@ -1089,73 +1105,74 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         input: 0,
         output: 0,
     };
-    let make_block = |predicate: LegalizedScalarComparison| LegalizedScalarBlock {
-        id: block_1,
-        parameters: vec![],
-        structural_parameters: Default::default(),
-        instructions: vec![
-            LegalizedScalarInstruction {
-                operation: OperationId::new(1).unwrap(),
-                kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
-                result: Some(LegalizedValueDefinition {
-                    value: v_one,
-                    definition_site: ValueDefinitionSite::Node {
-                        block: block_1,
-                        node: 0,
-                    },
-                    scalar_type: u64_ty,
-                }),
-                work: vec![].into(),
-                effect,
-                ownership: vec![].into(),
-            },
-            LegalizedScalarInstruction {
-                operation: OperationId::new(2).unwrap(),
-                kind: LegalizedScalarInstructionKind::Compare {
-                    predicate,
-                    operand_type: u64_ty,
-                    right_operand_type: u64_ty,
-                    left: v_x,
-                    right: v_one,
+    let make_block =
+        |predicate: LegalizedScalarComparison| crate::test_support::fixtures::BlockFixture {
+            id: block_1,
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions: vec![
+                LegalizedScalarInstruction {
+                    operation: OperationId::new(1).unwrap(),
+                    kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+                    result: Some(LegalizedValueDefinition {
+                        value: v_one,
+                        definition_site: ValueDefinitionSite::Node {
+                            block: block_1,
+                            node: 0,
+                        },
+                        scalar_type: u64_ty,
+                    }),
+                    work: vec![].into(),
+                    effect,
+                    ownership: vec![].into(),
                 },
-                result: Some(LegalizedValueDefinition {
-                    value: v_cond,
-                    definition_site: ValueDefinitionSite::Node {
-                        block: block_1,
-                        node: 1,
+                LegalizedScalarInstruction {
+                    operation: OperationId::new(2).unwrap(),
+                    kind: LegalizedScalarInstructionKind::Compare {
+                        predicate,
+                        operand_type: u64_ty,
+                        right_operand_type: u64_ty,
+                        left: v_x,
+                        right: v_one,
                     },
-                    scalar_type: ClosedScalarType::BooleanBits(
-                        semantic_vocabulary::BooleanWidth::BYTE,
-                    ),
-                }),
-                work: vec![].into(),
+                    result: Some(LegalizedValueDefinition {
+                        value: v_cond,
+                        definition_site: ValueDefinitionSite::Node {
+                            block: block_1,
+                            node: 1,
+                        },
+                        scalar_type: ClosedScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    }),
+                    work: vec![].into(),
+                    effect,
+                    ownership: vec![].into(),
+                },
+            ],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: block_2,
+                    bindings: vec![],
+                    work: vec![].into(),
+                    structural_bindings: vec![],
+                    cleanup_calls: vec![].into(),
+                },
+                when_false: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: block_3,
+                    bindings: vec![],
+                    work: vec![].into(),
+                    structural_bindings: vec![],
+                    cleanup_calls: vec![].into(),
+                },
                 effect,
                 ownership: vec![].into(),
             },
-        ],
-        terminator: LegalizedScalarTerminator::Conditional {
-            condition: v_cond,
-            when_true: LegalizedScalarSuccessor {
-                edge: EdgeId::new(1).unwrap(),
-                target: block_2,
-                bindings: vec![],
-                work: vec![].into(),
-                structural_bindings: vec![],
-                cleanup_calls: vec![].into(),
-            },
-            when_false: LegalizedScalarSuccessor {
-                edge: EdgeId::new(2).unwrap(),
-                target: block_3,
-                bindings: vec![],
-                work: vec![].into(),
-                structural_bindings: vec![],
-                cleanup_calls: vec![].into(),
-            },
-            effect,
-            ownership: vec![].into(),
-        },
-    };
-    let empty_return = |id: BlockId, edge: u64| LegalizedScalarBlock {
+        };
+    let empty_return = |id: BlockId, edge: u64| crate::test_support::fixtures::BlockFixture {
         id,
         parameters: vec![],
         structural_parameters: Default::default(),
@@ -1179,21 +1196,23 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         },
     )
     .unwrap();
-    let make_dummy_fn = |entry_block: LegalizedScalarBlock| LegalizedScalarFunction {
-        machine: MachineId::new(1).unwrap(),
-        attachment: None,
-        provenance: Default::default(),
-        call_plan: dummy_call_plan.clone(),
-        parameters: vec![],
-        entry_block: block_1,
-        structural: None,
-        blocks: vec![
-            entry_block,
-            empty_return(block_2, 3),
-            empty_return(block_3, 4),
-        ],
+    let make_dummy_fn = |entry_block: crate::test_support::fixtures::BlockFixture| {
+        crate::test_support::fixtures::FunctionFixture {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: dummy_call_plan.clone(),
+            parameters: vec![],
+            entry_block: block_1,
+            structural: None,
+            blocks: vec![
+                entry_block,
+                empty_return(block_2, 3),
+                empty_return(block_3, 4),
+            ],
+        }
     };
-    let shared = |mut function: LegalizedScalarFunction| {
+    let shared = |mut function: crate::test_support::fixtures::FunctionFixture| {
         let LegalizedScalarTerminator::Return(returned) = &mut function.blocks[1].terminator else {
             unreachable!()
         };
@@ -1203,13 +1222,13 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         };
         function
     };
-    let materialized = |function: LegalizedScalarFunction| {
+    let materialized = |function: crate::test_support::fixtures::FunctionFixture| {
+        let slab = crate::test_support::fixture_slab(function);
+        let source = legalized_operations::native_geometry::NativeBody::from_slab(&slab);
         super::plan_branch(
-            &BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
-                &function,
-            )),
-            &legalized_operations::native_geometry::NativeBody::new(&function),
-            &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+            &BooleanGuards::analyze(&source),
+            &source,
+            &source.blocks[0],
             None,
             |_| true,
             &mut Vec::new(),
@@ -1229,7 +1248,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             },
         )
         .unwrap();
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1250,7 +1269,8 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         };
         let function = shared(function);
         let geometry = NativeGeometry::new(&[], target).unwrap();
-        let source = NativeFunction::new(&function, &geometry);
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let source = NativeFunction::new(&fixture, &geometry);
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         with_builder(target, |builder, _| {
             builder.open_block = Some(super::super::operation_control::OpenBlock {
@@ -1262,7 +1282,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             let x_reg = builder.register(v_x, x_site, u64_ty).unwrap();
             builder.definitions.push((v_x, x_reg, x_site, u64_ty));
             builder.required_values =
-                crate::instruction_selection::selection::transport::value_transport::required_values(&legalized_operations::native_geometry::NativeBody::new(&function), &[], Default::default());
+                crate::instruction_selection::selection::transport::value_transport::required_values(&source, &[], Default::default());
             let caps = integer_arithmetic::ImmediateCapabilities {
                 architecture: target.architecture,
                 add_i64_immediate: true,
@@ -1272,7 +1292,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             let branch = super::plan_branch(
                 &BooleanGuards::analyze(&source),
                 &source,
-                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+                &source.blocks[0],
                 None,
                 |value| builder.required_values.contains(&value),
                 &mut Vec::new(),
@@ -1306,7 +1326,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 &branch,
                 0,
                 &source,
-                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+                &source.blocks[0],
                 &[0, 1, 2],
                 builder,
                 &env,
@@ -1353,7 +1373,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 &branch,
                 0,
                 &source,
-                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+                &source.blocks[0],
                 &[0, 1, 2],
                 builder,
                 &env,
@@ -1378,7 +1398,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 &branch,
                 0,
                 &source,
-                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+                &source.blocks[0],
                 &[0, 1, 2],
                 builder,
                 &env,
@@ -1412,7 +1432,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
         input: 0,
         output: 0,
     };
-    let empty_return = |id: BlockId, edge: u64| LegalizedScalarBlock {
+    let empty_return = |id: BlockId, edge: u64| crate::test_support::fixtures::BlockFixture {
         id,
         parameters: vec![],
         structural_parameters: Default::default(),
@@ -1429,7 +1449,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         for (const_val, negate) in [(true, false), (false, false), (true, true), (false, true)] {
             let expect_branch_zero = !const_val ^ negate;
-            let mut block = LegalizedScalarBlock {
+            let mut block = crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
@@ -1527,7 +1547,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 },
             )
             .unwrap();
-            let function = LegalizedScalarFunction {
+            let function = crate::test_support::fixtures::FunctionFixture {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -1543,14 +1563,12 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 blocks: vec![block, empty_return(block_2, 3), empty_return(block_3, 4)],
             };
             let geometry = NativeGeometry::new(&[], target).unwrap();
-            let source = NativeFunction::new(&function, &geometry);
+            let fixture = crate::test_support::fixture_slab(function.clone());
+            let source = NativeFunction::new(&fixture, &geometry);
             let env = register_environment::baseline_target_register_environment(target).unwrap();
 
             assert_eq!(
-                BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
-                    &function
-                ))
-                .get(&function.blocks[0].instructions[1]),
+                BooleanGuards::analyze(&source).get(fixture.rows(0).at(1)),
                 Some(BooleanGuard {
                     operand: v_b,
                     constant: v_const,
@@ -1560,11 +1578,9 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
             );
             let mut absorbed = Vec::new();
             let branch = super::plan_branch(
-                &BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
-                    &function,
-                )),
-                &legalized_operations::native_geometry::NativeBody::new(&function),
-                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+                &BooleanGuards::analyze(&source),
+                &source,
+                &source.blocks[0],
                 None,
                 |_| true,
                 &mut absorbed,
@@ -1584,15 +1600,14 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                     effect,
                     ownership: vec![].into(),
                 });
+            let shared_const_fn_slab = crate::test_support::fixture_slab(shared_const_fn.clone());
+            let shared_const_fn_body =
+                legalized_operations::native_geometry::NativeBody::from_slab(&shared_const_fn_slab);
             let mut shared_literals = Vec::new();
             super::plan_branch(
-                &BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
-                    &shared_const_fn,
-                )),
-                &legalized_operations::native_geometry::NativeBody::new(&shared_const_fn),
-                &legalized_operations::native_geometry::NativeBlock::new(
-                    &shared_const_fn.blocks[0],
-                ),
+                &BooleanGuards::analyze(&shared_const_fn_body),
+                &shared_const_fn_body,
+                &shared_const_fn_body.blocks[0],
                 None,
                 |_| true,
                 &mut shared_literals,
@@ -1607,12 +1622,12 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 let b_reg = builder.register(v_b, b_site, bool_type).unwrap();
                 builder.definitions.push((v_b, b_reg, b_site, bool_type));
                 builder.required_values =
-                    crate::instruction_selection::selection::transport::value_transport::required_values(&legalized_operations::native_geometry::NativeBody::new(&function), &[], Default::default());
+                    crate::instruction_selection::selection::transport::value_transport::required_values(&source, &[], Default::default());
                 let terminator = build(
                     &branch,
                     0,
                     &source,
-                    &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
+                    &source.blocks[0],
                     &[0, 1, 2],
                     builder,
                     &env,
@@ -1719,7 +1734,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
             crash_continuations: std::sync::Arc::from([]),
         },
     );
-    let make_func = |cleanup_calls| LegalizedScalarFunction {
+    let make_func = |cleanup_calls| crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -1728,7 +1743,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
         parameters: Vec::new(),
         entry_block: block_1,
         blocks: vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -1782,7 +1797,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_2,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -1802,13 +1817,14 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
     };
 
     let with_cleanup = make_func(vec![cleanup_call].into());
-    let guards = BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
-        &with_cleanup,
-    ));
+    let with_cleanup_slab = crate::test_support::fixture_slab(with_cleanup.clone());
+    let with_cleanup_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&with_cleanup_slab);
+    let guards = BooleanGuards::analyze(&with_cleanup_body);
     let plan_with_cleanup = super::plan_branch(
         &guards,
-        &legalized_operations::native_geometry::NativeBody::new(&with_cleanup),
-        &legalized_operations::native_geometry::NativeBlock::new(&with_cleanup.blocks[0]),
+        &with_cleanup_body,
+        &with_cleanup_body.blocks[0],
         None,
         |_| true,
         &mut Vec::new(),
@@ -1819,10 +1835,13 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
     );
 
     let without_cleanup = make_func(Vec::new().into());
+    let without_cleanup_slab = crate::test_support::fixture_slab(without_cleanup.clone());
+    let without_cleanup_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&without_cleanup_slab);
     let plan_without_cleanup = super::plan_branch(
         &guards,
-        &legalized_operations::native_geometry::NativeBody::new(&without_cleanup),
-        &legalized_operations::native_geometry::NativeBlock::new(&without_cleanup.blocks[0]),
+        &without_cleanup_body,
+        &without_cleanup_body.blocks[0],
         None,
         |_| true,
         &mut Vec::new(),

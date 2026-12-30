@@ -236,15 +236,6 @@ pub(crate) mod optimized {
             )
         })?;
         let private_references = retained_private_references(&prepared, &lowering_facts);
-        let mut prepared = prepared;
-        if retain_original
-            || !matches!(
-                target.architecture,
-                target::Architecture::X86_64 | target::Architecture::Aarch64
-            )
-        {
-            prepared.materialize_scalar_functions::<Workers>();
-        }
         let prepared = Arc::new(prepared);
         verified_optimization_input::emission_admission::validate_receiver_abi(
             &facts,

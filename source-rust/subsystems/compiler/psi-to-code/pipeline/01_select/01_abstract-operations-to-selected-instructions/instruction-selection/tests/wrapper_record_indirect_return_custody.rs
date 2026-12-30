@@ -79,7 +79,7 @@ fn structural_field(
     }
 }
 
-fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInstructionPlan {
+fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedFunction {
     let mut names = TerminalIdentityTableBuilder::default();
     let inner_name = names.intern("InnerPair");
     let first_field = names.intern("first");
@@ -297,18 +297,27 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         fixture_types(),
     )
     .unwrap_or_else(|error| panic!("{target:?}: prepare failed: {error:?}"));
-    let selected = selection::select_instructions_for_plan(
-        &prepared,
-        &selection::BoundInstallations::empty(interrupts.psi()),
+    let mut session = selection::PreparedSelectionSession::prepare::<selection::SingleRange>(
+        selection::FixtureInput(
+            prepared,
+            selection::BoundInstallations::empty(interrupts.psi()),
+        ),
     )
     .unwrap_or_else(|error| panic!("{target:?}: selection failed: {error:?}"));
-    selected.plan().clone()
+    let mut sources = session.take_wave_sources();
+    let mut scratch = session.new_worker_scratch().unwrap();
+    let mut selected = selected_instructions::SelSlab::default();
+    assert_eq!(session.function_count(), 1);
+    session
+        .select_wave_function(0, sources.take(0), &mut scratch, &mut selected)
+        .unwrap()
+        .function
 }
 
 #[test]
 fn wrapper_record_over_fragment_record_selects_on_indirect_and_direct_return_targets() {
     let win64 = build_and_select(NativeTarget::windows_x64());
-    let win64_stores = win64.functions[0]
+    let win64_stores = win64
         .blocks
         .iter()
         .flat_map(|block| block.instructions.iter())
@@ -325,10 +334,10 @@ fn wrapper_record_over_fragment_record_selects_on_indirect_and_direct_return_tar
     assert_eq!(
         win64_stores, 2,
         "windows_x64 should materialize the two 8-byte fragments directly into the indirect return buffer, got {:?}",
-        win64.functions[0].blocks
+        win64.blocks
     );
     assert!(
-        win64.functions[0].blocks.iter().any(|block| matches!(
+        win64.blocks.iter().any(|block| matches!(
             block.terminator,
             selected_instructions::SelectedTerminator::Return {
                 instruction: selected_instructions::SelectedInstruction {
@@ -344,7 +353,7 @@ fn wrapper_record_over_fragment_record_selects_on_indirect_and_direct_return_tar
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         let plan = build_and_select(target);
         assert!(
-            plan.functions[0].blocks.iter().any(|block| matches!(
+            plan.blocks.iter().any(|block| matches!(
                 block.terminator,
                 selected_instructions::SelectedTerminator::Return {
                     instruction: selected_instructions::SelectedInstruction {

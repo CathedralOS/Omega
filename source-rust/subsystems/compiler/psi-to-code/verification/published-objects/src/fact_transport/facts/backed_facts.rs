@@ -156,13 +156,14 @@ pub(super) fn collect_backed_non_exact_facts(
 ) -> (Vec<BackedNonExactFact>, Vec<(MachineId, ObligationId)>) {
     let mut backed = Vec::new();
     let mut origin_obligations = Vec::new();
-    for function in &legalized_plan.scalar_functions {
+    for slab in &legalized_plan.scalar_slabs {
+        let function = slab.header();
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
         let inlined_origins = legalized_plan.inlined_origins_for(function.machine);
-        for instruction in function.instructions() {
-            let backed_entry = match &instruction.kind {
+        for instruction in slab.instructions() {
+            let backed_entry = match instruction.kind().as_ref() {
                 LegalizedScalarInstructionKind::WrappingDivide {
                     left,
                     right,

@@ -325,17 +325,17 @@ pub(super) fn is_scalar_ieee_float(scalar_type: ClosedScalarType) -> bool {
     )
 }
 
-pub(crate) fn encodable_float_constant<'row>(
-    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+pub(crate) fn encodable_float_constant(
+    kind: &LegalizedScalarInstructionKind,
+    result: Option<legalized_operations::LegalizedValueDefinition>,
     architecture: target::Architecture,
 ) -> Option<(IeeeFloatFormat, u64)> {
-    let instruction = instruction.into();
     let LegalizedScalarInstructionKind::Constant(semantic_vocabulary::IntegerValue::Unsigned(bits)) =
-        *instruction.kind()
+        *kind
     else {
         return None;
     };
-    let result = instruction.result?;
+    let result = result?;
     let ClosedScalarType::IeeeFloat(format) = result.scalar_type else {
         return None;
     };
@@ -390,16 +390,15 @@ pub(super) enum SupportedFloatOp {
     Compare,
 }
 
-pub(super) fn classify_supported_float_op<'row>(
-    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+pub(super) fn classify_supported_float_op(
+    kind: &LegalizedScalarInstructionKind,
     target: target::NativeTarget,
 ) -> Option<SupportedFloatOp> {
-    let instruction = instruction.into();
     let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic {
         realization,
         arguments,
         ..
-    } = &*instruction.kind()
+    } = kind
     else {
         return None;
     };
@@ -606,7 +605,7 @@ impl ScalarFloatPlan {
                 }
                 flat_instruction_index += 1;
                 let is_fp_candidate = matches!(
-                    classify_supported_float_op(instruction, target),
+                    classify_supported_float_op(&instruction.kind(), target),
                     Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
                 );
                 let is_call_candidate = matches!(
@@ -619,7 +618,12 @@ impl ScalarFloatPlan {
                                 .is_some_and(is_register_float_placement)
                 );
                 let is_const_candidate = reg_keys.materialize_imm_key.is_some()
-                    && encodable_float_constant(instruction, target.architecture).is_some();
+                    && encodable_float_constant(
+                        &instruction.kind(),
+                        instruction.result,
+                        target.architecture,
+                    )
+                    .is_some();
                 if (is_fp_candidate || is_call_candidate || is_const_candidate)
                     && let Some(result) = instruction.result
                     && is_scalar_ieee_float(result.scalar_type)
@@ -777,7 +781,7 @@ impl ScalarFloatPlan {
                 }
                 let inst_u32 = index as u32;
                 let is_supported_fp_consumer =
-                    classify_supported_float_op(instruction, target).is_some();
+                    classify_supported_float_op(&instruction.kind(), target).is_some();
                 let seg = if has_instruction_barriers {
                     instruction_segments[block_seg_base + index]
                 } else {

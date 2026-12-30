@@ -798,13 +798,22 @@ fn select(name: &str, plan: &AbstractOperationPlan, target: TargetOperationPlan)
     )
     .unwrap_or_else(|error| panic!("{name}: prepare {error:?}"));
     // From here selection sees the prepared plan and nothing behind it.
-    let selected = selection::select_instructions_for_plan(
-        &prepared,
-        &selection::BoundInstallations::empty(interrupts.psi()),
+    let mut session = selection::PreparedSelectionSession::prepare::<selection::SingleRange>(
+        selection::FixtureInput(
+            prepared,
+            selection::BoundInstallations::empty(interrupts.psi()),
+        ),
     )
     .unwrap_or_else(|error| panic!("{name}: select {error:?}"));
     let mut text = format!("== {name}\n");
-    for function in selected.plan().functions.iter() {
+    let mut sources = session.take_wave_sources();
+    let mut scratch = session.new_worker_scratch().unwrap();
+    let mut selected = selected_instructions::SelSlab::default();
+    for index in 0..session.function_count() {
+        let function = session
+            .select_wave_function(index, sources.take(index), &mut scratch, &mut selected)
+            .unwrap()
+            .function;
         for slot in &function.local_storage_slots {
             text.push_str(&format!(
                 "slot size={} align={}\n",

@@ -63,7 +63,7 @@ fn structural_field(
     }
 }
 
-fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInstructionPlan {
+fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedFunction {
     let mut names = TerminalIdentityTableBuilder::default();
     let u16_name = names.intern("u16");
     let arr_name = names.intern("u16x8");
@@ -227,19 +227,28 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         fixture_types(),
     )
     .unwrap_or_else(|error| panic!("{target:?}: prepare failed: {error:?}"));
-    let selected = selection::select_instructions_for_plan(
-        &prepared,
-        &selection::BoundInstallations::empty(interrupts.psi()),
+    let mut session = selection::PreparedSelectionSession::prepare::<selection::SingleRange>(
+        selection::FixtureInput(
+            prepared,
+            selection::BoundInstallations::empty(interrupts.psi()),
+        ),
     )
     .unwrap_or_else(|error| panic!("{target:?}: selection failed: {error:?}"));
-    selected.plan().clone()
+    let mut sources = session.take_wave_sources();
+    let mut scratch = session.new_worker_scratch().unwrap();
+    let mut selected = selected_instructions::SelSlab::default();
+    assert_eq!(session.function_count(), 1);
+    session
+        .select_wave_function(0, sources.take(0), &mut scratch, &mut selected)
+        .unwrap()
+        .function
 }
 
 #[test]
 fn vector128_wrapped_in_integer_aggregate_selects_without_custody_mismatch() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let plan = build_and_select(target);
-        let instructions: Vec<_> = plan.functions[0]
+        let instructions: Vec<_> = plan
             .blocks
             .iter()
             .flat_map(|block| block.instructions.iter())
@@ -262,10 +271,10 @@ fn vector128_wrapped_in_integer_aggregate_selects_without_custody_mismatch() {
         assert_eq!(
             load64_count, 2,
             "{target:?}: expected two 64-bit loads for Integer(16) aggregate return, blocks={:?}",
-            plan.functions[0].blocks
+            plan.blocks
         );
         assert!(
-            plan.functions[0].blocks.iter().any(|block| matches!(
+            plan.blocks.iter().any(|block| matches!(
                 block.terminator,
                 selected_instructions::SelectedTerminator::Return {
                     instruction: selected_instructions::SelectedInstruction {

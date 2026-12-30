@@ -6,8 +6,8 @@ use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 use abstract_operations::StructuralScalarStoreDestination;
 use legalized_operations::{
     LegalizedDescriptorOrigin, LegalizedScalarArgument, LegalizedScalarCall,
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue,
-    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
+    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
+    LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
     LegalizedStructuralCaseSource,
 };
 use semantic_vocabulary::{BlockId, PlaceId};
@@ -101,8 +101,9 @@ pub(super) fn audit_foreign_call_places(
     }
 }
 
+#[cfg(test)]
 pub(super) fn audit_instruction_places(
-    instruction: &LegalizedScalarInstruction,
+    instruction: &legalized_operations::LegalizedScalarInstruction,
     use_block_index: usize,
     dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
@@ -686,14 +687,6 @@ pub(super) fn rewrite_call_places(
             }
         }
     });
-}
-
-pub(super) fn rewrite_instruction_places(
-    instr: &mut LegalizedScalarInstruction,
-    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
-    renumbered_positions: &DenseIdMap<PlaceId, u32>,
-) {
-    rewrite_kind_places(&mut instr.kind, resolved, renumbered_positions);
 }
 
 pub(super) fn rewrite_kind_places(

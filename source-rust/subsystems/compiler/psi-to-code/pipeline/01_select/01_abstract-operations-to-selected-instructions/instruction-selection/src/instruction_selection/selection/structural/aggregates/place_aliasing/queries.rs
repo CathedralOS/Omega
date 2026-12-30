@@ -359,9 +359,7 @@ impl PlaceAliasingFacts {
                                     && arg.access == StructuralAccess::Owned
                                     && arg.path.is_empty()
                         )
-                        && crate::instruction_selection::selection::record_input::fields(
-                            source, row,
-                        )
+                        && crate::instruction_selection::selection::record_input::fields(source, row.structural(), row.result)
                         .is_some_and(|fields| {
                             matches!(
                                 fields.as_slice(),

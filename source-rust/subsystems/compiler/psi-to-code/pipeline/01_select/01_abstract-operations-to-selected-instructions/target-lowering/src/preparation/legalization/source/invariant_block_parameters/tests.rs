@@ -1,3 +1,4 @@
+use super::fixtures::{BlockFixture, FunctionFixture};
 // Unit tests for invariant structural and scalar block-parameter elimination, position renumbering, and fail-closed rejection cases.
 
 use super::*;
@@ -360,7 +361,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
     let b1_decl = param_decl(p_b1, 0, rec_type, StructuralAccess::MutableBorrow);
     let b2_decl = param_decl(p_b2, 0, rec_type, StructuralAccess::MutableBorrow);
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -406,7 +407,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -423,7 +424,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![b1_decl.clone()].into(),
@@ -470,7 +471,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b2,
                 parameters: Vec::new(),
                 structural_parameters: vec![b2_decl].into(),
@@ -487,7 +488,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_exit,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -497,7 +498,8 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert!(function.blocks[1].structural_parameters.is_empty());
     assert!(function.blocks[2].structural_parameters.is_empty());
@@ -506,13 +508,13 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
     assert_eq!(contract.structural_places[0].id, p_entry);
 
     let Kind::StructuralScalarFieldStore { destination, .. } =
-        &function.blocks[1].instructions[0].kind
+        slab.rows(1).at(0).structural().unwrap()
     else {
         panic!("expected store");
     };
     assert_eq!(destination.place(), p_entry);
 
-    let Kind::Call(call) = &function.blocks[1].instructions[1].kind else {
+    let Some(call) = slab.rows(1).at(1).call() else {
         panic!("expected call");
     };
     let LegalizedScalarArgument::Structural {
@@ -570,7 +572,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
         ownership: Vec::new().into(),
     };
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -623,7 +625,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -643,7 +645,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![param_decl(
@@ -701,7 +703,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_exit,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -711,10 +713,11 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert!(function.blocks[1].structural_parameters.is_empty());
-    let Kind::ByteSequenceLength { source, .. } = &function.blocks[1].instructions[0].kind else {
+    let Kind::ByteSequenceLength { source, .. } = slab.rows(1).at(0).structural().unwrap() else {
         panic!("expected ByteSequenceLength");
     };
     assert_eq!(source.place, p_entry);
@@ -729,7 +732,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
     let (v_cond, v_read) = (id::<ValueId>(1), id::<ValueId>(2));
     let home_op = id::<OperationId>(100);
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -764,7 +767,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -803,7 +806,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![param_decl(
@@ -871,7 +874,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_exit,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -881,15 +884,16 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert!(function.blocks[1].structural_parameters.is_empty());
-    let Kind::StructuralScalarFieldRead { source, .. } = &function.blocks[1].instructions[0].kind
+    let Kind::StructuralScalarFieldRead { source, .. } = slab.rows(1).at(0).structural().unwrap()
     else {
         panic!("expected read");
     };
     assert_eq!(source.place, p_home);
-    let Kind::Call(call) = &function.blocks[1].instructions[1].kind else {
+    let Some(call) = slab.rows(1).at(1).call() else {
         panic!("expected call");
     };
     let LegalizedScalarArgument::Structural { target, .. } = &call.arguments[0] else {
@@ -927,7 +931,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
     );
     let v_cond = id::<ValueId>(1);
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -987,7 +991,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1022,7 +1026,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_outer,
                 parameters: Vec::new(),
                 structural_parameters: vec![param_decl(
@@ -1045,7 +1049,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_inner,
                 parameters: Vec::new(),
                 structural_parameters: vec![param_decl(
@@ -1091,7 +1095,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_exit,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1101,12 +1105,13 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert_eq!(function.blocks[1].structural_parameters.len(), 1);
     assert_eq!(function.blocks[1].structural_parameters[0].place, p_outer);
     assert!(function.blocks[2].structural_parameters.is_empty());
-    let Kind::Call(call) = &function.blocks[2].instructions[0].kind else {
+    let Some(call) = slab.rows(2).at(0).call() else {
         panic!("expected call");
     };
     let LegalizedScalarArgument::Structural { target, .. } = &call.arguments[0] else {
@@ -1150,7 +1155,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
 
     let var_decl_pos1 = param_decl(p_var_b, 1, rec_type, StructuralAccess::MutableBorrow);
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -1222,7 +1227,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1273,7 +1278,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![
@@ -1291,7 +1296,8 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert_eq!(function.blocks[1].structural_parameters.len(), 1);
     assert_eq!(function.blocks[1].structural_parameters[0].place, p_var_b);
@@ -1314,7 +1320,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
     let Kind::StructuralScalarFieldStore {
         destination: StructuralScalarStoreDestination::Parameter(decl),
         ..
-    } = &function.blocks[1].instructions[0].kind
+    } = slab.rows(1).at(0).structural().unwrap()
     else {
         panic!("expected store to parameter");
     };
@@ -1339,7 +1345,7 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
         id::<ValueId>(6),
     );
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -1351,7 +1357,7 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
         structural: None,
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1374,7 +1380,7 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
                     Vec::new(),
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: vec![
                     make_block_scalar_param(v_b_inv, b1, 0),
@@ -1427,7 +1433,7 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_exit,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1437,7 +1443,8 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
         ],
     };
 
-    let eliminated = eliminate(&mut function);
+    let (slab, eliminated) = eliminate(function);
+    let function = slab.header();
     assert_eq!(
         eliminated,
         [InvariantScalarParameter {
@@ -1456,7 +1463,7 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
             position: 0,
         }
     );
-    let Kind::WrappingAdd { left, right } = function.blocks[1].instructions[0].kind else {
+    let Kind::WrappingAdd { left, right } = *slab.rows(1).at(0).kind() else {
         panic!("expected WrappingAdd");
     };
     assert_eq!(left, v_b_ctr);
@@ -1484,7 +1491,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
         id::<PlaceId>(7),
     );
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -1570,7 +1577,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1607,7 +1614,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                     ],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![
@@ -1629,7 +1636,8 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert_eq!(function.blocks[1].structural_parameters.len(), 4);
 }
@@ -1652,7 +1660,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
     );
     let v_read = id::<ValueId>(1);
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -1712,7 +1720,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1732,7 +1740,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                     ],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![
@@ -1743,7 +1751,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                 instructions: Vec::new(),
                 terminator: return_unit(id(2)),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_dead,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1775,7 +1783,8 @@ fn unreachable_block_only_blocks_candidates_it_references() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert_eq!(function.blocks[1].structural_parameters.len(), 1);
     assert_eq!(
@@ -1795,7 +1804,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
     let (b0, b1, b2) = (id::<BlockId>(1), id::<BlockId>(2), id::<BlockId>(3));
     let (p_entry, p_tmp, p_b2) = (id::<PlaceId>(1), id::<PlaceId>(10), id::<PlaceId>(2));
 
-    let mut function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -1841,7 +1850,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
         }),
         entry_block: b0,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b0,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1871,7 +1880,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                 }],
                 terminator: jump_term(id(1), b1, Vec::new(), Vec::new()),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -1888,7 +1897,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b2,
                 parameters: Vec::new(),
                 structural_parameters: vec![param_decl(
@@ -1904,7 +1913,8 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
         ],
     };
 
-    eliminate(&mut function);
+    let (slab, _) = eliminate(function);
+    let function = slab.header();
 
     assert_eq!(function.blocks[2].structural_parameters.len(), 1);
     assert_eq!(function.blocks[2].structural_parameters[0].place, p_b2);
@@ -1988,7 +1998,7 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -1997,7 +2007,7 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
         entry_block: b1,
         structural: None,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2015,7 +2025,7 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b2,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2030,6 +2040,7 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
             },
         ],
     };
+    let function = function.write(&mut Default::default());
     let mut control_flow_dominance = CfgDominance::default();
     control_flow_dominance.rebuild(&function).unwrap();
     let first_order = control_flow_dominance.tin.to_vec();
@@ -2232,7 +2243,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
     assert!(rejected.contains(&v_arg));
 
     // 2. ExternalCompletion structural_arguments RuntimeIndex path and non-dominated cleanup call selector.
-    let function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -2241,7 +2252,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         entry_block: b1,
         structural: None,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2259,7 +2270,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b2,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2272,7 +2283,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                     ownership: Vec::new().into(),
                 }),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_unreachable,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2287,6 +2298,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
             },
         ],
     };
+    let function = function.write(&mut Default::default());
     let mut control_flow_dominance = CfgDominance::default();
     control_flow_dominance.rebuild(&function).unwrap();
     let mut value_defs = DenseIdMap::new();
@@ -2363,7 +2375,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
 }
 
 #[test]
-fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
+fn eliminate_on_slab_for_scalar_and_structural_loops() {
     let shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![shape, ValueShape::integer(8, 8)]);
     let p_entry: PlaceId = id(1);
@@ -2380,7 +2392,7 @@ fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
     let b_loop: BlockId = id(2);
     let b_exit: BlockId = id(3);
 
-    let function = LegalizedScalarFunction {
+    let function = FunctionFixture {
         machine: id(1),
         attachment: None,
         provenance: provenance(),
@@ -2423,7 +2435,7 @@ fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
         }),
         entry_block: b_entry,
         blocks: vec![
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_entry,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2465,7 +2477,7 @@ fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
                     )],
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_loop,
                 parameters: vec![
                     make_block_scalar_param(v_inv, b_loop, 0),
@@ -2593,7 +2605,7 @@ fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
                     },
                 ),
             },
-            LegalizedScalarBlock {
+            BlockFixture {
                 id: b_exit,
                 parameters: Vec::new(),
                 structural_parameters: Vec::new().into(),
@@ -2603,38 +2615,16 @@ fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
         ],
     };
 
-    // Reference AoS elimination + LegalizedSlab::take_function.
-    let mut aos = function.clone();
-    let aos_eliminated = CfgDominance::default().eliminate(&mut aos, None);
-    let aos_slab = legalized_operations::LegalizedSlab::take_function(aos);
-
-    // Direct-to-slab streaming + in-place eliminate_on_slab.
-    let mut header = function;
-    let total_ops = header
-        .blocks
-        .iter()
-        .map(|block| block.instructions.len())
-        .sum();
-    let mut slab =
-        legalized_operations::LegalizedSlab::with_capacity(header.blocks.len(), total_ops);
-    for block in &mut header.blocks {
-        for instruction in std::mem::take(&mut block.instructions) {
-            slab.push_owned(instruction);
-        }
-        slab.finish_block();
-    }
-    let slab_eliminated = CfgDominance::default().eliminate_on_slab(&mut slab, &mut header, None);
-    let direct_slab = slab.finish(header);
-
+    let (direct_slab, slab_eliminated) = eliminate(function);
     assert_eq!(slab_eliminated.len(), 1);
-    assert_eq!(slab_eliminated, aos_eliminated);
+    assert_eq!(slab_eliminated[0].root, v_root);
     assert!(
         direct_slab.header().blocks[1]
             .structural_parameters
             .is_empty()
     );
     assert_eq!(direct_slab.header().blocks[1].parameters.len(), 1);
-    assert_eq!(direct_slab, aos_slab);
+    assert!(direct_slab.checked_header().is_some());
 }
 
 mod call_operands;

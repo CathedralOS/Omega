@@ -1,7 +1,7 @@
 // Defines the selection input boundary and binds a prepared execution plan to its
 // admitted installation authority and deployment feature flags.
 
-use legalized_operations::{LegalizedOperationPlan, PreparationReceipt};
+use legalized_operations::LegalizedOperationPlan;
 
 /// Selection may consume a published plan but cannot replace its private callees
 /// and issue another plan from the same instructions and facts.
@@ -39,7 +39,6 @@ pub enum InstallationBindingError {
 pub(crate) struct BoundExecutionPlan<'input> {
     // Verified plan and its matched installation authority.
     plan: &'input LegalizedOperationPlan,
-    receipt: PreparationReceipt,
     invocations: &'input terminal_semantics::callable_values::ReachableCallableInvocations,
     installations: &'input BoundInstallations, // Checked in `bind` to match `plan.psi`, `plan.target`, and `plan.entry`.
 
@@ -70,7 +69,6 @@ impl<'input> BoundExecutionPlan<'input> {
     /// admitted for. Refuse any that name another plan.
     pub(crate) fn bind(
         plan: &'input LegalizedOperationPlan,
-        receipt: PreparationReceipt,
         installations: &'input BoundInstallations,
     ) -> Result<Self, InstallationBindingError> {
         let invocations = plan
@@ -95,7 +93,6 @@ impl<'input> BoundExecutionPlan<'input> {
         }
         Ok(Self {
             plan,
-            receipt,
             invocations,
             installations,
             remainder_mask: false,
@@ -125,10 +122,6 @@ impl<'input> BoundExecutionPlan<'input> {
         &self,
     ) -> &'input terminal_semantics::callable_values::ReachableCallableInvocations {
         self.invocations
-    }
-
-    pub(crate) fn receipt(&self) -> PreparationReceipt {
-        self.receipt
     }
 
     pub(crate) fn installations(&self) -> &'input BoundInstallations {

@@ -11,11 +11,10 @@ use semantic_vocabulary::{MachineId, StructuralPlaceKind};
 use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
 pub(crate) struct ForeignScalarBackingsIndex<'program> {
-    functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
     slabs: Vec<&'program legalized_operations::LegalizedSlab>,
     incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search; only callers reachable from `external_entries`.
     external_entries: Vec<MachineId>, // Sorted machines callable from outside the closed direct-call graph.
-    reachable: Vec<bool>, // Indexed by `program.scalar_functions` position; true when reachable from `external_entries`.
+    reachable: Vec<bool>, // Indexed by `program.scalar_slabs` position; true when reachable from `external_entries`.
     has_query_site: Vec<bool>, // True when a function contains any call with an IndirectLoan or WholeBorrow structural argument.
     unresolved_callable_ingress: bool, // True if any reachable indirect call has unresolved targets (forces fail-closed).
     callable_invocations:
@@ -68,7 +67,7 @@ impl ForeignScalarBackings<'_> {
 }
 
 struct Coordinate {
-    function: usize,            // Index into `program.scalar_functions`.
+    function: usize,            // Index into `program.scalar_slabs`.
     source: StructuralArgument, // Projected structural argument being traced in `function`.
     backing: bool, // True once this coordinate reaches a concrete width-matched backing.
     next_in_bucket: u32, // Intrusive singly-linked list link within `(function, place)` bucket (`EMPTY_SLOT` terminates).
@@ -127,7 +126,6 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
 
     pub(crate) fn new_in<Workers: legalized_operations::function_ranges::FunctionRanges>(
         program: &'program LegalizedOperationPlan,
-        functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
         slabs: &[&'program legalized_operations::LegalizedSlab],
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
         external_entries: &[MachineId],
@@ -147,10 +145,10 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         roots.sort_unstable();
         roots.dedup();
 
-        let mut machine_positions: Vec<(MachineId, usize)> = functions
+        let mut machine_positions: Vec<(MachineId, usize)> = slabs
             .iter()
             .enumerate()
-            .map(|(position, function)| (function.machine, position))
+            .map(|(position, function)| (function.header().machine, position))
             .collect();
         if !machine_positions.is_sorted_by_key(|&(machine, _)| machine) {
             machine_positions.sort_unstable_by_key(|&(machine, _)| machine);
@@ -167,13 +165,13 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         // compact outgoing call edges and detect whether each function has any foreign
         // scalar backing candidate site.
         let extracted_parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-            functions.len(),
+            slabs.len(),
             |range| {
                 let mut rows = Vec::with_capacity(range.len());
                 for index in range {
-                    let function = functions[index];
+                    let function = slabs[index].header();
                     let mut edges = Vec::new();
-                    let mut has_candidate = false;
+                    let mut has_candidate;
                     let record_call =
                         |edges: &mut Vec<ExtractedCallEdge<'program>>,
                          has_candidate: &mut bool,
@@ -195,7 +193,8 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                                 }
                             }
                         };
-                    if let Some(&body) = slabs.get(index) {
+                    {
+                        let body = slabs[index];
                         has_candidate = body.cold_foreign_calls.iter().any(|call| {
                             call.structural_arguments
                                 .iter()
@@ -213,41 +212,6 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                                 for call in calls.iter() {
                                     record_call(&mut edges, &mut has_candidate, owner, call);
                                 }
-                            }
-                        }
-                    }
-                    for block in &function.blocks {
-                        for instruction in &block.instructions {
-                            if let I::Call(call) = &instruction.kind {
-                                record_call(
-                                    &mut edges,
-                                    &mut has_candidate,
-                                    target_vocabulary::CallSiteOwner::Operation(
-                                        instruction.operation,
-                                    ),
-                                    call,
-                                );
-                            } else if let I::InstallStaticInterrupt { calls, .. } =
-                                &instruction.kind
-                            {
-                                for call in calls.iter() {
-                                    record_call(
-                                        &mut edges,
-                                        &mut has_candidate,
-                                        target_vocabulary::CallSiteOwner::Operation(
-                                            instruction.operation,
-                                        ),
-                                        call,
-                                    );
-                                }
-                            } else if let I::NormalizedForeignCall(call) = &instruction.kind
-                                && !has_candidate
-                                && call
-                                    .structural_arguments
-                                    .iter()
-                                    .any(structural_arg_is_backing_candidate)
-                            {
-                                has_candidate = true;
                             }
                         }
                     }
@@ -277,8 +241,8 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                 rows
             },
         );
-        let mut has_query_site = Vec::with_capacity(functions.len());
-        let mut extracted_edges = Vec::with_capacity(functions.len());
+        let mut has_query_site = Vec::with_capacity(slabs.len());
+        let mut extracted_edges = Vec::with_capacity(slabs.len());
         for part in extracted_parts {
             for (has_candidate, edges) in part {
                 has_query_site.push(has_candidate);
@@ -290,9 +254,8 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
             slabs: slabs.to_vec(),
             incoming: Vec::new(),
             external_entries: roots,
-            reachable: vec![false; functions.len()],
+            reachable: vec![false; slabs.len()],
             has_query_site,
-            functions,
             unresolved_callable_ingress: false,
             callable_invocations,
         };
@@ -375,7 +338,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                 use terminal_semantics::callable_values::{
                     CallableInvocationSite, CallableInvocationTarget,
                 };
-                let machine = self.functions[caller].machine;
+                let machine = self.slabs[caller].header().machine;
                 let site = match owner {
                     target_vocabulary::CallSiteOwner::Operation(operation) => {
                         CallableInvocationSite::Invocation(
@@ -454,14 +417,16 @@ impl<'program> BackingAnalysis<'program> {
         index: usize,
     ) -> Result<Vec<BackingProof>, SelectedInstructionError> {
         use target_vocabulary::StructuralArgumentDerivation;
-        let source = self.functions[index];
+        let source = self.slabs[index].header();
         let (declarations, inputs) = source.native_layout_inputs();
         let geometry = self
             .geometries
             .get(declarations, inputs)
             .ok_or_else(SelectedInstructionError::custody)?;
-        let function =
-            crate::instruction_selection::native_geometry::NativeInput::new(source, &geometry);
+        let function = crate::instruction_selection::native_geometry::NativeInput::new(
+            self.slabs[index],
+            &geometry,
+        );
         let mut proofs = Vec::new();
         let mut inspect = |argument: &target_vocabulary::TargetStructuralArgument,
                            semantic: Option<&StructuralArgument>| {
@@ -515,7 +480,8 @@ impl<'program> BackingAnalysis<'program> {
                 }
             }
         };
-        if let Some(body) = self.slabs.get(index) {
+        {
+            let body = self.slabs[index];
             for call in &body.cold_calls {
                 inspect_call(call, &mut inspect);
             }
@@ -533,19 +499,6 @@ impl<'program> BackingAnalysis<'program> {
             }
         }
         for block in &source.blocks {
-            for row in &block.instructions {
-                if let I::Call(call) = &row.kind {
-                    inspect_call(call, &mut inspect);
-                } else if let I::InstallStaticInterrupt { calls, .. } = &row.kind {
-                    for call in calls.iter() {
-                        inspect_call(call, &mut inspect);
-                    }
-                } else if let I::NormalizedForeignCall(call) = &row.kind {
-                    for argument in call.structural_arguments.iter() {
-                        inspect(argument, None);
-                    }
-                }
-            }
             if let T::InvokeNoNormal { call, .. } = &block.terminator {
                 inspect_call(call, &mut inspect);
             }
@@ -579,19 +532,17 @@ impl<'program> BackingAnalysis<'program> {
         let mut cursor = 0;
         while cursor < coordinates.len() {
             let function_index = coordinates[cursor].function;
-            let function = self.functions[function_index];
+            let function = self.slabs[function_index].header();
             let (declarations, inputs) = function.native_layout_inputs();
             let geometry = self.geometries.get(declarations, inputs).ok_or_else(|| {
                 SelectedInstructionError::custody_because(
                     "foreign backing query lost its prepared native geometry",
                 )
             })?;
-            use legalized_operations::native_geometry::{NativeBody, NativeFunction};
-            let body = match self.slabs.get(function_index) {
-                Some(slab) => NativeBody::from_slab(slab),
-                None => NativeBody::new(function),
-            };
-            let function = &NativeFunction::with_body(body, &geometry);
+            let function = &legalized_operations::native_geometry::NativeFunction::new(
+                self.slabs[function_index],
+                &geometry,
+            );
             let Some(origins) = super::super::storage_origin_input::scalar_storage_origins(
                 function,
                 &coordinates[cursor].source,
@@ -1127,11 +1078,11 @@ mod coordinate_bucket_tests {
         parameter_type: Option<semantic_vocabulary::StructuralTypeId>,
         local_type: Option<semantic_vocabulary::StructuralTypeId>,
         instructions: Vec<legalized_operations::LegalizedScalarInstruction>,
-    ) -> legalized_operations::LegalizedScalarFunction {
+    ) -> crate::test_support::fixtures::FunctionFixture {
         use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
         use legalized_operations::{
-            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarReturn,
-            LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedStructuralContract,
+            LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+            LegalizedStructuralContract,
         };
         use semantic_vocabulary::{BlockId, EdgeId, OperationId, PlaceId, StructuralPlaceKind};
         use target_vocabulary::{LegalizedCallUnitParameter, TargetStructuralParameter};
@@ -1218,7 +1169,7 @@ ownership: Vec::new().into(),
             });
         }
         block_instructions.extend(instructions);
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine,
             attachment: None,
             provenance: Default::default(),
@@ -1234,7 +1185,7 @@ ownership: Vec::new().into(),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
             entry_block: BlockId::new(1).unwrap(),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: BlockId::new(1).unwrap(),
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -1290,7 +1241,7 @@ ownership: Vec::new().into(),
                 target,
                 profile: None,
                 entry: entry_id,
-                scalar_functions: vec![
+                scalar_slabs: vec![
                     simple_function(
                         entry_id,
                         &declarations,
@@ -1320,7 +1271,10 @@ ownership: Vec::new().into(),
                     simple_function(helper_id, &declarations, Some(u64_id), None, Vec::new()),
                     // External callback entry taking its own `@u64` parameter directly.
                     simple_function(callback_id, &declarations, Some(u64_id), None, Vec::new()),
-                ],
+                ]
+                .into_iter()
+                .map(crate::test_support::fixture_slab)
+                .collect(),
                 invariant_scalar_parameters: Default::default(),
                 installation_operations: Vec::new(),
                 function_abis: std::sync::Arc::from([]),
@@ -1345,9 +1299,9 @@ ownership: Vec::new().into(),
         let geometries_ok =
             crate::instruction_selection::native_geometry::FrozenNativeGeometries::new(
                 plan_ok
-                    .scalar_functions
+                    .scalar_slabs
                     .iter()
-                    .map(|f| f.native_layout_inputs()),
+                    .map(|body| body.header().native_layout_inputs()),
                 target,
             )
             .unwrap();
@@ -1355,8 +1309,7 @@ ownership: Vec::new().into(),
             legalized_operations::function_ranges::SingleRange,
         >(
             &plan_ok,
-            plan_ok.scalar_functions.iter().collect(),
-            &[],
+            &plan_ok.scalar_slabs.iter().collect::<Vec<_>>(),
             &callable_invocations,
             &[entry_id, callback_id],
         )
@@ -1364,35 +1317,6 @@ ownership: Vec::new().into(),
         let backings_ok = BackingAnalysis::with_index(index_ok, &geometries_ok);
         assert!(backings_ok.matches(2, &parameter_argument, 8).unwrap());
         assert!(!backings_ok.matches(3, &parameter_argument, 8).unwrap());
-        let check_slab = |plan: &LegalizedOperationPlan, expected: bool| {
-            let bodies: Vec<_> = plan
-                .scalar_functions
-                .iter()
-                .map(legalized_operations::LegalizedSlab::from_function)
-                .collect();
-            let index = ForeignScalarBackingsIndex::new_in::<crate::SingleRange>(
-                plan,
-                bodies.iter().map(|body| body.header()).collect(),
-                &bodies.iter().collect::<Vec<_>>(),
-                &callable_invocations,
-                &[entry_id, callback_id],
-            )
-            .unwrap();
-            let layouts = legalized_operations::native_geometry::FrozenNativeGeometries::new(
-                bodies
-                    .iter()
-                    .map(|body| body.header().native_layout_inputs()),
-                target,
-            )
-            .unwrap();
-            let analysis = BackingAnalysis::with_index(index, &layouts);
-            assert_eq!(
-                analysis.matches(2, &parameter_argument, 8).unwrap(),
-                expected
-            );
-            assert!(!analysis.matches(3, &parameter_argument, 8).unwrap());
-        };
-        check_slab(&plan_ok, true);
         let proof = [super::BackingProof {
             machine: helper_id,
             coordinate: parameter_argument.clone(),
@@ -1401,8 +1325,8 @@ ownership: Vec::new().into(),
         }];
         let closed = super::ForeignScalarBackings(&proof);
         let native = |index: usize, argument: &StructuralArgument, width| {
-            let source = &plan_ok.scalar_functions[index];
-            let (types, inputs) = source.native_layout_inputs();
+            let source = &plan_ok.scalar_slabs[index];
+            let (types, inputs) = source.header().native_layout_inputs();
             closed.matches(
                 &crate::instruction_selection::native_geometry::NativeInput::new(
                     source,
@@ -1419,13 +1343,12 @@ ownership: Vec::new().into(),
 
         // 2. Entry passes `u32` (4 bytes) to helper expecting 8 bytes -> must still fail closed.
         let plan_bad = make_plan(u32_id, 4);
-        check_slab(&plan_bad, false);
         let geometries_bad =
             crate::instruction_selection::native_geometry::FrozenNativeGeometries::new(
                 plan_bad
-                    .scalar_functions
+                    .scalar_slabs
                     .iter()
-                    .map(|f| f.native_layout_inputs()),
+                    .map(|body| body.header().native_layout_inputs()),
                 target,
             )
             .unwrap();
@@ -1433,8 +1356,7 @@ ownership: Vec::new().into(),
             legalized_operations::function_ranges::SingleRange,
         >(
             &plan_bad,
-            plan_bad.scalar_functions.iter().collect(),
-            &[],
+            &plan_bad.scalar_slabs.iter().collect::<Vec<_>>(),
             &callable_invocations,
             &[entry_id, callback_id],
         )
