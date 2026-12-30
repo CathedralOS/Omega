@@ -3329,6 +3329,7 @@ machine run_i4a_access_reference_case(
             write_op_unit(@mutable writer, @mutable bufs.semantic[..], 104u64);
             _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 70u8);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
             write_trailer(@mutable writer, @mutable bufs.semantic[..]);
         },
         false -> {}
@@ -3338,6 +3339,7 @@ machine run_i4a_access_reference_case(
             write_op_unit(@mutable writer, @mutable bufs.semantic[..], 105u64);
             _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 70u8);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
             write_trailer(@mutable writer, @mutable bufs.semantic[..]);
         },
         false -> {}
@@ -3542,6 +3544,7 @@ machine run_i4a_transform_content_case(
             write_op_unit(@mutable writer, @mutable bufs.semantic[..], 106u64);
             _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 70u8);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
             write_trailer(@mutable writer, @mutable bufs.semantic[..]);
         },
         _ -> {}
