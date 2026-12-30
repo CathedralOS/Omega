@@ -625,8 +625,25 @@ machine inst_uses_target(
                 |lowered_program|::OP_BLOCK_PARAM -> false,
                 |lowered_program|::OP_PARAM -> local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place),
                 |lowered_program|::OP_LOAD_LOCAL -> local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place),
-                |lowered_program|::OP_STORE_LOCAL ->
-                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_b, target_origin, target_place, 16u64),
+                |lowered_program|::OP_STORE_LOCAL -> {
+                    // A referent write consumes the destination loan. Rebinding
+                    // the reference itself only needs the new right-hand side.
+                    let destination: u64 = row.arg_a as u64;
+                    let through: bool8 = destination != 0 && destination <= (program.local_count as u64) && destination <= program.locals.length
+                        && |lowered_program|::locals_at(program, destination - 1).type_id != row.type_id;
+                    (through && local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place)) || value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b,
+                        target_origin,
+                        target_place,
+                        16u64
+                    )
+                },
                 |lowered_program|::OP_CALL ->
                     args_match_target(
                         program,

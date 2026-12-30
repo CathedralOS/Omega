@@ -273,7 +273,7 @@ machine mark_value_uses(
             },
             |lowered_ir|::OP_CAST -> {
                 let cast_type_id: u32 = insts[cursor].type_id as u32;
-                match |projection|::nominal(@typed.pool, cast_type_id) || |typed_table|::type_kind(@typed.pool, cast_type_id) == |typed_table|::TY_KIND_REFERENCE {
+                match |projection|::owned_call_type(@typed.pool, cast_type_id) || |typed_table|::type_kind(@typed.pool, cast_type_id) == |typed_table|::TY_KIND_REFERENCE {
                     true -> mark(needed, insts[cursor].arg_a),
                     false -> {}
                 };

@@ -14,6 +14,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 // Finds the published structural type ID for an existing structural place ID
 // (either an operation result in `struct_op_results` or a formal parameter in
@@ -280,7 +281,7 @@ public machine emit_upgrade_mutability_op(
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let source_one_based: u64 = instruction.arg_a as u64;
     let outcome: |block_state|::MachineBlockState = match {
-        source_one_based == 0u64 || source_one_based > inst_slot || source_one_based > program.insts.length || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 || instruction.selection != 0u32 ->
+        inst_slot >= 4294967295u64 || source_one_based == 0u64 || source_one_based > inst_slot || source_one_based > program.insts.length || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 || instruction.selection != 0u32 ->
             invalid,
         _ -> {
             let source_index: u64 = source_one_based - 1u64;
@@ -309,11 +310,21 @@ public machine emit_upgrade_mutability_op(
                     );
                     match dest_shape.storage == 0u64 || dest_shape.access != |declaration|::ACCESS_MUTABLE_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
-                        false ->
-                            match dest_shape.referent != 0u64 {
+                        false -> {
+                            let issued: |block_state|::MachineBlockState = match dest_shape.referent != 0u64 {
                                 true -> emit_reference_upgrade(inst_slot, source_place, dest_shape, state, workspace, arenas),
                                 false -> emit_view_upgrade(inst_slot, source_place, dest_shape, state, workspace, arenas)
-                            }
+                            };
+                            // Writes through this loan can change the original storage.
+                            match issued.error_code == |publisher|::CANONICAL_PUB_OK && source_place.id > 0 && source_place.id <= arenas.block.changed_homes.length {
+                                true -> {
+                                    let changed: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                    changed[source_place.id - 1] = true;
+                                },
+                                false -> {}
+                            };
+                            issued
+                        }
                     }
                 }
             }
@@ -328,7 +339,9 @@ public machine emit_upgrade_mutability_op(
         current_state: |block_state|::MachineBlockState,
         ws: @mutable |publisher|::CanonicalPsiPublishWorkspace,
         stage_arenas: @mutable |arenas_mod|::Stage07TranslationArenas
-    ) -> |block_state|::MachineBlockState {
+    ) -> |block_state|::MachineBlockState
+        requires slot < 4294967295u64
+    {
         let invalid_state: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
         let direct_ref: bool8 = is_shared_reference_type_for(@ws.input, source_place.storage, dest_shape.referent);
         let ends_referent: bool8 = !direct_ref && source_place.storage == dest_shape.referent && place_ends_with_referent(@ws.input, source_place);
@@ -366,7 +379,17 @@ public machine emit_upgrade_mutability_op(
                                         seg_count: arg_seg_count
                                     }
                                 );
-                                finish_reference_upgrade(slot, result_place_id, dest_shape.referent, current_state.next_op_id, current_state, ws, stage_arenas)
+                                finish_reference_upgrade(
+                                    slot,
+                                    result_place_id,
+                                    source_place,
+                                    0u64,
+                                    dest_shape.referent,
+                                    current_state.next_op_id,
+                                    current_state,
+                                    ws,
+                                    stage_arenas
+                                )
                             }
                         }
                     }
@@ -408,7 +431,17 @@ public machine emit_upgrade_mutability_op(
                                         ..
                                     }
                                 );
-                                finish_reference_upgrade(slot, result_place_id, dest_shape.referent, upgrade_op_id, current_state, ws, stage_arenas)
+                                finish_reference_upgrade(
+                                    slot,
+                                    result_place_id,
+                                    source_place,
+                                    temp_ref_place_id,
+                                    dest_shape.referent,
+                                    upgrade_op_id,
+                                    current_state,
+                                    ws,
+                                    stage_arenas
+                                )
                             }
                         }
                     }
@@ -422,12 +455,16 @@ public machine emit_upgrade_mutability_op(
     machine finish_reference_upgrade(
         slot: u64,
         result_place_id: u64,
+        source: |projection|::Place,
+        parent: u64,
         referent_storage: u64,
         emitted_op_id: u64,
         current_state: |block_state|::MachineBlockState,
         ws: @mutable |publisher|::CanonicalPsiPublishWorkspace,
         stage_arenas: @mutable |arenas_mod|::Stage07TranslationArenas
-    ) -> |block_state|::MachineBlockState {
+    ) -> |block_state|::MachineBlockState
+        requires slot < 4294967295u64
+    {
         let outcome: |block_state|::MachineBlockState = match result_place_id == 0u64 {
             true ->
                 match ws.input.exhausted {
@@ -435,7 +472,7 @@ public machine emit_upgrade_mutability_op(
                     false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
                 },
             false -> {
-                let projected: |projection|::Place = |returned_borrow|::project(
+                mutable projected: |projection|::Place = |returned_borrow|::project(
                     @mutable ws.input,
                     result_place_id,
                     referent_storage,
@@ -444,12 +481,25 @@ public machine emit_upgrade_mutability_op(
                 match projected.id == 0u64 {
                     true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                     false -> {
+                        // Keep the upgraded reference alive through its last alias.
+                        // A plain referent also owns the temporary shared reference
+                        // established immediately before the upgrade.
+                        projected.resident_source = (slot + 1u64) as u32;
+                        projected.borrowed_from = source.id;
+                        projected.owner_view = source.resident_source;
+                        projected.parent_view = parent;
                         |arenas_mod|::set_value_places(stage_arenas, slot, projected);
-                        |block_state|::block_state_with_op_and_value(
+                        mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                             current_state,
                             |block_state|::increment_u64_clamped(emitted_op_id),
                             current_state.next_value_id
-                        )
+                        );
+                        let acquired: u64 = match parent == 0u64 {
+                            true -> 1u64,
+                            false -> 2u64
+                        };
+                        next.pending_views = current_state.pending_views +| acquired;
+                        next
                     }
                 }
             }
