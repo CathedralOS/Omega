@@ -44,3 +44,26 @@ fn a_write_before_the_guard_still_conflicts_with_the_live_view() {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("conflicting loans"), "{report}");
 }
+
+const JOINED: &str = include_str!("../../fixtures/views/run/joined_slice_sources/main.omg");
+
+#[test]
+fn a_read_only_call_can_receive_a_literal_local_or_incoming_slice() {
+    program::assert_silent_return(JOINED);
+    program::assert_silent_return(&JOINED.replace("@bytes[..]", "bytes"));
+    let more_literals = JOINED
+        .replace("_ -> @bytes[..]", "flag == 2 -> @bytes[..], _ -> \"z\"")
+        .replace(
+            "transition empty == 0",
+            "let other: u8 = choose(\"a\", 3); transition other == 122 && empty == 0",
+        );
+    program::assert_silent_return(&more_literals);
+}
+
+#[test]
+fn a_literal_alternative_does_not_permit_writing_borrowed_local_bytes() {
+    let source = JOINED.replace("first(view)", "local[0] = 7; first(view)");
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("conflicting loans"), "{report}");
+}

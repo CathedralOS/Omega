@@ -93,20 +93,17 @@ fn ending_a_borrowed_header_keeps_its_contents_and_captured_successor_argument()
     );
 }
 
-#[test]
-fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
-    let selected = root(3);
-    let left = ObligationId::new(1).unwrap();
-    let right = ObligationId::new(2).unwrap();
-    let left_edge = EdgeId::new(1).unwrap();
-    let right_edge = EdgeId::new(2).unwrap();
+fn selection_steps(
+    selected: &DescriptorLocation,
+    edges: impl IntoIterator<Item = (EdgeId, DescriptorLocation)>,
+) -> FlatIdMap<DescriptorPosition, DescriptorFlowStep> {
     let from = position(0);
     let to = position(1);
-    let mut steps = FlatIdMap::from([
+    FlatIdMap::from([
         (
             from,
             DescriptorFlowStep {
-                successors: [(left_edge, root(1)), (right_edge, root(2))]
+                successors: edges
                     .into_iter()
                     .map(|(identity, source)| {
                         let mut selected_edge = edge(1);
@@ -134,7 +131,19 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
                 ..Default::default()
             },
         ),
-    ]);
+    ])
+}
+
+#[test]
+fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
+    let selected = root(3);
+    let left = ObligationId::new(1).unwrap();
+    let right = ObligationId::new(2).unwrap();
+    let left_edge = EdgeId::new(1).unwrap();
+    let right_edge = EdgeId::new(2).unwrap();
+    let from = position(0);
+    let to = position(1);
+    let mut steps = selection_steps(&selected, [(left_edge, root(1)), (right_edge, root(2))]);
     let start = (to, selected.clone());
     let choice = |steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>| {
         let left_life = descriptor_entry_lifetime(steps, from, &root(1));
@@ -144,6 +153,7 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
             start.clone(),
             &[(left, &left_life), (right, &right_life)],
             None,
+            &[],
         )
     };
     let found = choice(&steps).unwrap();
@@ -171,6 +181,7 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
             start.clone(),
             &[(right, &local)],
             Some((&root(1), &incoming)),
+            &[],
         )
     };
     let mixed = from_caller(&steps).unwrap();
@@ -183,6 +194,43 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
     steps.get_mut(&from).unwrap().successors[1].bindings.clear();
     assert!(choice(&steps).is_none());
     assert!(from_caller(&steps).is_none());
+}
+
+#[test]
+fn mixed_loan_choice_requires_evidence_for_every_arrival() {
+    let from = position(0);
+    let to = position(1);
+    let loan = ObligationId::new(1).unwrap();
+    let selected = root(4);
+    let mut steps = selection_steps(
+        &selected,
+        (1..=3).map(|number| (EdgeId::new(number).unwrap(), root(number))),
+    );
+    let resolve = |steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>| {
+        let local = descriptor_entry_lifetime(steps, from, &root(1));
+        let input = descriptor_entry_lifetime(steps, from, &root(2));
+        let literal = descriptor_entry_lifetime(steps, from, &root(3));
+        joined_loan_authority(
+            steps,
+            (to, selected.clone()),
+            &[(loan, &local)],
+            Some((&root(2), &input)),
+            &[(root(3), literal)],
+        )
+    };
+    let choice = resolve(&steps).unwrap();
+    assert_eq!(choice.get(&(from, root(1))), Some(&LoanChoice::Loan(loan)));
+    assert_eq!(
+        choice.get(&(from, root(2))),
+        Some(&LoanChoice::Incoming(root(2)))
+    );
+    assert_eq!(
+        choice.get(&(from, root(3))),
+        Some(&LoanChoice::Literal(root(3)))
+    );
+    assert_eq!(choice.loans().collect::<Vec<_>>(), vec![loan]);
+    steps.get_mut(&from).unwrap().successors[2].bindings.clear();
+    assert!(resolve(&steps).is_none());
 }
 
 #[test]
@@ -248,6 +296,7 @@ fn joined_loan_authority_accepts_grounded_loop_cycle_and_refuses_ungrounded_cycl
         (body, root(3)),
         &[(left, &left_life), (right, &right_life)],
         None,
+        &[],
     )
     .expect("loop back-edge grounded by left/right entry loans should succeed");
     assert_eq!(found.get(&(from, root(1))), Some(&LoanChoice::Loan(left)));
@@ -261,6 +310,7 @@ fn joined_loan_authority_accepts_grounded_loop_cycle_and_refuses_ungrounded_cycl
             (body, root(3)),
             &[(left, &left_life), (right, &right_life)],
             None,
+            &[],
         )
         .is_none()
     );

@@ -1,0 +1,30 @@
+machine first(view: @[u8]) -> u8 {
+    transition view.length > 0 {
+        true -> (view[0]),
+        false -> 0
+    }
+}
+
+machine choose(bytes: @[u8], flag: u64) -> u8 {
+    mutable local: [u8; 1] = [99];
+    let view: @[u8] = match {
+        flag == 0 -> "",
+        flag == 1 -> @local[..],
+        _ -> @bytes[..]
+    };
+    first(view)
+}
+
+public machine main()
+    crashes? Trap
+{
+    let empty: u8 = choose("a", 0);
+    let local: u8 = choose("a", 1);
+    let incoming: u8 = choose("a", 2);
+    transition empty == 0 && local == 99 && incoming == 97 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

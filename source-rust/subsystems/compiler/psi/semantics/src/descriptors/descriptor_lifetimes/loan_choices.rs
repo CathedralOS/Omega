@@ -153,71 +153,48 @@ pub struct LoanChoiceArrival {
     pub source: LoanChoiceLocation,
 }
 
-fn candidate_sources<'a>(
-    candidates: &'a [(ObligationId, &'a DescriptorLifetime)],
-    base: Option<(&'a LoanChoice, &'a DescriptorLifetime)>,
-) -> impl Iterator<Item = (Option<ObligationId>, &'a DescriptorLifetime)> + 'a {
-    candidates
-        .iter()
-        .map(|&(obligation_id, lifetime)| (Some(obligation_id), lifetime))
-        .chain(base.map(|(_, lifetime)| (None, lifetime)))
+enum CandidateSource<'a> {
+    Loan(ObligationId),
+    Incoming(&'a DescriptorLocation),
+    Literal(&'a DescriptorLocation),
 }
 
-fn materialize_loan_choice(
-    source_obligation: Option<ObligationId>,
-    base: Option<(&LoanChoice, &DescriptorLifetime)>,
-) -> Option<LoanChoice> {
-    match source_obligation {
-        Some(obligation_id) => Some(LoanChoice::Loan(obligation_id)),
-        None => Some(base?.0.clone()),
+impl CandidateSource<'_> {
+    fn into_choice(self) -> LoanChoice {
+        match self {
+            Self::Loan(identity) => LoanChoice::Loan(identity),
+            Self::Incoming(place) => LoanChoice::Incoming(place.clone()),
+            Self::Literal(place) => LoanChoice::Literal(place.clone()),
+        }
     }
 }
 
+/// All origins participate in the same predecessor walk. An immutable
+/// literal contributes its own lifetime, never an input or a loan ID.
 pub(crate) fn joined_loan_authority(
     steps: &impl DescriptorSteps,
     location: LoanChoiceLocation,
     candidates: &[(ObligationId, &DescriptorLifetime)],
     incoming: Option<(&DescriptorLocation, &DescriptorLifetime)>,
+    literals: &[(DescriptorLocation, DescriptorLifetime)],
 ) -> Option<DescriptorLoanChoice> {
-    let base = incoming.map(|(original, life)| (LoanChoice::Incoming(original.clone()), life));
-    joined_with_base(
-        steps,
-        location,
-        candidates,
-        base.as_ref().map(|(node, life)| (node, *life)),
-    )
-}
+    let sources = || {
+        candidates
+            .iter()
+            .map(|&(identity, life)| (CandidateSource::Loan(identity), life))
+            .chain(incoming.map(|(place, life)| (CandidateSource::Incoming(place), life)))
+            .chain(
+                literals
+                    .iter()
+                    .map(|(place, life)| (CandidateSource::Literal(place), life)),
+            )
+    };
 
-impl DescriptorLoanChoice {
-    /// A literal supplies immutable backing without borrowing an argument.
-    /// Replay its actual definition through the same predecessor graph as
-    /// every loan. Do not infer coverage from an unordered list of origins.
-    pub(crate) fn joined_with_literal(
-        steps: &impl DescriptorSteps,
-        location: LoanChoiceLocation,
-        candidates: &[(ObligationId, &DescriptorLifetime)],
-        literal: DescriptorLocation,
-        birth: DescriptorPosition,
-    ) -> Option<Self> {
-        let life = super::descriptor_location_lifetime(steps, birth, &literal);
-        let source = LoanChoice::Literal(literal);
-        let choice = joined_with_base(steps, location, candidates, Some((&source, &life)))?;
-        (choice.nodes.iter().any(|(_, node)| *node == source) && choice.loans().next().is_some())
-            .then_some(choice)
-    }
-}
-
-fn joined_with_base(
-    steps: &impl DescriptorSteps,
-    location: LoanChoiceLocation,
-    candidates: &[(ObligationId, &DescriptorLifetime)],
-    base: Option<(&LoanChoice, &DescriptorLifetime)>,
-) -> Option<DescriptorLoanChoice> {
     // Fast path: when the root location already resolves to a single live,
-    // authorized loan or incoming descriptor, skip predecessor graph construction
+    // authorized source, skip predecessor graph construction
     // and inductive grounding altogether.
     {
-        let mut root_reaching = candidate_sources(candidates, base).filter(|(_, lifetime)| {
+        let mut root_reaching = sources().filter(|(_, lifetime)| {
             lifetime
                 .surviving
                 .get(&location.0)
@@ -231,7 +208,7 @@ fn joined_with_base(
                 .get(&location.0)
                 .is_some_and(|names| names.contains(&location.1))
         {
-            let choice = materialize_loan_choice(first_source, base)?;
+            let choice = first_source.into_choice();
             return Some(DescriptorLoanChoice {
                 nodes: vec![(location.clone(), choice)],
                 root: location,
@@ -266,7 +243,7 @@ fn joined_with_base(
         }
 
         let (at, descriptor) = &requested;
-        let mut reaching = candidate_sources(candidates, base).filter(|(_, lifetime)| {
+        let mut reaching = sources().filter(|(_, lifetime)| {
             lifetime
                 .surviving
                 .get(at)
@@ -280,7 +257,7 @@ fn joined_with_base(
                 .get(at)
                 .is_some_and(|authorized_names| authorized_names.contains(descriptor))
         {
-            let identity = materialize_loan_choice(first_source, base)?;
+            let identity = first_source.into_choice();
             node_table.insert_new(requested, identity);
             continue;
         }
@@ -296,7 +273,7 @@ fn joined_with_base(
         }
         for &(_, from, from_step, edge) in &predecessor_edges[start_index..end_index] {
             names.clear();
-            for (_, lifetime) in candidate_sources(candidates, base) {
+            for (_, lifetime) in sources() {
                 if let Some(surviving) = lifetime.surviving.get(&from) {
                     names.extend(surviving.iter());
                 }
