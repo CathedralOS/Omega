@@ -2250,21 +2250,120 @@ public machine test_record_const_bounds_explicit_bounds_and_template_zero_twins(
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }
 
-// Positive + fail-closed negative twins for Wave 2A parametric integer width substitution (`u<N>` -> `u<13>`).
+// Positive + fail-closed negative twins for Stage 03 `TY_KIND_GENERIC_INSTANCE`
+// integer-family substitution (`u<N>` / `i<N>` / `@u<N>` / literal `u<13>`).
 public machine test_parametric_int_width_substitution_twins()
     satisfies Wave2AStorageExprTests::run
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_compact_resolved(16u64, 16u64);
-    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_compact_typed(16u64, 16u64);
-    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_compact_prepared(16u64, 16u64);
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_compact_resolved(32u64, 32u64);
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_compact_typed(64u64, 32u64);
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_compact_prepared(32u64, 32u64);
 
+    let unsigned_family: u32 = |support|::declare_symbol(@mutable resolved, 0u32, |resolved_syntax_side_table|::KIND_BUILTIN_TYPE, "u", 0u32);
+    let signed_family: u32 = |support|::declare_symbol(@mutable resolved, 0u32, |resolved_syntax_side_table|::KIND_BUILTIN_TYPE, "i", 0u32);
+    let user_u_data: u32 = |support|::declare_data(@mutable resolved, "u", 0u32, 0u64, 1u64);
+    let user_u_field: u32 = |support|::declare_symbol(@mutable resolved, user_u_data, |resolved_syntax_side_table|::KIND_FIELD, "value", 0u32);
+    |support|::require_ok(user_u_field != 0u32);
     let owner: u32 = |support|::declare_machine(@mutable resolved, "keep", 0u32, 0u64, 4u64);
     let width_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "N", 0u32, 0u64, 1u64);
+    let other_owner: u32 = |support|::declare_machine(@mutable resolved, "other", 1u32, 0u64, 5u64);
+    let foreign_param: u32 = |support|::declare_generic_parameter(@mutable resolved, other_owner, "M", 0u32, 0u64, 1u64);
+    |support|::require_ok(unsigned_family != 0u32 && signed_family != 0u32 && user_u_data != 0u32 && owner != 0u32 && width_param != 0u32 && other_owner != 0u32
+        && foreign_param != 0u32);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (owner -| 1u32) as u64, |support|::make_span(0u64, 1u64));
-    let u_param: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_INT, 0u32, 0u32, width_param);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (other_owner -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+
+    let width_param_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+        width_param,
+        0u32,
+        0u32
+    );
+    let foreign_param_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+        foreign_param,
+        0u32,
+        0u32
+    );
+    let lit_13_arg: u32 = |typed_syntax_side_table|::intern_u64_argument(@mutable typed.pool, 13u64);
+    let lit_0_arg: u32 = |typed_syntax_side_table|::intern_u64_argument(@mutable typed.pool, 0u64);
+
+    let u_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, width_param_ty));
+    let u_param: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        unsigned_family,
+        u_start,
+        1u32
+    );
+    let i_param: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        signed_family,
+        u_start,
+        1u32
+    );
+    let ref_u_param: u32 = |support|::intern_reference_type(@mutable typed, u_param, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+
+    let lit_13_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, lit_13_arg));
+    let u_lit_13: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        unsigned_family,
+        lit_13_start,
+        1u32
+    );
+
+    let lit_0_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, lit_0_arg));
+    let u_lit_0: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        unsigned_family,
+        lit_0_start,
+        1u32
+    );
+
+    let foreign_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, foreign_param_ty));
+    let u_foreign: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        unsigned_family,
+        foreign_start,
+        1u32
+    );
+
+    let arity_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, width_param_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, width_param_ty));
+    let u_bad_arity: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        unsigned_family,
+        arity_start,
+        2u32
+    );
+
+    let user_u_param: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        user_u_data,
+        u_start,
+        1u32
+    );
+
     let u13_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_INT, 0u32, 13u32, 0u32);
+    let i13_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_INT, 1u32, 13u32, 0u32);
+    let ref_u13_ty: u32 = |support|::intern_reference_type(@mutable typed, u13_ty, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    // Computational unbounded `u` (`data_b == 0, data_c == 1`) is a concrete integer row, not a generic width param.
+    let unbounded_u: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_INT, 0u32, 0u32, 1u32);
 
     let syms: [u32; 1] = [0u32];
     let tys: [u32; 1] = [0u32];
@@ -2284,21 +2383,33 @@ public machine test_parametric_int_width_substitution_twins()
     |support|::require_ok(spec != |prepared_syntax_side_table|::SPEC_NONE);
 
     mutable bindings: |instance_types|::Substitution = |support|::create_substitution();
-    // Positive: N = 13 resolves u<N> to interned u<13>.
+    // Positive twins: N = 13 resolves u<N>, i<N>, @u<N>, literal u<13>, and preserves unbounded u.
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_param) == u13_ty);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, i_param) == i13_ty);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, ref_u_param) == ref_u13_ty);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_lit_13) == u13_ty);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, unbounded_u) == unbounded_u);
 
-    // Negative twin 1: N = 0 fails closed (TYPE_NONE).
+    // Negative twins on malformed/foreign/user-defined/zero-literal instances fail closed.
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_lit_0) == |typed_syntax_side_table|::TYPE_NONE);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_foreign) == |typed_syntax_side_table|::TYPE_NONE);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_bad_arity) == |typed_syntax_side_table|::TYPE_NONE);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, user_u_param) == |typed_syntax_side_table|::TYPE_NONE);
+
+    // Negative twin: N = 0 fails closed (never matches interned TYPE_ADDRESS or unbounded_u).
     |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 0u64, 0u64);
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_param) == |typed_syntax_side_table|::TYPE_NONE);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, i_param) == |typed_syntax_side_table|::TYPE_NONE);
+    |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, ref_u_param) == |typed_syntax_side_table|::TYPE_NONE);
 
-    // Negative twin 2: N = 70000 (> 65535) fails closed (TYPE_NONE).
+    // Negative twin: N = 70000 (> 65535) fails closed (TYPE_NONE).
     |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 0u64, 70000u64);
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_param) == |typed_syntax_side_table|::TYPE_NONE);
 
-    // Negative twin 3: N = 17 (not interned in pool) fails closed (TYPE_NONE).
+    // Negative twin: N = 17 (not interned in pool) fails closed (TYPE_NONE).
     |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 0u64, 17u64);
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     |support|::require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, u_param) == |typed_syntax_side_table|::TYPE_NONE);

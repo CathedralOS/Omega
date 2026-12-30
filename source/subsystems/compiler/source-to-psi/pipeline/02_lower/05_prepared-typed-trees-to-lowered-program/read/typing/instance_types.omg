@@ -870,14 +870,14 @@ machine childless_image(
     let first: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
     let outcome: u32 = match {
         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> generic_param_image(resolved, typed, prepared, spec, first),
-        kind == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) == 0u32 && |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) != 0u32 ->
-            parametric_int_image(resolved, typed, prepared, spec, slot),
         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
             let owner: u64 = first as u64;
+            let sign: u32 = integer_family_sign(resolved, first);
             match {
                 owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || owner >(resolved.symbol_count as u64) ->
                     |typed_syntax_side_table|::TYPE_NONE,
                 |typed_syntax_side_table|::boolean_family(resolved, first) -> boolean_image(resolved, typed, prepared, spec, slot),
+                sign <= 1u32 -> integer_image(resolved, typed, prepared, spec, slot, sign),
                 |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_CONFORMANCE || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count != |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) ->
                     |typed_syntax_side_table|::TYPE_NONE,
                 _ ->
@@ -949,25 +949,78 @@ machine generic_param_image(
     outcome
 }
 
-// Substitute a const-generic integer width parameter (`u<N>` / `i<N>`, encoded
-// as `TY_KIND_INT` with `data_b == 0` and `data_c == binder_symbol`) to its
-// interned concrete integer carrier, failing closed on zero or oversized widths.
-machine parametric_int_image(
+const INTEGER_FAMILY_NONE: u32 = 2u32;
+const INTEGER_WIDTH_MAX: u64 = 65535u64;
+
+// Typing and specialization must recognize the same built-in `u`/`i` family.
+// A user declaration with this spelling has no built-in width semantics.
+machine integer_family_sign(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let index: u64 = symbol as u64;
+    let outcome: u32 = match index > 0u64 && index <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && index <= (resolved.symbol_count as u64)
+            && index <= resolved.symbol_kind.length && index <= resolved.symbol_name.length && |resolved_syntax_side_table|::symbol_kind_get(
+            resolved,
+            index - 1u64
+        ) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
+        false -> INTEGER_FAMILY_NONE,
+        true -> {
+            let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, index - 1u64);
+            match {
+                |resolved_syntax_side_table|::name_equals(@resolved.names, name, "u") -> 0u32,
+                |resolved_syntax_side_table|::name_equals(@resolved.names, name, "i") -> 1u32,
+                _ -> INTEGER_FAMILY_NONE
+            }
+        }
+    };
+    outcome
+}
+
+// The static width belongs to the source specialization, even when
+// projecting a call result into a different caller. Look up the interned
+// fixed-width integer carrier and fail closed on zero, negative, oversized,
+// or uninterned widths.
+machine integer_image(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
-    slot: u64
+    slot: u64,
+    sign: u32
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && slot < |typed_syntax_side_table|::MAX_U32_AS_U64 && sign <= 1u32
 {
-    let sign: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
-    let binder: u32 = |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot);
-    let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
-    let width: |prepared_syntax_side_table|::ConstValue = argument_constant(@typed.pool, prepared, position);
-    let outcome: u32 = match width.kind == |prepared_syntax_side_table|::CONST_UINT && width.u64_val > 0u64 && width.u64_val <= 65535u64 {
-        true -> |typed_syntax_side_table|::find_type(@typed.pool, |typed_syntax_side_table|::TY_KIND_INT, sign, width.u64_val as u32, 0u32),
-        false -> |typed_syntax_side_table|::TYPE_NONE
+    let start: u64 = |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) as u64;
+    let outcome: u32 = match {
+        |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) != 1u32 || start >= (typed.pool.args_count as u64) || start >= typed.pool.args.length ->
+            |typed_syntax_side_table|::TYPE_NONE,
+        _ -> {
+            let argument: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, start);
+            match |typed_syntax_side_table|::type_kind(@typed.pool, argument) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
+                true -> {
+                    let binder: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+                    let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
+                    let width: |prepared_syntax_side_table|::ConstValue = argument_constant(@typed.pool, prepared, position);
+                    match {
+                        width.kind == |prepared_syntax_side_table|::CONST_UINT && width.u64_val > 0u64 && width.u64_val <= INTEGER_WIDTH_MAX ->
+                            |typed_syntax_side_table|::find_type(@typed.pool, |typed_syntax_side_table|::TY_KIND_INT, sign, width.u64_val as u32, 0u32),
+                        width.kind == |prepared_syntax_side_table|::CONST_INT && width.i64_val > 0i64 && width.i64_val <= (INTEGER_WIDTH_MAX as i64) ->
+                            |typed_syntax_side_table|::find_type(@typed.pool, |typed_syntax_side_table|::TY_KIND_INT, sign, width.i64_val as u32, 0u32),
+                        _ -> |typed_syntax_side_table|::TYPE_NONE
+                    }
+                },
+                false ->
+                    match |typed_syntax_side_table|::argument_extent(@typed.pool, argument) {
+                        |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->
+                            match value > 0u64 && value <= INTEGER_WIDTH_MAX {
+                                true -> |typed_syntax_side_table|::find_type(@typed.pool, |typed_syntax_side_table|::TY_KIND_INT, sign, value as u32, 0u32),
+                                false -> |typed_syntax_side_table|::TYPE_NONE
+                            },
+                        _ -> |typed_syntax_side_table|::TYPE_NONE
+                    }
+            }
+        }
     };
     outcome
 }
