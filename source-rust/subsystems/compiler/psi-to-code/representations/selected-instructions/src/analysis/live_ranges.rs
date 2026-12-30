@@ -90,10 +90,61 @@ impl LiveRangeSlice {
     }
 }
 
+/// Keep the allocation rows in block order. Index the first interval covering
+/// each new stretch of points. Block-local scalar ranges can share a start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlockDomains {
+    rows: Box<[BlockPointDomain]>,
+    by_end: Box<[usize]>,
+}
+
+impl From<Vec<BlockPointDomain>> for BlockDomains {
+    fn from(rows: Vec<BlockPointDomain>) -> Self {
+        let mut by_end: Vec<_> = (0..rows.len()).collect();
+        by_end.sort_unstable_by_key(|&index| (rows[index].start, index));
+        let mut covered = LiveRangePoint(0);
+        by_end.retain(|&index| {
+            let domain = &rows[index];
+            if domain.end <= covered || domain.start >= domain.end {
+                return false;
+            }
+            covered = domain.end;
+            true
+        });
+        Self {
+            rows: rows.into(),
+            by_end: by_end.into(),
+        }
+    }
+}
+
+impl FromIterator<BlockPointDomain> for BlockDomains {
+    fn from_iter<Rows: IntoIterator<Item = BlockPointDomain>>(rows: Rows) -> Self {
+        rows.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl std::ops::Deref for BlockDomains {
+    type Target = [BlockPointDomain];
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
+impl<'a> IntoIterator for &'a BlockDomains {
+    type Item = &'a BlockPointDomain;
+    type IntoIter = std::slice::Iter<'a, BlockPointDomain>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FunctionLiveRanges {
     pub machine: MachineId,
-    pub block_domains: Vec<BlockPointDomain>,
+    pub block_domains: BlockDomains,
     pub virtual_registers: Vec<VirtualLiveRange>,
     pub virtual_occurrences: Box<[VirtualOccurrence]>,
     pub virtual_fixed_constraints: Box<[VirtualFixedConstraint]>,
@@ -189,22 +240,15 @@ impl FunctionLiveRanges {
         &self.arch_edge_connectors[unit.edge_connectors.as_range()]
     }
 
-    /// Look up the block point domain covering `point`, using binary search over
-    /// monotonically ordered `block_domains` with a linear fallback if unsorted.
+    /// Half-open point lookup independent of the block storage order.
     #[inline]
     pub fn block_domain_at(&self, point: LiveRangePoint) -> Option<&BlockPointDomain> {
-        let index = self
-            .block_domains
-            .partition_point(|domain| domain.end <= point);
-        if let Some(domain) = self.block_domains.get(index)
-            && domain.start <= point
-            && point < domain.end
-        {
-            return Some(domain);
-        }
-        self.block_domains
-            .iter()
-            .find(|domain| domain.start <= point && point < domain.end)
+        let domains = &self.block_domains;
+        let index = domains
+            .by_end
+            .partition_point(|&index| domains[index].end <= point);
+        let domain = &domains[*domains.by_end.get(index)?];
+        (domain.start <= point).then_some(domain)
     }
 }
 
@@ -364,7 +408,7 @@ mod tests {
     fn ranges_with_domains(block_domains: Vec<BlockPointDomain>) -> FunctionLiveRanges {
         FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
-            block_domains,
+            block_domains: block_domains.into(),
             virtual_registers: Vec::new(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
@@ -384,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn block_domain_at_handles_sorted_hits_gaps_and_unsorted_fallback() {
+    fn block_domain_at_handles_hits_and_gaps_in_either_block_order() {
         let first_domain = BlockPointDomain {
             block: SelectedBlockId(0),
             source_block: BlockId::new(1).unwrap(),
@@ -419,6 +463,18 @@ mod tests {
             Some(SelectedBlockId(1))
         );
         assert_eq!(sorted.block_domain_at(LiveRangePoint(10)), None);
+
+        let longer = BlockPointDomain {
+            start: first_domain.start,
+            ..second_domain
+        };
+        let local = ranges_with_domains(vec![first_domain, longer]);
+        assert_eq!(
+            local.block_domain_at(LiveRangePoint(3)),
+            Some(&first_domain)
+        );
+        assert_eq!(local.block_domain_at(LiveRangePoint(4)), Some(&longer));
+        assert_eq!(local.block_domain_at(LiveRangePoint(10)), None);
 
         let unsorted = ranges_with_domains(vec![second_domain, first_domain]);
         assert_eq!(

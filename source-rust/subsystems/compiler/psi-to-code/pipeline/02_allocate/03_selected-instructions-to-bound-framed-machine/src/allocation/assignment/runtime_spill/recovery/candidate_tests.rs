@@ -177,7 +177,7 @@ fn split_ranges(
 ) -> FunctionLiveRanges {
     FunctionLiveRanges {
         machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
+        block_domains: Default::default(),
         virtual_occurrences: Box::new([]),
         virtual_fixed_constraints: Box::new([]),
         virtual_fragments: Box::new([]),
@@ -512,12 +512,13 @@ fn loop_victim(architecture: target::Architecture, pointer_uses: &[u32]) -> Virt
     // The incoming pointer survives the back edge, so each use may reload it.
     let mut ranges = split_ranges(&[], &[], &[(1, 2)]);
     let header = SelectedBlockId(0);
-    ranges.block_domains.push(BlockPointDomain {
+    ranges.block_domains = vec![BlockPointDomain {
         block: header,
         source_block: BlockId::new(1).unwrap(),
         start: LiveRangePoint(0),
         end: LiveRangePoint(64),
-    });
+    }]
+    .into();
     let occurrence = |point, access| VirtualOccurrence {
         position: LivenessPosition(point),
         point: LiveRangePoint(point),
@@ -630,7 +631,8 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
             start: LiveRangePoint(100),
             end: LiveRangePoint(110),
         },
-    ];
+    ]
+    .into();
     let back_edge = LiveRangeEdgeConnector {
         source: SelectedBlockId(2),
         terminator: SelectedInstructionId(99),
@@ -877,7 +879,8 @@ fn zero_relief_single_step_temp_loses_to_multi_step_loop_value() {
         source_block: BlockId::new(1).unwrap(),
         start: LiveRangePoint(0),
         end: LiveRangePoint(100),
-    }];
+    }]
+    .into();
     let occ = |point: u32, access: RegisterOperandAccess| VirtualOccurrence {
         position: LivenessPosition(point),
         point: LiveRangePoint(point),
@@ -970,7 +973,8 @@ fn capped_span_protects_function_wide_hot_pointer_over_low_use_regional_value() 
         source_block: BlockId::new(1).unwrap(),
         start: LiveRangePoint(0),
         end: LiveRangePoint(6000),
-    }];
+    }]
+    .into();
     let occ = |point: u32| VirtualOccurrence {
         position: LivenessPosition(point),
         point: LiveRangePoint(point),
@@ -1254,7 +1258,8 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
             start: LiveRangePoint(20),
             end: LiveRangePoint(40),
         },
-    ];
+    ]
+    .into();
     for (id, block, start, end) in [
         (0, 0, 0, 15),
         (1, 0, 0, 10),
@@ -1712,7 +1717,8 @@ fn empirical_pgo_weights_hot_acyclic_registers_above_cold_registers() {
             start: LiveRangePoint(20),
             end: LiveRangePoint(30),
         },
-    ];
+    ]
+    .into();
     push_virtual_range(
         &mut ranges,
         VirtualRegisterId(0),

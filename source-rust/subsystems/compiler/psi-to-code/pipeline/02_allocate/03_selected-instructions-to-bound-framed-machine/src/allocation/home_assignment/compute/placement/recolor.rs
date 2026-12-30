@@ -321,7 +321,7 @@ mod tests {
         let mut legality_rows = Vec::new();
         let mut ranges = FunctionLiveRanges {
             machine,
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),
@@ -498,7 +498,7 @@ mod tests {
         // Domain 4 blocks `rbx` for domain 0, but can move to `rcx` (call-clobbered).
         let ranges = FunctionLiveRanges {
             machine,
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),

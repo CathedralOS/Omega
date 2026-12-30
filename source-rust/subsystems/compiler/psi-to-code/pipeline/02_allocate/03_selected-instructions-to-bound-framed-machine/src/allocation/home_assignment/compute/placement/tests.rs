@@ -64,7 +64,7 @@ fn uniform_legality(
 fn empty_ranges(machine_id: u64) -> FunctionLiveRanges {
     FunctionLiveRanges {
         machine: MachineId::new(machine_id).unwrap(),
-        block_domains: Vec::new(),
+        block_domains: Default::default(),
         virtual_occurrences: Box::new([]),
         virtual_fixed_constraints: Box::new([]),
         virtual_fragments: Box::new([]),
@@ -1786,12 +1786,13 @@ fn tree_scan_handles_fixed_tied_edge_usedef_and_early_clobber_and_defers_pressur
             entry_fixed_view: (id == 0).then_some(views[0]),
         })
         .collect();
-    ranges.block_domains.push(BlockPointDomain {
+    ranges.block_domains = vec![BlockPointDomain {
         block: SelectedBlockId(0),
         source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
         start: LiveRangePoint(0),
         end: LiveRangePoint(6),
-    });
+    }]
+    .into();
     ranges.virtual_occurrences = (0..2)
         .map(|id| VirtualOccurrence {
             position: LivenessPosition(id),

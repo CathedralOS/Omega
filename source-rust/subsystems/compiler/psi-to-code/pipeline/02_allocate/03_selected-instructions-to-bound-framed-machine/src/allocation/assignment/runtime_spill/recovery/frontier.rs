@@ -728,7 +728,7 @@ mod tests {
         let check = |count: u32, active: u32, omit_edge: bool, extra_view: bool| {
             let mut ranges = FunctionLiveRanges {
                 machine,
-                block_domains: Vec::new(),
+                block_domains: Default::default(),
                 virtual_occurrences: Box::new([]),
                 virtual_fixed_constraints: Box::new([]),
                 virtual_fragments: Box::new([]),

@@ -278,7 +278,9 @@ fn temporary_producer<'a>(
     let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = register.origin else {
         return None;
     };
-    let at = block.instruction_index(instruction)?;
+    let at = function
+        .blocks
+        .instruction_index_in_block(function.block_index(block.id)?, instruction)?;
     if at >= position {
         return None;
     }

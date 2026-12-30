@@ -1545,7 +1545,7 @@ mod tests {
         let domain_of = vec![0u32, 1, 2, 0];
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),

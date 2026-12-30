@@ -78,14 +78,19 @@ pub(crate) fn is_foreign_call_return_transport(
             let Some(block_index) = function.blocks.instruction_block(call.instruction) else {
                 return true;
             };
-            let block = &function.blocks[block_index];
             let Some(&normalization) = call.transport.result_capture.last() else {
                 return true;
             };
             let (Some(start), Some(end), Some(position)) = (
-                block.instruction_index(call.instruction),
-                block.instruction_index(normalization),
-                block.instruction_index(instruction),
+                function
+                    .blocks
+                    .instruction_index_in_block(block_index, call.instruction),
+                function
+                    .blocks
+                    .instruction_index_in_block(block_index, normalization),
+                function
+                    .blocks
+                    .instruction_index_in_block(block_index, instruction),
             ) else {
                 return true;
             };

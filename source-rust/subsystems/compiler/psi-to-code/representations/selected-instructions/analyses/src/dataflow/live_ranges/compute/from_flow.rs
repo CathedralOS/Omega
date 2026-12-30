@@ -698,7 +698,7 @@ impl FromFlowScratch {
         );
         Ok(FunctionLiveRanges {
             machine: selected.machine,
-            block_domains,
+            block_domains: block_domains.into(),
             virtual_registers: virtual_rows,
             virtual_occurrences,
             virtual_fixed_constraints,
