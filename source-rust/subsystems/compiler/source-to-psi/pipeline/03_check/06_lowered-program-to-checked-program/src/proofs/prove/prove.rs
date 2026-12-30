@@ -874,6 +874,9 @@ pub(crate) struct Prover<'a> {
     /// True when the active `prove_goal` frame verified a concrete scalar
     /// counterexample falsifying its goal (directly or inside a split arm).
     found_scalar_counterexample: bool,
+    skip_call_counterexample: bool,
+    #[cfg(test)]
+    call_model_attempted: std::cell::Cell<bool>,
     /// Set by `branch` when a split arm failed because it verified a concrete
     /// scalar counterexample for the same goal.
     child_counterexample_for_goal: bool,
@@ -2074,6 +2077,9 @@ impl<'a> Prover<'a> {
             in_landed_denotation: false,
             conjunction_spent_combinations: false,
             found_scalar_counterexample: false,
+            skip_call_counterexample: false,
+            #[cfg(test)]
+            call_model_attempted: std::cell::Cell::new(false),
             child_counterexample_for_goal: false,
             subgoal_case_exhausted: false,
             active_cuts: scratch.active_cuts,
@@ -2747,9 +2753,13 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        self.with_search_stack(|prover| {
+        // Branch warnings already tried the shared call model on these hypotheses.
+        let previous = std::mem::replace(&mut self.skip_call_counterexample, true);
+        let result = self.with_search_stack(|prover| {
             prover.prove_advisory_falsehood_entered(Arc::from(seed_direct))
-        })
+        });
+        self.skip_call_counterexample = previous;
+        result
     }
 
     fn prove_advisory_falsehood_entered(

@@ -164,7 +164,15 @@ fn goal_violating_equality_literal(goal: &Proposition) -> Option<(ValueId, Scala
     Some((id, chosen))
 }
 
+fn contains_declaration_identity(proposition: &Proposition) -> bool {
+    contains_opaque_atom(proposition, true)
+}
+
 fn proposition_contains_opaque_atom(proposition: &Proposition) -> bool {
+    contains_opaque_atom(proposition, false)
+}
+
+fn contains_opaque_atom(proposition: &Proposition, identities_only: bool) -> bool {
     match proposition {
         Proposition::Truth
         | Proposition::Falsehood
@@ -181,25 +189,25 @@ fn proposition_contains_opaque_atom(proposition: &Proposition) -> bool {
         | Proposition::IeeeFloatIntegerExact { .. }
         | Proposition::IntegerIeeeFloatExact { .. }
         | Proposition::Universal { .. } => false,
-        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
-            parts.iter().any(proposition_contains_opaque_atom)
-        }
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => parts
+            .iter()
+            .any(|part| contains_opaque_atom(part, identities_only)),
         Proposition::Implication {
             premise,
             conclusion,
         } => {
-            proposition_contains_opaque_atom(premise)
-                || proposition_contains_opaque_atom(conclusion)
+            contains_opaque_atom(premise, identities_only)
+                || contains_opaque_atom(conclusion, identities_only)
         }
         Proposition::Atom(_)
         | Proposition::CpuSupports(_)
         | Proposition::ContentConservation(_)
-        | Proposition::DeclarationIdentity(_)
         | Proposition::IsMere(_)
         | Proposition::Squash(_)
         | Proposition::Boxed(_)
         | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => true,
+        | Proposition::ModelSpecificWritten { .. } => !identities_only,
+        Proposition::DeclarationIdentity(_) => true,
     }
 }
 
@@ -982,15 +990,18 @@ impl Prover<'_> {
     ) -> bool {
         // Never treat an identity as a free truth. The shared model checks
         // all clause applications (including equal-valued, distinct inputs).
-        if self
-            .assumptions
-            .iter()
-            .chain(self.axioms)
-            .any(proposition_contains_opaque_atom)
+        if allow_guided
+            && !self.skip_call_counterexample
+            && matches!(goal, Proposition::Falsehood)
+            && self.assumptions.scoped_depth == 0
+            && self
+                .assumptions
+                .iter()
+                .chain(self.axioms)
+                .any(contains_declaration_identity)
         {
-            if self.assumptions.scoped_depth != 0 {
-                return false;
-            }
+            #[cfg(test)]
+            self.call_model_attempted.set(true);
             let assumptions: Vec<_> = self.assumptions.iter().collect();
             let axioms: Vec<_> = self.axioms.iter().collect();
             return crate::reports::branch_warnings::has_call_counterexample(
@@ -1909,5 +1920,34 @@ impl guided::ScalarLookup for AssignedScalarLookup<'_, '_> {
     #[inline]
     fn inert_opaque_holds(&self) -> bool {
         self.prep.allow_inert_opaque
+    }
+}
+
+#[test]
+fn opaque_premises_do_not_start_call_search() {
+    use semantic_vocabulary::{
+        ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentTerm, PropositionId,
+    };
+    let context = PropositionContext::default();
+    let tables = terminal_check_tables::MachineTables::default();
+    let content = ContentTerm::Separate(Vec::new());
+    for premise in [
+        Proposition::Atom(PropositionId::new(1).unwrap()),
+        Proposition::ContentConservation(ContentConservation::new(
+            ContentAlgebra {
+                kind: ContentAlgebraKind::IntervalSet,
+                parameter: "Address".into(),
+            },
+            content.clone(),
+            content,
+        )),
+    ] {
+        let assumptions = [premise];
+        let mut activity = crate::ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &[], &tables.values, &mut activity);
+        assert!(!prover.has_fast_scalar_counterexample(&Proposition::Falsehood));
+        assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
+        assert!(!prover.call_model_attempted.get());
+        prover.recycle_scratch();
     }
 }
