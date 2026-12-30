@@ -21,6 +21,8 @@
 //   arguments, and quotient soundness.
 // - Fail-closed unqualified target parameter and return scalar checks.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use optimization.omg as opt;
 
 public const PURE_EXPR_NONE: u8 = 0u8;
@@ -1206,82 +1208,143 @@ machine copy_identity_sources(
     outcome
 }
 
-public machine values_provably_equal(
+// Growable `DynamicBuffer`-backed scratch replacing fixed `[EqPairTask; 64]` /
+// `[EqCommutativeChoice; 32]` / `[EqCopyChoice; 32]` stack arrays.
+public data EqProofScratch [linear] {
+    tasks: |dynamic_buffer|::DynamicBuffer<EqPairTask>;
+    comm_choices: |dynamic_buffer|::DynamicBuffer<EqCommutativeChoice>;
+    copy_choices: |dynamic_buffer|::DynamicBuffer<EqCopyChoice>;
+}
+
+public data EqProofScratchCreateOutcome {
+    case Ok(scratch: EqProofScratch);
+    case Failed;
+}
+
+public machine eq_proof_scratch_create(
+) -> EqProofScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EqProofScratchCreateOutcome = match |dynamic_buffer|::allocate::<EqPairTask>(64u64) {
+        |dynamic_buffer|::CreateOutcome::<EqPairTask>::Failed -> EqProofScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<EqPairTask>::Ok { buffer as tasks } ->
+            match |dynamic_buffer|::allocate::<EqCommutativeChoice>(32u64) {
+                |dynamic_buffer|::CreateOutcome::<EqCommutativeChoice>::Failed -> {
+                    |dynamic_buffer|::release::<EqPairTask>(move tasks);
+                    EqProofScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<EqCommutativeChoice>::Ok { buffer as comm_choices } ->
+                    match |dynamic_buffer|::allocate::<EqCopyChoice>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::<EqCopyChoice>::Failed -> {
+                            |dynamic_buffer|::release::<EqCommutativeChoice>(move comm_choices);
+                            |dynamic_buffer|::release::<EqPairTask>(move tasks);
+                            EqProofScratchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<EqCopyChoice>::Ok { buffer as copy_choices } ->
+                            EqProofScratchCreateOutcome::Ok {
+                                scratch: EqProofScratch {
+                                    tasks: move tasks,
+                                    comm_choices: move comm_choices,
+                                    copy_choices: move copy_choices
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine eq_proof_scratch_release(
+    scratch: EqProofScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { tasks, comm_choices, copy_choices } = move scratch;
+    |dynamic_buffer|::release::<EqCopyChoice>(move copy_choices);
+    |dynamic_buffer|::release::<EqCommutativeChoice>(move comm_choices);
+    |dynamic_buffer|::release::<EqPairTask>(move tasks);
+}
+
+public machine values_provably_equal_with_scratch(
     values: @[ScalarValueRow],
     boolean_unwraps: @[BooleanUnwrapEdge],
     old_value: u32,
     new_value: u32,
-    depth: u64
-) -> bool8 {
+    depth: u64,
+    scratch: @mutable EqProofScratch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let clamped: u64 = match depth > PURE_EQUIVALENCE_DEPTH_BUDGET {
         true -> PURE_EQUIVALENCE_DEPTH_BUDGET,
         false -> depth
     };
-    mutable tasks: [EqPairTask; 64];
-    mutable comm_choices: [EqCommutativeChoice; 32];
-    mutable copy_choices: [EqCopyChoice; 32];
-    tasks[0u64] = EqPairTask { old_value: old_value, new_value: new_value, depth: clamped };
-    run_eq(values, boolean_unwraps, @mutable tasks[..], 1u64, @mutable comm_choices[..], 0u64, @mutable copy_choices[..], 0u64, 512u64)
+    |dynamic_buffer|::clear::<EqPairTask>(@mutable scratch.tasks);
+    |dynamic_buffer|::clear::<EqCommutativeChoice>(@mutable scratch.comm_choices);
+    |dynamic_buffer|::clear::<EqCopyChoice>(@mutable scratch.copy_choices);
+    let pushed_root: bool8 = |dynamic_buffer|::push_in_place::<EqPairTask>(
+        @mutable scratch.tasks,
+        EqPairTask { old_value: old_value, new_value: new_value, depth: clamped }
+    );
+    transition pushed_root {
+        false -> false,
+        true -> run_eq(values, boolean_unwraps, scratch, 512u64)
+    }
 
     machine backtrack(
         values: @[ScalarValueRow],
         boolean_unwraps: @[BooleanUnwrapEdge],
-        tasks: @mutable [EqPairTask],
-        comm_choices: @mutable [EqCommutativeChoice],
-        comm_top: u64,
-        copy_choices: @mutable [EqCopyChoice],
-        copy_top: u64,
+        scratch: @mutable EqProofScratch,
         fuel: u64
     ) -> bool8
-        requires comm_top <= comm_choices.length && copy_top <= copy_choices.length
         terminates by fuel
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match fuel == 0u64 {
             true -> false,
             false ->
                 match {
-                    comm_top > 0u64 -> {
-                        let choice: EqCommutativeChoice = comm_choices[comm_top - 1u64];
-                        let saved: u64 = choice.saved_top;
-                        match saved < tasks.length && saved + 1u64 < tasks.length {
-                            false -> false,
-                            true -> {
-                                tasks[saved] = EqPairTask {
-                                    old_value: choice.old_left,
-                                    new_value: choice.new_right,
-                                    depth: choice.next_depth
-                                };
-                                tasks[saved + 1u64] = EqPairTask {
-                                    old_value: choice.old_right,
-                                    new_value: choice.new_left,
-                                    depth: choice.next_depth
-                                };
-                                run_eq(values, boolean_unwraps, tasks, saved + 2u64, comm_choices, comm_top - 1u64, copy_choices, copy_top, fuel - 1u64)
+                    scratch.comm_choices.length > 0u64 -> {
+                        let top: u64 = scratch.comm_choices.length - 1u64;
+                        let choice: EqCommutativeChoice = |dynamic_buffer|::as_slice::<EqCommutativeChoice>(@scratch.comm_choices)[top];
+                        |dynamic_buffer|::truncate::<EqCommutativeChoice>(@mutable scratch.comm_choices, top);
+                        |dynamic_buffer|::truncate::<EqPairTask>(@mutable scratch.tasks, choice.saved_top);
+                        let p1: bool8 = |dynamic_buffer|::push_in_place::<EqPairTask>(
+                            @mutable scratch.tasks,
+                            EqPairTask {
+                                old_value: choice.old_left,
+                                new_value: choice.new_right,
+                                depth: choice.next_depth
                             }
+                        );
+                        let p2: bool8 = p1 && |dynamic_buffer|::push_in_place::<EqPairTask>(
+                            @mutable scratch.tasks,
+                            EqPairTask {
+                                old_value: choice.old_right,
+                                new_value: choice.new_left,
+                                depth: choice.next_depth
+                            }
+                        );
+                        match p2 {
+                            false -> false,
+                            true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64)
                         }
                     },
-                    copy_top > 0u64 -> {
-                        let choice: EqCopyChoice = copy_choices[copy_top - 1u64];
-                        match choice.saved_top < tasks.length {
-                            false -> false,
-                            true -> {
-                                tasks[choice.saved_top] = EqPairTask {
+                    scratch.copy_choices.length > 0u64 -> {
+                        let top: u64 = scratch.copy_choices.length - 1u64;
+                        let choice: EqCopyChoice = |dynamic_buffer|::as_slice::<EqCopyChoice>(@scratch.copy_choices)[top];
+                        |dynamic_buffer|::truncate::<EqCopyChoice>(@mutable scratch.copy_choices, top);
+                        |dynamic_buffer|::truncate::<EqPairTask>(@mutable scratch.tasks, choice.saved_top);
+                        match |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                @mutable scratch.tasks,
+                                EqPairTask {
                                     old_value: choice.old_value,
                                     new_value: choice.new_value,
                                     depth: choice.next_depth
-                                };
-                                run_eq(
-                                    values,
-                                    boolean_unwraps,
-                                    tasks,
-                                    choice.saved_top + 1u64,
-                                    comm_choices,
-                                    comm_top,
-                                    copy_choices,
-                                    copy_top - 1u64,
-                                    fuel - 1u64
-                                )
-                            }
+                                }
+                            ) {
+                            false -> false,
+                            true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64)
                         }
                     },
                     _ -> false
@@ -1293,45 +1356,40 @@ public machine values_provably_equal(
     machine run_eq(
         values: @[ScalarValueRow],
         boolean_unwraps: @[BooleanUnwrapEdge],
-        tasks: @mutable [EqPairTask],
-        task_top: u64,
-        comm_choices: @mutable [EqCommutativeChoice],
-        comm_top: u64,
-        copy_choices: @mutable [EqCopyChoice],
-        copy_top: u64,
+        scratch: @mutable EqProofScratch,
         fuel: u64
     ) -> bool8
-        requires task_top <= tasks.length && comm_top <= comm_choices.length && copy_top <= copy_choices.length
         terminates by fuel
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match {
-            task_top == 0u64 -> true,
+            scratch.tasks.length == 0u64 -> true,
             fuel == 0u64 -> false,
             _ -> {
-                let current: EqPairTask = tasks[task_top - 1u64];
-                let base_top: u64 = task_top - 1u64;
+                let base_top: u64 = scratch.tasks.length - 1u64;
+                let current: EqPairTask = |dynamic_buffer|::as_slice::<EqPairTask>(@scratch.tasks)[base_top];
+                |dynamic_buffer|::truncate::<EqPairTask>(@mutable scratch.tasks, base_top);
                 let old_id: u32 = current.old_value;
                 let new_id: u32 = current.new_value;
                 match {
-                    old_id == new_id -> run_eq(values, boolean_unwraps, tasks, base_top, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
+                    old_id == new_id -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64),
                     current.depth == 0u64 || !is_unqualified_plain_value(values, old_id) || !is_unqualified_plain_value(values, new_id) ->
-                        backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
+                        backtrack(values, boolean_unwraps, scratch, fuel - 1u64),
                     _ -> {
                         let old_slot: u64 = old_id as u64;
                         let new_slot: u64 = new_id as u64;
                         match old_slot >= values.length || new_slot >= values.length {
-                            true -> backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
+                            true -> backtrack(values, boolean_unwraps, scratch, fuel - 1u64),
                             false -> {
                                 let old_row: ScalarValueRow = values[old_slot];
                                 let new_row: ScalarValueRow = values[new_slot];
                                 let old_shape: ExpressionShape = expression_shape(old_row.pure_expr_kind);
                                 match {
-                                    !scalar_types_identical(old_row, new_row) ->
-                                        backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
+                                    !scalar_types_identical(old_row, new_row) -> backtrack(values, boolean_unwraps, scratch, fuel - 1u64),
                                     boolean_unwrap_chain(boolean_unwraps, old_id, new_id) == CHAIN_SAME_POLARITY ->
-                                        run_eq(values, boolean_unwraps, tasks, base_top, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
+                                        run_eq(values, boolean_unwraps, scratch, fuel - 1u64),
                                     old_row.def_is_param || old_shape in ExpressionShape::Unsupported ->
-                                        backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
+                                        backtrack(values, boolean_unwraps, scratch, fuel - 1u64),
                                     _ -> {
                                         let next_depth: u64 = current.depth - 1u64;
                                         let copy_cand: CopyIdentityCandidate = copy_identity_sources(values, old_row);
@@ -1340,150 +1398,120 @@ public machine values_provably_equal(
                                             true -> old_shape,
                                             false -> ExpressionShape::Unsupported
                                         };
-                                        let next_copy_top: u64 = match same_kind && copy_cand.has_first && copy_top < copy_choices.length {
-                                            true -> {
-                                                copy_choices[copy_top] = EqCopyChoice {
-                                                    saved_top: base_top,
-                                                    old_value: copy_cand.first_source,
-                                                    new_value: new_id,
-                                                    next_depth: next_depth
-                                                };
-                                                copy_top + 1u64
-                                            },
-                                            false -> copy_top
+                                        let copy_pushed_ok: bool8 = match same_kind && copy_cand.has_first {
+                                            true ->
+                                                |dynamic_buffer|::push_in_place::<EqCopyChoice>(
+                                                    @mutable scratch.copy_choices,
+                                                    EqCopyChoice {
+                                                        saved_top: base_top,
+                                                        old_value: copy_cand.first_source,
+                                                        new_value: new_id,
+                                                        next_depth: next_depth
+                                                    }
+                                                ),
+                                            false -> true
                                         };
                                         match {
+                                            !copy_pushed_ok -> false,
                                             pair_shape in ExpressionShape::BooleanLiteral || pair_shape in ExpressionShape::IntegerLiteral ->
                                                 match (old_shape in ExpressionShape::BooleanLiteral && old_row.bool_literal == new_row.bool_literal)
                                                         || (old_shape in ExpressionShape::IntegerLiteral && old_row.int_literal_negative == new_row.int_literal_negative
                                                         && old_row.int_literal_bits == new_row.int_literal_bits) {
-                                                    true ->
-                                                        run_eq(
-                                                            values,
-                                                            boolean_unwraps,
-                                                            tasks,
-                                                            base_top,
-                                                            comm_choices,
-                                                            comm_top,
-                                                            copy_choices,
-                                                            next_copy_top,
-                                                            fuel - 1u64
-                                                        ),
-                                                    false ->
-                                                        backtrack(
-                                                            values,
-                                                            boolean_unwraps,
-                                                            tasks,
-                                                            comm_choices,
-                                                            comm_top,
-                                                            copy_choices,
-                                                            next_copy_top,
-                                                            fuel - 1u64
-                                                        )
+                                                    true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64),
+                                                    false -> backtrack(values, boolean_unwraps, scratch, fuel - 1u64)
                                                 },
-                                            (pair_shape in ExpressionShape::Unary || (pair_shape in ExpressionShape::TaggedUnary && old_row.sub_op_tag == new_row.sub_op_tag)) && base_top < tasks.length -> {
-                                                tasks[base_top] = EqPairTask {
-                                                    old_value: old_row.operand_left,
-                                                    new_value: new_row.operand_left,
-                                                    depth: next_depth
-                                                };
-                                                run_eq(
-                                                    values,
-                                                    boolean_unwraps,
-                                                    tasks,
-                                                    base_top + 1u64,
-                                                    comm_choices,
-                                                    comm_top,
-                                                    copy_choices,
-                                                    next_copy_top,
-                                                    fuel - 1u64
-                                                )
+                                            pair_shape in ExpressionShape::Unary ->
+                                                match |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                                        @mutable scratch.tasks,
+                                                        EqPairTask {
+                                                            old_value: old_row.operand_left,
+                                                            new_value: new_row.operand_left,
+                                                            depth: next_depth
+                                                        }
+                                                    ) {
+                                                    false -> false,
+                                                    true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64)
+                                                },
+                                            pair_shape in ExpressionShape::Commutative -> {
+                                                let ok_comm: bool8 = |dynamic_buffer|::push_in_place::<EqCommutativeChoice>(
+                                                    @mutable scratch.comm_choices,
+                                                    EqCommutativeChoice {
+                                                        saved_top: base_top,
+                                                        old_left: old_row.operand_left,
+                                                        old_right: old_row.operand_right,
+                                                        new_left: new_row.operand_left,
+                                                        new_right: new_row.operand_right,
+                                                        next_depth: next_depth
+                                                    }
+                                                ) && |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                                    @mutable scratch.tasks,
+                                                    EqPairTask {
+                                                        old_value: old_row.operand_left,
+                                                        new_value: new_row.operand_left,
+                                                        depth: next_depth
+                                                    }
+                                                ) && |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                                    @mutable scratch.tasks,
+                                                    EqPairTask {
+                                                        old_value: old_row.operand_right,
+                                                        new_value: new_row.operand_right,
+                                                        depth: next_depth
+                                                    }
+                                                );
+                                                match ok_comm {
+                                                    false -> false,
+                                                    true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64)
+                                                }
                                             },
-                                            pair_shape in ExpressionShape::Commutative && base_top < tasks.length && base_top + 1u64 < tasks.length && comm_top < comm_choices.length -> {
-                                                comm_choices[comm_top] = EqCommutativeChoice {
-                                                    saved_top: base_top,
-                                                    old_left: old_row.operand_left,
-                                                    old_right: old_row.operand_right,
-                                                    new_left: new_row.operand_left,
-                                                    new_right: new_row.operand_right,
-                                                    next_depth: next_depth
-                                                };
-                                                tasks[base_top] = EqPairTask {
-                                                    old_value: old_row.operand_left,
-                                                    new_value: new_row.operand_left,
-                                                    depth: next_depth
-                                                };
-                                                tasks[base_top + 1u64] = EqPairTask {
-                                                    old_value: old_row.operand_right,
-                                                    new_value: new_row.operand_right,
-                                                    depth: next_depth
-                                                };
-                                                run_eq(
-                                                    values,
-                                                    boolean_unwraps,
-                                                    tasks,
-                                                    base_top + 2u64,
-                                                    comm_choices,
-                                                    comm_top + 1u64,
-                                                    copy_choices,
-                                                    next_copy_top,
-                                                    fuel - 1u64
-                                                )
+                                            pair_shape in ExpressionShape::Ordered -> {
+                                                let ok_ord: bool8 = |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                                    @mutable scratch.tasks,
+                                                    EqPairTask {
+                                                        old_value: old_row.operand_left,
+                                                        new_value: new_row.operand_left,
+                                                        depth: next_depth
+                                                    }
+                                                ) && |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                                    @mutable scratch.tasks,
+                                                    EqPairTask {
+                                                        old_value: old_row.operand_right,
+                                                        new_value: new_row.operand_right,
+                                                        depth: next_depth
+                                                    }
+                                                );
+                                                match ok_ord {
+                                                    false -> false,
+                                                    true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64)
+                                                }
                                             },
-                                            pair_shape in ExpressionShape::Ordered && base_top < tasks.length && base_top + 1u64 < tasks.length -> {
-                                                tasks[base_top] = EqPairTask {
-                                                    old_value: old_row.operand_left,
-                                                    new_value: new_row.operand_left,
-                                                    depth: next_depth
+                                            copy_cand.has_first -> {
+                                                let ok_second: bool8 = match copy_cand.has_second {
+                                                    true ->
+                                                        |dynamic_buffer|::push_in_place::<EqCopyChoice>(
+                                                            @mutable scratch.copy_choices,
+                                                            EqCopyChoice {
+                                                                saved_top: base_top,
+                                                                old_value: copy_cand.second_source,
+                                                                new_value: new_id,
+                                                                next_depth: next_depth
+                                                            }
+                                                        ),
+                                                    false -> true
                                                 };
-                                                tasks[base_top + 1u64] = EqPairTask {
-                                                    old_value: old_row.operand_right,
-                                                    new_value: new_row.operand_right,
-                                                    depth: next_depth
-                                                };
-                                                run_eq(
-                                                    values,
-                                                    boolean_unwraps,
-                                                    tasks,
-                                                    base_top + 2u64,
-                                                    comm_choices,
-                                                    comm_top,
-                                                    copy_choices,
-                                                    next_copy_top,
-                                                    fuel - 1u64
-                                                )
+                                                let ok_first: bool8 = ok_second && |dynamic_buffer|::push_in_place::<EqPairTask>(
+                                                    @mutable scratch.tasks,
+                                                    EqPairTask {
+                                                        old_value: copy_cand.first_source,
+                                                        new_value: new_id,
+                                                        depth: next_depth
+                                                    }
+                                                );
+                                                match ok_first {
+                                                    false -> false,
+                                                    true -> run_eq(values, boolean_unwraps, scratch, fuel - 1u64)
+                                                }
                                             },
-                                            copy_cand.has_first && base_top < tasks.length -> {
-                                                let pushed_second: u64 = match copy_cand.has_second && copy_top < copy_choices.length {
-                                                    true -> {
-                                                        copy_choices[copy_top] = EqCopyChoice {
-                                                            saved_top: base_top,
-                                                            old_value: copy_cand.second_source,
-                                                            new_value: new_id,
-                                                            next_depth: next_depth
-                                                        };
-                                                        copy_top + 1u64
-                                                    },
-                                                    false -> copy_top
-                                                };
-                                                tasks[base_top] = EqPairTask {
-                                                    old_value: copy_cand.first_source,
-                                                    new_value: new_id,
-                                                    depth: next_depth
-                                                };
-                                                run_eq(
-                                                    values,
-                                                    boolean_unwraps,
-                                                    tasks,
-                                                    base_top + 1u64,
-                                                    comm_choices,
-                                                    comm_top,
-                                                    copy_choices,
-                                                    pushed_second,
-                                                    fuel - 1u64
-                                                )
-                                            },
-                                            _ -> backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, next_copy_top, fuel - 1u64)
+                                            _ -> backtrack(values, boolean_unwraps, scratch, fuel - 1u64)
                                         }
                                     }
                                 }
@@ -1497,16 +1525,49 @@ public machine values_provably_equal(
     }
 }
 
+public machine values_provably_equal(
+    values: @[ScalarValueRow],
+    boolean_unwraps: @[BooleanUnwrapEdge],
+    old_value: u32,
+    new_value: u32,
+    depth: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match eq_proof_scratch_create() {
+        EqProofScratchCreateOutcome::Failed -> false,
+        EqProofScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable scratch: EqProofScratch = move created;
+            let equal: bool8 = values_provably_equal_with_scratch(values, boolean_unwraps, old_value, new_value, depth, @mutable scratch);
+            eq_proof_scratch_release(move scratch);
+            equal
+        }
+    };
+    outcome
+}
+
 public machine all_substitutions_provably_equal(
     values: @[ScalarValueRow],
     idom: @[u32],
     boolean_unwraps: @[BooleanUnwrapEdge],
     substituted: @[ValueSubstitution],
     substituted_count: u64
-) -> bool8 {
-    let outcome: bool8 = match substituted_count > substituted.length {
-        true -> false,
-        false -> scan_subs(values, idom, boolean_unwraps, substituted, substituted_count, 0u64)
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        substituted_count > substituted.length -> false,
+        substituted_count == 0u64 -> true,
+        _ ->
+            match eq_proof_scratch_create() {
+                EqProofScratchCreateOutcome::Failed -> false,
+                EqProofScratchCreateOutcome::Ok { scratch as created } -> {
+                    mutable scratch: EqProofScratch = move created;
+                    let ok: bool8 = scan_subs(values, idom, boolean_unwraps, substituted, substituted_count, 0u64, @mutable scratch);
+                    eq_proof_scratch_release(move scratch);
+                    ok
+                }
+            }
     };
     outcome
 
@@ -1516,10 +1577,12 @@ public machine all_substitutions_provably_equal(
         boolean_unwraps: @[BooleanUnwrapEdge],
         substituted: @[ValueSubstitution],
         limit: u64,
-        cursor: u64
+        cursor: u64,
+        scratch: @mutable EqProofScratch
     ) -> bool8
         requires limit <= substituted.length && cursor <= limit
         terminates by limit - cursor
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match cursor == limit {
             true -> true,
@@ -1530,15 +1593,16 @@ public machine all_substitutions_provably_equal(
                     true -> values[old_slot].is_protected,
                     false -> true
                 };
-                match protected_old || !value_strictly_dominates(values, idom, pair.new_value, pair.old_value) || !values_provably_equal(
+                match protected_old || !value_strictly_dominates(values, idom, pair.new_value, pair.old_value) || !values_provably_equal_with_scratch(
                         values,
                         boolean_unwraps,
                         pair.old_value,
                         pair.new_value,
-                        PURE_EQUIVALENCE_DEPTH_BUDGET
+                        PURE_EQUIVALENCE_DEPTH_BUDGET,
+                        scratch
                     ) {
                     true -> false,
-                    false -> scan_subs(values, idom, boolean_unwraps, substituted, limit, cursor + 1u64)
+                    false -> scan_subs(values, idom, boolean_unwraps, substituted, limit, cursor + 1u64, scratch)
                 }
             }
         };
@@ -1581,7 +1645,9 @@ public machine classify_changes_detailed(
     target_param_scratch: @mutable [TargetParamSubstitution],
     replaced_scratch: @mutable [u32],
     folded_op_scratch: @mutable [u32]
-) -> DetailedChange {
+) -> DetailedChange
+    reaches |virtual_memory|::OsPageMemory
+{
     let body_change: DetailedChange = DetailedChange {
         recheck: |opt|::RECHECK_BODY,
         storage_scalar_changed: true,

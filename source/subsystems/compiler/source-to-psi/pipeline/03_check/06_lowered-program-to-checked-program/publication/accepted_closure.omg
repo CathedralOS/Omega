@@ -1,0 +1,160 @@
+// Holds the accepted closure metadata, emitted obligation evidence seals, and
+// deferred branch-warning spans for one Stage 06 checked closure.
+//
+// 1:1 port of `source-rust/.../06_lowered-program-to-checked-program/src/publication/accepted_closure.rs`:
+// - Stores emitted per-operation proof seals (`seals: DynamicBuffer<AcceptedSealRow>`),
+//   deferred advisory inputs (`deferred_warnings`), publication purpose, and
+//   optimization/accounting flags.
+// - Releases accepted proof tables immediately via `accepted_closure_release_proofs`
+//   so downstream Stage 07 publication never retains proof scratch.
+// - Zero fixed caps, zero `Unsafe`.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const CLOSURE_PURPOSE_PROGRAM: u8 = 0u8;
+public const CLOSURE_PURPOSE_PACKAGE_REVIEW: u8 = 1u8;
+
+public data AcceptedSealRow [copy] {
+    machine_id: u32;
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data DeferredWarningSpan [copy] {
+    machine_id: u32;
+    branch_start: u32;
+    branch_len: u32;
+    materialized: bool8;
+}
+
+public data AcceptedClosure [linear] {
+    purpose: u8;
+    machine_count: u32;
+    guarantees_withheld: bool8;
+    has_optimization: bool8;
+    has_semantic_facts: bool8;
+    proofs_released: bool8;
+    seals: |dynamic_buffer|::DynamicBuffer<AcceptedSealRow>;
+    deferred_warnings: |dynamic_buffer|::DynamicBuffer<DeferredWarningSpan>;
+}
+
+public data AcceptedClosureCreateOutcome {
+    case Ok(closure: AcceptedClosure);
+    case Failed;
+}
+
+public machine accepted_closure_create(
+    purpose: u8,
+    machine_count: u32
+) -> AcceptedClosureCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_purpose: bool8 = purpose == CLOSURE_PURPOSE_PROGRAM || purpose == CLOSURE_PURPOSE_PACKAGE_REVIEW;
+    let outcome: AcceptedClosureCreateOutcome = match !valid_purpose {
+        true -> AcceptedClosureCreateOutcome::Failed,
+        false ->
+            match |dynamic_buffer|::allocate::<AcceptedSealRow>(16u64) {
+                |dynamic_buffer|::CreateOutcome::<AcceptedSealRow>::Failed -> AcceptedClosureCreateOutcome::Failed,
+                |dynamic_buffer|::CreateOutcome::<AcceptedSealRow>::Ok { buffer as seals } ->
+                    match |dynamic_buffer|::allocate::<DeferredWarningSpan>(8u64) {
+                        |dynamic_buffer|::CreateOutcome::<DeferredWarningSpan>::Failed -> {
+                            |dynamic_buffer|::release::<AcceptedSealRow>(move seals);
+                            AcceptedClosureCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<DeferredWarningSpan>::Ok { buffer as deferred_warnings } ->
+                            AcceptedClosureCreateOutcome::Ok {
+                                closure: AcceptedClosure {
+                                    purpose: purpose,
+                                    machine_count: machine_count,
+                                    guarantees_withheld: false,
+                                    has_optimization: false,
+                                    has_semantic_facts: false,
+                                    proofs_released: false,
+                                    seals: move seals,
+                                    deferred_warnings: move deferred_warnings
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine accepted_closure_release(
+    closure: AcceptedClosure
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        purpose as _,
+        machine_count as _,
+        guarantees_withheld as _,
+        has_optimization as _,
+        has_semantic_facts as _,
+        proofs_released as _,
+        seals,
+        deferred_warnings
+    } = move closure;
+    |dynamic_buffer|::release::<DeferredWarningSpan>(move deferred_warnings);
+    |dynamic_buffer|::release::<AcceptedSealRow>(move seals);
+}
+
+// Appends one emitted obligation proof seal. Fails closed if `machine_id == 0`,
+// `evidence_identity == 0`, or proofs were already released.
+public machine accepted_closure_push_seal(
+    closure: @mutable AcceptedClosure,
+    seal: AcceptedSealRow
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = !closure.proofs_released && seal.machine_id != 0u32 && seal.machine_id <= closure.machine_count && seal.evidence_identity != 0u64;
+    let outcome: bool8 = match !valid {
+        true -> false,
+        false -> |dynamic_buffer|::push_in_place::<AcceptedSealRow>(@mutable closure.seals, seal)
+    };
+    outcome
+}
+
+public machine accepted_closure_push_deferred_warning(
+    closure: @mutable AcceptedClosure,
+    span: DeferredWarningSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = span.machine_id != 0u32 && span.machine_id <= closure.machine_count;
+    let outcome: bool8 = match !valid {
+        true -> false,
+        false -> |dynamic_buffer|::push_in_place::<DeferredWarningSpan>(@mutable closure.deferred_warnings, span)
+    };
+    outcome
+}
+
+public machine accepted_closure_seal_count(
+    closure: @AcceptedClosure
+) -> u64
+    reaches none
+{
+    closure.seals.length
+}
+
+public machine accepted_closure_seals_slice<'view>(
+    closure: @'view AcceptedClosure
+) -> @'view [AcceptedSealRow]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<AcceptedSealRow>(@closure.seals)
+}
+
+// Mirrors Rust `Discharge::release_accepted_proofs`: marks proof scratch released
+// and drops deferred warning inputs once advisories have been materialized or discarded.
+public machine accepted_closure_release_proofs(
+    closure: @mutable AcceptedClosure
+)
+    reaches none
+{
+    closure.proofs_released = true;
+    |dynamic_buffer|::clear::<DeferredWarningSpan>(@mutable closure.deferred_warnings);
+}

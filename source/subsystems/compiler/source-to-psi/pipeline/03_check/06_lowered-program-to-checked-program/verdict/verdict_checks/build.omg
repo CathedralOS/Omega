@@ -1,15 +1,23 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Build plan for Stage 06 verdict precedence, restated-clause filtering, witness scheduling,
-// examination, affine checking, accepted closure, compilation verdicts, and diagnostics.
+// examination, affine checking, accepted closure, compilation verdicts, diagnostics, and
+// the streaming Stage 06 -> Stage 07 `verdict_bridge`.
 
 use verdict_test.omg as test_mod;
 use examination_and_diagnostics_test.omg as exam_diag_test;
+use verdict_bridge_test.omg as bridge_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_verdict_checks" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/checked-output" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/checked-program" }), @vm_services[..]);
     _ = builder.tests.group::<|test_mod|::VerdictTests::run>();
     _ = builder.tests.group::<|exam_diag_test|::ExaminationAndDiagnosticsTests::run>();
+    _ = builder.tests.group::<|bridge_test|::VerdictBridgeTests::run>();
 }
