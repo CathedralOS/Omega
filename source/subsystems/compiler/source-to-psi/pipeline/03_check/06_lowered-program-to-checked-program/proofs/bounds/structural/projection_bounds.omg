@@ -398,8 +398,37 @@ machine call_preserves_field_direct(
                     allow_slice_producer
                 );
                 let parameter_id_u64: u64 = (start +| offset) +| 1u64;
+                let argument_slot: u64 = (call.arg_b as u64) +| offset;
+                let argument_is_root: bool8 = match !separate && is_mutable_reference_parameter && argument_slot < program.args.length && argument_slot < (program.arg_count as u64) {
+                    false -> false,
+                    true -> {
+                        let arg_path: AccessPath = extract_access_path(program, facts, |lowered_program|::args_at(program, argument_slot), protected_local);
+                        arg_path.valid && !arg_path.has_trailing_index && arg_path.depth == 0u64
+                    }
+                };
+                mutable single_field_offsets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+                let field_offset_fits: bool8 = protected_field > 0u64 && (protected_field - 1u64) <= 4294967295u64;
+                match field_offset_fits {
+                    true -> {
+                        single_field_offsets[0] = (protected_field - 1u64) as u32;
+                    },
+                    false -> {}
+                };
                 let callee_preserves: bool8 = !separate && is_mutable_reference_parameter && protected_field > 0u64 && callee_slot < program.machines.length
-                    && parameter_id_u64 <= 4294967295u64 && callee_preserves_direct_field(program, facts, callee_slot, parameter_id_u64 as u32, protected_field);
+                    && parameter_id_u64 <= 4294967295u64 && (callee_preserves_direct_field(
+                    program,
+                    facts,
+                    callee_slot,
+                    parameter_id_u64 as u32,
+                    protected_field
+                ) || (argument_is_root && field_offset_fits && callee_ensures_path_preserved(
+                    program,
+                    callee_slot,
+                    parameter_id_u64 as u32,
+                    @single_field_offsets,
+                    0u64,
+                    1u64
+                )));
                 match !parameter.is_param || !(shared_or_value || separate || callee_preserves) {
                     true -> false,
                     false ->
@@ -3464,5 +3493,1355 @@ machine callee_preserves_direct_field(
             }
         };
         outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// General depth-1..=8 non-reference field-path preservation proofs
+// (`p.f0.f1...fk == old(p.f0.f1...fk)` and `<= old(p.f0.f1...fk) + C`).
+// ---------------------------------------------------------------------------
+
+public data AccessPath [copy] {
+    valid: bool8;
+    has_trailing_index: bool8;
+    depth: u64;
+    offsets: [u32; 8];
+}
+
+data PathBorrowUseKind {
+    case None;
+    case ArgA;
+    case ArgB;
+    case ArgAOrB;
+    case ArgAOrBOrImm;
+    case CallArgsBImm;
+    case PackedOpArgs;
+    case IndirectCall;
+    case AggregateInitAB;
+    case Unknown;
+}
+
+machine classify_borrow_use_kind(
+    operation_code: u8
+) -> PathBorrowUseKind {
+    transition operation_code {
+        |lowered_program|::OP_NONE -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CONST_UINT -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CONST_INT -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CONST_BOOL -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CONST_BYTES -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CONST_INTEGER128 -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CONST_FLOAT -> PathBorrowUseKind::None,
+        |lowered_program|::OP_PARAM -> PathBorrowUseKind::None,
+        |lowered_program|::OP_LOAD_LOCAL -> PathBorrowUseKind::None,
+        |lowered_program|::OP_BLOCK_PARAM -> PathBorrowUseKind::None,
+        |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL -> PathBorrowUseKind::None,
+        |lowered_program|::OP_MACHINE_VALUE -> PathBorrowUseKind::None,
+        |lowered_program|::OP_SIZE_OF -> PathBorrowUseKind::None,
+        |lowered_program|::OP_ALIGN_OF -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CPU_SUPPORTS -> PathBorrowUseKind::None,
+        |lowered_program|::OP_CPU_PAUSE -> PathBorrowUseKind::None,
+        |lowered_program|::OP_ATOMIC_FENCE -> PathBorrowUseKind::None,
+        |lowered_program|::OP_STORE_LOCAL -> PathBorrowUseKind::ArgB,
+        |lowered_program|::OP_BIT_NOT -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_LOG_NOT -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_DEREF -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_CAST -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_BORROW -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_UPGRADE_MUTABILITY -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_DECOMPOSE -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_COLLECTION_LENGTH -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_STORAGE_ALIGNMENT -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_STORAGE_ADDRESS -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_BYTE_PREDICATE -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_FIELD_READ -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_CASE_TEST -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_SCALAR_BIT -> PathBorrowUseKind::ArgA,
+        |lowered_program|::OP_ADD -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_SUB -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_MUL -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_DIV -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_MOD -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_BIT_AND -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_BIT_OR -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_BIT_XOR -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_SHL -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_SHR -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_EQ -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_NE -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_LT -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_LE -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_GT -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_GE -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_LOG_AND -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_LOG_OR -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_FIELD_WRITE -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_INDEX_READ -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_BYTE_WORD_READ -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_BORROW_AT -> PathBorrowUseKind::ArgAOrB,
+        |lowered_program|::OP_INDEX_WRITE -> PathBorrowUseKind::ArgAOrBOrImm,
+        |lowered_program|::OP_BYTE_WORD_WRITE -> PathBorrowUseKind::ArgAOrBOrImm,
+        |lowered_program|::OP_COLLECTION_WINDOW -> PathBorrowUseKind::ArgAOrBOrImm,
+        |lowered_program|::OP_CALL -> PathBorrowUseKind::CallArgsBImm,
+        |lowered_program|::OP_BOUNDARY_CALL -> PathBorrowUseKind::CallArgsBImm,
+        |lowered_program|::OP_REGISTER_ACCESS -> PathBorrowUseKind::CallArgsBImm,
+        |lowered_program|::OP_DESCRIPTOR_OP -> PathBorrowUseKind::CallArgsBImm,
+        |lowered_program|::OP_ATOMIC_OP -> PathBorrowUseKind::CallArgsBImm,
+        |lowered_program|::OP_FLOAT_OPERATION -> PathBorrowUseKind::CallArgsBImm,
+        |lowered_program|::OP_PACKED_OPERATION -> PathBorrowUseKind::PackedOpArgs,
+        |lowered_program|::OP_INDIRECT_CALL -> PathBorrowUseKind::IndirectCall,
+        |lowered_program|::OP_STRUCT_INIT -> PathBorrowUseKind::AggregateInitAB,
+        |lowered_program|::OP_ARRAY_INIT -> PathBorrowUseKind::AggregateInitAB,
+        |lowered_program|::OP_CASE_INIT -> PathBorrowUseKind::AggregateInitAB,
+        _ -> PathBorrowUseKind::Unknown
+    }
+}
+
+machine args_range_contains_value(
+    program: @|lowered_program|::LoweredProgram,
+    arg_start: u64,
+    arg_count: u64,
+    target_value: u32
+) -> bool8 {
+    let live_args: u64 = program.arg_count as u64;
+    let outcome: bool8 = match arg_start > program.args.length || arg_count > program.args.length - arg_start || arg_start > live_args || arg_count > live_args - arg_start {
+        // Fail closed: corrupted argument range cannot be proved free of `target_value`.
+        true -> true,
+        false -> scan_args(program, arg_start, 0u64, arg_count, target_value)
+    };
+    outcome
+
+    machine scan_args(
+        program: @|lowered_program|::LoweredProgram,
+        arg_start: u64,
+        offset: u64,
+        arg_count: u64,
+        target_value: u32
+    ) -> bool8
+        requires offset <= arg_count && arg_start <= program.args.length && arg_count <= program.args.length - arg_start
+        terminates by arg_count - offset
+    {
+        let outcome: bool8 = match offset == arg_count {
+            true -> false,
+            false ->
+                match |lowered_program|::args_at(program, arg_start + offset) == target_value {
+                    true -> true,
+                    false -> scan_args(program, arg_start, offset + 1u64, arg_count, target_value)
+                }
+        };
+        outcome
+    }
+}
+
+machine inst_mentions_ssa_value(
+    program: @|lowered_program|::LoweredProgram,
+    inst: |lowered_program|::LoweredInst,
+    target_value: u32
+) -> bool8 {
+    let outcome: bool8 = match target_value == 0u32 {
+        true -> false,
+        false ->
+            match classify_borrow_use_kind(inst.op) {
+                PathBorrowUseKind::None -> false,
+                PathBorrowUseKind::ArgA -> inst.arg_a == target_value,
+                PathBorrowUseKind::ArgB -> inst.arg_b == target_value,
+                PathBorrowUseKind::ArgAOrB -> inst.arg_a == target_value || inst.arg_b == target_value,
+                PathBorrowUseKind::ArgAOrBOrImm -> inst.arg_a == target_value || inst.arg_b == target_value || inst.imm_u64 == (target_value as u64),
+                PathBorrowUseKind::CallArgsBImm -> args_range_contains_value(program, inst.arg_b as u64, inst.imm_u64, target_value),
+                PathBorrowUseKind::PackedOpArgs ->
+                    args_range_contains_value(program, inst.arg_b as u64, |lowered_program|::packed_op_arg_count(inst.arg_a), target_value),
+                PathBorrowUseKind::IndirectCall ->
+                    inst.arg_a == target_value || args_range_contains_value(program, inst.arg_b as u64, inst.imm_u64, target_value),
+                PathBorrowUseKind::AggregateInitAB -> args_range_contains_value(program, inst.arg_a as u64, inst.arg_b as u64, target_value),
+                PathBorrowUseKind::Unknown -> true
+            }
+    };
+    outcome
+}
+
+public machine extract_access_path(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value_id: u32,
+    protected_local: u32
+) -> AccessPath {
+    let outcome: AccessPath = match protected_local == 0u32 || value_id == 0u32 {
+        true -> AccessPath { .. },
+        false -> {
+            let canonical_protected: u32 = |bounds|::canonical_local(program, protected_local);
+            mutable reversed: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+            walk_path(program, facts, value_id, protected_local, canonical_protected, @mutable reversed, 0u64, false, program.inst_count as u64)
+        }
+    };
+    outcome
+
+    machine finish_path(
+        reversed: @[u32; 8],
+        depth: u64,
+        has_trailing_index: bool8
+    ) -> AccessPath
+        requires depth <= 8u64
+    {
+        mutable ordered: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+        copy_reversed(reversed, @mutable ordered, 0u64, depth);
+        AccessPath {
+            valid: true,
+            has_trailing_index: has_trailing_index,
+            depth: depth,
+            offsets: ordered
+        }
+
+        machine copy_reversed(
+            source: @[u32; 8],
+            destination: @mutable [u32; 8],
+            cursor: u64,
+            depth: u64
+        )
+            requires cursor <= depth && depth <= 8u64
+            terminates by depth - cursor
+        {
+            match cursor < depth {
+                false -> {},
+                true -> {
+                    destination[cursor] = source[(depth - 1u64) - cursor];
+                    copy_reversed(source, destination, cursor + 1u64, depth)
+                }
+            };
+        }
+    }
+
+    machine walk_path(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        current_value: u32,
+        protected_local: u32,
+        canonical_protected: u32,
+        reversed: @mutable [u32; 8],
+        depth: u64,
+        has_trailing_index: bool8,
+        remaining: u64
+    ) -> AccessPath
+        requires depth <= 8u64
+        terminates by remaining
+    {
+        let current_id: u64 = current_value as u64;
+        let outcome: AccessPath = match remaining == 0u64 || current_id == 0u64 || current_id >(program.inst_count as u64) || current_id > program.insts.length {
+            true -> AccessPath { .. },
+            false -> {
+                let direct_local: u32 = local_subject(program, current_value);
+                let direct_matches: bool8 = direct_local != 0u32 && (direct_local == protected_local || (canonical_protected != 0u32 && |bounds|::canonical_local(
+                    program,
+                    direct_local
+                ) == canonical_protected));
+                match direct_matches {
+                    true -> finish_path(reversed, depth, has_trailing_index),
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, current_id - 1u64);
+                        match {
+                            row.op == |lowered_program|::OP_LOAD_LOCAL -> {
+                                let unique_init: u32 = |bounds|::unique_immutable_init(program, current_value);
+                                match unique_init != 0u32 && unique_init != current_value {
+                                    true ->
+                                        walk_path(
+                                            program,
+                                            facts,
+                                            unique_init,
+                                            protected_local,
+                                            canonical_protected,
+                                            reversed,
+                                            depth,
+                                            has_trailing_index,
+                                            remaining - 1u64
+                                        ),
+                                    false -> AccessPath { .. }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF ->
+                                walk_path(
+                                    program,
+                                    facts,
+                                    row.arg_a,
+                                    protected_local,
+                                    canonical_protected,
+                                    reversed,
+                                    depth,
+                                    has_trailing_index,
+                                    remaining - 1u64
+                                ),
+                            row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_COLLECTION_WINDOW ->
+                                walk_path(program, facts, row.arg_a, protected_local, canonical_protected, reversed, 0u64, true, remaining - 1u64),
+                            row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && |types|::type_kind(@facts.pool, row.type_id as u32) != |types|::TY_KIND_REFERENCE ->
+                                match depth < 8u64 {
+                                    false -> AccessPath { .. },
+                                    true -> {
+                                        reversed[depth] = row.arg_b;
+                                        walk_path(
+                                            program,
+                                            facts,
+                                            row.arg_a,
+                                            protected_local,
+                                            canonical_protected,
+                                            reversed,
+                                            depth + 1u64,
+                                            has_trailing_index,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                },
+                            _ -> AccessPath { .. }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine paths_diverge(
+    left: @[u32; 8],
+    left_depth: u64,
+    right: @[u32; 8],
+    right_depth: u64
+) -> bool8
+    requires left_depth <= 8u64 && right_depth <= 8u64
+{
+    let shared_depth: u64 = match left_depth <= right_depth {
+        true -> left_depth,
+        false -> right_depth
+    };
+    scan(left, right, 0u64, shared_depth)
+
+    machine scan(
+        left: @[u32; 8],
+        right: @[u32; 8],
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= 8u64
+        terminates by limit - cursor
+    {
+        transition {
+            cursor == limit -> false,
+            left[cursor] != right[cursor] -> true,
+            _ -> scan(left, right, cursor + 1u64, limit)
+        }
+    }
+}
+
+public machine path_is_strict_prefix(
+    prefix: @[u32; 8],
+    prefix_depth: u64,
+    full: @[u32; 8],
+    full_depth: u64
+) -> bool8
+    requires prefix_depth <= 8u64 && full_depth <= 8u64
+{
+    transition prefix_depth < full_depth {
+        false -> false,
+        true -> match_prefix(prefix, full, 0u64, prefix_depth)
+    }
+
+    machine match_prefix(
+        prefix: @[u32; 8],
+        full: @[u32; 8],
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= 8u64
+        terminates by limit - cursor
+    {
+        transition {
+            cursor == limit -> true,
+            prefix[cursor] != full[cursor] -> false,
+            _ -> match_prefix(prefix, full, cursor + 1u64, limit)
+        }
+    }
+}
+
+public machine path_equals(
+    left: @[u32; 8],
+    left_depth: u64,
+    right: @[u32; 8],
+    right_depth: u64
+) -> bool8
+    requires left_depth <= 8u64 && right_depth <= 8u64
+{
+    transition left_depth == right_depth {
+        false -> false,
+        true -> match_all(left, right, 0u64, left_depth)
+    }
+
+    machine match_all(
+        left: @[u32; 8],
+        right: @[u32; 8],
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= 8u64
+        terminates by limit - cursor
+    {
+        transition {
+            cursor == limit -> true,
+            left[cursor] != right[cursor] -> false,
+            _ -> match_all(left, right, cursor + 1u64, limit)
+        }
+    }
+}
+
+public machine callee_ensures_path_preserved(
+    program: @|lowered_program|::LoweredProgram,
+    callee_slot: u64,
+    callee_param: u32,
+    protected_offsets: @[u32; 8],
+    prefix_offset: u64,
+    protected_depth: u64
+) -> bool8
+    requires prefix_offset < protected_depth && protected_depth <= 8u64
+{
+    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+        true -> program.ensures_field_bound_count,
+        false -> program.ensures_field_bounds.length
+    };
+    let suffix_depth: u64 = protected_depth - prefix_offset;
+    let outcome: bool8 = match callee_param == 0u32 || callee_slot >= program.machines.length || callee_slot >= program.machine_meta.length || |lowered_program|::residual_ensures_at(
+            program,
+            callee_slot
+        ) || limit == 0u64 {
+        true -> false,
+        false -> scan_ensures(program, callee_slot, callee_param, protected_offsets, prefix_offset, suffix_depth, 0u64, limit)
+    };
+    outcome
+
+    machine suffix_matches(
+        callee_offsets: @[u32; 8],
+        protected_offsets: @[u32; 8],
+        prefix_offset: u64,
+        cursor: u64,
+        suffix_depth: u64
+    ) -> bool8
+        requires cursor <= suffix_depth && suffix_depth <= 8u64 && prefix_offset <= 8u64 - suffix_depth
+        terminates by suffix_depth - cursor
+    {
+        transition {
+            cursor == suffix_depth -> true,
+            callee_offsets[cursor] != protected_offsets[prefix_offset + cursor] -> false,
+            _ -> suffix_matches(callee_offsets, protected_offsets, prefix_offset, cursor + 1u64, suffix_depth)
+        }
+    }
+
+    machine scan_ensures(
+        program: @|lowered_program|::LoweredProgram,
+        callee_slot: u64,
+        callee_param: u32,
+        protected_offsets: @[u32; 8],
+        prefix_offset: u64,
+        suffix_depth: u64,
+        entry_index: u64,
+        limit: u64
+    ) -> bool8
+        requires entry_index <= limit && limit <= program.ensures_field_bounds.length && suffix_depth <= 8u64 && prefix_offset <= 8u64 - suffix_depth
+        terminates by limit - entry_index
+    {
+        let outcome: bool8 = match entry_index == limit {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, entry_index);
+                let matched: bool8 = row.owner == callee_slot && row.param_local == callee_param && row.value_param_same_path && row.value_param == callee_param
+                    && !row.lower && !row.upper && !row.strict && row.endpoint == 0u64 && !row.is_length && row.byte_domain_mask == 0u8 && row.guard_field == 0u32
+                    && row.guard_variant == 0u32 && row.result_peer == 0u32 && !row.has_index && row.suffix_depth == 0u64 && row.prefix_depth == suffix_depth
+                    && suffix_matches(@row.prefix_offsets, protected_offsets, prefix_offset, 0u64, suffix_depth);
+                match matched {
+                    true -> true,
+                    false -> scan_ensures(program, callee_slot, callee_param, protected_offsets, prefix_offset, suffix_depth, entry_index + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Fail-closed escape check for a mutable sub-path borrow (`@mutable t.col`) when
+// proving an inner path (`t.col.length`) unchanged: uses an iterative 16-entry
+// BFS worklist (`pending_values[0..tail]`) so every use of `borrow_id` (and every
+// `OP_LOAD_LOCAL` of a uniquely initialized immutable non-parameter local holding
+// it) must be a read-only observation or an effect instruction (`OP_CALL`,
+// `OP_BOUNDARY_CALL`, `OP_FIELD_WRITE`, derived `OP_BORROW`) that is itself
+// verified along `history`. Strictly tail-recursive and fail-closed on overflow.
+data BorrowWorkResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine borrow_only_used_in_checked_effects(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    borrow_id: u32
+) -> bool8 {
+    let outcome: bool8 = match borrow_id == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) || history.inst_base > program.insts.length
+            || history.inst_count > program.insts.length - history.inst_base {
+        true -> false,
+        false -> {
+            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+            let block_start: u64 = machine_row.block_start as u64;
+            let block_count: u64 = machine_row.block_count as u64;
+            match block_start > program.blocks.length || block_count > program.blocks.length - block_start {
+                true -> false,
+                false -> {
+                    mutable pending_values: [u32; 16] = [
+                        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+                    ];
+                    pending_values[0] = borrow_id;
+                    process_worklist(
+                        program,
+                        facts,
+                        history.inst_base,
+                        history.inst_base + history.inst_count,
+                        block_start,
+                        block_count,
+                        @mutable pending_values,
+                        0u64,
+                        1u64
+                    )
+                }
+            }
+        }
+    };
+    outcome
+
+    machine value_already_queued(
+        pending_values: @[u32; 16],
+        cursor: u64,
+        tail: u64,
+        candidate: u32
+    ) -> bool8
+        requires cursor <= tail && tail <= 16u64
+        terminates by tail - cursor
+    {
+        transition {
+            cursor == tail -> false,
+            pending_values[cursor] == candidate -> true,
+            _ -> value_already_queued(pending_values, cursor + 1u64, tail, candidate)
+        }
+    }
+
+    machine terminators_clean(
+        program: @|lowered_program|::LoweredProgram,
+        block_start: u64,
+        offset: u64,
+        block_count: u64,
+        target_value: u32
+    ) -> bool8
+        requires offset <= block_count && block_start <= program.
+        blocks.length && block_count <= program.
+        blocks.length - block_start
+        terminates by block_count - offset
+    {
+        let outcome: bool8 = match offset == block_count {
+            true -> true,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_start + offset);
+                let kind_safe: bool8 = blk.terminator_kind == |lowered_program|::TERM_RETURN || blk.terminator_kind == |lowered_program|::TERM_JUMP
+                    || blk.terminator_kind == |lowered_program|::TERM_BRANCH || blk.terminator_kind == |lowered_program|::TERM_CRASH;
+                match kind_safe && blk.term_val_a != target_value && blk.term_val_b != target_value {
+                    false -> false,
+                    true -> terminators_clean(program, block_start, offset + 1u64, block_count, target_value)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine local_has_single_matching_store(
+        program: @|lowered_program|::LoweredProgram,
+        cursor: u64,
+        end_slot: u64,
+        local_id: u32,
+        expected_value: u32,
+        expected_type: u32,
+        seen_count: u64
+    ) -> bool8
+        requires cursor <= end_slot && end_slot <= program.insts.length
+        terminates by end_slot - cursor
+    {
+        let outcome: bool8 = match cursor == end_slot {
+            true -> seen_count == 1u64,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                match row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == local_id {
+                    false -> local_has_single_matching_store(program, cursor + 1u64, end_slot, local_id, expected_value, expected_type, seen_count),
+                    true ->
+                        match row.arg_b == expected_value && row.type_id == expected_type && seen_count == 0u64 {
+                            true -> local_has_single_matching_store(program, cursor + 1u64, end_slot, local_id, expected_value, expected_type, 1u64),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_local_loads(
+        program: @|lowered_program|::LoweredProgram,
+        local_id: u32,
+        cursor: u64,
+        end_slot: u64,
+        pending_values: @mutable [u32; 16],
+        tail: u64
+    ) -> BorrowWorkResult
+        requires cursor <= end_slot && end_slot <= program.insts.length && tail <= 16u64
+        terminates by end_slot - cursor
+    {
+        let outcome: BorrowWorkResult = match cursor == end_slot {
+            true -> BorrowWorkResult { ok: true, count: tail },
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                match row.op == |lowered_program|::OP_LOAD_LOCAL && row.arg_a == local_id {
+                    false -> enqueue_local_loads(program, local_id, cursor + 1u64, end_slot, pending_values, tail),
+                    true ->
+                        match cursor < 4294967295u64 {
+                            false -> BorrowWorkResult { .. },
+                            true -> {
+                                let load_id: u32 = (cursor + 1u64) as u32;
+                                match value_already_queued(pending_values, 0u64, tail, load_id) {
+                                    true -> enqueue_local_loads(program, local_id, cursor + 1u64, end_slot, pending_values, tail),
+                                    false ->
+                                        match tail < 16u64 {
+                                            false -> BorrowWorkResult { .. },
+                                            true -> {
+                                                pending_values[tail] = load_id;
+                                                enqueue_local_loads(program, local_id, cursor + 1u64, end_slot, pending_values, tail + 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_uses(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        inst_base: u64,
+        end_slot: u64,
+        target_value: u32,
+        cursor: u64,
+        pending_values: @mutable [u32; 16],
+        tail: u64
+    ) -> BorrowWorkResult
+        requires inst_base <= end_slot && cursor <= end_slot && end_slot <= program.insts.length && tail <= 16u64
+        terminates by end_slot - cursor
+    {
+        let outcome: BorrowWorkResult = match cursor == end_slot {
+            true -> BorrowWorkResult { ok: true, count: tail },
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let step: BorrowWorkResult = match !inst_mentions_ssa_value(program, row, target_value) {
+                    true -> BorrowWorkResult { ok: true, count: tail },
+                    false ->
+                        match {
+                            row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL ->
+                                BorrowWorkResult { ok: row.arg_a != target_value, count: tail },
+                            row.op == |lowered_program|::OP_FIELD_WRITE -> BorrowWorkResult { ok: row.arg_b != target_value, count: tail },
+                            row.op == |lowered_program|::OP_FIELD_READ ->
+                                BorrowWorkResult {
+                                    ok: row.imm_u64 == 0u64 && |types|::type_kind(@facts.pool, row.type_id as u32) != |types|::TY_KIND_REFERENCE,
+                                    count: tail
+                                },
+                            row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_COLLECTION_LENGTH || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT || row.op == |lowered_program|::OP_STORAGE_ADDRESS || row.op == |lowered_program|::OP_CASE_TEST ->
+                                BorrowWorkResult { ok: true, count: tail },
+                            row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_b == target_value -> {
+                                let local_slot: u64 = (row.arg_a as u64) -| 1u64;
+                                match row.arg_a > 0u32 && local_slot < program.locals.length && local_slot < (program.local_count as u64) {
+                                    false -> BorrowWorkResult { .. },
+                                    true -> {
+                                        let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                                        match !local_row.is_param && !local_row.is_mutable && local_row.type_id == row.type_id && local_has_single_matching_store(
+                                                program,
+                                                inst_base,
+                                                end_slot,
+                                                row.arg_a,
+                                                target_value,
+                                                local_row.type_id,
+                                                0u64
+                                            ) {
+                                            false -> BorrowWorkResult { .. },
+                                            true -> enqueue_local_loads(program, row.arg_a, inst_base, end_slot, pending_values, tail)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> BorrowWorkResult { .. }
+                        }
+                };
+                match step.ok && step.count >= tail && step.count <= 16u64 {
+                    false -> BorrowWorkResult { .. },
+                    true -> scan_uses(program, facts, inst_base, end_slot, target_value, cursor + 1u64, pending_values, step.count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine process_worklist(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        inst_base: u64,
+        end_slot: u64,
+        block_start: u64,
+        block_count: u64,
+        pending_values: @mutable [u32; 16],
+        head: u64,
+        tail: u64
+    ) -> bool8
+        requires inst_base <= end_slot && end_slot <= program.insts.length && block_start <= program.
+        blocks.length && block_count <= program.
+        blocks.length - block_start && head <= tail && tail <= 16u64
+        terminates by 16u64 - head
+    {
+        let outcome: bool8 = match head == tail {
+            true -> true,
+            false -> {
+                let target_value: u32 = pending_values[head];
+                match terminators_clean(program, block_start, 0u64, block_count, target_value) {
+                    false -> false,
+                    true -> {
+                        let step: BorrowWorkResult = scan_uses(program, facts, inst_base, end_slot, target_value, inst_base, pending_values, tail);
+                        match step.ok && step.count >= tail && step.count <= 16u64 {
+                            false -> false,
+                            true -> process_worklist(program, facts, inst_base, end_slot, block_start, block_count, pending_values, head + 1u64, step.count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine call_preserves_path(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    call: |lowered_program|::LoweredInst,
+    protected_local: u32,
+    protected_offsets: @[u32; 8],
+    protected_depth: u64
+) -> bool8
+    requires protected_depth >= 1u64 && protected_depth <= 8u64
+{
+    let callee: u64 = |lowered_program|::find_machine_by_spec(program, call.arg_a) as u64;
+    let outcome: bool8 = match {
+        call.op == |lowered_program|::OP_BOUNDARY_CALL -> {
+            let argument_start: u64 = call.arg_b as u64;
+            let argument_count: u64 = call.imm_u64;
+            let live_arguments: u64 = program.arg_count as u64;
+            match argument_start <= program.args.length && argument_count <= program.args.length - argument_start && live_arguments <= program.args.length
+                    && argument_start <= live_arguments && argument_count <= live_arguments - argument_start {
+                false -> false,
+                true -> check_boundary_path_args(program, facts, call, protected_local, protected_offsets, protected_depth, 0u64, argument_count)
+            }
+        },
+        call.op == |lowered_program|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length -> {
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee - 1u64);
+            let start: u64 = target.param_start as u64;
+            let count: u64 = target.param_count as u64;
+            let live: u64 = program.local_count as u64;
+            match start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
+                    && start <= live && count <= live - start && (count == 0u64 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
+                false -> false,
+                true -> check_call_path_params(program, facts, callee - 1u64, call, protected_local, protected_offsets, protected_depth, start, 0u64, count)
+            }
+        },
+        _ -> false
+    };
+    outcome
+
+    machine type_is_shared_or_value(
+        facts: @|types|::LoweredTypes,
+        type_id: u32
+    ) -> bool8 {
+        let kind: u8 = |types|::type_kind(@facts.pool, type_id);
+        let outcome: bool8 = match {
+            kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, type_id) == |types|::REF_ACCESS_SHARED,
+            kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR -> true,
+            kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
+                true,
+            kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_TUPLE || kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE ->
+                true,
+            _ -> false
+        };
+        outcome
+    }
+
+    machine check_boundary_path_args(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        call: |lowered_program|::LoweredInst,
+        protected_local: u32,
+        protected_offsets: @[u32; 8],
+        protected_depth: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count && protected_depth >= 1u64 && protected_depth <= 8u64
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let arg_slot: u64 = (call.arg_b as u64) +| offset;
+                match arg_slot >= program.args.length || arg_slot >= (program.arg_count as u64) {
+                    true -> false,
+                    false -> {
+                        let arg_val: u32 = |lowered_program|::args_at(program, arg_slot);
+                        let arg_id: u64 = arg_val as u64;
+                        match arg_id == 0u64 || arg_id >(program.inst_count as u64) || arg_id > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let arg_type: u32 = |lowered_program|::insts_at(program, arg_id - 1u64).type_id as u32;
+                                let is_mut_boundary_arg: bool8 = protected_local != 0u32 && |types|::type_kind(@facts.pool, arg_type) == |types|::TY_KIND_REFERENCE
+                                    && |types|::type_data_b(@facts.pool, arg_type) == |types|::REF_ACCESS_MUTABLE;
+                                let safe_arg: bool8 = match {
+                                    type_is_shared_or_value(facts, arg_type) -> true,
+                                    is_mut_boundary_arg && is_disjoint_write_value(program, facts, arg_val, protected_local) -> true,
+                                    is_mut_boundary_arg -> {
+                                        let arg_path: AccessPath = extract_access_path(program, facts, arg_val, protected_local);
+                                        arg_path.valid && arg_path.depth <= 8u64 && paths_diverge(
+                                            @arg_path.offsets,
+                                            arg_path.depth,
+                                            protected_offsets,
+                                            protected_depth
+                                        )
+                                    },
+                                    _ -> false
+                                };
+                                match safe_arg {
+                                    false -> false,
+                                    true ->
+                                        check_boundary_path_args(
+                                            program,
+                                            facts,
+                                            call,
+                                            protected_local,
+                                            protected_offsets,
+                                            protected_depth,
+                                            offset + 1u64,
+                                            count
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_call_path_params(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        callee_slot: u64,
+        call: |lowered_program|::LoweredInst,
+        protected_local: u32,
+        protected_offsets: @[u32; 8],
+        protected_depth: u64,
+        start: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+            && start <= program.locals.length
+            && count <= program.locals.length - start
+            && protected_depth >= 1u64
+            && protected_depth <= 8u64
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let parameter: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, start + offset);
+                let param_type: u32 = parameter.type_id as u32;
+                let shared_or_value: bool8 = type_is_shared_or_value(facts, param_type);
+                let is_mut_ref: bool8 = !shared_or_value && protected_local != 0u32 && |types|::type_kind(@facts.pool, param_type) == |types|::TY_KIND_REFERENCE
+                    && |types|::type_data_b(@facts.pool, param_type) == |types|::REF_ACCESS_MUTABLE;
+                let arg_slot: u64 = (call.arg_b as u64) +| offset;
+                let mut_arg_safe: bool8 = match is_mut_ref && arg_slot < program.args.length && arg_slot < (program.arg_count as u64) {
+                    false -> false,
+                    true -> {
+                        let arg_val: u32 = |lowered_program|::args_at(program, arg_slot);
+                        let direct_root: u64 = |bounds|::loaded_local(program, arg_val) as u64;
+                        let direct_disjoint: bool8 = direct_root > 0u64 && direct_root <= program.locals.length && |lowered_program|::locals_at(
+                            program,
+                            direct_root - 1u64
+                        ).is_param && |lowered_program|::locals_at(program, direct_root - 1u64).type_id == param_type && is_disjoint_write_root(
+                            program,
+                            facts,
+                            direct_root as u32,
+                            protected_local
+                        );
+                        match direct_disjoint || is_disjoint_write_value(program, facts, arg_val, protected_local) || write_target_sibling_field(
+                                program,
+                                facts,
+                                arg_val,
+                                protected_local,
+                                (protected_offsets[0] as u64) + 1u64
+                            ) {
+                            true -> true,
+                            false -> {
+                                let arg_path: AccessPath = extract_access_path(program, facts, arg_val, protected_local);
+                                match !arg_path.valid || arg_path.depth > 8u64 {
+                                    true -> false,
+                                    false ->
+                                        match paths_diverge(@arg_path.offsets, arg_path.depth, protected_offsets, protected_depth) {
+                                            true -> true,
+                                            false -> {
+                                                let parameter_id_u64: u64 = (start +| offset) +| 1u64;
+                                                !arg_path.has_trailing_index && arg_path.depth < protected_depth && path_is_strict_prefix(
+                                                    @arg_path.offsets,
+                                                    arg_path.depth,
+                                                    protected_offsets,
+                                                    protected_depth
+                                                ) && parameter_id_u64 <= 4294967295u64 && (callee_ensures_path_preserved(
+                                                    program,
+                                                    callee_slot,
+                                                    parameter_id_u64 as u32,
+                                                    protected_offsets,
+                                                    arg_path.depth,
+                                                    protected_depth
+                                                ) || callee_preserves_direct_field(
+                                                    program,
+                                                    facts,
+                                                    callee_slot,
+                                                    parameter_id_u64 as u32,
+                                                    (protected_offsets[arg_path.depth] as u64) + 1u64
+                                                ))
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                };
+                match !parameter.is_param || !(shared_or_value || mut_arg_safe) {
+                    true -> false,
+                    false ->
+                        check_call_path_params(
+                            program,
+                            facts,
+                            callee_slot,
+                            call,
+                            protected_local,
+                            protected_offsets,
+                            protected_depth,
+                            start,
+                            offset + 1u64,
+                            count
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine effect_preserves_path(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    effect_id: u64,
+    local: u32,
+    offsets: @[u32; 8],
+    depth: u64
+) -> bool8
+    requires effect_id > 0u64 && effect_id <= program.insts.length && depth >= 1u64 && depth <= 8u64
+{
+    let write: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect_id - 1u64);
+    let top_field: u64 = (offsets[0] as u64) + 1u64;
+    let outcome: bool8 = match effect_preserves_field(program, facts, write, local, top_field) {
+        true -> true,
+        false ->
+            match {
+                write.op == |lowered_program|::OP_FIELD_WRITE -> {
+                    let base_path: AccessPath = extract_access_path(program, facts, write.arg_a, local);
+                    match !base_path.valid || base_path.depth > 8u64 {
+                        true -> false,
+                        false ->
+                            match base_path.has_trailing_index {
+                                true -> paths_diverge(@base_path.offsets, base_path.depth, offsets, depth),
+                                false ->
+                                    match base_path.depth < 8u64 && write.imm_u64 <= 4294967295u64 {
+                                        false -> false,
+                                        true -> {
+                                            mutable full_write: [u32; 8] = base_path.offsets;
+                                            full_write[base_path.depth] = write.imm_u64 as u32;
+                                            paths_diverge(@full_write, base_path.depth + 1u64, offsets, depth)
+                                        }
+                                    }
+                            }
+                    }
+                },
+                write.op == |lowered_program|::OP_INDEX_WRITE || write.op == |lowered_program|::OP_COLLECTION_WINDOW -> {
+                    let base_path: AccessPath = extract_access_path(program, facts, write.arg_a, local);
+                    base_path.valid && base_path.depth <= 8u64 && paths_diverge(@base_path.offsets, base_path.depth, offsets, depth)
+                },
+                write.op == |lowered_program|::OP_BORROW && write.arg_b == |types|::REF_ACCESS_MUTABLE -> {
+                    let borrow_path: AccessPath = extract_access_path(program, facts, write.arg_a, local);
+                    match !borrow_path.valid || borrow_path.depth > 8u64 {
+                        true -> false,
+                        false ->
+                            match paths_diverge(@borrow_path.offsets, borrow_path.depth, offsets, depth) {
+                                true -> true,
+                                false ->
+                                    !borrow_path.has_trailing_index && path_is_strict_prefix(@borrow_path.offsets, borrow_path.depth, offsets, depth)
+                                        && effect_id <= 4294967295u64 && borrow_only_used_in_checked_effects(program, facts, history, owner, effect_id as u32)
+                            }
+                    }
+                },
+                write.op == |lowered_program|::OP_CALL || write.op == |lowered_program|::OP_BOUNDARY_CALL ->
+                    call_preserves_path(program, facts, write, local, offsets, depth),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine follow_path_effects(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    effect: u32,
+    prior: u32,
+    local: u32,
+    offsets: @[u32; 8],
+    depth: u64,
+    before: u64,
+    queue: @mutable [JoinVisit],
+    count: u64,
+    remaining: u64
+) -> JoinQueue
+    requires depth >= 1u64 && depth <= 8u64
+    terminates by remaining
+{
+    let effect_id: u64 = effect as u64;
+    let outcome: JoinQueue = match {
+        effect == prior -> JoinQueue::Ready { count: count },
+        remaining == 0u64 || effect_id == 0u64 -> JoinQueue::Failed,
+        effect_id > JOIN_EFFECT_TAG_OFFSET -> {
+            let slot: u64 = effect_id - JOIN_EFFECT_TAG_OFFSET - 1u64;
+            let range: JoinRange = history_join(history, slot);
+            match {
+                slot >= queue.length || range.order == 0u64 || range.order >= before -> JoinQueue::Failed,
+                queue[slot].queued -> JoinQueue::Ready { count: count },
+                count >= queue.length -> JoinQueue::Failed,
+                _ -> {
+                    queue[slot].queued = true;
+                    queue[count].slot = slot;
+                    JoinQueue::Ready { count: count + 1u64 }
+                }
+            }
+        },
+        effect_id <= history.inst_base || effect_id - 1u64 - history.inst_base >= history.inst_count || effect_id > program.insts.length || effect_id > program.inst_count as u64 ->
+            JoinQueue::Failed,
+        !effect_preserves_path(program, facts, history, owner, effect_id, local, offsets, depth) -> JoinQueue::Failed,
+        _ ->
+            follow_path_effects(
+                program,
+                facts,
+                history,
+                owner,
+                previous_at(history, effect_id),
+                prior,
+                local,
+                offsets,
+                depth,
+                before,
+                queue,
+                count,
+                remaining - 1u64
+            )
+    };
+    outcome
+}
+
+machine unchanged_path_across_joins(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    effect: u32,
+    prior: u32,
+    local: u32,
+    offsets: @[u32; 8],
+    depth: u64,
+    remaining: u64
+) -> bool8
+    requires depth >= 1u64 && depth <= 8u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<JoinVisit>(history.block_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable visits: |dynamic_buffer|::DynamicBuffer<JoinVisit> = move buffer;
+            let queue: @mutable [JoinVisit] = |dynamic_buffer|::as_mut_slice::<JoinVisit>(@mutable visits);
+            let initial: JoinQueue = follow_path_effects(
+                program,
+                facts,
+                history,
+                owner,
+                effect,
+                prior,
+                local,
+                offsets,
+                depth,
+                history.block_count +| 1u64,
+                queue,
+                0u64,
+                remaining
+            );
+            let unchanged_result: bool8 = match initial {
+                JoinQueue::Failed -> false,
+                JoinQueue::Ready { count } -> walk_joins(program, facts, history, owner, prior, local, offsets, depth, queue, 0u64, count, remaining)
+            };
+            |dynamic_buffer|::release::<JoinVisit>(move visits);
+            unchanged_result
+        }
+    };
+    outcome
+
+    machine walk_joins(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        owner: u64,
+        prior: u32,
+        local: u32,
+        offsets: @[u32; 8],
+        depth: u64,
+        queue: @mutable [JoinVisit],
+        cursor: u64,
+        count: u64,
+        remaining: u64
+    ) -> bool8
+        requires cursor <= queue.length && depth >= 1u64 && depth <= 8u64
+        terminates by queue.length - cursor
+    {
+        let outcome: bool8 = match {
+            cursor == count -> true,
+            cursor >= queue.length || cursor > count || count > queue.length -> false,
+            _ -> {
+                let range: JoinRange = history_join(history, queue[cursor].slot);
+                match range.order == 0u64 || range.begin >= range.end || range.end - range.begin < 2u64 || range.end > history.join_preds.length {
+                    true -> false,
+                    false -> {
+                        match walk_join_edges(
+                                program,
+                                facts,
+                                history,
+                                owner,
+                                prior,
+                                local,
+                                offsets,
+                                depth,
+                                queue,
+                                count,
+                                range.begin,
+                                range.end,
+                                range.order,
+                                remaining
+                            ) {
+                            JoinQueue::Failed -> false,
+                            JoinQueue::Ready { count as next_count } ->
+                                walk_joins(program, facts, history, owner, prior, local, offsets, depth, queue, cursor + 1u64, next_count, remaining)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_join_edges(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        owner: u64,
+        prior: u32,
+        local: u32,
+        offsets: @[u32; 8],
+        depth: u64,
+        queue: @mutable [JoinVisit],
+        count: u64,
+        edge: u64,
+        end: u64,
+        order: u64,
+        remaining: u64
+    ) -> JoinQueue
+        requires edge <= end && depth >= 1u64 && depth <= 8u64
+        terminates by end - edge
+    {
+        let effects: @[u32] = |dynamic_buffer|::as_slice::<u32>(@history.join_preds);
+        let outcome: JoinQueue = match {
+            edge == end -> JoinQueue::Ready { count: count },
+            edge >= effects.length -> JoinQueue::Failed,
+            _ -> {
+                match follow_path_effects(program, facts, history, owner, effects[edge], prior, local, offsets, depth, order, queue, count, remaining) {
+                    JoinQueue::Failed -> JoinQueue::Failed,
+                    JoinQueue::Ready { count as next_count } ->
+                        walk_join_edges(program, facts, history, owner, prior, local, offsets, depth, queue, next_count, edge + 1u64, end, order, remaining)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine unchanged_path_with_types(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    effect: u32,
+    prior: u32,
+    local: u32,
+    offsets: @[u32; 8],
+    depth: u64,
+    remaining: u64
+) -> bool8
+    requires depth >= 1u64 && depth <= 8u64
+    terminates by remaining
+{
+    let effect_id: u64 = effect as u64;
+    let outcome: bool8 = match {
+        effect == prior -> true,
+        remaining == 0u64 || effect_id == 0u64 -> false,
+        effect_id > JOIN_EFFECT_TAG_OFFSET -> unchanged_path_across_joins(program, facts, history, owner, effect, prior, local, offsets, depth, remaining),
+        effect_id <= history.inst_base || effect_id - 1u64 - history.inst_base >= history.inst_count || effect_id > program.insts.length || effect_id > program.inst_count as u64 ->
+            false,
+        effect_preserves_path(program, facts, history, owner, effect_id, local, offsets, depth) ->
+            unchanged_path_with_types(program, facts, history, owner, previous_at(history, effect_id), prior, local, offsets, depth, remaining - 1u64),
+        _ -> false
+    };
+    outcome
+}
+
+public machine latest_path_write_value_from(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    start_effect: u32,
+    local: u32,
+    offsets: @[u32; 8],
+    depth: u64
+) -> u32
+    requires depth >= 1u64 && depth <= 8u64
+{
+    transition local == 0u32 {
+        true -> 0u32,
+        false -> walk_write(program, facts, history, owner, start_effect, local, offsets, depth, program.inst_count as u64)
+    }
+
+    machine walk_write(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        owner: u64,
+        effect: u32,
+        local: u32,
+        offsets: @[u32; 8],
+        depth: u64,
+        remaining: u64
+    ) -> u32
+        requires depth >= 1u64 && depth <= 8u64
+        terminates by remaining
+    {
+        let effect_id: u64 = effect as u64;
+        let outcome: u32 = match remaining == 0u64 || effect_id == 0u64 || effect_id >(program.inst_count as u64) || effect_id > program.insts.length {
+            true -> 0u32,
+            false -> {
+                let write: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect_id - 1u64);
+                let exact_write_hit: bool8 = match write.op == |lowered_program|::OP_FIELD_WRITE && write.imm_u64 <= 4294967295u64 {
+                    false -> false,
+                    true -> {
+                        let base_path: AccessPath = extract_access_path(program, facts, write.arg_a, local);
+                        match base_path.valid && !base_path.has_trailing_index && base_path.depth < 8u64 && base_path.depth + 1u64 == depth {
+                            false -> false,
+                            true -> {
+                                mutable full_write: [u32; 8] = base_path.offsets;
+                                full_write[base_path.depth] = write.imm_u64 as u32;
+                                path_equals(@full_write, depth, offsets, depth)
+                            }
+                        }
+                    }
+                };
+                match exact_write_hit {
+                    true -> write.arg_b,
+                    false ->
+                        match effect_preserves_path(program, facts, history, owner, effect_id, local, offsets, depth) {
+                            true -> walk_write(program, facts, history, owner, previous_at(history, effect_id), local, offsets, depth, remaining - 1u64),
+                            false -> 0u32
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine latest_mutating_call_for_path_from(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    owner: u64,
+    start_effect: u32,
+    local: u32,
+    offsets: @[u32; 8],
+    depth: u64
+) -> u32
+    requires depth >= 1u64 && depth <= 8u64
+{
+    let effect: u32 = match local == 0u32 {
+        true -> 0u32,
+        false -> walk_effect(program, facts, history, owner, start_effect, local, offsets, depth, history.inst_count)
+    };
+    let slot: u64 = (effect as u64) -| 1u64;
+    let is_call: bool8 = effect != 0u32 && slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_CALL;
+    transition is_call {
+        true -> effect,
+        false -> 0u32
+    }
+
+    machine walk_effect(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        owner: u64,
+        effect: u32,
+        local: u32,
+        offsets: @[u32; 8],
+        depth: u64,
+        remaining: u64
+    ) -> u32
+        requires depth >= 1u64 && depth <= 8u64
+        terminates by remaining
+    {
+        let effect_id: u64 = effect as u64;
+        let valid: bool8 = remaining > 0u64 && effect_id > 0u64 && effect_id > history.inst_base && effect_id -| history.inst_base <= history.inst_count
+            && effect_id <= program.insts.length && effect <= program.inst_count;
+        let preserves: bool8 = valid && effect_preserves_path(program, facts, history, owner, effect_id, local, offsets, depth);
+        let previous: u32 = previous_at(history, effect_id);
+        transition {
+            !valid -> 0u32,
+            preserves -> walk_effect(program, facts, history, owner, previous, local, offsets, depth, remaining - 1u64),
+            _ -> effect
+        }
     }
 }

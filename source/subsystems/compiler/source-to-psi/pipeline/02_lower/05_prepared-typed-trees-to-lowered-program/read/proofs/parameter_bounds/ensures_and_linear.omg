@@ -2743,131 +2743,111 @@ public machine retain_ensures_param_field_add_const(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match machine_index >= program.machines.length || field_slot >= typed.expr_types.length || add_slot >= typed.expr_types.length
-                || |typed_syntax_side_table|::expr_types_get(typed, field_slot) != |typed_syntax_side_table|::TYPE_U64 || |typed_syntax_side_table|::expr_types_get(
-                typed,
-                add_slot
-            ) != |typed_syntax_side_table|::TYPE_U64 {
+        let outcome: bool8 = match machine_index >= program.machines.length || field_slot >= typed.expr_types.length || add_slot >= typed.expr_types.length {
             true -> false,
             false -> {
                 let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
-                mutable lhs_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
-                let lhs_ok: bool8 = extract_ensures_field_path(tables, resolved, typed, prepared, field_slot, row, program, false, @mutable lhs_bound)
-                    && lhs_bound.param_local != 0u32 && lhs_bound.prefix_depth == 1u64 && !lhs_bound.has_index && lhs_bound.suffix_depth == 0u64;
-                // Form 0: plain `p.f == old(p.f)` (delta 0, same path preserved)
-                let plain_old_inner: u64 = match lhs_ok && is_eq {
-                    true -> unwrap_old_expr(tables, resolved, generation, add_slot),
-                    false -> 0u64
-                };
-                mutable plain_old_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
-                let is_plain_old_same: bool8 = plain_old_inner > 0u64 && extract_ensures_field_path(
-                    tables,
+                let field_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, field_slot);
+                let add_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, add_slot);
+                let both_u64: bool8 = field_type == |typed_syntax_side_table|::TYPE_U64 && add_type == |typed_syntax_side_table|::TYPE_U64;
+                let same_int_type: bool8 = both_u64 || (|typed_syntax_side_table|::type_kind(@typed.pool, field_type) == |typed_syntax_side_table|::TY_KIND_INT
+                    && |pb_root|::substituted_expr_type(resolved, typed, prepared, row, field_type) == |pb_root|::substituted_expr_type(
                     resolved,
                     typed,
                     prepared,
-                    plain_old_inner - 1u64,
                     row,
-                    program,
-                    false,
-                    @mutable plain_old_bound
-                ) && plain_old_bound.param_local == lhs_bound.param_local && plain_old_bound.prefix_depth == 1u64 && plain_old_bound.prefix_offsets[0] == lhs_bound.prefix_offsets[0]
-                    && !plain_old_bound.has_index && plain_old_bound.suffix_depth == 0u64;
-                let add_pair: Pair = binary_pair(tables, typed, add_slot);
-                match {
-                    is_plain_old_same -> {
-                        lhs_bound.value_param = lhs_bound.param_local;
-                        lhs_bound.value_param_same_path = true;
-                        lhs_bound.lower = false;
-                        lhs_bound.upper = false;
-                        lhs_bound.strict = false;
-                        lhs_bound.endpoint = 0u64;
-                        let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
-                        match appended && machine_index < 4294967294u64 {
-                            true -> {
-                                _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
-                            },
-                            false -> {}
+                    add_type
+                ));
+                match !same_int_type {
+                    true -> false,
+                    false -> {
+                        mutable lhs_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
+                        let lhs_ok: bool8 = extract_ensures_field_path(tables, resolved, typed, prepared, field_slot, row, program, false, @mutable lhs_bound)
+                            && lhs_bound.param_local != 0u32 && lhs_bound.prefix_depth >= 1u64 && lhs_bound.prefix_depth <= 8u64 && !lhs_bound.has_index
+                            && lhs_bound.suffix_depth == 0u64;
+                        // Form 0: plain `p.f0...fk == old(p.f0...fk)` (delta 0, same integer field path preserved)
+                        let plain_old_inner: u64 = match lhs_ok && is_eq {
+                            true -> unwrap_old_expr(tables, resolved, generation, add_slot),
+                            false -> 0u64
                         };
-                        appended
-                    },
-                    !lhs_ok || !add_pair.valid || add_pair.suffix != 0u64 || !(add_pair.operator in |exprs|::BinaryOperator::Add) -> false,
-                    _ -> {
-                        let lc: i128 = natural(prepared, add_pair.left);
-                        let rc: i128 = natural(prepared, add_pair.right);
-                        let base_slot: u64 = match {
-                            rc > 0i128 && rc <= 4611686018427387904i128 -> add_pair.left,
-                            lc > 0i128 && lc <= 4611686018427387904i128 -> add_pair.right,
-                            _ -> tables.expressions.nodes.length
-                        };
-                        let delta_i: i128 = match {
-                            rc > 0i128 && rc <= 4611686018427387904i128 -> rc,
-                            lc > 0i128 && lc <= 4611686018427387904i128 -> lc,
-                            _ -> 0i128
-                        };
-                        match base_slot >= tables.expressions.nodes.length || base_slot >= typed.expr_types.length || delta_i <= 0i128 {
-                            true -> false,
-                            false -> {
-                                let delta_u: u64 = delta_i as u64;
-                                // Form B: `old(p.f) + C`
-                                let old_inner_id: u64 = unwrap_old_expr(tables, resolved, generation, base_slot);
-                                mutable old_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
-                                let is_old_same: bool8 = old_inner_id > 0u64 && extract_ensures_field_path(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    old_inner_id - 1u64,
-                                    row,
-                                    program,
-                                    false,
-                                    @mutable old_bound
-                                ) && old_bound.param_local == lhs_bound.param_local && old_bound.prefix_depth == 1u64 && old_bound.prefix_offsets[0] == lhs_bound.prefix_offsets[0]
-                                    && !old_bound.has_index && old_bound.suffix_depth == 0u64;
-                                match is_old_same {
+                        mutable plain_old_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
+                        let is_plain_old_same: bool8 = lhs_ok && plain_old_inner > 0u64 && lhs_bound.prefix_depth >= 1u64 && lhs_bound.prefix_depth <= 8u64
+                            && extract_ensures_field_path(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            plain_old_inner - 1u64,
+                            row,
+                            program,
+                            false,
+                            @mutable plain_old_bound
+                        ) && plain_old_bound.param_local == lhs_bound.param_local && plain_old_bound.prefix_depth == lhs_bound.prefix_depth && same_prefix_offsets_8(
+                            @plain_old_bound.prefix_offsets,
+                            @lhs_bound.prefix_offsets,
+                            0u64,
+                            lhs_bound.prefix_depth
+                        ) && !plain_old_bound.has_index && plain_old_bound.suffix_depth == 0u64;
+                        let add_pair: Pair = binary_pair(tables, typed, add_slot);
+                        match {
+                            is_plain_old_same -> {
+                                lhs_bound.value_param = lhs_bound.param_local;
+                                lhs_bound.value_param_same_path = true;
+                                lhs_bound.lower = false;
+                                lhs_bound.upper = false;
+                                lhs_bound.strict = false;
+                                lhs_bound.endpoint = 0u64;
+                                let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
+                                match appended && machine_index < 4294967294u64 {
                                     true -> {
-                                        lhs_bound.value_param = lhs_bound.param_local;
-                                        lhs_bound.value_param_same_path = true;
-                                        lhs_bound.lower = false;
-                                        lhs_bound.upper = !is_eq;
-                                        lhs_bound.strict = false;
-                                        lhs_bound.endpoint = delta_u;
-                                        let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
-                                        match appended && machine_index < 4294967294u64 {
-                                            true -> {
-                                                _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
-                                            },
-                                            false -> {}
-                                        };
-                                        appended
+                                        _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                                     },
+                                    false -> {}
+                                };
+                                appended
+                            },
+                            !lhs_ok || !both_u64 || !add_pair.valid || add_pair.suffix != 0u64 || !(add_pair.operator in |exprs|::BinaryOperator::Add) -> false,
+                            _ -> {
+                                let lc: i128 = natural(prepared, add_pair.left);
+                                let rc: i128 = natural(prepared, add_pair.right);
+                                let base_slot: u64 = match {
+                                    rc > 0i128 && rc <= 4611686018427387904i128 -> add_pair.left,
+                                    lc > 0i128 && lc <= 4611686018427387904i128 -> add_pair.right,
+                                    _ -> tables.expressions.nodes.length
+                                };
+                                let delta_i: i128 = match {
+                                    rc > 0i128 && rc <= 4611686018427387904i128 -> rc,
+                                    lc > 0i128 && lc <= 4611686018427387904i128 -> lc,
+                                    _ -> 0i128
+                                };
+                                match base_slot >= tables.expressions.nodes.length || base_slot >= typed.expr_types.length || delta_i <= 0i128 {
+                                    true -> false,
                                     false -> {
-                                        // Form A: `q + C` where `q` is an immutable `u64` parameter
-                                        let is_name: bool8 = (|exprs|::expr_nodes_get(@tables.expressions, base_slot) in |exprs|::ExpressionNode::Name)
-                                            && base_slot < resolved.expr_syms.length && base_slot < resolved.result_owner.length && |resolved_syntax_side_table|::result_owner_get(
-                                            resolved,
-                                            base_slot
-                                        ) == 0u32;
-                                        let q_local: u32 = match is_name {
-                                            true ->
-                                                |lowered_program|::find_local_by_sym(
-                                                    program,
-                                                    row.param_start,
-                                                    row.param_count,
-                                                    |resolved_syntax_side_table|::expr_syms_get(resolved, base_slot)
-                                                ),
-                                            false -> |lowered_program|::LOCAL_NONE
+                                        let delta_u: u64 = delta_i as u64;
+                                        // Form B: `old(p.f0...fk) + C`
+                                        let old_inner_id: u64 = unwrap_old_expr(tables, resolved, generation, base_slot);
+                                        mutable old_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+                                            owner: machine_index,
+                                            ..
                                         };
-                                        let q_id: u64 = q_local as u64;
-                                        let q_ok: bool8 = q_id > 0u64 && q_id <= program.locals.length && |lowered_program|::locals_at(program, q_id - 1u64).is_param
-                                            && !|lowered_program|::locals_at(program, q_id - 1u64).is_mutable && |lowered_program|::locals_at(
+                                        let is_old_same: bool8 = old_inner_id > 0u64 && lhs_bound.prefix_depth >= 1u64 && lhs_bound.prefix_depth <= 8u64
+                                            && extract_ensures_field_path(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            old_inner_id - 1u64,
+                                            row,
                                             program,
-                                            q_id - 1u64
-                                        ).type_id == |typed_syntax_side_table|::TYPE_U64;
-                                        match q_ok {
-                                            false -> false,
+                                            false,
+                                            @mutable old_bound
+                                        ) && old_bound.param_local == lhs_bound.param_local && old_bound.prefix_depth == lhs_bound.prefix_depth
+                                            && same_prefix_offsets_8(@old_bound.prefix_offsets, @lhs_bound.prefix_offsets, 0u64, lhs_bound.prefix_depth)
+                                            && !old_bound.has_index && old_bound.suffix_depth == 0u64;
+                                        match is_old_same {
                                             true -> {
-                                                lhs_bound.value_param = q_local;
-                                                lhs_bound.value_param_same_path = false;
+                                                lhs_bound.value_param = lhs_bound.param_local;
+                                                lhs_bound.value_param_same_path = true;
                                                 lhs_bound.lower = false;
                                                 lhs_bound.upper = !is_eq;
                                                 lhs_bound.strict = false;
@@ -2880,6 +2860,55 @@ public machine retain_ensures_param_field_add_const(
                                                     false -> {}
                                                 };
                                                 appended
+                                            },
+                                            false -> {
+                                                // Form A: `q + C` where `q` is an immutable `u64` parameter (depth-1 field target)
+                                                let is_name: bool8 = lhs_bound.prefix_depth == 1u64 && (|exprs|::expr_nodes_get(@tables.expressions, base_slot) in |exprs|::ExpressionNode::Name)
+                                                    && base_slot < resolved.expr_syms.length && base_slot < resolved.result_owner.length && |resolved_syntax_side_table|::result_owner_get(
+                                                    resolved,
+                                                    base_slot
+                                                ) == 0u32;
+                                                let q_local: u32 = match is_name {
+                                                    true ->
+                                                        |lowered_program|::find_local_by_sym(
+                                                            program,
+                                                            row.param_start,
+                                                            row.param_count,
+                                                            |resolved_syntax_side_table|::expr_syms_get(resolved, base_slot)
+                                                        ),
+                                                    false -> |lowered_program|::LOCAL_NONE
+                                                };
+                                                let q_id: u64 = q_local as u64;
+                                                let q_ok: bool8 = q_id > 0u64 && q_id <= program.locals.length && |lowered_program|::locals_at(
+                                                    program,
+                                                    q_id - 1u64
+                                                ).is_param && !|lowered_program|::locals_at(program, q_id - 1u64).is_mutable && |lowered_program|::locals_at(
+                                                    program,
+                                                    q_id - 1u64
+                                                ).type_id == |typed_syntax_side_table|::TYPE_U64;
+                                                match q_ok {
+                                                    false -> false,
+                                                    true -> {
+                                                        lhs_bound.value_param = q_local;
+                                                        lhs_bound.value_param_same_path = false;
+                                                        lhs_bound.lower = false;
+                                                        lhs_bound.upper = !is_eq;
+                                                        lhs_bound.strict = false;
+                                                        lhs_bound.endpoint = delta_u;
+                                                        let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
+                                                        match appended && machine_index < 4294967294u64 {
+                                                            true -> {
+                                                                _ = |lowered_program|::set_guarantee(
+                                                                    program,
+                                                                    machine_index,
+                                                                    |lowered_program|::ScalarGuarantee::Other
+                                                                );
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        appended
+                                                    }
+                                                }
                                             }
                                         }
                                     }

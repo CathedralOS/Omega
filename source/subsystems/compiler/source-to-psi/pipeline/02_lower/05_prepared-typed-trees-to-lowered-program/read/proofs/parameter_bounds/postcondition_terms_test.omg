@@ -1242,3 +1242,406 @@ public machine test_spec_const_aggregate_projection_bounds_twins()
         }
     }
 }
+
+// Positive and fail-closed negative twins for general depth-1..=8 integer
+// `p.f0...fk == old(p.f0...fk)` and `p.f0...fk <= old(p.f0...fk) + C`
+// postcondition lowering in `retain_ensures_param_field_add_const`.
+public machine test_nested_old_field_preservation_and_fail_closed_twins()
+    satisfies PostconditionTermTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machines|::ClausePage = |support|::create_raw_clauses();
+    mutable program: |lowered|::LoweredProgram = |support|::create_initialized_program();
+
+    let buf_sym: u32 = |support|::declare_data(@mutable resolved, "Buf", 1u32, 0u64, 3u64);
+    let page_sym: u32 = |support|::declare_data(@mutable resolved, "Page", 2u32, 4u64, 8u64);
+    let table_sym: u32 = |support|::declare_data(@mutable resolved, "Table", 3u32, 9u64, 14u64);
+
+    // Buf fields: length (offset 0, u64), cap (offset 1, u64), count (offset 2, u32), flag (offset 3, bool8)
+    let f_length: u32 = |support|::declare_field(@mutable resolved, buf_sym, "length", 0u32, 15u64, 21u64);
+    let f_cap: u32 = |support|::declare_field(@mutable resolved, buf_sym, "cap", 1u32, 22u64, 25u64);
+    let f_count: u32 = |support|::declare_field(@mutable resolved, buf_sym, "count", 2u32, 26u64, 31u64);
+    let f_flag: u32 = |support|::declare_field(@mutable resolved, buf_sym, "flag", 3u32, 32u64, 36u64);
+    // Page fields: items (offset 0, Buf)
+    let f_items: u32 = |support|::declare_field(@mutable resolved, page_sym, "items", 0u32, 37u64, 42u64);
+    // Table fields: col (offset 0, Buf), dispatches (offset 1, Page), other (offset 2, Buf), top_len (offset 3, u64)
+    let f_col: u32 = |support|::declare_field(@mutable resolved, table_sym, "col", 0u32, 43u64, 46u64);
+    let f_dispatches: u32 = |support|::declare_field(@mutable resolved, table_sym, "dispatches", 1u32, 47u64, 57u64);
+    let f_other: u32 = |support|::declare_field(@mutable resolved, table_sym, "other", 2u32, 58u64, 63u64);
+    let f_top_len: u32 = |support|::declare_field(@mutable resolved, table_sym, "top_len", 3u32, 64u64, 71u64);
+
+    |support|::set_field_offset(@mutable prepared, f_length, 0u32);
+    |support|::set_field_offset(@mutable prepared, f_cap, 1u32);
+    |support|::set_field_offset(@mutable prepared, f_count, 2u32);
+    |support|::set_field_offset(@mutable prepared, f_flag, 3u32);
+    |support|::set_field_offset(@mutable prepared, f_items, 0u32);
+    |support|::set_field_offset(@mutable prepared, f_col, 0u32);
+    |support|::set_field_offset(@mutable prepared, f_dispatches, 1u32);
+    |support|::set_field_offset(@mutable prepared, f_other, 2u32);
+    |support|::set_field_offset(@mutable prepared, f_top_len, 3u32);
+
+    let buf_type: u32 = |support|::intern_data_type(@mutable typed, buf_sym);
+    let page_type: u32 = |support|::intern_data_type(@mutable typed, page_sym);
+    let table_type: u32 = |support|::intern_data_type(@mutable typed, table_sym);
+    let mut_table_ref: u32 = |support|::intern_reference_type(@mutable typed, table_type, |types|::REF_ACCESS_MUTABLE);
+    let shared_table_ref: u32 = |support|::intern_reference_type(@mutable typed, table_type, |types|::REF_ACCESS_SHARED);
+
+    let old_sym: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |symbols|::KIND_BUILTIN_FUNCTION,
+        |symbols|::ROOT_SYMBOL,
+        "old",
+        true,
+        0u32,
+        72u64,
+        75u64
+    );
+
+    let owner_sym: u32 = |support|::declare_machine(@mutable resolved, "nested_old_owner", 4u32, 76u64, 92u64);
+    let tbl_param_sym: u32 = |support|::declare_parameter(@mutable resolved, owner_sym, "tbl", 0u32, 93u64, 96u64);
+    let other_param_sym: u32 = |support|::declare_parameter(@mutable resolved, owner_sym, "other_tbl", 1u32, 97u64, 106u64);
+    let shared_param_sym: u32 = |support|::declare_parameter(@mutable resolved, owner_sym, "shared_tbl", 2u32, 107u64, 117u64);
+    let limit_param_sym: u32 = |support|::declare_parameter(@mutable resolved, owner_sym, "limit", 3u32, 118u64, 123u64);
+
+    let tbl_local: u32 = |lowered|::append_local(@mutable program, tbl_param_sym, mut_table_ref, true, false);
+    let other_local: u32 = |lowered|::append_local(@mutable program, other_param_sym, mut_table_ref, true, false);
+    let shared_local: u32 = |lowered|::append_local(@mutable program, shared_param_sym, shared_table_ref, true, false);
+    let limit_local: u32 = |lowered|::append_local(@mutable program, limit_param_sym, |types|::TYPE_U64, true, false);
+    |support|::require_ok(tbl_local != 0u32 && other_local != 0u32 && shared_local != 0u32 && limit_local != 0u32);
+
+    // Register 12 machine slots sharing the same 4-parameter signature.
+    setup_machines(@mutable program, owner_sym, 0u64, 12u64);
+    program.machine_count = 12u32;
+
+    // Expression slots (0-based; handles are 1-based via `make_handle(slot)`):
+    // 0: `old` callee name
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, old_sym, |types|::TYPE_UNIT);
+    // 1: `tbl`
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, tbl_param_sym, mut_table_ref);
+    // 2: `tbl.col`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 2u64, |support|::make_handle(1u64), f_col, buf_type);
+    // 3: `tbl.col.length` (u64, depth 2: [0, 0])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 3u64, |support|::make_handle(2u64), f_length, |types|::TYPE_U64);
+    // 4: `tbl.col.cap` (u64, depth 2: [0, 1])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 4u64, |support|::make_handle(2u64), f_cap, |types|::TYPE_U64);
+    // 5: `tbl.col.count` (u32, depth 2: [0, 2])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 5u64, |support|::make_handle(2u64), f_count, |types|::TYPE_U32);
+    // 6: `tbl.col.flag` (bool8, depth 2: [0, 3])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 6u64, |support|::make_handle(2u64), f_flag, |types|::TYPE_BOOL);
+    // 7: `tbl.dispatches`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 7u64, |support|::make_handle(1u64), f_dispatches, page_type);
+    // 8: `tbl.dispatches.items`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 8u64, |support|::make_handle(7u64), f_items, buf_type);
+    // 9: `tbl.dispatches.items.length` (u64, depth 3: [1, 0, 0])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 9u64, |support|::make_handle(8u64), f_length, |types|::TYPE_U64);
+    // 10: `tbl.other`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 10u64, |support|::make_handle(1u64), f_other, buf_type);
+    // 11: `tbl.other.length` (u64, depth 2: [2, 0])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 11u64, |support|::make_handle(10u64), f_length, |types|::TYPE_U64);
+    // 12: `tbl.top_len` (u64, depth 1: [3])
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 12u64, |support|::make_handle(1u64), f_top_len, |types|::TYPE_U64);
+    // 13: `other_tbl`
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 13u64, other_param_sym, mut_table_ref);
+    // 14: `other_tbl.col`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 14u64, |support|::make_handle(13u64), f_col, buf_type);
+    // 15: `other_tbl.col.length`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 15u64, |support|::make_handle(14u64), f_length, |types|::TYPE_U64);
+    // 16: `shared_tbl`
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 16u64, shared_param_sym, shared_table_ref);
+    // 17: `shared_tbl.col`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 17u64, |support|::make_handle(16u64), f_col, buf_type);
+    // 18: `shared_tbl.col.length`
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 18u64, |support|::make_handle(17u64), f_length, |types|::TYPE_U64);
+    // 19: `limit`
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 19u64, limit_param_sym, |types|::TYPE_U64);
+    // 20: `1u64`
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 20u64, 1u64);
+
+    // Argument handle table entries (slots 0..8 -> 1-based handles 1..9):
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, |support|::make_handle(3u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1u64, |support|::make_handle(9u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2u64, |support|::make_handle(5u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3u64, |support|::make_handle(4u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4u64, |support|::make_handle(11u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 5u64, |support|::make_handle(12u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 6u64, |support|::make_handle(15u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 7u64, |support|::make_handle(6u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 8u64, |support|::make_handle(18u64));
+    tables.expressions.handle_count = 9u32;
+
+    // `old(...)` calls at slots 21..29:
+    // 21: old(tbl.col.length)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 21u64, 0u64, 0u64, 1u64, |types|::TYPE_U64);
+    // 22: old(tbl.dispatches.items.length)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 22u64, 0u64, 1u64, 1u64, |types|::TYPE_U64);
+    // 23: old(tbl.col.count) (u32)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 23u64, 0u64, 2u64, 1u64, |types|::TYPE_U32);
+    // 24: old(tbl.col.cap)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 24u64, 0u64, 3u64, 1u64, |types|::TYPE_U64);
+    // 25: old(tbl.other.length)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 25u64, 0u64, 4u64, 1u64, |types|::TYPE_U64);
+    // 26: old(tbl.top_len)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 26u64, 0u64, 5u64, 1u64, |types|::TYPE_U64);
+    // 27: old(other_tbl.col.length)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 27u64, 0u64, 6u64, 1u64, |types|::TYPE_U64);
+    // 28: old(tbl.col.flag) (bool8)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 28u64, 0u64, 7u64, 1u64, |types|::TYPE_BOOL);
+    // 29: old(shared_tbl.col.length)
+    |support|::set_call_expression(@mutable tables, @mutable typed, 29u64, 0u64, 8u64, 1u64, |types|::TYPE_U64);
+
+    // 30: old(tbl.col.length) + 1u64
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        30u64,
+        |expressions|::BinaryOperator::Add,
+        |support|::make_handle(21u64),
+        |support|::make_handle(20u64),
+        |types|::TYPE_U64
+    );
+    // 31: limit + 1u64
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        31u64,
+        |expressions|::BinaryOperator::Add,
+        |support|::make_handle(19u64),
+        |support|::make_handle(20u64),
+        |types|::TYPE_U64
+    );
+
+    // Clause expressions (slots 32..43):
+    // 32 (Pos 1): tbl.col.length == old(tbl.col.length)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        32u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(3u64),
+        |support|::make_handle(21u64),
+        |types|::TYPE_BOOL
+    );
+    // 33 (Pos 2): old(tbl.col.length) == tbl.col.length (reversed)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        33u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(21u64),
+        |support|::make_handle(3u64),
+        |types|::TYPE_BOOL
+    );
+    // 34 (Pos 3): tbl.dispatches.items.length == old(tbl.dispatches.items.length) (depth 3)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        34u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(9u64),
+        |support|::make_handle(22u64),
+        |types|::TYPE_BOOL
+    );
+    // 35 (Pos 4): tbl.col.count == old(tbl.col.count) (u32 depth 2)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        35u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(5u64),
+        |support|::make_handle(23u64),
+        |types|::TYPE_BOOL
+    );
+    // 36 (Pos 5): tbl.col.length <= old(tbl.col.length) + 1u64
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        36u64,
+        |expressions|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(3u64),
+        |support|::make_handle(30u64),
+        |types|::TYPE_BOOL
+    );
+    // 37 (Neg 1): tbl.col.length == old(tbl.col.cap)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        37u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(3u64),
+        |support|::make_handle(24u64),
+        |types|::TYPE_BOOL
+    );
+    // 38 (Neg 2): tbl.col.length == old(tbl.other.length)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        38u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(3u64),
+        |support|::make_handle(25u64),
+        |types|::TYPE_BOOL
+    );
+    // 39 (Neg 3): tbl.col.length == old(tbl.top_len)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        39u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(3u64),
+        |support|::make_handle(26u64),
+        |types|::TYPE_BOOL
+    );
+    // 40 (Neg 4): tbl.col.length == old(other_tbl.col.length)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        40u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(3u64),
+        |support|::make_handle(27u64),
+        |types|::TYPE_BOOL
+    );
+    // 41 (Neg 5): tbl.col.flag == old(tbl.col.flag) (bool8)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        41u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(6u64),
+        |support|::make_handle(28u64),
+        |types|::TYPE_BOOL
+    );
+    // 42 (Neg 6): shared_tbl.col.length == old(shared_tbl.col.length) (shared ref)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        42u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(18u64),
+        |support|::make_handle(29u64),
+        |types|::TYPE_BOOL
+    );
+    // 43 (Neg 7): tbl.col.length == limit + 1u64 (depth-2 Form A stays fail-closed)
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        43u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(3u64),
+        |support|::make_handle(31u64),
+        |types|::TYPE_BOOL
+    );
+
+    tables.expressions.count = 44u64;
+    |support|::finalize_expression_slots(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, 44u64);
+
+    set_clause_facts(@mutable resolved, @mutable typed, @mutable clauses, owner_sym, 0u64, 12u64);
+    clauses.fact_count = 12u32;
+
+    // Positive 1: depth-2 u64 `tbl.col.length == old(tbl.col.length)`
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 1u64, 0u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 0u64) && program.ensures_field_bound_count == 1u64);
+    let row0: |lowered|::EnsuresFieldBound = |lowered|::ensures_field_bounds_at(@program, 0u64);
+    |support|::require_ok(row0.owner == 0u64 && row0.param_local == tbl_local && row0.value_param == tbl_local && row0.value_param_same_path && row0.prefix_depth == 2u64
+        && row0.prefix_offsets[0] == 0u32 && row0.prefix_offsets[1] == 0u32 && !row0.lower && !row0.upper && !row0.strict && row0.endpoint == 0u64);
+
+    // Positive 2: reversed depth-2 u64 `old(tbl.col.length) == tbl.col.length`
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 2u64, 1u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 1u64) && program.ensures_field_bound_count == 2u64);
+    let row1: |lowered|::EnsuresFieldBound = |lowered|::ensures_field_bounds_at(@program, 1u64);
+    |support|::require_ok(row1.owner == 1u64 && row1.param_local == tbl_local && row1.value_param == tbl_local && row1.value_param_same_path && row1.prefix_depth == 2u64
+        && row1.prefix_offsets[0] == 0u32 && row1.prefix_offsets[1] == 0u32 && row1.endpoint == 0u64);
+
+    // Positive 3: depth-3 u64 `tbl.dispatches.items.length == old(tbl.dispatches.items.length)`
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 3u64, 2u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 2u64) && program.ensures_field_bound_count == 3u64);
+    let row2: |lowered|::EnsuresFieldBound = |lowered|::ensures_field_bounds_at(@program, 2u64);
+    |support|::require_ok(row2.owner == 2u64 && row2.param_local == tbl_local && row2.value_param == tbl_local && row2.value_param_same_path && row2.prefix_depth == 3u64
+        && row2.prefix_offsets[0] == 1u32 && row2.prefix_offsets[1] == 0u32 && row2.prefix_offsets[2] == 0u32 && row2.endpoint == 0u64);
+
+    // Positive 4: depth-2 u32 `tbl.col.count == old(tbl.col.count)`
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 4u64, 3u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 3u64) && program.ensures_field_bound_count == 4u64);
+    let row3: |lowered|::EnsuresFieldBound = |lowered|::ensures_field_bounds_at(@program, 3u64);
+    |support|::require_ok(row3.owner == 3u64 && row3.param_local == tbl_local && row3.value_param == tbl_local && row3.value_param_same_path && row3.prefix_depth == 2u64
+        && row3.prefix_offsets[0] == 0u32 && row3.prefix_offsets[1] == 2u32 && row3.endpoint == 0u64);
+
+    // Positive 5: depth-2 additive `tbl.col.length <= old(tbl.col.length) + 1u64`
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 5u64, 4u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 4u64) && program.ensures_field_bound_count == 5u64);
+    let row4: |lowered|::EnsuresFieldBound = |lowered|::ensures_field_bounds_at(@program, 4u64);
+    |support|::require_ok(row4.owner == 4u64 && row4.param_local == tbl_local && row4.value_param == tbl_local && row4.value_param_same_path && row4.prefix_depth == 2u64
+        && row4.prefix_offsets[0] == 0u32 && row4.prefix_offsets[1] == 0u32 && !row4.lower && row4.upper && !row4.strict && row4.endpoint == 1u64);
+
+    // Negative 1..7: all fail closed as residual ensures with zero new rows emitted.
+    verify_negatives(@tables, @resolved, @typed, @prepared, @clauses, 5u64, 12u64, 5u64, @mutable program);
+
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+
+    machine setup_machines(
+        program: @mutable |lowered|::LoweredProgram,
+        owner_sym: u32,
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= 12u64
+        terminates by limit - cursor
+    {
+        match cursor == limit {
+            true -> {},
+            false -> {
+                |support|::set_lowered_machine(program, cursor, owner_sym, (cursor + 1u64) as u32, 0u32, 4u32, |types|::TYPE_UNIT);
+                setup_machines(program, owner_sym, cursor + 1u64, limit)
+            }
+        };
+    }
+
+    machine set_clause_facts(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        clauses: @mutable |machines|::ClausePage,
+        owner_sym: u32,
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= 12u64
+        terminates by limit - cursor
+    {
+        match cursor == limit {
+            true -> {},
+            false -> {
+                |support|::set_clause_fact(resolved, typed, clauses, cursor, |support|::make_handle(32u64 + cursor), owner_sym);
+                set_clause_facts(resolved, typed, clauses, owner_sym, cursor + 1u64, limit)
+            }
+        };
+    }
+
+    machine verify_negatives(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_side_table|::PreparedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        cursor: u64,
+        limit: u64,
+        expected_count: u64,
+        program: @mutable |lowered|::LoweredProgram
+    )
+        requires cursor <= limit && limit <= 12u64
+        terminates by limit - cursor
+        crashes? Trap
+    {
+        match cursor == limit {
+            true -> {},
+            false -> {
+                |support|::lower_postcondition_bound(tables, resolved, typed, prepared, clauses, cursor + 1u64, cursor, program);
+                |support|::require_ok(|lowered|::residual_ensures_at(program, cursor) && program.ensures_field_bound_count == expected_count);
+                verify_negatives(tables, resolved, typed, prepared, clauses, cursor + 1u64, limit, expected_count, program)
+            }
+        };
+    }
+}
