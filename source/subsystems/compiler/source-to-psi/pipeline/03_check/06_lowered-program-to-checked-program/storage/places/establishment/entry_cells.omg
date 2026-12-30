@@ -1,29 +1,31 @@
-// Stage 06 storage entry-cell stability, entry-read admissibility, and
-// unwritten-entry observation dominance verification.
-//
-// 1:1 Omega port of:
-// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/establishment.rs (lines 507-730)
-//
-// Optimization adopted from MARK III: replaces the heap-allocated `runtime_extents: Vec<usize>`
-// with a single scalar `min_runtime_extent` (`runtime_extents.iter().all(|p| p > frozen_from)`
-// is mathematically identical to `min_runtime_extent > frozen_from`).
-
+// A shared crossing freezes subsequent dynamically sized reads. The
+// earliest such crossing and earliest runtime extent suffice for every path.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/preservation.omg;
+use declarations.omg as decl;
 use establishment.omg;
 
 public const ENTRY_CONTENTS_ANY: u64 = 0u64;
 public const ENTRY_CONTENTS_UNWRITTEN: u64 = 1u64;
 
-public const CROSSING_NONE: u64 = 0u64;
-public const CROSSING_SHARED_REF: u64 = 1u64;
-public const CROSSING_EXCLUSIVE_REF: u64 = 2u64;
+const CROSSING_NONE: u64 = 0u64;
+const CROSSING_SHARED_REF: u64 = 1u64;
+const CROSSING_EXCLUSIVE_REF: u64 = 2u64;
 
-public data ProjectionStepInfo [copy] {
+data ProjectionStepInfo [copy] {
     is_extent: bool8;
     is_runtime_extent: bool8;
     crossing_kind: u64;
 }
 
-public data EntryCellInput [copy] {
+data EntryCellInput [copy] {
     is_formal_parameter: bool8;
     input_access: u64;
     is_shared_view: bool8;
@@ -47,7 +49,7 @@ public data WriteDominanceRow [copy] {
     read_dominates_write_block: bool8;
 }
 
-public data CrossingSummary [copy] {
+data CrossingSummary [copy] {
     has_extent_step: bool8;
     exclusive_crossing: bool8;
     min_runtime_extent: u64;
@@ -64,100 +66,61 @@ machine min_u64(
     }
 }
 
-machine scan_crossings_step(
-    steps: @[ProjectionStepInfo],
-    count: u64,
-    index: u64,
-    has_extent: bool8,
-    exclusive_crossing: bool8,
-    min_runtime_extent: u64,
-    frozen_from: u64
-) -> CrossingSummary
-    requires count <= steps.length
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: CrossingSummary = match index < count {
-        false ->
-            CrossingSummary {
-                has_extent_step: has_extent,
-                exclusive_crossing: exclusive_crossing,
-                min_runtime_extent: min_runtime_extent,
-                frozen_from: frozen_from
-            },
-        true -> {
-            let state: ProjectionStepInfo = steps[index];
-            let next_extent: bool8 = has_extent || state.is_extent;
-            let next_min_rt: u64 = match
-            state.is_runtime_extent {
-                true -> min_u64(min_runtime_extent, index), false -> min_runtime_extent
-            }
-            ;
-            let next_frozen: u64 = match
-            state.crossing_kind == CROSSING_SHARED_REF {
-                true -> min_u64(frozen_from, index), false -> frozen_from
-            }
-            ;
-            let next_excl: bool8 = exclusive_crossing || (state.crossing_kind != CROSSING_NONE && state.crossing_kind != CROSSING_SHARED_REF);
-            scan_crossings_step(steps, count, index + 1u64, next_extent, next_excl, next_min_rt, next_frozen)
-        }
-    };
-    outcome
+machine empty_summary(
+) -> CrossingSummary {
+    CrossingSummary {
+        has_extent_step: false,
+        exclusive_crossing: false,
+        min_runtime_extent: |establishment|::NO_ID,
+        frozen_from: |establishment|::NO_ID
+    }
 }
 
-// Mirrors establishment.rs::entry_cell + entry_read lines 517-711.
-public machine evaluate_entry_cell(
-    input: EntryCellInput,
-    steps: @[ProjectionStepInfo],
-    step_count: u64
-) -> EntryCellOutcome {
-    let valid_contents_mode: bool8 = input.contents_mode == ENTRY_CONTENTS_ANY || input.contents_mode == ENTRY_CONTENTS_UNWRITTEN;
-    let outcome: EntryCellOutcome = match !input.is_formal_parameter || step_count > steps.length || !valid_contents_mode {
-        true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
-        false -> {
-            let held: bool8 = match input.input_access == |establishment|::ACCESS_SHARED_BORROW {
-                true -> true,
-                false ->
-                    match input.input_access == |establishment|::ACCESS_MUTABLE_BORROW {
-                        true -> input.contents_mode == ENTRY_CONTENTS_UNWRITTEN,
-                        false ->
-                            match input.input_access == |establishment|::ACCESS_OWNED {
-                                true -> !input.storage_ever_written,
-                                false -> false
-                            }
-                    }
-            };
-            match !held {
-                true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
-                false -> {
-                    let summary: CrossingSummary = scan_crossings_step(steps, step_count, 0u64, false, false, |establishment|::NO_ID, |establishment|::NO_ID);
-                    match summary.has_extent_step {
-                        true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
-                        false -> {
-                            let shared_input: bool8 = input.input_access == |establishment|::ACCESS_SHARED_BORROW || (input.is_shared_view && !input.storage_ever_written);
-                            match summary.exclusive_crossing && !shared_input {
-                                true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
-                                false -> {
-                                    // `all(|p| p > frozen_from)` is equivalent to:
-                                    // either no runtime extents (`min_runtime_extent == NO_ID`),
-                                    // or `min_runtime_extent > frozen_from` (which implies `frozen_from < NO_ID`).
-                                    let all_after_frozen: bool8 = summary.min_runtime_extent == |establishment|::NO_ID || summary.min_runtime_extent > summary.frozen_from;
-                                    let frozen: bool8 = shared_input || all_after_frozen;
-                                    let stable: bool8 = (frozen || !input.storage_ever_written) && input.actual_ty == input.expected_ty;
-                                    EntryCellOutcome {
-                                        admitted: true,
-                                        frozen: frozen,
-                                        stable_for_entry_read: stable
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+machine include_step(
+    summary: CrossingSummary,
+    state: ProjectionStepInfo,
+    index: u64
+) -> CrossingSummary {
+    let runtime: u64 = match state.is_runtime_extent {
+        true -> min_u64(summary.min_runtime_extent, index),
+        false -> summary.min_runtime_extent
     };
-    outcome
+    let frozen: u64 = match state.crossing_kind == CROSSING_SHARED_REF {
+        true -> min_u64(summary.frozen_from, index),
+        false -> summary.frozen_from
+    };
+    let exclusive: bool8 = state.crossing_kind != CROSSING_NONE && state.crossing_kind != CROSSING_SHARED_REF;
+    CrossingSummary {
+        has_extent_step: summary.has_extent_step || state.is_extent,
+        exclusive_crossing: summary.exclusive_crossing || exclusive,
+        min_runtime_extent: runtime,
+        frozen_from: frozen
+    }
+}
+
+machine refuse(
+) -> EntryCellOutcome {
+    EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false }
+}
+
+machine verdict(
+    input: EntryCellInput,
+    summary: CrossingSummary
+) -> EntryCellOutcome {
+    let valid_mode: bool8 = input.contents_mode == ENTRY_CONTENTS_ANY || input.contents_mode == ENTRY_CONTENTS_UNWRITTEN;
+    let held: bool8 = input.input_access == |establishment|::ACCESS_SHARED_BORROW || (input.input_access == |establishment|::ACCESS_MUTABLE_BORROW
+        && input.contents_mode == ENTRY_CONTENTS_UNWRITTEN) || (input.input_access == |establishment|::ACCESS_OWNED && !input.storage_ever_written);
+    let shared: bool8 = input.input_access == |establishment|::ACCESS_SHARED_BORROW || (input.is_shared_view && !input.storage_ever_written);
+    let frozen: bool8 = shared || summary.min_runtime_extent == |establishment|::NO_ID || summary.min_runtime_extent > summary.frozen_from;
+    let stable: bool8 = (frozen || !input.storage_ever_written) && input.actual_ty == input.expected_ty;
+    transition {
+        !valid_mode || !input.is_formal_parameter || !held || summary.has_extent_step || (summary.exclusive_crossing && !shared) -> refuse(),
+        _ -> EntryCellOutcome {
+                admitted: true,
+                frozen: frozen,
+                stable_for_entry_read: stable
+            }
+    }
 }
 
 machine all_writes_strictly_later_step(
@@ -169,30 +132,21 @@ machine all_writes_strictly_later_step(
     requires index <= writes.length
     terminates by writes.length - index
 {
-    let outcome: bool8 = match index < writes.length {
-        false -> true,
+    let later: bool8 = match index < writes.length {
         true -> {
-            let width: WriteDominanceRow = writes[index];
-            let reaches: bool8 = width.is_unknown_payload_write || width.overlaps_leaf_root;
-            match !reaches {
-                true -> all_writes_strictly_later_step(writes, read_block, read_pos, index + 1u64),
-                false -> {
-                    let later: bool8 = match width.block_id == read_block {
-                        true -> width.position > read_pos,
-                        false -> width.read_dominates_write_block
-                    };
-                    match later {
-                        false -> false,
-                        true -> all_writes_strictly_later_step(writes, read_block, read_pos, index + 1u64)
-                    }
-                }
-            }
-        }
+            let row: WriteDominanceRow = writes[index];
+            (!row.is_unknown_payload_write && !row.overlaps_leaf_root) || (row.block_id == read_block && row.position > read_pos) || (row.block_id != read_block
+                && row.read_dominates_write_block)
+        },
+        false -> false
     };
-    outcome
+    transition {
+        index == writes.length -> true,
+        later && index < writes.length -> all_writes_strictly_later_step(writes, read_block, read_pos, index + 1u64),
+        _ -> false
+    }
 }
 
-// Mirrors establishment.rs::unwritten_entry_observation lines 557-611.
 public machine unwritten_entry_observation_allowed(
     cell_admitted: bool8,
     type_matches: bool8,
@@ -206,5 +160,306 @@ public machine unwritten_entry_observation_allowed(
     transition cell_admitted && type_matches && !read_block_in_cycle && has_interned_entry && entry_type_matches {
         false -> false,
         true -> all_writes_strictly_later_step(writes, read_block, read_pos, 0u64)
+    }
+}
+
+// Each selector carries the canonical term for the value at entry. The
+// selector's current SSA name and its entry name need not be the same.
+public data Selector [copy] {
+    value: u64;
+    entry_term: u32;
+}
+
+public data Request [copy] {
+    base: u32;
+    exact: u32;
+    scalar_type: u32;
+    contents: u64;
+    written: bool8;
+}
+
+public data Entry [copy] {
+    cell: EntryCellOutcome;
+    term: u32;
+}
+
+public machine request(
+    base: u32,
+    exact: u32,
+    scalar_type: u32,
+    contents: u64
+) -> Request {
+    Request {
+        base: base,
+        exact: exact,
+        scalar_type: scalar_type,
+        contents: contents,
+        written: false
+    }
+}
+
+machine selector_term(
+    arena: @|sa|::SymbolicPropArena,
+    selectors: @[Selector],
+    value: u64,
+    index: u64
+) -> u32
+    requires index <=
+    selectors.length
+    terminates by
+    selectors.length - index
+{
+    let candidate: u32 = match index < selectors.length && selectors[index].value == value {
+        true -> selectors[index].entry_term,
+        false -> 0u32
+    };
+    let node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, candidate);
+    let expected: |sa|::ScalarTypeLookup = |terms|::term_type(arena, candidate);
+    transition {
+        index == selectors.length || value == 0u64 -> 0u32,
+        index < selectors.length && selectors[index].value != value -> selector_term(arena, selectors, value, index + 1u64),
+        node.found && node.node.kind == |st|::SCALAR_KIND_VALUE && expected.found && expected.row.kind == |terms|::INTEGER -> candidate,
+        _ -> 0u32
+    }
+}
+
+public machine storage_ever_written(
+    table: @|places|::PlaceTable,
+    rows: @[|held|::StorageFact],
+    root: u64,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let invalid: bool8 = index < rows.length && !|held|::valid_fact(rows[index]);
+    let affected: bool8 = match index < rows.length && rows[index].point != 0u64 && |preservation|::write(rows[index]) {
+        true -> {
+            let at: |locations|::Location = |locations|::describe(table, rows[index].exact);
+            at.exact == 0u32 || at.root == root
+        },
+        false -> false
+    };
+    transition {
+        index == rows.length -> false,
+        invalid || affected -> true,
+        _ -> storage_ever_written(table, rows, root, index + 1u64)
+    }
+}
+
+public machine projection(
+    arena: @|sa|::SymbolicPropArena,
+    segment: |places|::PlaceSegment,
+    selectors: @[Selector]
+) -> |sa|::ReadStepRow {
+    let kind: u8 = |locations|::path_kind(segment.kind);
+    let answer: |sa|::ReadStepRow = match segment.kind {
+        |places|::SEG_RUNTIME_INDEX ->
+            |sa|::ReadStepRow {
+                proj_kind: |st|::PROJ_INDEX,
+                path_seg_kind: 0u8,
+                payload: 0u64,
+                index_term_id: selector_term(arena, selectors, segment.value, 0u64)
+            },
+        |places|::SEG_REFERENT -> |sa|::ReadStepRow {
+                proj_kind: |st|::PROJ_REFERENT,
+                path_seg_kind: 0u8,
+                payload: 0u64,
+                index_term_id: 0u32
+            },
+        |places|::SEG_EXTENT -> |sa|::ReadStepRow {
+                proj_kind: |st|::PROJ_EXTENT,
+                path_seg_kind: 0u8,
+                payload: 0u64,
+                index_term_id: 0u32
+            },
+        _ -> |sa|::ReadStepRow {
+                proj_kind: |st|::PROJ_STATIC,
+                path_seg_kind: kind,
+                payload: segment.value,
+                index_term_id: 0u32
+            }
+    };
+    answer
+}
+
+public machine legal(
+    parent: |establishment|::Cell,
+    step: |places|::PlaceSegment,
+    projection: |sa|::ReadStepRow,
+    suffix: bool8
+) -> bool8 {
+    let indexed: bool8 = parent.shape == |establishment|::SHAPE_FIXED_ARRAY || parent.shape == |establishment|::SHAPE_ELEMENT_VIEW || parent.shape == |establishment|::SHAPE_BYTE_VIEW;
+    transition step.kind {
+        |places|::SEG_FIELD -> step.value != 0u64 && (parent.shape == |establishment|::SHAPE_RECORD || parent.shape == |establishment|::SHAPE_PAYLOAD),
+        |places|::SEG_CASE -> step.value != 0u64 && parent.shape == |establishment|::SHAPE_SUM,
+        |places|::SEG_FIXED_INDEX -> indexed && (!parent.known_length || step.value < parent.length),
+        |places|::SEG_RUNTIME_INDEX -> indexed && projection.index_term_id != 0u32,
+        |places|::SEG_REFERENT ->
+            suffix && parent.shape == |establishment|::SHAPE_REFERENCE && step.value == 0u64 && (parent.access == |establishment|::ACCESS_SHARED_BORROW
+                || parent.access == |establishment|::ACCESS_MUTABLE_BORROW),
+        _ -> false
+    }
+}
+
+machine crossing(
+    parent: |establishment|::Cell,
+    segment: |places|::PlaceSegment
+) -> ProjectionStepInfo {
+    let index: bool8 = segment.kind == |places|::SEG_FIXED_INDEX || segment.kind == |places|::SEG_RUNTIME_INDEX;
+    let access: u64 = match {
+        segment.kind != |places|::SEG_REFERENT -> CROSSING_NONE,
+        parent.access == |establishment|::ACCESS_SHARED_BORROW -> CROSSING_SHARED_REF,
+        _ -> CROSSING_EXCLUSIVE_REF
+    };
+    ProjectionStepInfo {
+        is_extent: segment.kind == |places|::SEG_EXTENT,
+        is_runtime_extent: index && !parent.known_length,
+        crossing_kind: access
+    }
+}
+
+machine rebase(
+    arena: @|sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    cells: @[|establishment|::Cell],
+    selectors: @[Selector],
+    path: @mutable [|sa|::ReadStepRow],
+    base_depth: u64,
+    exact: u32,
+    remaining: u64,
+    input: EntryCellInput,
+    summary: CrossingSummary
+) -> EntryCellOutcome
+    terminates by remaining
+{
+    let node: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let owner: |establishment|::Cell = |establishment|::at(cells, parent);
+    let step: |sa|::ReadStepRow = projection(arena, node.node.segment, selectors);
+    let valid: bool8 = node.found && parent != 0u32 && |establishment|::concrete(owner) && legal(owner, node.node.segment, step, remaining > base_depth);
+    let updated: CrossingSummary = include_step(summary, crossing(owner, node.node.segment), remaining -| 1u64);
+    let stored: bool8 = match valid && remaining > 0u64 && remaining <= path.length {
+        true -> {
+            path[remaining - 1u64] = step;
+            true
+        },
+        false -> false
+    };
+    transition {
+        remaining == 0u64 && node.found && node.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> verdict(input, summary),
+        remaining > 0u64 && stored -> rebase(arena, table, cells, selectors, path, base_depth, parent, remaining - 1u64, input, updated),
+        _ -> refuse()
+    }
+}
+
+public machine entry_cell(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    schema: @|decl|::Schema,
+    selectors: @[Selector],
+    read: Request,
+    scratch: @mutable |db|::DynamicBuffer<|sa|::ReadStepRow>
+) -> Entry
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: |locations|::Location = |locations|::describe(storage.places, read.base);
+    let leaf: |locations|::Location = |locations|::describe(storage.places, read.exact);
+    let relative: u8 = |locations|::relation(storage.places, read.base, read.exact);
+    let root: |establishment|::Root = |establishment|::root_at(schema.roots, leaf.root);
+    let head: |establishment|::Cell = |establishment|::at(schema.cells, |locations|::root(storage.places, leaf.root));
+    let cell: |establishment|::Cell = |establishment|::at(schema.cells, read.exact);
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, read.scalar_type);
+    let shared: bool8 = (head.shape == |establishment|::SHAPE_BYTE_VIEW || head.shape == |establishment|::SHAPE_ELEMENT_VIEW) && head.access == |establishment|::ACCESS_SHARED_BORROW;
+    let input: EntryCellInput = EntryCellInput {
+        is_formal_parameter: root.kind == |establishment|::ROOT_PARAMETER,
+        input_access: root.access,
+        is_shared_view: shared,
+        storage_ever_written: read.written || storage_ever_written(storage.places, storage.facts, leaf.root, 0u64),
+        contents_mode: read.contents,
+        expected_ty: read.scalar_type as u64,
+        actual_ty: cell.scalar_type as u64
+    };
+    let valid: bool8 = scalar.found && scalar.row.kind != |terms|::CALLABLE && |terms|::valid_type(scalar.row) && cell.shape == |establishment|::SHAPE_SCALAR
+        && cell.scalar_type == read.scalar_type && leaf.root != 0u64 && (relative == |locations|::ANCESTOR || relative == |locations|::SAME);
+    let ready: bool8 = valid && |db|::resize_zeroed_in_place::<|sa|::ReadStepRow>(scratch, leaf.depth);
+    let checked: EntryCellOutcome = match ready {
+        true ->
+            rebase(
+                @$arena,
+                storage.places,
+                schema.cells,
+                selectors,
+                |db|::as_mut_slice::<|sa|::ReadStepRow>(scratch),
+                base.depth,
+                leaf.exact,
+                leaf.depth,
+                input,
+                empty_summary()
+            ),
+        false -> refuse()
+    };
+    let result_term: u32 = match checked.stable_for_entry_read && leaf.depth != 0u64 {
+        true -> |sa|::symbolic_arena_intern_scalar_structural_read(arena, leaf.root, read.scalar_type, |db|::as_slice::<|sa|::ReadStepRow>(@$scratch)),
+        false -> 0u32
+    };
+    Entry { cell: checked, term: result_term }
+}
+
+public machine entry_read(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    schema: @|decl|::Schema,
+    selectors: @[Selector],
+    read: Request
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let term: u32 = match |db|::allocate::<|sa|::ReadStepRow>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable path: |db|::DynamicBuffer<|sa|::ReadStepRow> = move buffer;
+            let found: Entry = entry_cell(arena, storage, schema, selectors, read, @mutable path);
+            |db|::release::<|sa|::ReadStepRow>(move path);
+            found.term
+        }
+    };
+    term
+}
+
+public machine unwritten_entry_observation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    schema: @|decl|::Schema,
+    selectors: @[Selector],
+    exact: u32,
+    scalar_type: u32,
+    block: u64,
+    position: u64,
+    in_cycle: bool8,
+    writes: @[WriteDominanceRow],
+    scratch: @mutable |db|::DynamicBuffer<|sa|::ReadStepRow>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let read: Request = request(exact, exact, scalar_type, ENTRY_CONTENTS_UNWRITTEN);
+    let entry: Entry = entry_cell(arena, storage, schema, selectors, read, scratch);
+    let expected: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, scalar_type);
+    let observed: |held|::Observation = |held|::observe(storage, 0u64, exact, |held|::query(|held|::CONTENTS, 0u64));
+    let held: u32 = |held|::reached_scalar_term(arena, observed.fact);
+    let same: bool8 = expected.found && |terms|::matches_type(@$arena, held, expected.row);
+    let allowed: bool8 = block != 0u64 && unwritten_entry_observation_allowed(
+        entry.cell.admitted,
+        expected.found,
+        in_cycle,
+        block,
+        position,
+        writes,
+        observed.found && observed.exact == exact,
+        same
+    );
+    transition allowed {
+        true -> held,
+        false -> 0u32
     }
 }

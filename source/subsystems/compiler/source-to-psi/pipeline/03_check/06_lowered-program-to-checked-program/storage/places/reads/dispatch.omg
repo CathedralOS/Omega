@@ -1,0 +1,274 @@
+// Keep facts indexed by their actual successor edge. An exclusion names
+// the selected case. Only the matching arm can observe its payload.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_reaching}/walk.omg as solver;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_structure}/snapshots.omg;
+use flow.omg;
+use callable_reads.omg as descriptors;
+use history.omg;
+use reaching_reads.omg as trace;
+use read_sites.omg as sites;
+use read_equations.omg as equations;
+use payload_bindings.omg as payload;
+use read_cases.omg as cases;
+
+public const EXCLUDED: u8 = 1u8;
+public const CASE_NAME: u8 = 2u8;
+public const EQUATION: u8 = 3u8;
+public const PREMISE: u8 = 4u8;
+
+public data EdgeFact [copy] {
+    edge: u32;
+    exact: u32;
+    kind: u8;
+    selected: u64;
+    proposition: u32;
+}
+
+public data Selection [copy] {
+    valid: bool8;
+    selected: u64;
+}
+
+public machine finish(
+    out: @mutable |db|::DynamicBuffer<EdgeFact>,
+    mark: u64,
+    valid: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let keep: u64 = match valid {
+        true -> out.length,
+        false -> mark
+    };
+    |db|::truncate::<EdgeFact>(out, keep);
+    valid
+}
+
+machine append_cases(
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    dispatch: @|payload|::Dispatch,
+    arms: @[|payload|::Arm],
+    reached: |reach|::Reached,
+    index: u64,
+    out: @mutable |db|::DynamicBuffer<EdgeFact>
+) -> bool8
+    requires index <= arms.length
+    terminates by arms.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let saved: bool8 = match index < arms.length {
+        true -> {
+            let arm: |payload|::Arm = arms[index];
+            let choice: |payload|::Selected = |payload|::selected(@$wave, plan, journal, dispatch, arm);
+            match {
+                choice.subject == 0u32 -> false,
+                reached.kind == |reach|::REACHED_CASE ->
+                    choice.case_id == reached.primary || |db|::push_in_place::<EdgeFact>(
+                        out,
+                        EdgeFact {
+                            edge: arm.edge,
+                            exact: choice.subject,
+                            kind: EXCLUDED,
+                            selected: reached.primary,
+                            proposition: 0u32
+                        }
+                    ),
+                reached.kind == |reach|::REACHED_NAMED_CASE -> {
+                    let term: u32 = |cases|::lookup(@$wave, plan.definitions, plan.names, reached.primary, reached.secondary, choice.case_id, 0u64, 0u32);
+                    let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, true);
+                    let prop: u32 = |terms|::equal(@mutable wave.body_props, term, yes);
+                    prop != 0u32 && |db|::push_in_place::<EdgeFact>(
+                        out,
+                        EdgeFact {
+                            edge: arm.edge,
+                            exact: choice.subject,
+                            kind: CASE_NAME,
+                            selected: choice.case_id,
+                            proposition: prop
+                        }
+                    )
+                },
+                _ -> |equations|::unresolved(reached.kind)
+            }
+        },
+        false -> false
+    };
+    transition {
+        index == arms.length -> true,
+        saved -> append_cases(wave, plan, journal, dispatch, arms, reached, index + 1u64, out),
+        _ -> false
+    }
+}
+
+machine discriminate(
+    program: @|ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    dispatch: @|payload|::Dispatch,
+    pool: @mutable |trace|::Pool
+) -> |solver|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let graph: |flow|::Graph = |flow|::Graph { program: program, cfg: plan.cfg };
+    let parts: @[|log|::LoggedSegment] = |db|::as_slice::<|log|::LoggedSegment>(@journal.segments);
+    let indexed: bool8 = |log|::path_has_runtime_index(parts, dispatch.subject.place);
+    let unknown: |solver|::ReachingOutcome = |solver|::ReachingOutcome {
+        ok: true,
+        reached: |reach|::reached_unknown(),
+        boundary: |reach|::boundary_local(),
+        refusal_op: 0u32
+    };
+    transition indexed {
+        true -> unknown,
+        false ->
+            |trace|::snapshot(
+                @graph,
+                @program.wave_tables,
+                journal,
+                @plan.provenance,
+                pool,
+                dispatch.subject,
+                dispatch.at,
+                |reach|::ASKED_CASE,
+                |reach|::OBS_ALL
+            )
+    }
+}
+
+public machine dispatch_case_facts_reusing(
+    program: @mutable |ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    dispatch: @|payload|::Dispatch,
+    pool: @mutable |trace|::Pool,
+    out: @mutable |db|::DynamicBuffer<EdgeFact>
+) -> Selection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let snapshot: |solver|::ReachingOutcome = discriminate(@$program, plan, journal, dispatch, pool);
+    let reached: |reach|::Reached = snapshot.reached;
+    let subject: u32 = |history|::exact(@program.wave_tables.places, journal, dispatch.subject.place);
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, subject);
+    let declared: bool8 = reached.kind != |reach|::REACHED_CASE || |snapshots|::case_declared(plan.types, plan.cases, cell, reached.primary);
+    let saved: bool8 = snapshot.ok && subject != 0u32 && declared && dispatch.arms.length != 0u64 && append_cases(
+        @mutable program.wave_tables,
+        plan,
+        journal,
+        dispatch,
+        dispatch.arms,
+        reached,
+        0u64,
+        out
+    );
+    let valid: bool8 = finish(out, mark, saved);
+    let selected: u64 = match valid && reached.kind == |reach|::REACHED_CASE {
+        true -> reached.primary,
+        false -> 0u64
+    };
+    Selection { valid: valid, selected: selected }
+}
+
+public machine payload_site(
+    at: |flow|::Point,
+    bound: |payload|::BoundPayload
+) -> |sites|::Site {
+    |sites|::Site {
+        valid: bound.edge != 0u32 && bound.leaf != 0u32 && bound.term != 0u32 && bound.scalar != 0u32,
+        operation: 0u32,
+        before: at,
+        result: bound.term,
+        leaf: bound.leaf,
+        exact: bound.leaf,
+        scalar: bound.scalar,
+        descriptor: |descriptors|::ordinary(bound.scalar),
+        prefix: bound.backing,
+        representation: false,
+        provider: false,
+        direct: true,
+        indexed: bound.backing.has_runtime_index
+    }
+}
+
+machine supply(
+    program: @|ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    site: |sites|::Site
+) -> |solver|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let graph: |flow|::Graph = |flow|::Graph { program: program, cfg: plan.cfg };
+    |trace|::snapshot(@graph, @program.wave_tables, journal, @plan.provenance, pool, site.prefix, site.before, |reach|::ASKED_CONTENTS, |reach|::OBS_ALL)
+}
+
+machine equation_rows(
+    program: @mutable |ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    at: |flow|::Point,
+    selected: u64,
+    bound: @[|payload|::BoundPayload],
+    index: u64,
+    out: @mutable |db|::DynamicBuffer<EdgeFact>
+) -> bool8
+    requires index <= bound.length
+    terminates by bound.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted: bool8 = match {
+        index == bound.length -> true,
+        selected != 0u64 && selected != bound[index].case_id -> true,
+        _ -> {
+            let field: |payload|::BoundPayload = bound[index];
+            let site: |sites|::Site = payload_site(at, field);
+            let reached: |solver|::ReachingOutcome = supply(@$program, plan, journal, pool, site);
+            let equation: |equations|::Equation = |equations|::finish_read_equation(@mutable program.wave_tables, plan, journal, site, reached);
+            equation.valid && (equation.proposition == 0u32 || |db|::push_in_place::<EdgeFact>(
+                out,
+                EdgeFact {
+                    edge: field.edge,
+                    exact: field.leaf,
+                    kind: EQUATION,
+                    selected: field.case_id,
+                    proposition: equation.proposition
+                }
+            ))
+        }
+    };
+    transition {
+        index == bound.length -> true,
+        accepted -> equation_rows(program, plan, journal, pool, at, selected, bound, index + 1u64, out),
+        _ -> false
+    }
+}
+
+public machine payload_equations_for_reusing(
+    program: @mutable |ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    at: |flow|::Point,
+    selection: Selection,
+    bound: @[|payload|::BoundPayload],
+    out: @mutable |db|::DynamicBuffer<EdgeFact>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let valid: bool8 = selection.valid && equation_rows(program, plan, journal, pool, at, selection.selected, bound, 0u64, out);
+    finish(out, mark, valid)
+}

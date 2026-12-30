@@ -1,0 +1,177 @@
+// A representation view changes the observed carrier. Only equivalences
+// licensed for that pair may be used. In particular an exact signedness
+// cast is conditional on the common range of the two carriers.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/held.omg;
+
+public machine byte_integer(
+    scalar: |sa|::ScalarTypeRow
+) -> bool8 {
+    scalar.kind == |terms|::INTEGER && scalar.int_carrier == |terms|::FIXED && scalar.int_bits == 8u16 && |terms|::valid_type(scalar)
+}
+
+machine signedness_equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    held: u32,
+    observed: u32,
+    target: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cast: |held|::GuardedCast = |held|::cast_with_guard(arena, held, target);
+    let same: u32 = |terms|::equal(arena, observed, cast.term);
+    let fits: u32 = |terms|::both(arena, cast.guard, same);
+    let bottom: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+    let outside: u32 = |sa|::symbolic_arena_intern_implication(arena, cast.guard, bottom);
+    let answer: u32 = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable arms: |db|::DynamicBuffer<u32> = move buffer;
+            let ready: bool8 = |terms|::append_unique(@mutable arms, fits) && |terms|::append_unique(@mutable arms, outside);
+            let prop: u32 = match ready {
+                true -> |sa|::symbolic_arena_intern_disjunction(arena, |db|::as_slice::<u32>(@arms)),
+                false -> 0u32
+            };
+            |db|::release::<u32>(move arms);
+            prop
+        }
+    };
+    answer
+}
+
+public machine float_bits_view_read_equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    float: u32,
+    bits: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let actual: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, float);
+    let format: u8 = actual.row.float_format;
+    let width: u16 = match format {
+        |terms|::BINARY32 -> 32u16,
+        |terms|::BINARY64 -> 64u16,
+        _ -> 0u16
+    };
+    let valid: bool8 = actual.found && actual.row.kind == |terms|::IEEE_FLOAT && |terms|::valid_type(actual.row) && |terms|::matches_type(
+        @$arena,
+        bits,
+        |terms|::unsigned(width)
+    );
+    let presented: u32 = match valid {
+        true -> |sa|::symbolic_arena_intern_scalar_unary(arena, |st|::SCALAR_KIND_IEEE_FLOAT_BITS, float, format as u32, 0u32),
+        false -> 0u32
+    };
+    transition presented != 0u32 {
+        true -> |terms|::equal(arena, bits, presented),
+        false -> 0u32
+    }
+}
+
+machine append_range(
+    arena: @mutable |sa|::SymbolicPropArena,
+    integer: u32,
+    zero: u32,
+    one: u32,
+    clauses: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lower: u32 = |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, zero, integer);
+    let upper: u32 = |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, integer, one);
+    |terms|::append_unique(clauses, lower) && |terms|::append_unique(clauses, upper)
+}
+
+machine append_equivalences(
+    arena: @mutable |sa|::SymbolicPropArena,
+    boolean: u32,
+    integer: u32,
+    zero: u32,
+    one: u32,
+    reads_integer_storage: bool8,
+    clauses: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let is_zero: u32 = |terms|::equal(arena, integer, zero);
+    let true_bits: u32 = match reads_integer_storage {
+        true -> {
+            let bottom: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+            |sa|::symbolic_arena_intern_implication(arena, is_zero, bottom)
+        },
+        false -> |terms|::equal(arena, integer, one)
+    };
+    let no: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, false);
+    let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, true);
+    let is_false: u32 = |terms|::equal(arena, boolean, no);
+    let is_true: u32 = |terms|::equal(arena, boolean, yes);
+    let positive: u32 = |sa|::symbolic_arena_intern_implication(arena, true_bits, is_true);
+    let negative: u32 = |sa|::symbolic_arena_intern_implication(arena, is_zero, is_false);
+    let true_value: u32 = |sa|::symbolic_arena_intern_implication(arena, is_true, true_bits);
+    let false_value: u32 = |sa|::symbolic_arena_intern_implication(arena, is_false, is_zero);
+    |terms|::append_unique(clauses, positive) && |terms|::append_unique(clauses, negative) && |terms|::append_unique(clauses, true_value) && |terms|::append_unique(
+        clauses,
+        false_value
+    )
+}
+
+// With only establishment evidence, a Boolean store still guarantees a
+// byte between zero and one. Giving a value adds both directions of the
+// correspondence. A read through the view only identifies truth values.
+public machine boolean_equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    boolean: u32,
+    integer: u32,
+    reads_integer_storage: bool8,
+    include_range: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, integer);
+    let valid: bool8 = scalar.found && byte_integer(scalar.row) && (boolean != 0u32 || include_range) && (!reads_integer_storage || !include_range);
+    let result_value: u32 = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable clauses: |db|::DynamicBuffer<u32> = move buffer;
+            let zero: u32 = |terms|::literal(arena, scalar.row, 0u64, false);
+            let one: u32 = |terms|::literal(arena, scalar.row, 1u64, false);
+            let bounded: bool8 = !include_range || append_range(arena, integer, zero, one, @mutable clauses);
+            let named: bool8 = boolean == 0u32 || append_equivalences(arena, boolean, integer, zero, one, reads_integer_storage, @mutable clauses);
+            let prop: u32 = match valid && zero != 0u32 && one != 0u32 && bounded && named && clauses.length != 0u64 {
+                true -> |terms|::conjunction(arena, |db|::as_slice::<u32>(@clauses)),
+                false -> 0u32
+            };
+            |db|::release::<u32>(move clauses);
+            prop
+        }
+    };
+    result_value
+}
+
+public machine scalar_representation_view_read_equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    held: u32,
+    observed: u32,
+    stored_scalar: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, stored_scalar);
+    let target: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, observed);
+    let from: u8 = source.row.kind;
+    let to: u8 = target.row.kind;
+    let allowed: bool8 = source.found && target.found && |terms|::matches_type(@$arena, held, source.row) && |terms|::valid_type(target.row);
+    transition {
+        !allowed -> 0u32,
+        from == |terms|::INTEGER && to == |terms|::INTEGER -> signedness_equation(arena, held, observed, target.row),
+        from == |terms|::IEEE_FLOAT && to == |terms|::INTEGER -> float_bits_view_read_equation(arena, held, observed),
+        from == |terms|::INTEGER && to == |terms|::IEEE_FLOAT -> float_bits_view_read_equation(arena, observed, held),
+        from == |terms|::BOOLEAN && to == |terms|::INTEGER -> boolean_equation(arena, held, observed, false, false),
+        from == |terms|::INTEGER && to == |terms|::BOOLEAN -> boolean_equation(arena, observed, held, true, false),
+        _ -> 0u32
+    }
+}

@@ -1,0 +1,386 @@
+// Read every predecessor from the admitted wave. Two branch arms can
+// have the same destination and different argument lists, so an edge
+// keeps its own identity even when its predecessor was already visited.
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/bindings.omg as places;
+use {lowered_program_names}/control_flow/edges.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/arrivals.omg as edges_in;
+use {stage06_storage_bindings}/arguments.omg as args;
+use {stage06_storage_bindings}/call_join_and_returned.omg as access;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use shapes.omg;
+
+public data Graph<'wave> [copy] {
+    blocks: @'wave [|edges_in|::Successors];
+    values: @'wave [|args|::ScalarActual];
+    actuals: @'wave [|args|::PlaceActual];
+    projections: @'wave [|args|::Projection];
+}
+
+public data Incoming [copy] {
+    edge: u32;
+    predecessor: u32;
+    formal: u32;
+    source: u32;
+}
+
+machine descriptor(
+    cell: |layout|::Cell
+) -> bool8 {
+    cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_ELEMENT_VIEW || cell.shape == |layout|::SHAPE_REFERENCE
+}
+
+machine formal_place(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    target: |edges_in|::Header,
+    formal: |shapes|::StructuralParamDecl
+) -> u32 {
+    let root: |layout|::Root = |layout|::root_at(schema.roots, formal.place_id);
+    let exact: u32 = |locations|::root(table, formal.place_id);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
+    let valid: bool8 = target.block_id != 0u32 && formal.position < (target.place_count as u64) && formal.block_id == (target.block_id as u64)
+        && root.kind == |layout|::ROOT_BLOCK_PARAMETER && root.producer_or_block == formal.block_id && root.access == formal.access && formal.access <= |layout|::ACCESS_WRITE_ONLY_BORROW
+        && |layout|::concrete(cell) && (cell.carrier as u64) == formal.structural_type;
+    transition valid {
+        true -> exact,
+        false -> 0u32
+    }
+}
+
+public machine is_borrowed_arrival(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    target: |edges_in|::Header,
+    formal: |shapes|::StructuralParamDecl
+) -> bool8 {
+    let exact: u32 = formal_place(table, schema, target, formal);
+    exact != 0u32 && formal.access != |layout|::ACCESS_OWNED && !descriptor(|layout|::at(schema.cells, exact))
+}
+
+machine compatible(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    projections: @[|args|::Projection],
+    actual: |args|::PlaceActual,
+    formal: |shapes|::StructuralParamDecl
+) -> bool8 {
+    let cell: |layout|::Cell = |layout|::at(schema.cells, actual.exact);
+    let allowed: bool8 = |access|::structural_access_covers(actual.supplied_access, formal.access) && |shapes|::storage_access(
+        table,
+        schema,
+        actual.exact,
+        actual.supplied_access
+    );
+    let carrier: bool8 = actual.actual_type != 0u32 && cell.carrier == actual.actual_type && (actual.formal_type as u64) == formal.structural_type;
+    let valid: bool8 = !actual.is_result && actual.formal == formal.place_id && actual.access == formal.access && allowed && carrier;
+    let exact: bool8 = actual.actual_type == actual.formal_type;
+    valid && (exact || |args|::nominal(table, projections, actual, 0u64))
+}
+
+machine visit_edge(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    graph: @Graph,
+    source: @|edges_in|::Successors,
+    target: |edges_in|::Header,
+    formal: |shapes|::StructuralParamDecl,
+    exact: u32,
+    edge: u32,
+    out: @mutable |db|::DynamicBuffer<Incoming>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: |edges_in|::Arrival = |edges_in|::arrival(@wave.edges, source, edge, target, graph.values, graph.actuals);
+    let index: u64 = (selected.span.first_place as u64) +| formal.position;
+    let valid: bool8 = selected.found && |edges_in|::erased_are_supplied(selected, graph.values, 0u32) && index < graph.actuals.length && compatible(
+        @wave.places,
+        schema,
+        graph.projections,
+        graph.actuals[index],
+        formal
+    );
+    let stored: bool8 = match valid && index < graph.actuals.length {
+        true -> {
+            let row: Incoming = Incoming {
+                edge: edge,
+                predecessor: source.block_id,
+                formal: exact,
+                source: graph.actuals[index].exact
+            };
+            |db|::push_in_place::<Incoming>(out, row)
+        },
+        false -> false
+    };
+    stored
+}
+
+machine collect(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    graph: @Graph,
+    target: |edges_in|::Header,
+    formal: |shapes|::StructuralParamDecl,
+    exact: u32,
+    rows: @[|edges|::EdgeRow],
+    index: u64,
+    out: @mutable |db|::DynamicBuffer<Incoming>
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let edge: u32 = |terms|::handle(index +| 1u64);
+    let predecessor: u64 = match index < rows.length {
+        true -> rows[index].source_block as u64,
+        false -> 0u64
+    };
+    let selected: bool8 = index < rows.length && rows[index].destination.kind == |edges|::DEST_BLOCK && rows[index].destination.block_id == (target.block_id as u64);
+    let accepted: bool8 = match {
+        index == rows.length -> true,
+        rows[index].destination.kind > |edges|::DEST_NO_NORMAL || predecessor == 0u64 -> false,
+        !selected -> rows[index].destination.kind != |edges|::DEST_BLOCK || rows[index].destination.block_id != 0u64,
+        predecessor != 0u64 && predecessor <= graph.blocks.length && (graph.blocks[predecessor - 1u64].block_id as u64) == predecessor ->
+            visit_edge(wave, schema, graph, @graph.blocks[predecessor - 1u64], target, formal, exact, edge, out),
+        _ -> false
+    };
+    transition {
+        !accepted -> false,
+        index == rows.length -> true,
+        _ -> collect(wave, schema, graph, target, formal, exact, rows, index + 1u64, out)
+    }
+}
+
+public machine visit_incoming_storage(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    graph: @Graph,
+    target: |edges_in|::Header,
+    formal: |shapes|::StructuralParamDecl,
+    out: @mutable |db|::DynamicBuffer<Incoming>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let exact: u32 = formal_place(@wave.places, schema, target, formal);
+    let rows: @[|edges|::EdgeRow] = |db|::as_slice::<|edges|::EdgeRow>(@wave.edges.edges);
+    let accepted: bool8 = exact != 0u32 && collect(wave, schema, graph, target, formal, exact, rows, 0u64, out) && out.length > mark;
+    let size: u64 = match accepted {
+        true -> out.length,
+        false -> mark
+    };
+    |db|::truncate::<Incoming>(out, size);
+    accepted
+}
+
+// A view is backed by the requested element only if every incoming
+// descriptor can be followed to such a source. A cycle alone is no
+// evidence. Enqueue each exact place once, including projected sources.
+public const WHOLE_REPRESENTATION: u8 = 0u8;
+public const WHOLE_COLLECTION: u8 = 1u8;
+public const SUBSLICE: u8 = 2u8;
+public const LEAF_COPY: u8 = 3u8;
+
+public data ViewOrigin [copy] {
+    result_place: u32;
+    source: u32;
+    kind: u8;
+    access: u64;
+}
+
+public data Views<'wave> [copy] {
+    types: @'wave [|shapes|::StructuralTypeDecl];
+    incoming: @'wave [Incoming];
+    producers: @'wave [ViewOrigin];
+}
+
+machine enqueue(
+    seen: @mutable [bool8],
+    queue: @mutable |db|::DynamicBuffer<u32>,
+    exact: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = exact as u64;
+    let valid: bool8 = match {
+        slot == 0u64 || slot > seen.length -> false,
+        seen[slot - 1u64] -> true,
+        _ -> {
+            seen[slot - 1u64] = true;
+            |db|::push_in_place::<u32>(queue, exact)
+        }
+    };
+    valid
+}
+
+machine element_of(
+    types: @[|shapes|::StructuralTypeDecl],
+    cell: |layout|::Cell
+) -> u64 {
+    let declared: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, cell.carrier as u64);
+    let element: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, declared.decl.target_id);
+    transition {
+        !declared.found -> |layout|::NO_ID,
+        cell.shape == |layout|::SHAPE_BYTE_VIEW && declared.decl.shape_kind == |shapes|::TYPE_BYTE_VIEW -> 0u64,
+        cell.shape == |layout|::SHAPE_ELEMENT_VIEW && declared.decl.shape_kind == |shapes|::TYPE_ELEMENT_VIEW && element.found -> element.decl.type_id,
+        _ -> |layout|::NO_ID
+    }
+}
+
+machine from_edges(
+    cells: @[|layout|::Cell],
+    types: @[|shapes|::StructuralTypeDecl],
+    incoming: @[Incoming],
+    formal: u32,
+    element: u64,
+    seen: @mutable [bool8],
+    queue: @mutable |db|::DynamicBuffer<u32>,
+    index: u64,
+    visited: bool8
+) -> bool8
+    requires index <= incoming.length
+    terminates by incoming.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: bool8 = index < incoming.length && incoming[index].formal == formal;
+    let accepted: bool8 = match index < incoming.length && selected {
+        true -> {
+            let row: Incoming = incoming[index];
+            let actual: u64 = element_of(types, |layout|::at(cells, row.source));
+            let compatible: bool8 = actual != |layout|::NO_ID && (actual == element || (actual != 0u64 && element != 0u64));
+            row.edge != 0u32 && row.predecessor != 0u32 && compatible && enqueue(seen, queue, row.source)
+        },
+        false -> !selected
+    };
+    let found: bool8 = visited || selected;
+    transition {
+        index == incoming.length -> visited,
+        accepted && index < incoming.length -> from_edges(cells, types, incoming, formal, element, seen, queue, index + 1u64, found),
+        _ -> false
+    }
+}
+
+machine from_result(
+    cells: @[|layout|::Cell],
+    views: @Views,
+    exact: u32,
+    producer: u64,
+    element: u64,
+    requested: u64,
+    seen: @mutable [bool8],
+    queue: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = match producer != 0u64 && producer <= views.producers.length {
+        true -> {
+            let row: ViewOrigin = views.producers[producer - 1u64];
+            let source: |layout|::Cell = |layout|::at(cells, row.source);
+            let actual: u64 = element_of(views.types, source);
+            let compatible: bool8 = match {
+                row.result_place != exact || actual == |layout|::NO_ID || !|access|::structural_access_covers(source.access, row.access) -> false,
+                row.kind == WHOLE_REPRESENTATION ->
+                    actual != 0u64 && requested == |layout|::ACCESS_SHARED_BORROW && row.access == |layout|::ACCESS_SHARED_BORROW,
+                row.kind == WHOLE_COLLECTION || row.kind == SUBSLICE || row.kind == LEAF_COPY -> actual == element,
+                _ -> false
+            };
+            compatible && enqueue(seen, queue, row.source)
+        },
+        false -> false
+    };
+    valid
+}
+
+machine trace(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    views: @Views,
+    wanted: u64,
+    requested: u64,
+    seen: @mutable [bool8],
+    queue: @mutable |db|::DynamicBuffer<u32>,
+    index: u64,
+    entered: bool8
+) -> bool8
+    requires index <= seen.length
+    terminates by seen.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pending: @[u32] = |db|::as_slice::<u32>(@$queue);
+    let length: u64 = pending.length;
+    let exact: u32 = match index < pending.length {
+        true -> pending[index],
+        false -> 0u32
+    };
+    let at: |locations|::Location = |locations|::describe(table, exact);
+    let root: |layout|::Root = |layout|::root_at(schema.roots, at.root);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
+    let element: u64 = element_of(views.types, cell);
+    let arrived: bool8 = element == wanted && wanted != 0u64 && element != |layout|::NO_ID;
+    let valid: bool8 = match {
+        index >= length || at.exact == 0u32 || element == |layout|::NO_ID || !|access|::structural_access_covers(cell.access, requested) -> false,
+        arrived -> true,
+        at.depth != 0u64 -> false,
+        root.kind == |layout|::ROOT_BLOCK_PARAMETER -> from_edges(schema.cells, views.types, views.incoming, exact, element, seen, queue, 0u64, false),
+        root.kind == |layout|::ROOT_OP_RESULT -> from_result(schema.cells, views, exact, root.producer_or_block, element, requested, seen, queue),
+        _ -> false
+    };
+    let next: bool8 = arrived || entered;
+    transition {
+        index == length -> entered,
+        valid && index < seen.length -> trace(table, schema, views, wanted, requested, seen, queue, index + 1u64, next),
+        _ -> false
+    }
+}
+
+public machine view_arrives_with_element(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    views: @Views,
+    view: u32,
+    wanted: u64,
+    requested: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = wanted != 0u64 && (requested == |layout|::ACCESS_SHARED_BORROW || requested == |layout|::ACCESS_MUTABLE_BORROW) && |shapes|::storage_access(
+        table,
+        schema,
+        view,
+        requested
+    );
+    let accepted: bool8 = match |db|::allocate::<bool8>(0u64) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer as visited } -> {
+            mutable seen: |db|::DynamicBuffer<bool8> = move visited;
+            let ready: bool8 = valid && |db|::resize_zeroed_in_place::<bool8>(@mutable seen, table.nodes.length);
+            let result_value: bool8 = match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::Failed -> false,
+                |db|::CreateOutcome::Ok { buffer as pending } -> {
+                    mutable queue: |db|::DynamicBuffer<u32> = move pending;
+                    let complete: bool8 = ready && enqueue(|db|::as_mut_slice::<bool8>(@mutable seen), @mutable queue, view) && trace(
+                        table,
+                        schema,
+                        views,
+                        wanted,
+                        requested,
+                        |db|::as_mut_slice::<bool8>(@mutable seen),
+                        @mutable queue,
+                        0u64,
+                        false
+                    );
+                    |db|::release::<u32>(move queue);
+                    complete
+                }
+            };
+            |db|::release::<bool8>(move seen);
+            result_value
+        }
+    };
+    accepted
+}

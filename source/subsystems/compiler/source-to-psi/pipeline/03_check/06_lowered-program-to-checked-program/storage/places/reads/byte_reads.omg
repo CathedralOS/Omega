@@ -1,0 +1,283 @@
+// The Boolean for an immutable byte source is reusable. An observation
+// of writable bytes can bound a read only until the next overlapping write.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_reaching}/supply.omg;
+use {stage06_storage_reaching}/walk.omg as solver;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use {stage06_storage_structure}/shapes.omg;
+use flow.omg;
+use history.omg;
+use reaching_reads.omg as trace;
+use read_sites.omg as sites;
+use goal_observations.omg as goal;
+use read_equations.omg as equations;
+use {stage06_storage_structure}/owners.omg;
+use {stage06_storage_structure}/contents.omg;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
+
+public data Source [copy] {
+    valid: bool8;
+    exact: u32;
+    root: u64;
+    stable: bool8;
+    literal: bool8;
+    mask: u8;
+    declared: u8;
+    latest: u64;
+}
+
+public machine empty(
+    valid: bool8
+) -> Source {
+    Source {
+        valid: valid,
+        exact: 0u32,
+        root: 0u64,
+        stable: false,
+        literal: false,
+        mask: 0u8,
+        declared: 0u8,
+        latest: 0u64
+    }
+}
+
+machine byte_subject(
+    arena: @|sa|::SymbolicPropArena,
+    types: @[|shapes|::StructuralTypeDecl],
+    cell: |layout|::Cell
+) -> bool8 {
+    let array: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, cell.carrier as u64);
+    let element: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, array.decl.target_id);
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, |terms|::handle(element.decl.target_id));
+    (cell.shape == |layout|::SHAPE_BYTE_VIEW && cell.carrier != 0u32) || (cell.shape == |layout|::SHAPE_FIXED_ARRAY && array.found && array.decl.shape_kind == |shapes|::TYPE_FIXED_ARRAY
+        && array.decl.has_literal_length && cell.known_length && array.decl.literal_length == cell.length && element.found && element.decl.shape_kind == |shapes|::TYPE_PRIMITIVE_SCALAR
+        && scalar.found && |terms|::same_type(scalar.row, |terms|::unsigned(8u16)))
+}
+
+machine literal_source(
+    program: @|ir|::LoweredProgram,
+    root: |layout|::Root,
+    exact: u32
+) -> Source {
+    let region: |goal|::Literal = |goal|::literal_region(program, root.producer_or_block);
+    let bytes: @[u8] = |ir|::literal_bytes_slice(program);
+    let result_value: Source = match region.valid && region.start <= region.end && region.end <= bytes.length {
+        true -> {
+            let predicates: |predicates|::ByteSequencePredicateSet = |predicates|::bp_set_holding(@bytes[region.start..region.end]);
+            Source {
+                valid: true,
+                exact: exact,
+                root: root.place,
+                stable: true,
+                literal: true,
+                mask: predicates.bits,
+                declared: 0u8,
+                latest: 0u64
+            }
+        },
+        false -> empty(false)
+    };
+    result_value
+}
+
+public machine inspect(
+    graph: @|flow|::Graph,
+    wave: @|tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    read: |sites|::Request,
+    site: |sites|::Site,
+    pool: @mutable |trace|::Pool
+) -> Source
+    reaches |virtual_memory|::OsPageMemory
+{
+    let reading: bool8 = read.shape.kind == |shapes|::READ_BYTE;
+    let exact: u32 = read.shape.source;
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, exact);
+    let location: |locations|::Location = |locations|::describe(@wave.places, exact);
+    let root: |layout|::Root = |layout|::root_at(plan.schema.roots, location.root);
+    mutable backing: |log|::BackingSpan = site.prefix;
+    backing.place.seg_len = match reading {
+        true -> backing.place.seg_len -| 1u32,
+        false -> backing.place.seg_len
+    };
+    let parts: @[|log|::LoggedSegment] = |db|::as_slice::<|log|::LoggedSegment>(@journal.segments);
+    backing.has_runtime_index = |log|::path_has_runtime_index(parts, backing.place);
+    let typed: bool8 = byte_subject(@wave.body_props, plan.types, cell);
+    let direct: bool8 = typed && site.direct && exact != 0u32 && !site.provider && !site.representation && |history|::exact(
+        @wave.places,
+        journal,
+        backing.place
+    ) == exact;
+    let slot: u64 = |flow|::slot(plan.cfg, site.before.block_id);
+    let latest: |history|::Hit = |history|::find_local_overlapping_write_rev(journal, slot, site.before.position, backing);
+    let produced: bool8 = root.kind == |layout|::ROOT_OP_RESULT || root.kind == |layout|::ROOT_BYTE_LITERAL;
+    let origin: u32 = |terms|::handle(root.producer_or_block);
+    let created: |flow|::Point = |flow|::after_operation(graph, origin);
+    let prior: bool8 = produced && origin != 0u32 && |flow|::dominates(graph, created, site.before) && (latest.operation == 0u32 || latest.operation == origin);
+    let literal: bool8 = produced && |flow|::instruction_kind(graph, root.producer_or_block) == |ir|::OP_CONST_BYTES;
+    let shared: bool8 = root.kind == |layout|::ROOT_PARAMETER && root.access == |layout|::ACCESS_SHARED_BORROW && latest.operation == 0u32;
+    let stable: bool8 = location.depth == 0u64 && (shared || (prior && cell.access == |layout|::ACCESS_SHARED_BORROW && !|supply|::reaching_cfg_in_cycle(
+        plan.cfg,
+        |flow|::slot(plan.cfg, created.block_id)
+    )));
+    let declarations: |contents|::ByteRequirements = match direct && reading && !stable && plan.schema.qualifications.length != 0u64 {
+        true -> |contents|::declared_byte_predicates(@graph.program.symbolic_catalog, @wave.places, @plan.schema, exact),
+        false -> |contents|::ByteRequirements { valid: true, mask: 0u8 }
+    };
+    let reached: |solver|::ReachingOutcome = match declarations.mask != 0u8 {
+        true -> |trace|::snapshot(graph, wave, journal, @plan.provenance, pool, backing, site.before, |reach|::ASKED_CONTENTS, |reach|::OBS_NONE),
+        false -> |trace|::unavailable()
+    };
+    let declared: u8 = match reached.ok && reached.reached.kind == |reach|::REACHED_ESTABLISHED {
+        true -> declarations.mask,
+        false -> 0u8
+    };
+    let source: Source = match {
+        !site.valid || (!typed && !reading) -> empty(false),
+        !direct -> empty(true),
+        !latest.valid || !declarations.valid || (declarations.mask != 0u8 && !reached.ok) -> empty(false),
+        root.kind == |layout|::ROOT_BYTE_LITERAL && (!literal || !prior) -> empty(false),
+        literal && prior && location.depth == 0u64 -> literal_source(graph.program, root, exact),
+        _ ->
+            Source {
+                valid: true,
+                exact: exact,
+                root: location.root,
+                stable: stable,
+                literal: false,
+                mask: 0u8,
+                declared: declared,
+                latest: latest.position as u64
+            }
+    };
+    source
+}
+
+machine subject_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    cell: |layout|::Cell,
+    source: Source,
+    predicate: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty: [u32; 0] = [];
+    let length: u32 = match {
+        !source.stable || source.literal || source.root == 0u64 -> 0u32,
+        cell.shape == |layout|::SHAPE_FIXED_ARRAY && cell.known_length -> |terms|::literal(arena, |terms|::unsigned(64u16), cell.length, false),
+        cell.shape == |layout|::SHAPE_BYTE_VIEW -> |owners|::view_extent(arena, source.root),
+        _ -> 0u32
+    };
+    let valid: bool8 = source.valid && |predicates|::bp_is_predicate_bit(predicate);
+    transition {
+        !valid -> 0u32,
+        source.literal -> |sa|::symbolic_arena_intern_scalar_bool(arena, (source.mask & predicate) != 0u8),
+        length != 0u32 -> |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(arena, predicate, source.root, length, @empty[..]),
+        _ -> 0u32
+    }
+}
+
+public machine stable_byte_predicate_equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    plan: @|sites|::Plan,
+    site: |sites|::Site,
+    source: Source,
+    predicate: u64
+) -> |equations|::Equation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, source.exact);
+    let bit: u8 = match predicate <= (|predicates|::BP_ALL_MASK as u64) {
+        true -> predicate as u8,
+        false -> 0u8
+    };
+    let term: u32 = subject_term(arena, cell, source, bit);
+    let allowed: bool8 = |predicates|::bp_is_predicate_bit(bit) && site.valid && source.valid && |terms|::matches_type(@$arena, site.result, |terms|::boolean());
+    transition {
+        !allowed -> |equations|::refused(),
+        !source.stable -> |equations|::absent(),
+        _ -> |equations|::same(arena, site.result, term)
+    }
+}
+
+machine bound(
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    site: |sites|::Site,
+    source: Source,
+    predicate: u8,
+    limit: u64,
+    lower: bool8,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, source.exact);
+    let storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: plan.facts };
+    let observation: |held|::Observation = |held|::observe(
+        @storage,
+        site.before.position,
+        source.exact,
+        |held|::query(|held|::BYTE_PREDICATE, predicate as u64)
+    );
+    let fact: |held|::StorageFact = observation.fact;
+    let current: bool8 = observation.found && fact.reached.kind == |reach|::REACHED_BYTE_PREDICATE && fact.point >= source.latest;
+    let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, true);
+    let condition: u32 = match {
+        source.stable -> subject_term(@mutable wave.body_props, cell, source, predicate),
+        current -> fact.term,
+        (source.declared & predicate) != 0u8 -> yes,
+        _ -> 0u32
+    };
+    let required: bool8 = source.stable || current || (source.declared & predicate) != 0u8;
+    let accepted: bool8 = match {
+        !required -> true,
+        !|terms|::matches_type(@wave.body_props, condition, |terms|::boolean()) -> false,
+        _ -> {
+            let premise: u32 = |terms|::equal(@mutable wave.body_props, condition, yes);
+            let byte: u32 = |terms|::literal(@mutable wave.body_props, |terms|::unsigned(8u16), limit, false);
+            let relation: u32 = match lower {
+                true -> |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, byte, site.result),
+                false -> |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, site.result, byte)
+            };
+            let implication: u32 = |sa|::symbolic_arena_intern_implication(@mutable wave.body_props, premise, relation);
+            |terms|::append_unique(out, implication)
+        }
+    };
+    accepted
+}
+
+public machine byte_read_predicate_premises(
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    site: |sites|::Site,
+    source: Source,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let accepted: bool8 = source.valid && site.valid && |terms|::matches_type(@wave.body_props, site.result, |terms|::unsigned(8u16)) && (source.exact == 0u32
+        || (bound(wave, plan, site, source, |predicates|::BP_ASCII_ONLY, 127u64, false, out) && bound(
+        wave,
+        plan,
+        site,
+        source,
+        |predicates|::BP_NO_NUL,
+        1u64,
+        true,
+        out
+    )));
+    |decl|::finish(out, mark, accepted)
+}

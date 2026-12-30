@@ -1,0 +1,281 @@
+// A selector may refer to an expression whose value is stable for this
+// activation. Rebuild operands in postorder, keeping the original physical
+// place for overlap checks. Never equate expressions by a hash alone.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/traversal.omg as walk;
+use {stage06_storage_bindings}/substitute.omg;
+use flow.omg;
+
+machine leaves(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    order: @[|walk|::Frame],
+    start: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let allowed: bool8 = match start > 0u64 && start <= order.length && remaining > 0u64 {
+        true -> {
+            let current: |walk|::Frame = order[start - 1u64];
+            let row: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, current.handle);
+            current.family == |walk|::SCALAR && row.found && (row.node.kind != |st|::SCALAR_KIND_VALUE || |flow|::single_activation(
+                arena,
+                inputs,
+                current.handle
+            ))
+        },
+        false -> false
+    };
+    transition {
+        remaining == 0u64 -> true,
+        allowed && start != 0u64 && remaining != 0u64 -> leaves(arena, inputs, order, start - 1u64, remaining - 1u64),
+        _ -> false
+    }
+}
+
+public machine single_activation_leaves(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    term: u32,
+    scratch: @mutable |substitute|::Substitute
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let plan: |substitute|::Schedule = |substitute|::schedule(arena, |walk|::frame(|walk|::SCALAR, term), scratch);
+    let order: @[|walk|::Frame] = |db|::as_slice::<|walk|::Frame>(@scratch.stack);
+    plan.count > 0u64 && plan.count <= order.length && leaves(arena, inputs, order, order.length, plan.count)
+}
+
+public machine expanded_value(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    name: u32,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let id: u32 = |flow|::value_id(arena, name);
+    let expression: u32 = |flow|::expression(arena, inputs, id);
+    let authentic: bool8 = id != 0u32 && |flow|::value(arena, inputs, id) == name;
+    let allowed: bool8 = authentic && expression != 0u32 && single_activation_leaves(arena, inputs, expression, scratch);
+    transition {
+        !authentic -> 0u32,
+        allowed -> expression,
+        _ -> name
+    }
+}
+
+machine arguments(
+    source: @[u32],
+    slots: @[|walk|::Slot],
+    layout: |walk|::Layout,
+    start: u64,
+    count: u64,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    terminates by count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mapped: u32 = match start < source.length && count != 0u64 {
+        true -> |walk|::mapped(slots, layout, |walk|::SCALAR, source[start]),
+        false -> 0u32
+    };
+    let added: bool8 = mapped != 0u32 && |db|::push_in_place::<u32>(out, mapped);
+    transition {
+        count == 0u64 -> start <= source.length,
+        added && start < source.length && count > 0u64 -> arguments(source, slots, layout, start + 1u64, count - 1u64, out),
+        _ -> false
+    }
+}
+
+machine projections(
+    arena: @|sa|::SymbolicPropArena,
+    row: |sa|::ScalarColdRow,
+    slots: @[|walk|::Slot],
+    layout: |walk|::Layout,
+    out: @mutable |db|::DynamicBuffer<|sa|::ReadStepRow>,
+    offset: u32
+) -> bool8
+    requires offset <= row.span_len
+    terminates by row.span_len - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, row, offset);
+    mutable projection: |sa|::ReadStepRow = step.row;
+    let ready: bool8 = match projection.proj_kind == |st|::PROJ_INDEX {
+        true -> {
+            projection.index_term_id = |walk|::mapped(slots, layout, |walk|::SCALAR, projection.index_term_id);
+            projection.index_term_id != 0u32
+        },
+        false -> projection.proj_kind < |st|::PROJ_INDEX && projection.index_term_id == 0u32
+    };
+    let added: bool8 = step.found && ready && |db|::push_in_place::<|sa|::ReadStepRow>(out, projection);
+    transition {
+        offset == row.span_len -> true,
+        added && offset < row.span_len -> projections(arena, row, slots, layout, out, offset + 1u32),
+        _ -> false
+    }
+}
+
+machine read(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarColdRow,
+    slots: @[|walk|::Slot],
+    layout: |walk|::Layout
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let copied: u32 = match |db|::allocate::<|sa|::ReadStepRow>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer as init } -> {
+            mutable steps: |db|::DynamicBuffer<|sa|::ReadStepRow> = move init;
+            let term: u32 = match projections(@$arena, row, slots, layout, @mutable steps, 0u32) {
+                true -> |sa|::symbolic_arena_intern_scalar_structural_read(arena, row.primary_id, row.secondary_id, |db|::as_slice::<|sa|::ReadStepRow>(@steps)),
+                false -> 0u32
+            };
+            |db|::release::<|sa|::ReadStepRow>(move steps);
+            term
+        }
+    };
+    copied
+}
+
+machine compound(
+    arena: @mutable |sa|::SymbolicPropArena,
+    node: |sa|::ScalarTermNode,
+    slots: @[|walk|::Slot],
+    layout: |walk|::Layout,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let found: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
+    let row: |sa|::ScalarColdRow = found.row;
+    |db|::clear::<u32>(out);
+    let ready: bool8 = found.found && node.kind == row.kind && arguments(
+        |db|::as_slice::<u32>(@arena.scalars.cold_children),
+        slots,
+        layout,
+        row.span_start as u64,
+        row.span_len as u64,
+        out
+    );
+    let parts: @[u32] = |db|::as_slice::<u32>(@$out);
+    let length: u32 = |walk|::mapped(slots, layout, |walk|::SCALAR, row.secondary_id);
+    transition {
+        !ready -> 0u32,
+        row.kind == |st|::SCALAR_KIND_DECL_APP -> |sa|::symbolic_arena_intern_scalar_decl_app(arena, row.primary_id, row.secondary_id, parts),
+        row.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE && length != 0u32 ->
+            |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(arena, row.sub_tag, row.primary_id, length, parts),
+        _ -> 0u32
+    }
+}
+
+machine rebuild(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    current: |walk|::Frame,
+    layout: |walk|::Layout,
+    slots: @[|walk|::Slot],
+    work: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, current.handle);
+    let node: |sa|::ScalarTermNode = found.node;
+    let kind: u8 = node.kind;
+    let left: u32 = |walk|::mapped(slots, layout, |walk|::SCALAR, node.a);
+    let right: u32 = |walk|::mapped(slots, layout, |walk|::SCALAR, node.b);
+    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
+    let cast: bool8 = kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST;
+    let primary: u32 = match {
+        cast -> node.b,
+        kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT -> node.aux,
+        kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS -> node.flags as u32,
+        _ -> 0u32
+    };
+    let target: u32 = match cast {
+        true -> node.aux,
+        false -> 0u32
+    };
+    let field: bool8 = |terms|::field(kind);
+    let unary: bool8 = |terms|::unary(kind);
+    let binary: bool8 = |terms|::binary(kind);
+    transition {
+        !found.found || current.family != |walk|::SCALAR -> 0u32,
+        kind == |st|::SCALAR_KIND_VALUE -> expanded_value(@$arena, inputs, current.handle, work),
+        kind == |st|::SCALAR_KIND_INTEGER || kind == |st|::SCALAR_KIND_BOOLEAN || kind == |st|::SCALAR_KIND_APPLICATION || kind == |st|::SCALAR_KIND_WIDE_INTEGER || kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || field || kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+            current.handle,
+        unary && left != 0u32 -> |sa|::symbolic_arena_intern_scalar_unary(arena, kind, left, primary, target),
+        binary && left != 0u32 && right != 0u32 -> |sa|::symbolic_arena_intern_scalar_binary(arena, kind, left, right, node.aux),
+        kind == |st|::SCALAR_KIND_STRUCTURAL_READ && cold.found && cold.row.kind == kind -> read(arena, cold.row, slots, layout),
+        kind == |st|::SCALAR_KIND_DECL_APP || kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> compound(arena, node, slots, layout, @mutable work.guards),
+        _ -> 0u32
+    }
+}
+
+machine expand(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    order: @[|walk|::Frame],
+    layout: |walk|::Layout,
+    slots: @mutable [|walk|::Slot],
+    work: @mutable |substitute|::Substitute,
+    start: u64,
+    remaining: u64
+) -> u32
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current: |walk|::Frame = match start > 0u64 && start <= order.length {
+        true -> order[start - 1u64],
+        false -> |walk|::frame(|walk|::REFUSE, 0u32)
+    };
+    let term: u32 = rebuild(arena, inputs, current, layout, @slots[..], work);
+    let stored: bool8 = term != 0u32 && |walk|::store_answer(slots, layout, current, term);
+    transition {
+        remaining == 1u64 && stored -> term,
+        remaining > 1u64 && start > 0u64 && stored -> expand(arena, inputs, order, layout, slots, work, start - 1u64, remaining - 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine expand_operands(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    term: u32,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let plan: |substitute|::Schedule = |substitute|::schedule(@$arena, |walk|::frame(|walk|::SCALAR, term), scratch);
+    let length: u64 = scratch.stack.length;
+    let mapped: u32 = match |substitute|::create() {
+        |substitute|::CreateOutcome::Failed -> 0u32,
+        |substitute|::CreateOutcome::Ok { scratch as allocated } -> {
+            mutable work: |substitute|::Substitute = move allocated;
+            let result_term: u32 = match plan.count > 0u64 && plan.count <= length {
+                true ->
+                    expand(
+                        arena,
+                        inputs,
+                        |db|::as_slice::<|walk|::Frame>(@scratch.stack),
+                        plan.layout,
+                        |db|::as_mut_slice::<|walk|::Slot>(@mutable scratch.slots),
+                        @mutable work,
+                        length,
+                        plan.count
+                    ),
+                false -> 0u32
+            };
+            |substitute|::release(move work);
+            result_term
+        }
+    };
+    mapped
+}

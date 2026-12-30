@@ -1,0 +1,519 @@
+// All names in the map's input are catalog handles. All completed slots
+// and actuals are handles in the wave arena. Never copy a cold row index
+// across the two pools.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use arguments.omg as args;
+use bindings_and_entry.omg as base;
+use held.omg;
+use locations.omg;
+use terms.omg;
+use traversal.omg as walk;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+
+public data Translation<'wave> [copy] {
+    source: @'wave |sa|::SymbolicPropArena;
+    bindings: |args|::TermBindings<'wave>;
+    site: |args|::Site;
+    layout: |walk|::Layout;
+    slots: @'wave [|walk|::Slot];
+}
+
+public machine mapped(
+    context: @Translation,
+    family: u8,
+    handle: u32
+) -> u32 {
+    |walk|::mapped(context.slots, context.layout, family, handle)
+}
+
+public machine term(
+    context: @Translation,
+    handle: u32
+) -> u32 {
+    mapped(context, |walk|::SCALAR, handle)
+}
+
+public machine children(
+    context: @Translation,
+    family: u8,
+    source: @[u32],
+    start: u32,
+    count: u32,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = start as u64;
+    let end: u64 = first + (count as u64);
+    transition end <= source.length {
+        true -> map_children(context, family, source, first, end, out),
+        false -> false
+    }
+}
+
+machine map_children(
+    context: @Translation,
+    family: u8,
+    source: @[u32],
+    index: u64,
+    end: u64,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    requires index <= end && end <= source.length
+    terminates by end - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let child: u32 = match index < end {
+        true -> mapped(context, family, source[index]),
+        false -> 0u32
+    };
+    let saved: bool8 = child != 0u32 && |db|::push_in_place::<u32>(out, child);
+    transition {
+        index == end -> true,
+        saved && index < end -> map_children(context, family, source, index + 1u64, end, out),
+        _ -> false
+    }
+}
+
+public machine whole_input(
+    context: @Translation,
+    root: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, root);
+    let mapped: |locations|::Location = |locations|::describe(context.bindings.storage.places, actual.exact);
+    let at: u64 = match actual.is_result {
+        true -> context.site.after,
+        false -> context.site.before
+    };
+    let origin: |held|::Observation = |held|::observe(@context.bindings.storage, at, actual.exact, |held|::query(|held|::IDENTITY, 0u64));
+    let reached: |reach|::Reached = origin.fact.reached;
+    let answer: u64 = match {
+        context.site.kind == |args|::JOIN && actual.exact == 0u32 -> root,
+        context.site.read.leaf != 0u32 || actual.exact == 0u32 || actual.access == |base|::ACCESS_WRITE_ONLY && !actual.is_result -> 0u64,
+        origin.found && reached.kind == |reach|::REACHED_INPUT -> reached.primary,
+        origin.found && reached.kind == |reach|::REACHED_INPUT_PROJECTION -> {
+            let supplied: |locations|::Location = |locations|::describe(context.bindings.storage.places, |terms|::handle(reached.primary));
+            match supplied.depth == 0u64 {
+                true -> supplied.root,
+                false -> 0u64
+            }
+        },
+        mapped.depth == 0u64 -> mapped.root,
+        _ -> 0u64
+    };
+    answer
+}
+
+machine outer_field(
+    context: @Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    root: u64,
+    start: u32,
+    length: u32,
+    kind: u8,
+    version: u8,
+    expected: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let segments: @[|sa|::PathSegmentRow] = |db|::as_slice::<|sa|::PathSegmentRow>(@context.source.scalars.path_segments);
+    let first: u64 = start as u64;
+    let end: u64 = first + (length as u64);
+    let extent: bool8 = kind == |st|::SCALAR_KIND_VIEW_EXTENT;
+    transition first <= end && end <= segments.length {
+        true -> |base|::field(arena, root, @segments[first..end], version, extent, expected),
+        false -> 0u32
+    }
+}
+
+public machine field(
+    context: @Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    root: u64,
+    start: u32,
+    length: u32,
+    kind: u8,
+    version: u8,
+    expected: |sa|::ScalarTypeRow,
+    guards: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, root);
+    let at: u64 = |args|::point(context.site, actual, kind, version);
+    let projected: u32 = |args|::project(context.source, @context.bindings, actual, start, length);
+    let exact: u32 = match kind == |st|::SCALAR_KIND_VIEW_EXTENT {
+        true -> |locations|::child(context.bindings.storage.places, projected, |places|::SEG_EXTENT, 0u64),
+        false -> projected
+    };
+    let goal: bool8 = context.site.kind == |args|::GOAL;
+    transition {
+        context.site.kind == |args|::JOIN && actual.exact == 0u32 -> outer_field(context, arena, root, start, length, kind, version, expected),
+        (context.site.kind == |args|::OWNER || goal) && kind != |st|::SCALAR_KIND_VIEW_EXTENT && version != |st|::PLACE_VERSION_CURRENT -> 0u32,
+        exact == 0u32 || at == |base|::NOT_FOUND -> 0u32,
+        context.site.read.leaf != 0u32 -> read_term(@$arena, context.site.read, exact, expected),
+        _ -> |held|::observation_with_pool(@context.bindings.storage, arena, at, exact, expected, goal, guards)
+    }
+}
+
+machine read_term(
+    arena: @|sa|::SymbolicPropArena,
+    read: |args|::ReadObservation,
+    exact: u32,
+    expected: |sa|::ScalarTypeRow
+) -> u32 {
+    let valid: bool8 = read.leaf == exact && |terms|::matches_type(arena, read.result, expected);
+    transition valid {
+        true -> read.result,
+        false -> 0u32
+    }
+}
+
+machine read_steps(
+    context: @Translation,
+    arena: @|sa|::SymbolicPropArena,
+    actual: |args|::PlaceActual,
+    at: u32,
+    row: |sa|::ScalarColdRow,
+    offset: u32,
+    count: u32
+) -> u32
+    requires offset <= count
+    terminates by count - offset
+{
+    let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(context.source, row, offset);
+    let part: |sa|::ReadStepRow = step.row;
+    let next: u32 = match {
+        !step.found || at == 0u32 -> 0u32,
+        part.proj_kind == |st|::PROJ_STATIC ->
+            |args|::static_child(@context.bindings, actual, at, |sa|::PathSegmentRow { kind: part.path_seg_kind, payload: part.payload }),
+        part.proj_kind == |st|::PROJ_REFERENT -> |locations|::child(context.bindings.storage.places, at, |places|::SEG_REFERENT, 0u64),
+        part.proj_kind == |st|::PROJ_EXTENT && offset +| 1u32 == count -> |locations|::child(context.bindings.storage.places, at, |places|::SEG_EXTENT, 0u64),
+        part.proj_kind == |st|::PROJ_INDEX -> |args|::index_child(arena, context.bindings.storage.places, at, term(context, part.index_term_id)),
+        _ -> 0u32
+    };
+    transition {
+        offset == count -> at,
+        offset < count && next != 0u32 -> read_steps(context, arena, actual, next, row, offset + 1u32, count),
+        _ -> 0u32
+    }
+}
+
+machine same_read(
+    context: @Translation,
+    arena: @|sa|::SymbolicPropArena,
+    source: |sa|::ScalarColdRow,
+    destination: |sa|::ScalarColdRow,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let index: u32 = remaining -| 1u32;
+    let left: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(context.source, source, index);
+    let right: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, destination, index);
+    let same: bool8 = left.found && right.found && left.row.proj_kind == right.row.proj_kind;
+    let agrees: bool8 = match left.row.proj_kind {
+        |st|::PROJ_INDEX -> {
+            let translated: u32 = term(context, left.row.index_term_id);
+            let scalar: |sa|::ScalarTypeLookup = |terms|::term_type(arena, translated);
+            let fixed: |terms|::FixedIndex = |terms|::fixed_index(arena, translated);
+            same && translated == right.row.index_term_id && scalar.found && scalar.row.kind == |terms|::INTEGER && (!fixed.literal || fixed.valid)
+        },
+        |st|::PROJ_STATIC ->
+            same && left.row.path_seg_kind == right.row.path_seg_kind && left.row.payload == right.row.payload && |base|::valid_segment(|sa|::PathSegmentRow {
+                kind: left.row.path_seg_kind,
+                payload: left.row.payload
+            }),
+        |st|::PROJ_REFERENT -> same && index +| 1u32 < source.span_len,
+        |st|::PROJ_EXTENT -> same && index +| 1u32 == source.span_len,
+        _ -> false
+    };
+    transition {
+        remaining == 0u32 -> true,
+        remaining > 0u32 && agrees -> same_read(context, arena, source, destination, remaining - 1u32),
+        _ -> false
+    }
+}
+
+// Only an authenticated entry read can stand in for an uncaptured cell.
+// Its indexed path is compared after substitution and the same root must
+// still supply the enclosing storage.
+machine entry_read(
+    context: @Translation,
+    arena: @|sa|::SymbolicPropArena,
+    input: |held|::Observation,
+    row: |sa|::ScalarColdRow,
+    expected: |sa|::ScalarTypeRow
+) -> u32 {
+    let supplied: u32 = input.fact.term;
+    let node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, supplied);
+    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.node.a);
+    let stable: bool8 = input.found && input.fact.reached.kind == |reach|::REACHED_INPUT && node.found && node.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ
+        && cold.found && cold.row.kind == node.node.kind && input.fact.reached.primary != 0u64 && cold.row.primary_id == input.fact.reached.primary
+        && cold.row.span_len == row.span_len && |terms|::matches_type(arena, supplied, expected) && same_read(context, arena, row, cold.row, row.span_len);
+    transition stable {
+        true -> supplied,
+        false -> 0u32
+    }
+}
+
+// A lent descriptor may carry just the name of its original input.
+// Follow that name once. Any write to the original descriptor must
+// invalidate the read even when the borrowed name has not changed.
+machine entry_input_read(
+    context: @Translation,
+    arena: @|sa|::SymbolicPropArena,
+    actual: |args|::PlaceActual,
+    at: u64,
+    row: |sa|::ScalarColdRow,
+    expected: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ask: |held|::Query = |held|::query(|held|::CONTENTS, 0u64);
+    let input: |held|::Observation = |held|::observe(@context.bindings.storage, at, actual.exact, ask);
+    let root: u64 = input.fact.reached.primary;
+    let original: u32 = |locations|::root(context.bindings.storage.places, root);
+    let answer: u32 = match {
+        !input.found || input.fact.reached.kind != |reach|::REACHED_INPUT || original == 0u32 -> 0u32,
+        original == input.exact -> entry_read(context, arena, input, row, expected),
+        _ -> {
+            let source: |held|::Observation = |held|::observe(@context.bindings.storage, at, original, ask);
+            match source.found && source.exact == original && source.fact.reached.primary == root {
+                true -> entry_read(context, arena, source, row, expected),
+                false -> 0u32
+            }
+        }
+    };
+    answer
+}
+
+// Turn an outer block's fixed read into its symbolic field. A dynamic
+// selector still needs an observation in the incoming state.
+machine fixed_read_segments(
+    context: @Translation,
+    arena: @|sa|::SymbolicPropArena,
+    row: |sa|::ScalarColdRow,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>,
+    offset: u32
+) -> bool8
+    requires offset <= row.span_len
+    terminates by row.span_len - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(context.source, row, offset);
+    let part: |sa|::ReadStepRow = step.row;
+    let invalid: |sa|::PathSegmentRow = |sa|::PathSegmentRow { kind: 255u8, payload: 0u64 };
+    let segment: |sa|::PathSegmentRow = match part.proj_kind {
+        |st|::PROJ_STATIC -> |sa|::PathSegmentRow { kind: part.path_seg_kind, payload: part.payload },
+        |st|::PROJ_REFERENT -> |sa|::PathSegmentRow { kind: |st|::PATH_SEG_REFERENT, payload: 0u64 },
+        |st|::PROJ_INDEX -> {
+            let index: |terms|::FixedIndex = |terms|::fixed_index(arena, term(context, part.index_term_id));
+            match index.valid {
+                true -> |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIXED_INDEX, payload: index.position },
+                false -> invalid
+            }
+        },
+        _ -> invalid
+    };
+    let saved: bool8 = offset < row.span_len && step.found && |base|::valid_segment(segment) && |db|::push_in_place::<|sa|::PathSegmentRow>(path, segment);
+    transition {
+        offset == row.span_len -> offset != 0u32,
+        saved && offset < row.span_len -> fixed_read_segments(context, arena, row, path, offset + 1u32),
+        _ -> false
+    }
+}
+
+public machine structural_read(
+    context: @Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarColdRow,
+    expected: |sa|::ScalarTypeRow,
+    guards: @mutable |db|::DynamicBuffer<u32>,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let binding: |args|::PlaceActual = |args|::input(@context.bindings, context.site, row.primary_id);
+    let outer: bool8 = context.site.kind == |args|::JOIN && binding.exact == 0u32;
+    |db|::clear::<|sa|::PathSegmentRow>(path);
+    let fixed: bool8 = outer && fixed_read_segments(context, @$arena, row, path, 0u32);
+    let actual: |args|::PlaceActual = match outer {
+        true -> |args|::place(row.primary_id, |locations|::root(context.bindings.storage.places, row.primary_id), |base|::ACCESS_SHARED, 1u32, false),
+        false -> binding
+    };
+    let point: u64 = |args|::point(context.site, actual, row.kind, |st|::PLACE_VERSION_CURRENT);
+    let last: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(context.source, row, row.span_len -| 1u32);
+    let alignment: bool8 = last.found && last.row.proj_kind == |st|::PROJ_ALIGNMENT;
+    let count: u32 = match alignment {
+        true -> row.span_len -| 1u32,
+        false -> row.span_len
+    };
+    let exact: u32 = read_steps(context, @$arena, actual, actual.exact, row, 0u32, count);
+    let valid: bool8 = last.found && point != |base|::NOT_FOUND && actual.exact != 0u32;
+    let goal: bool8 = context.site.kind == |args|::GOAL;
+    let entry: u32 = match !fixed && context.site.read.leaf == 0u32 && valid && !actual.is_result && !alignment && (exact == 0u32 || context.site.kind == |args|::SHARED_ENTRY
+            || actual.access == |base|::ACCESS_SHARED) {
+        true -> entry_input_read(context, @$arena, actual, point, row, expected),
+        false -> 0u32
+    };
+    let answer: u32 = match {
+        fixed -> |base|::field(arena, row.primary_id, |db|::as_slice::<|sa|::PathSegmentRow>(@$path), |st|::PLACE_VERSION_CURRENT, false, expected),
+        !valid -> 0u32,
+        context.site.read.leaf != 0u32 && alignment -> 0u32,
+        context.site.read.leaf != 0u32 -> read_term(@$arena, context.site.read, exact, expected),
+        alignment && actual.access == |base|::ACCESS_OWNED && (context.site.kind == |args|::CALL || context.site.kind == |args|::AFTER_CALL) -> 0u32,
+        alignment -> {
+            let observed: |held|::Observation = |held|::observe(@context.bindings.storage, point, exact, |held|::query(|held|::ALIGNMENT, 0u64));
+            match observed.found && observed.fact.role == |held|::ALIGNMENT && |terms|::same_type(expected, |terms|::unsigned(64u16)) && |terms|::matches_type(
+                    @$arena,
+                    observed.fact.term,
+                    expected
+                ) {
+                true -> observed.fact.term,
+                false -> 0u32
+            }
+        },
+        exact == 0u32 || (context.site.kind == |args|::SHARED_ENTRY && entry != 0u32) -> entry,
+        _ -> {
+            let selected: u32 = |held|::observation_with_pool(@context.bindings.storage, arena, point, exact, expected, goal, guards);
+            match selected == 0u32 && actual.access == |base|::ACCESS_SHARED {
+                true -> entry,
+                false -> selected
+            }
+        }
+    };
+    answer
+}
+
+machine case_storage(
+    context: @Translation,
+    exact: u32
+) -> u32 {
+    let read: |args|::ReadObservation = context.site.read;
+    transition {
+        read.leaf == 0u32 -> exact,
+        read.selected == 0u32 -> 0u32,
+        _ -> |locations|::rebase(context.bindings.storage.places, exact, context.site.owner, read.selected)
+    }
+}
+
+public machine case_predicate(
+    context: @Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let subject: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(context.source, node.a);
+    let root: u64 = subject.row.root_place;
+    let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, root);
+    let point: u64 = |args|::point(context.site, actual, |sa|::PROP_NODE_CASE, |st|::PLACE_VERSION_CURRENT);
+    let exact: u32 = |args|::project(context.source, @context.bindings, actual, subject.row.path_start, subject.row.path_len);
+    let case_id: u64 = |terms|::words(node.b, node.aux);
+    let translated: u64 = |args|::translated(@context.bindings, actual, exact, |places|::SEG_CASE, case_id);
+    let selected: u32 = case_storage(context, exact);
+    let answer: u32 = match {
+        !subject.found || root == 0u64 || case_id == 0u64 -> 0u32,
+        actual.exact == 0u32 && context.site.kind == |args|::JOIN -> {
+            let start: u64 = subject.row.path_start as u64;
+            let end: u64 = start + (subject.row.path_len as u64);
+            let path: @[|sa|::PathSegmentRow] = |db|::as_slice::<|sa|::PathSegmentRow>(@context.source.scalars.path_segments);
+            let unchanged: u32 = match start <= end && end <= path.length {
+                true ->
+                    match |base|::valid_path(@path[start..end], 0u64) {
+                        true -> |sa|::symbolic_arena_intern_case_subject(arena, root, @path[start..end]),
+                        false -> 0u32
+                    },
+                false -> 0u32
+            };
+            |sa|::symbolic_arena_intern_case_membership(arena, unchanged, case_id)
+        },
+        selected != 0u32 && translated != 0u64 && point != |base|::NOT_FOUND -> |held|::case_of(@context.bindings.storage, arena, point, selected, translated),
+        _ -> 0u32
+    };
+    answer
+}
+
+// Distinguish a well-typed declaration that has no observed storage
+// value from a broken binding. Only premise collection may omit the
+// former. Neither outcome can discharge a goal.
+public machine unobserved(
+    context: @Translation,
+    arena: @|sa|::SymbolicPropArena,
+    current: |walk|::Frame
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: bool8 = match {
+        context.site.kind != |args|::OWNER -> false,
+        current.family == |walk|::OPERAND && context.site.read.leaf != 0u32 -> {
+            let original: |sa|::IdentityOperandLookup = |sa|::symbolic_arena_get_identity_operand(context.source, current.handle);
+            original.found && original.row.kind == |sa|::IDENTITY_OP_PLACE && original.row.primary_id == context.site.binder
+        },
+        current.family == |walk|::SCALAR -> {
+            let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(context.source, current.handle);
+            let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(context.source, found.node.a);
+            let row: |sa|::ScalarColdRow = cold.row;
+            let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, row.primary_id);
+            let is_field: bool8 = |terms|::field(row.kind) || row.kind == |st|::SCALAR_KIND_VIEW_EXTENT;
+            let read: bool8 = row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ;
+            let last: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(context.source, row, row.span_len -| 1u32);
+            let alignment: bool8 = read && last.found && last.row.proj_kind == |st|::PROJ_ALIGNMENT;
+            let count: u32 = match alignment {
+                true -> row.span_len -| 1u32,
+                false -> row.span_len
+            };
+            let parent: u32 = match {
+                is_field && (row.kind == |st|::SCALAR_KIND_VIEW_EXTENT || row.sub_tag == |st|::PLACE_VERSION_CURRENT) ->
+                    |args|::project(context.source, @context.bindings, actual, row.span_start, row.span_len),
+                read && last.found -> read_steps(context, arena, actual, actual.exact, row, 0u32, count),
+                row.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> actual.exact,
+                _ -> 0u32
+            };
+            let exact: u32 = match row.kind == |st|::SCALAR_KIND_VIEW_EXTENT {
+                true -> |locations|::child(context.bindings.storage.places, parent, |places|::SEG_EXTENT, 0u64),
+                false -> parent
+            };
+            let query: |held|::Query = match {
+                alignment -> |held|::query(|held|::ALIGNMENT, 0u64),
+                row.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> |held|::query(|held|::BYTE_PREDICATE, row.sub_tag as u64),
+                _ -> |held|::query(|held|::CONTENTS, 0u64)
+            };
+            let observation: |held|::Observation = |held|::observe(@context.bindings.storage, context.site.before, exact, query);
+            let scalar_type: |sa|::ScalarTypeLookup = |terms|::term_type(context.source, current.handle);
+            let omitted: bool8 = match context.site.read.leaf != 0u32 {
+                true ->
+                    exact != context.site.read.leaf || alignment || row.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE || row.kind == |st|::SCALAR_KIND_VIEW_EXTENT,
+                false ->
+                    !observation.found || (observation.fact.role == |held|::CONTENTS && (observation.fact.reached.kind == |reach|::REACHED_INPUT
+                        || observation.fact.reached.kind == |reach|::REACHED_ESTABLISHED))
+            };
+            found.found && cold.found && found.node.kind == row.kind && scalar_type.found && |terms|::valid_type(scalar_type.row) && exact != 0u32
+                && omitted
+        },
+        current.family == |walk|::PROP -> {
+            let found: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(context.source, current.handle);
+            let subject: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(context.source, found.node.a);
+            let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, subject.row.root_place);
+            let exact: u32 = |args|::project(context.source, @context.bindings, actual, subject.row.path_start, subject.row.path_len);
+            let case_id: u64 = |terms|::words(found.node.b, found.node.aux);
+            let selected: u32 = case_storage(context, exact);
+            let observed: |held|::Observation = |held|::observe(
+                @context.bindings.storage,
+                context.site.before,
+                selected,
+                |held|::query(|held|::CASE_TEST, case_id)
+            );
+            found.found && found.node.kind == |sa|::PROP_NODE_CASE && subject.found && case_id != 0u64 && exact != 0u32 && !observed.found
+        },
+        _ -> false
+    };
+    answer
+}

@@ -1,0 +1,279 @@
+// Translate a catalog clause into one wave. Each child finishes before
+// its parent. The same walk serves goals and premises, but only a goal
+// may introduce range guards for a cross-carrier observation.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use arguments.omg as args;
+use mapping.omg as map;
+use terms.omg;
+use traversal.omg as walk;
+use scalar_substitution.omg as scalars;
+use proposition_substitution.omg as propositions;
+
+public data Substitute [linear] {
+    generation: u32;
+    slots: |db|::DynamicBuffer<|walk|::Slot>;
+    stack: |db|::DynamicBuffer<|walk|::Frame>;
+    guards: |db|::DynamicBuffer<u32>;
+    path: |db|::DynamicBuffer<|sa|::PathSegmentRow>;
+}
+
+public data CreateOutcome {
+    case Ok(scratch: Substitute);
+    case Failed;
+}
+
+public machine create(
+) -> CreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CreateOutcome = match |db|::allocate::<|walk|::Slot>(0u64) {
+        |db|::CreateOutcome::Failed -> CreateOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as slots } ->
+            match |db|::allocate::<|walk|::Frame>(0u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|walk|::Slot>(move slots);
+                    CreateOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as stack } ->
+                    match |db|::allocate::<u32>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|walk|::Frame>(move stack);
+                            |db|::release::<|walk|::Slot>(move slots);
+                            CreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as guards } ->
+                            match |db|::allocate::<|sa|::PathSegmentRow>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<u32>(move guards);
+                                    |db|::release::<|walk|::Frame>(move stack);
+                                    |db|::release::<|walk|::Slot>(move slots);
+                                    CreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as path } ->
+                                    CreateOutcome::Ok {
+                                        scratch: Substitute {
+                                            generation: 0u32,
+                                            slots: move slots,
+                                            stack: move stack,
+                                            guards: move guards,
+                                            path: move path
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release(
+    scratch: Substitute
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { generation, slots, stack, guards, path } = move scratch;
+    |db|::release::<|sa|::PathSegmentRow>(move path);
+    |db|::release::<u32>(move guards);
+    |db|::release::<|walk|::Frame>(move stack);
+    |db|::release::<|walk|::Slot>(move slots);
+}
+
+machine emit(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    layout: |walk|::Layout,
+    current: |walk|::Frame,
+    slots: @[|walk|::Slot],
+    guards: @mutable |db|::DynamicBuffer<u32>,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let context: |map|::Translation = |map|::Translation {
+        source: source,
+        bindings: $bindings,
+        site: site,
+        layout: layout,
+        slots: slots
+    };
+    let answer: u32 = match current.family {
+        |walk|::SCALAR -> |scalars|::scalar(@context, arena, current.handle, guards, path),
+        |walk|::MATH -> |scalars|::mathematical(@context, arena, current.handle, guards),
+        |walk|::OPERAND -> |propositions|::operand(@context, arena, current.handle, guards),
+        |walk|::PROP -> |propositions|::proposition(@context, arena, current.handle, guards, path),
+        _ -> 0u32
+    };
+    answer
+}
+
+public data Schedule [copy] {
+    layout: |walk|::Layout;
+    count: u64;
+}
+
+public machine schedule(
+    source: @|sa|::SymbolicPropArena,
+    root: |walk|::Frame,
+    scratch: @mutable Substitute
+) -> Schedule
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable layout: |walk|::Layout = |walk|::layout(source);
+    let next: u32 = scratch.generation +% 1u32;
+    match next == 0u32 {
+        true -> {
+            |db|::clear::<|walk|::Slot>(@mutable scratch.slots);
+            scratch.generation = 1u32;
+        },
+        false -> {
+            scratch.generation = next;
+        }
+    };
+    layout.generation = scratch.generation;
+    |db|::clear::<u32>(@mutable scratch.guards);
+    let ready: bool8 = |walk|::slot_index(layout, root.family, root.handle) < layout.total && |db|::ensure_len_zeroed_in_place::<|walk|::Slot>(
+        @mutable scratch.slots,
+        layout.total
+    ) && |db|::ensure_len_zeroed_in_place::<|walk|::Frame>(@mutable scratch.stack, layout.total);
+    let count: u64 = match ready {
+        false -> 0u64,
+        true ->
+            |walk|::schedule(
+                source,
+                root,
+                layout,
+                |db|::as_mut_slice::<|walk|::Slot>(@mutable scratch.slots),
+                |db|::as_mut_slice::<|walk|::Frame>(@mutable scratch.stack)
+            )
+    };
+    Schedule { layout: layout, count: count }
+}
+
+public data Bound [copy] {
+    term: u32;
+    unobserved: bool8;
+}
+
+machine emit_next(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    layout: |walk|::Layout,
+    slots: @mutable [|walk|::Slot],
+    order: @[|walk|::Frame],
+    guards: @mutable |db|::DynamicBuffer<u32>,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>,
+    index: u64,
+    remaining: u64
+) -> Bound
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current: |walk|::Frame = match index > 0u64 && index <= order.length {
+        true -> order[index - 1u64],
+        false -> |walk|::frame(|walk|::REFUSE, 0u32)
+    };
+    let answer: u32 = emit(source, arena, bindings, site, layout, current, @slots[..], guards, path);
+    let inherited: bool8 = site.premise && |walk|::partially_bound(source, @slots[..], layout, current);
+    let unavailable: bool8 = match site.premise && answer == 0u32 && !inherited {
+        true -> {
+            let context: |map|::Translation = |map|::Translation {
+                source: source,
+                bindings: $bindings,
+                site: site,
+                layout: layout,
+                slots: @slots[..]
+            };
+            |map|::unobserved(@context, @$arena, current)
+        },
+        false -> inherited
+    };
+    let accepted: bool8 = !site.premise || answer != 0u32 || unavailable;
+    let stored: bool8 = accepted && |walk|::store_translation(slots, layout, current, answer, unavailable);
+    transition {
+        remaining == 1u64 && stored -> Bound { term: answer, unobserved: answer == 0u32 && unavailable },
+        remaining > 1u64 && index > 0u64 && stored ->
+            emit_next(source, arena, bindings, site, layout, slots, order, guards, path, index - 1u64, remaining - 1u64),
+        _ -> Bound { term: 0u32, unobserved: false }
+    }
+}
+
+public machine translate(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    root: |walk|::Frame,
+    scratch: @mutable Substitute
+) -> Bound
+    reaches |virtual_memory|::OsPageMemory
+{
+    let plan: Schedule = schedule(source, root, scratch);
+    let length: u64 = scratch.stack.length;
+    let formed: Bound = match plan.count != 0u64 && plan.count <= length && |args|::validate(@$arena, bindings, site) {
+        false -> Bound { term: 0u32, unobserved: false },
+        true ->
+            emit_next(
+                source,
+                arena,
+                bindings,
+                site,
+                plan.layout,
+                |db|::as_mut_slice::<|walk|::Slot>(@mutable scratch.slots),
+                |db|::as_slice::<|walk|::Frame>(@scratch.stack),
+                @mutable scratch.guards,
+                @mutable scratch.path,
+                length,
+                plan.count
+            )
+    };
+    let answer: u32 = match {
+        formed.term == 0u32 -> 0u32,
+        scratch.guards.length == 0u64 -> formed.term,
+        root.family == |walk|::PROP && site.kind == |args|::GOAL && |terms|::append_unique(@mutable scratch.guards, formed.term) ->
+            |terms|::conjunction(arena, |db|::as_slice::<u32>(@scratch.guards)),
+        _ -> 0u32
+    };
+    Bound { term: answer, unobserved: formed.unobserved }
+}
+
+public machine bind_reusing(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    root: |walk|::Frame,
+    scratch: @mutable Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: Bound = translate(source, arena, bindings, site, root, scratch);
+    answer.term
+}
+
+public machine bind(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    family: u8,
+    handle: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match create() {
+        CreateOutcome::Failed -> 0u32,
+        CreateOutcome::Ok { scratch as allocated } -> {
+            mutable scratch: Substitute = move allocated;
+            let mapped: u32 = bind_reusing(source, arena, bindings, site, |walk|::frame(family, handle), @mutable scratch);
+            release(move scratch);
+            mapped
+        }
+    };
+    answer
+}

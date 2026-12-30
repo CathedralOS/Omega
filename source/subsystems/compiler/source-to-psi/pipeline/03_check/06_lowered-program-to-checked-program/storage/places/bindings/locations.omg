@@ -1,0 +1,265 @@
+// Storage coordinates are exact PlaceTable handles throughout. A runtime
+// selector may alias a fixed cell. Distinct fields and distinct fixed
+// indices are disjoint, even when a sibling changes the enclosing record.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use terms.omg;
+
+public const DISJOINT: u8 = 0u8;
+public const SAME: u8 = 1u8;
+public const ANCESTOR: u8 = 2u8;
+public const DESCENDANT: u8 = 3u8;
+public const POSSIBLE: u8 = 4u8;
+public const INVALID: u8 = 5u8;
+
+public data Location [copy] {
+    root: u64;
+    depth: u64;
+    exact: u32;
+}
+
+public machine root(
+    table: @|places|::PlaceTable,
+    root_id: u64
+) -> u32 {
+    let key: u32 = |terms|::handle(root_id);
+    |places|::place_table_lookup_root(table, key)
+}
+
+public machine child(
+    table: @|places|::PlaceTable,
+    parent: u32,
+    kind: u8,
+    value: u64
+) -> u32 {
+    |places|::place_table_lookup_child(table, parent, |places|::PlaceSegment { kind: kind, value: value })
+}
+
+public machine describe(
+    table: @|places|::PlaceTable,
+    exact: u32
+) -> Location {
+    ascend(table, exact, exact, 0u64, table.nodes.length)
+}
+
+machine ascend(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    at: u32,
+    depth: u64,
+    remaining: u64
+) -> Location
+    terminates by remaining
+{
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, at);
+    let node: |places|::PlaceNode = found.node;
+    let parent: u32 = |terms|::handle(node.parent_exact_id);
+    let valid_parent: bool8 = found.found && node.origin_kind == |places|::PLACE_ORIGIN_PROJECTION && parent > 0u32 && parent < at && node.segment.kind <= |places|::SEG_EXTENT;
+    transition {
+        found.found && node.origin_kind == |places|::PLACE_ORIGIN_ROOT && node.root_place_id > 0u64 ->
+            Location { root: node.root_place_id, depth: depth, exact: exact },
+        valid_parent && remaining > 0u64 -> ascend(table, exact, parent, depth +| 1u64, remaining - 1u64),
+        _ -> Location { root: 0u64, depth: 0u64, exact: 0u32 }
+    }
+}
+
+public machine parent_of(
+    table: @|places|::PlaceTable,
+    exact: u32
+) -> u32 {
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |terms|::handle(found.node.parent_exact_id);
+    transition found.found && parent < exact && found.node.origin_kind == |places|::PLACE_ORIGIN_PROJECTION {
+        true -> parent,
+        false -> 0u32
+    }
+}
+
+public machine climb(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    count: u64
+) -> u32
+    terminates by count
+{
+    let parent: u32 = parent_of(table, exact);
+    transition {
+        count == 0u64 -> exact,
+        count != 0u64 && parent > 0u32 -> climb(table, parent, count - 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine relation(
+    table: @|places|::PlaceTable,
+    left: u32,
+    right: u32
+) -> u8 {
+    let first: Location = describe(table, left);
+    let second: Location = describe(table, right);
+    let common_depth: u64 = match first.depth < second.depth {
+        true -> first.depth,
+        false -> second.depth
+    };
+    let left_prefix: u32 = climb(table, left, first.depth -| common_depth);
+    let right_prefix: u32 = climb(table, right, second.depth -| common_depth);
+    transition {
+        first.exact == 0u32 || second.exact == 0u32 || left_prefix == 0u32 || right_prefix == 0u32 -> INVALID,
+        first.root != second.root -> DISJOINT,
+        left == right -> SAME,
+        left_prefix == right_prefix && first.depth < second.depth -> ANCESTOR,
+        left_prefix == right_prefix && second.depth < first.depth -> DESCENDANT,
+        _ -> compare_branches(table, left_prefix, right_prefix, common_depth)
+    }
+}
+
+machine compare_branches(
+    table: @|places|::PlaceTable,
+    left: u32,
+    right: u32,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let first: |places|::PlaceLookup = |places|::place_table_get(table, left);
+    let second: |places|::PlaceLookup = |places|::place_table_get(table, right);
+    let first_parent: u32 = parent_of(table, left);
+    let second_parent: u32 = parent_of(table, right);
+    let kind: u8 = first.node.segment.kind;
+    let separate: bool8 = (kind == |places|::SEG_FIELD || kind == |places|::SEG_FIXED_INDEX) && kind == second.node.segment.kind && first.node.segment.value != second.node.segment.value;
+    transition {
+        remaining == 0u64 || !first.found || !second.found || first_parent == 0u32 || second_parent == 0u32 -> INVALID,
+        first_parent == second_parent && separate -> DISJOINT,
+        first_parent == second_parent -> POSSIBLE,
+        _ -> compare_branches(table, first_parent, second_parent, remaining - 1u64)
+    }
+}
+
+public machine place_kind(
+    kind: u8
+) -> u8 {
+    transition kind {
+        |st|::PATH_SEG_FIELD -> |places|::SEG_FIELD,
+        |st|::PATH_SEG_CASE -> |places|::SEG_CASE,
+        |st|::PATH_SEG_FIXED_INDEX -> |places|::SEG_FIXED_INDEX,
+        |st|::PATH_SEG_REFERENT -> |places|::SEG_REFERENT,
+        _ -> 255u8
+    }
+}
+
+public machine path_kind(
+    kind: u8
+) -> u8 {
+    transition kind {
+        |places|::SEG_FIELD -> |st|::PATH_SEG_FIELD,
+        |places|::SEG_CASE -> |st|::PATH_SEG_CASE,
+        |places|::SEG_FIXED_INDEX -> |st|::PATH_SEG_FIXED_INDEX,
+        |places|::SEG_REFERENT -> |st|::PATH_SEG_REFERENT,
+        _ -> 255u8
+    }
+}
+
+public machine projected(
+    table: @|places|::PlaceTable,
+    at: u32,
+    path: @[|sa|::PathSegmentRow],
+    offset: u64
+) -> u32
+    requires offset <= path.length
+    terminates by path.length - offset
+{
+    let next: u32 = match offset < path.length {
+        true -> child(table, at, place_kind(path[offset].kind), path[offset].payload),
+        false -> 0u32
+    };
+    transition {
+        offset == path.length -> at,
+        offset < path.length && next != 0u32 -> projected(table, next, path, offset + 1u64),
+        _ -> 0u32
+    }
+}
+
+// Save the suffix above a reborrow in reverse order. The destination may
+// already be a projection, so replay only the saved child segments.
+public machine path_to(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    base: u32,
+    path: @mutable |db|::DynamicBuffer<|places|::PlaceSegment>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<|places|::PlaceSegment>(path);
+    path_step(table, exact, base, path, table.nodes.length)
+}
+
+machine path_step(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    base: u32,
+    path: @mutable |db|::DynamicBuffer<|places|::PlaceSegment>,
+    remaining: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = parent_of(table, exact);
+    let complete: bool8 = found.found && (exact == base || (base == 0u32 && found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT));
+    let saved: bool8 = !complete && parent > 0u32 && |db|::push_in_place::<|places|::PlaceSegment>(path, found.node.segment);
+    transition {
+        complete -> true,
+        saved && remaining > 0u64 -> path_step(table, parent, base, path, remaining - 1u64),
+        _ -> false
+    }
+}
+
+public machine rebase(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    from: u32,
+    onto: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match exact == from && from != 0u32 {
+        true -> onto,
+        false ->
+            match |db|::allocate::<|places|::PlaceSegment>(0u64) {
+                |db|::CreateOutcome::Failed -> 0u32,
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable path: |db|::DynamicBuffer<|places|::PlaceSegment> = move buffer;
+                    let saved: bool8 = path_to(table, exact, from, @mutable path);
+                    let mapped: u32 = match saved {
+                        true -> apply_suffix(table, onto, |db|::as_slice::<|places|::PlaceSegment>(@path), path.length),
+                        false -> 0u32
+                    };
+                    |db|::release::<|places|::PlaceSegment>(move path);
+                    mapped
+                }
+            }
+    };
+    answer
+}
+
+machine apply_suffix(
+    table: @|places|::PlaceTable,
+    at: u32,
+    path: @[|places|::PlaceSegment],
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let next: u32 = match remaining > 0u64 && remaining <= path.length {
+        true -> |places|::place_table_lookup_child(table, at, path[remaining - 1u64]),
+        false -> 0u32
+    };
+    transition {
+        remaining == 0u64 -> at,
+        remaining > 0u64 && next != 0u32 -> apply_suffix(table, next, path, remaining - 1u64),
+        _ -> 0u32
+    }
+}

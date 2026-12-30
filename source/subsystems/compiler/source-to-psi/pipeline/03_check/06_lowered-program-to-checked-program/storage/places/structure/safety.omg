@@ -1,0 +1,312 @@
+// Safety goals come from the selected operation at its recorded point.
+// Layouts are the retained target realizations of this exact projection.
+// All of them must admit the window, even when they share a bound.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/proofs/obligations.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {lowered_program_names}/values/values.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/arguments.omg as args;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/bindings.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use collection.omg;
+
+public data Geometry [copy] {
+    source: u32;
+    result_place: u32;
+    extent: u64;
+    target_size: u64;
+    target_alignment: u64;
+    start_residue: u64;
+    readable: bool8;
+    writable: bool8;
+}
+
+// The declaration owner supplies the scalar restriction after selecting
+// whole, projected and additional input qualifications at the destination.
+// Both bounded integers and refined scalars name a clause over one binder.
+public data Restriction [copy] {
+    exact: u32;
+    carrier: u32;
+    identity: u64;
+    formal: u32;
+    clause: u32;
+}
+
+public data Declarations<'wave> [copy] {
+    layouts: @'wave [Geometry];
+    restrictions: @'wave [Restriction];
+    clauses: @'wave |sa|::SymbolicPropArena;
+}
+
+public machine owned(
+    wave: @|tables|::WaveCheckTables,
+    operation: |collection|::Operation,
+    requested: u32
+) -> bool8 {
+    let row: |obligations|::ObligationLookup = |obligations|::obligation_table_get(@wave.obligations, requested);
+    let at_site: bool8 = operation.block != 0u32 && operation.operation != 0u32 && operation.point.action_ordinal == 0u32 && ((operation.point.kind == |obligations|::PT_BLOCK_ENTRY
+        && operation.point.primary_id == (operation.block as u64)) || (operation.point.kind == |obligations|::PT_AFTER_OPERATION && operation.point.primary_id != 0u64
+        && operation.point.primary_id != (operation.operation as u64)));
+    at_site && row.found && requested != 0u32 && requested == operation.obligation && row.row.kind == |obligations|::OBL_OPERATION_SAFETY && row.row.primary_id == (operation.operation as u64)
+        && row.row.created_at.kind == |obligations|::PT_AFTER_OPERATION && row.row.created_at.primary_id == (operation.operation as u64) && row.row.created_at.action_ordinal == 0u32
+}
+
+public machine result_of(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation
+) -> bool8 {
+    let location: |locations|::Location = |locations|::describe(table, operation.result_place);
+    let result_root: |layout|::Root = |layout|::root_at(schema.roots, location.root);
+    location.exact != 0u32 && location.depth == 0u64 && result_root.kind == |layout|::ROOT_OP_RESULT && result_root.producer_or_block == (operation.operation as u64)
+        && operation.collection != operation.result_place
+}
+
+machine count_literal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    magnitude: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |terms|::literal(arena, |terms|::unsigned(64u16), magnitude, false)
+}
+
+machine admits(
+    row: Geometry,
+    operation: |collection|::Operation,
+    mutable_access: bool8
+) -> bool8 {
+    row.source == operation.collection && row.result_place == operation.result_place && row.readable && (!mutable_access || row.writable) && row.target_alignment != 0u64
+        && (row.target_alignment & (row.target_alignment - 1u64)) == 0u64 && row.start_residue < row.target_alignment && row.target_size <= row.extent
+}
+
+machine factor(
+    rows: @[Geometry],
+    operation: |collection|::Operation,
+    mutable_access: bool8,
+    index: u64,
+    common: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ratio: u64 = match index < rows.length && admits(rows[index], operation, mutable_access) && rows[index].target_size != 0u64 && rows[index].extent % rows[index].target_size == 0u64
+            && rows[index].start_residue == 0u64 {
+        true -> rows[index].extent / rows[index].target_size,
+        false -> 0u64
+    };
+    transition {
+        index == rows.length -> common,
+        ratio == 0u64 || (index != 0u64 && ratio != common) -> 0u64,
+        _ -> factor(rows, operation, mutable_access, index + 1u64, ratio)
+    }
+}
+
+public machine count_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs,
+    rows: @[Geometry],
+    target: |layout|::Cell
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let source_cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let length: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.length);
+    let measured: bool8 = length != 0u32 && |collection|::measured(@wave.places, schema.cells, data, values, operation);
+    let fixed: bool8 = operation.form == |collection|::FIXED_ARRAY_REF && target.shape == |layout|::SHAPE_FIXED_ARRAY && target.known_length && (source_cell.shape == |layout|::SHAPE_BYTE_VIEW
+        || source_cell.shape == |layout|::SHAPE_ELEMENT_VIEW);
+    let representation: bool8 = operation.form == |collection|::REPRESENTATION_COUNT && source_cell.shape == |layout|::SHAPE_ELEMENT_VIEW && (target.shape == |layout|::SHAPE_BYTE_VIEW
+        || target.shape == |layout|::SHAPE_ELEMENT_VIEW);
+    let multiplier: u64 = match representation {
+        true -> factor(rows, operation, target.access == |layout|::ACCESS_MUTABLE_BORROW, 0u64, 0u64),
+        false -> 0u64
+    };
+    let goal: u32 = match {
+        !measured -> 0u32,
+        fixed -> {
+            let extent: u32 = count_literal(@mutable wave.body_props, target.length);
+            |terms|::equal(@mutable wave.body_props, length, extent)
+        },
+        representation && multiplier != 0u64 -> {
+            let bound: u32 = count_literal(@mutable wave.body_props, 18446744073709551615u64 / multiplier);
+            |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, length, bound)
+        },
+        _ -> 0u32
+    };
+    goal
+}
+
+data Window [copy] {
+    start: u32;
+    end: u32;
+    size: u32;
+    count_type: u32;
+}
+
+machine append_window(
+    arena: @mutable |sa|::SymbolicPropArena,
+    parts: @mutable |db|::DynamicBuffer<u32>,
+    window: Window,
+    row: Geometry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let extent: u32 = count_literal(arena, row.extent);
+    let target: u32 = count_literal(arena, row.target_size);
+    let bound: u32 = |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, window.end, extent);
+    let sized: u32 = |terms|::equal(arena, window.size, target);
+    let ready: bool8 = |terms|::append_unique(parts, bound) && |terms|::append_unique(parts, sized);
+    let aligned: bool8 = match {
+        !ready -> false,
+        row.target_alignment == 1u64 -> true,
+        row.target_alignment > 1u64 -> {
+            let alignment: u32 = count_literal(arena, row.target_alignment);
+            let residue: u32 = count_literal(arena, row.start_residue);
+            let remainder: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_REMAINDER, window.start, alignment, window.count_type);
+            let condition: u32 = |terms|::equal(arena, remainder, residue);
+            |terms|::append_unique(parts, condition)
+        },
+        _ -> false
+    };
+    aligned
+}
+
+machine window_clauses(
+    arena: @mutable |sa|::SymbolicPropArena,
+    parts: @mutable |db|::DynamicBuffer<u32>,
+    rows: @[Geometry],
+    operation: |collection|::Operation,
+    mutable_access: bool8,
+    window: Window,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let added: bool8 = match index < rows.length && admits(rows[index], operation, mutable_access) {
+        true -> append_window(arena, parts, window, rows[index]),
+        false -> false
+    };
+    transition {
+        index == rows.length -> index != 0u64,
+        added && index < rows.length -> window_clauses(arena, parts, rows, operation, mutable_access, window, index + 1u64),
+        _ -> false
+    }
+}
+
+public machine reference_byte_window_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs,
+    rows: @[Geometry],
+    mutable_access: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let start: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.index);
+    let end: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.end);
+    let count: u32 = |terms|::int_id(@mutable wave.body_props, |terms|::unsigned(64u16));
+    let size: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable wave.body_props, |st|::SCALAR_KIND_EXACT_SUBTRACT, end, start, count);
+    let window: Window = Window { start: start, end: end, size: size, count_type: count };
+    let order: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, start, end);
+    let goal: u32 = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable parts: |db|::DynamicBuffer<u32> = move buffer;
+            let ready: bool8 = order != 0u32 && size != 0u32 && |db|::push_in_place::<u32>(@mutable parts, order) && window_clauses(
+                @mutable wave.body_props,
+                @mutable parts,
+                rows,
+                operation,
+                mutable_access,
+                window,
+                0u64
+            );
+            let result_prop: u32 = match ready {
+                true -> |terms|::conjunction(@mutable wave.body_props, |db|::as_slice::<u32>(@parts)),
+                false -> 0u32
+            };
+            |db|::release::<u32>(move parts);
+            result_prop
+        }
+    };
+    goal
+}
+
+machine restriction(
+    rows: @[Restriction],
+    exact: u32,
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> selected,
+        rows[index].exact != exact -> restriction(rows, exact, index + 1u64, selected),
+        selected < rows.length -> rows.length,
+        _ -> restriction(rows, exact, index + 1u64, index)
+    }
+}
+
+machine instantiate(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    origins: @[|values|::ValueRow],
+    row: Restriction,
+    value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let facts: [|held|::StorageFact; 0] = [];
+    let inputs: [|args|::PlaceActual; 0] = [];
+    let projections: [|args|::Projection; 0] = [];
+    let actual: [|args|::ScalarActual; 1] = [|args|::scalar(row.formal, value)];
+    let bindings: |args|::TermBindings = |args|::TermBindings {
+        origins: origins,
+        storage: |held|::Storage { places: table, facts: @facts[..] },
+        inputs: @inputs[..],
+        values: @actual[..],
+        projections: @projections[..]
+    };
+    let goal: u32 = |bindings|::at_call(source, arena, @bindings, 0u64, row.clause);
+    goal
+}
+
+public machine store_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs,
+    declarations: @Declarations
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[Restriction] = declarations.restrictions;
+    let index: u64 = restriction(rows, operation.collection, 0u64, rows.length);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, cell.scalar_type);
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let value: u32 = |collection|::value_term(@wave.body_props, values, data.terms, operation.value);
+    let valid: bool8 = cell.shape == |layout|::SHAPE_SCALAR && scalar.found && |terms|::matches_type(@wave.body_props, value, scalar.row) && operation.scalar_type == cell.scalar_type
+        && index < rows.length && rows[index].carrier == cell.carrier && rows[index].identity == cell.identity && rows[index].formal != 0u32 && rows[index].clause != 0u32;
+    transition valid && index < rows.length {
+        true -> instantiate(declarations.clauses, @mutable wave.body_props, @wave.places, values, rows[index], value),
+        false -> 0u32
+    }
+}

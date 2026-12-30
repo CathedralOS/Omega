@@ -1,0 +1,265 @@
+// Every history query uses the storage plan's write index and backing
+// spans. The observation key may normalize selectors, these spans may not.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/supply.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine segment_valid(
+    part: |log|::LoggedSegment
+) -> bool8 {
+    let member: bool8 = part.kind == |log|::LOG_SEG_FIELD || part.kind == |log|::LOG_SEG_CASE || part.kind == |log|::LOG_SEG_RUNTIME_INDEX;
+    transition {
+        member -> part.value != 0u64 && part.extra == 0u64,
+        part.kind == |log|::LOG_SEG_FIXED_INDEX -> part.extra == 0u64,
+        part.kind == |log|::LOG_SEG_EXTENT || part.kind == |log|::LOG_SEG_REFERENT -> part.value == 0u64 && part.extra == 0u64,
+        part.kind == |log|::LOG_SEG_REPR_VIEW || part.kind == |log|::LOG_SEG_FIXED_RANGE || part.kind == |log|::LOG_SEG_ANY_ELEMENT || part.kind == |log|::LOG_SEG_UNKNOWN_CONTENTS ->
+            true,
+        _ -> false
+    }
+}
+
+machine check_path(
+    parts: @[|log|::LoggedSegment],
+    start: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let valid: bool8 = start < parts.length && segment_valid(parts[start]);
+    transition {
+        count == 0u64 -> start <= parts.length,
+        count > 0u64 && valid && start < parts.length -> check_path(parts, start + 1u64, count - 1u64),
+        _ -> false
+    }
+}
+
+public machine valid_path(
+    parts: @[|log|::LoggedSegment],
+    path: |log|::PlacePathSpan
+) -> bool8 {
+    path.root_place != 0u64 && check_path(parts, path.seg_start as u64, path.seg_len as u64)
+}
+
+machine valid_others(
+    parts: @[|log|::LoggedSegment],
+    paths: @[|log|::PlacePathSpan],
+    start: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let valid: bool8 = start < paths.length && valid_path(parts, paths[start]);
+    transition {
+        count == 0u64 -> start <= paths.length,
+        count > 0u64 && valid && start < paths.length -> valid_others(parts, paths, start + 1u64, count - 1u64),
+        _ -> false
+    }
+}
+
+public machine valid_backing(
+    journal: @|log|::StoreLog,
+    backing: |log|::BackingSpan
+) -> bool8 {
+    let parts: @[|log|::LoggedSegment] = |db|::as_slice::<|log|::LoggedSegment>(@journal.segments);
+    let paths: @[|log|::PlacePathSpan] = |db|::as_slice::<|log|::PlacePathSpan>(@journal.alt_paths);
+    valid_path(parts, backing.place) && valid_others(parts, paths, backing.alt_start as u64, backing.alt_len as u64)
+}
+
+machine project(
+    table: @|places|::PlaceTable,
+    parts: @[|log|::LoggedSegment],
+    parent: u32,
+    start: u64,
+    count: u64
+) -> u32
+    terminates by count
+{
+    let child: u32 = match start < parts.length && count > 0u64 && parent > 0u32 {
+        true -> {
+            let step: |log|::LoggedSegment = parts[start];
+            match step.kind <= |log|::LOG_SEG_EXTENT && segment_valid(step) {
+                true -> |locations|::child(table, parent, step.kind, step.value),
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    transition {
+        count == 0u64 && start <= parts.length -> parent,
+        count > 0u64 && child != 0u32 && start < parts.length -> project(table, parts, child, start + 1u64, count - 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine exact(
+    table: @|places|::PlaceTable,
+    journal: @|log|::StoreLog,
+    path: |log|::PlacePathSpan
+) -> u32 {
+    let root: u32 = |locations|::root(table, path.root_place);
+    let parts: @[|log|::LoggedSegment] = |db|::as_slice::<|log|::LoggedSegment>(@journal.segments);
+    project(table, parts, root, path.seg_start as u64, path.seg_len as u64)
+}
+
+public data Hit [copy] {
+    valid: bool8;
+    operation: u32;
+    position: u32;
+    row: u64;
+}
+
+machine no_hit(
+    valid: bool8
+) -> Hit {
+    Hit { valid: valid, operation: 0u32, position: 0u32, row: 0u64 }
+}
+
+public machine indexed_row(
+    indices: @[u32],
+    range: |log|::IndexSliceRange,
+    end: u64,
+    count: u64
+) -> u64 {
+    transition {
+        end == 0u64 || end <= range.start || end > range.end -> count,
+        !range.use_single_root -> end - 1u64,
+        end <= indices.length -> indices[end - 1u64] as u64,
+        _ -> count
+    }
+}
+
+public machine overlaps(
+    journal: @|log|::StoreLog,
+    first: |log|::BackingSpan,
+    second: |log|::BackingSpan
+) -> bool8 {
+    |supply|::backing_overlaps(
+        |db|::as_slice::<|log|::LoggedSegment>(@journal.segments),
+        |db|::as_slice::<|log|::PlacePathSpan>(@journal.alt_paths),
+        first,
+        second
+    )
+}
+
+machine scan(
+    journal: @|log|::StoreLog,
+    watched: |log|::BackingSpan,
+    block_slot: u64,
+    up_to: u64,
+    range: |log|::IndexSliceRange,
+    end: u64
+) -> Hit
+    terminates by end
+{
+    let rows: @[|log|::LoggedStore] = |db|::as_slice::<|log|::LoggedStore>(@journal.rows);
+    let index: u64 = indexed_row(|db|::as_slice::<u32>(@journal.writes_by_block.writes), range, end, rows.length);
+    let hit: Hit = match index < rows.length {
+        true -> {
+            let row: |log|::LoggedStore = rows[index];
+            match {
+                (row.block_slot as u64) != block_slot || (row.position as u64) > up_to || row.operation_id == 0u32 || row.stored_kind > |log|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE || !valid_backing(journal, row.backing) ->
+                    no_hit(false),
+                overlaps(journal, row.backing, watched) -> Hit {
+                        valid: true,
+                        operation: row.operation_id,
+                        position: row.position,
+                        row: index
+                    },
+                _ -> no_hit(true)
+            }
+        },
+        false -> no_hit(end == range.start)
+    };
+    transition {
+        !hit.valid || hit.operation != 0u32 || end == range.start -> hit,
+        end > 0u64 -> scan(journal, watched, block_slot, up_to, range, end - 1u64),
+        _ -> no_hit(false)
+    }
+}
+
+// The store log omits its per-root index when there are no writes.
+// Its block ranges still establish which blocks were indexed.
+public machine indexed(
+    journal: @|log|::StoreLog,
+    slot: u64
+) -> bool8 {
+    let offsets: u64 = journal.writes_by_block.block_root_offsets.length;
+    slot < journal.block_ranges.length && ((journal.rows.length == 0u64 && offsets == 0u64 && journal.writes_by_block.writes.length == 0u64) || (journal.rows.length != 0u64
+        && offsets == journal.block_ranges.length +| 1u64 && journal.writes_by_block.writes.length >= journal.rows.length))
+}
+
+public machine find_local_overlapping_write_rev(
+    journal: @|log|::StoreLog,
+    block_slot: u64,
+    up_to: u64,
+    watched: |log|::BackingSpan
+) -> Hit {
+    let ready: bool8 = indexed(journal, block_slot) && valid_backing(journal, watched);
+    let range: |log|::IndexSliceRange = |log|::store_log_reaching_writes_slice(journal, block_slot, up_to, watched);
+    transition ready && range.start <= range.end {
+        true -> scan(journal, watched, block_slot, up_to, range, range.end),
+        false -> no_hit(false)
+    }
+}
+
+// Reserve the requested path after the logged segment span. Walk the
+// exact place's parent links backwards into that span. The caller
+// rewinds to its saved length as soon as the solver has copied the key.
+machine materialize(
+    table: @|places|::PlaceTable,
+    segments: @mutable [|log|::LoggedSegment],
+    exact: u32,
+    start: u64,
+    end: u64
+) -> bool8
+    terminates by end
+{
+    let row: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let step: |log|::LoggedSegment = |log|::LoggedSegment {
+        kind: row.node.segment.kind,
+        value: row.node.segment.value,
+        extra: 0u64
+    };
+    let stored: bool8 = match row.found && parent != 0u32 && end != 0u64 && end > start && end <= segments.length && step.kind <= |places|::SEG_EXTENT
+            && segment_valid(step) {
+        true -> {
+            segments[end - 1u64] = step;
+            true
+        },
+        false -> false
+    };
+    transition {
+        end == start -> row.found && row.node.origin_kind == |places|::PLACE_ORIGIN_ROOT,
+        stored && end > 0u64 -> materialize(table, segments, parent, start, end - 1u64),
+        _ -> false
+    }
+}
+
+public machine query_path(
+    table: @|places|::PlaceTable,
+    journal: @mutable |log|::StoreLog,
+    exact: u32
+) -> |log|::BackingSpan
+    reaches |virtual_memory|::OsPageMemory
+{
+    let location: |locations|::Location = |locations|::describe(table, exact);
+    let mark: u64 = journal.segments.length;
+    let end: u64 = mark +| location.depth;
+    let stored: bool8 = location.root != 0u64 && end <= 4294967295u64 && |db|::resize_zeroed_in_place::<|log|::LoggedSegment>(@mutable journal.segments, end)
+        && materialize(table, |db|::as_mut_slice::<|log|::LoggedSegment>(@mutable journal.segments), exact, mark, end);
+    let path: |log|::PlacePathSpan = match stored {
+        true -> |log|::PlacePathSpan {
+                root_place: location.root,
+                seg_start: |terms|::handle(mark),
+                seg_len: |terms|::handle(location.depth)
+            },
+        false -> |log|::empty_place_path()
+    };
+    let runtime: bool8 = |log|::path_has_runtime_index(|db|::as_slice::<|log|::LoggedSegment>(@journal.segments), path);
+    |log|::direct_backing(path, runtime)
+}

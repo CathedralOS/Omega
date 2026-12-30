@@ -1,0 +1,541 @@
+// A handle belongs to one arena. Compare the complete scalar rows across
+// arenas and intern the row in the destination before using a type handle.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as desc;
+use {lowered_program_names}/values/values.omg;
+
+// Stage 05 writes semantic-record tags into the contract and body arenas.
+// The sign field is the lowered sign ordinal, independent of wire encoding.
+public const BOOLEAN: u8 = |values|::SCALAR_TYPE_BOOLEAN;
+public const INTEGER: u8 = |values|::SCALAR_TYPE_INTEGER;
+public const IEEE_FLOAT: u8 = |values|::SCALAR_TYPE_IEEE_FLOAT;
+public const CALLABLE: u8 = |values|::SCALAR_TYPE_CALLABLE;
+public const FIXED: u8 = |values|::INT_CARRIER_FIXED;
+public const ADDRESS: u8 = |values|::INT_CARRIER_ADDRESS;
+public const UNBOUNDED: u8 = |values|::INT_CARRIER_UNBOUNDED;
+public const UNSIGNED: u8 = |values|::SYMBOLIC_INT_SIGN_UNSIGNED;
+public const SIGNED: u8 = |values|::SYMBOLIC_INT_SIGN_SIGNED;
+public const BINARY32: u8 = |values|::IEEE_FMT_BINARY32;
+public const BINARY64: u8 = |values|::IEEE_FMT_BINARY64;
+
+public machine words(
+    low: u32,
+    high: u32
+) -> u64 {
+    (low as u64) | ((high as u64) << 32u64)
+}
+
+public machine handle(
+    value: u64
+) -> u32 {
+    transition value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+public machine boolean(
+) -> |sa|::ScalarTypeRow {
+    |sa|::ScalarTypeRow {
+        kind: BOOLEAN,
+        int_carrier: |values|::INT_CARRIER_NONE,
+        int_sign: UNSIGNED,
+        int_bits: 0u16,
+        float_format: |values|::IEEE_FMT_NONE,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine floating(
+    format: u8
+) -> |sa|::ScalarTypeRow {
+    |sa|::ScalarTypeRow {
+        kind: IEEE_FLOAT,
+        int_carrier: |values|::INT_CARRIER_NONE,
+        int_sign: UNSIGNED,
+        int_bits: 0u16,
+        float_format: format,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine integer(
+    row: |sa|::IntTypeRow
+) -> |sa|::ScalarTypeRow {
+    |sa|::ScalarTypeRow {
+        kind: INTEGER,
+        int_carrier: row.carrier,
+        int_sign: row.sign,
+        int_bits: row.bits,
+        float_format: |values|::IEEE_FMT_NONE,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine unsigned(
+    bits: u16
+) -> |sa|::ScalarTypeRow {
+    integer(|sa|::IntTypeRow { carrier: FIXED, sign: UNSIGNED, bits: bits })
+}
+
+public machine same_type(
+    left: |sa|::ScalarTypeRow,
+    right: |sa|::ScalarTypeRow
+) -> bool8 {
+    left.kind == right.kind && left.int_carrier == right.int_carrier && left.int_sign == right.int_sign && left.int_bits == right.int_bits && left.float_format == right.float_format
+        && left.callable_contract_id == right.callable_contract_id
+}
+
+public machine valid_type(
+    row: |sa|::ScalarTypeRow
+) -> bool8 {
+    let answer: bool8 = match {
+        row.kind == BOOLEAN -> same_type(row, boolean()),
+        row.kind == IEEE_FLOAT -> (row.float_format == BINARY32 || row.float_format == BINARY64) && same_type(row, floating(row.float_format)),
+        row.kind == INTEGER ->
+            row.int_sign <= SIGNED && row.float_format == |values|::IEEE_FMT_NONE && row.callable_contract_id == 0u64 && ((row.int_carrier == FIXED
+                && row.int_bits > 0u16 && row.int_bits <= |desc|::FIXED_INTEGER_WIDTH_UPPER_BOUND) || (row.int_carrier == ADDRESS && row.int_sign == UNSIGNED
+                && row.int_bits > 0u16 && row.int_bits <= 128u16) || (row.int_carrier == UNBOUNDED && row.int_bits == 0u16)),
+        row.kind == CALLABLE ->
+            row.callable_contract_id != 0u64 && row.int_bits == 0u16 && row.float_format == |values|::IEEE_FMT_NONE && row.int_sign == UNSIGNED
+                && row.int_carrier == |values|::INT_CARRIER_NONE,
+        _ -> false
+    };
+    answer
+}
+
+public machine int_id(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match row.kind == INTEGER && valid_type(row) {
+        true -> |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: row.int_carrier, sign: row.int_sign, bits: row.int_bits }),
+        false -> 0u32
+    };
+    answer
+}
+
+public machine int_type(
+    arena: @|sa|::SymbolicPropArena,
+    type_id: u32
+) -> |sa|::ScalarTypeLookup {
+    let found: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, type_id);
+    let row: |sa|::ScalarTypeRow = integer(found.row);
+    |sa|::ScalarTypeLookup { found: found.found && valid_type(row), row: row }
+}
+
+public machine import_int(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_type: |sa|::ScalarTypeLookup = int_type(source, type_id);
+    transition source_type.found {
+        true -> int_id(arena, source_type.row),
+        false -> 0u32
+    }
+}
+
+public machine value(
+    arena: @mutable |sa|::SymbolicPropArena,
+    value_id: u32,
+    row: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let type_id: u32 = match valid_type(row) && value_id != 0u32 {
+        true -> |sa|::symbolic_arena_intern_scalar_type(arena, row),
+        false -> 0u32
+    };
+    |sa|::symbolic_arena_intern_scalar_value(arena, value_id, type_id)
+}
+
+public machine literal_fits(
+    row: |sa|::ScalarTypeRow,
+    magnitude: u64,
+    negative: bool8
+) -> bool8 {
+    let signed: bool8 = row.int_sign == SIGNED;
+    let width: u64 = row.int_bits as u64;
+    let finite: bool8 = row.int_carrier == FIXED || row.int_carrier == ADDRESS;
+    let answer: bool8 = match {
+        row.kind != INTEGER || !valid_type(row) || (negative && (!signed || magnitude == 0u64)) -> false,
+        !finite || width > 64u64 || (!signed && width == 64u64) -> true,
+        !signed && width < 64u64 -> magnitude < (1u64 << width),
+        signed && width != 0u64 && width <= 64u64 && negative -> magnitude <= (1u64 << (width - 1u64)),
+        signed && width != 0u64 && width <= 64u64 -> magnitude < (1u64 << (width - 1u64)),
+        _ -> false
+    };
+    answer
+}
+
+public machine literal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow,
+    magnitude: u64,
+    negative: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let type_id: u32 = match literal_fits(row, magnitude, negative) {
+        true -> int_id(arena, row),
+        false -> 0u32
+    };
+    |sa|::symbolic_arena_intern_scalar_int(arena, type_id, magnitude, negative)
+}
+
+public machine zero(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match {
+        !valid_type(row) -> 0u32,
+        row.kind == INTEGER -> literal(arena, row, 0u64, false),
+        row.kind == BOOLEAN -> |sa|::symbolic_arena_intern_scalar_bool(arena, false),
+        row.kind == IEEE_FLOAT -> |sa|::symbolic_arena_intern_scalar_float_literal(arena, row.float_format, 0u64),
+        _ -> 0u32
+    };
+    answer
+}
+
+public machine unary(
+    kind: u8
+) -> bool8 {
+    kind == |st|::SCALAR_KIND_BOOLEAN_NOT || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+        || kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS
+}
+
+public machine binary(
+    kind: u8
+) -> bool8 {
+    (kind >= |st|::SCALAR_KIND_BOOLEAN_EQUAL && kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND) || (kind >= |st|::SCALAR_KIND_INTEGER_BITWISE_OR
+        && kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (kind >= |st|::SCALAR_KIND_WRAPPING_ADD && kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY)
+}
+
+public machine shift(
+    kind: u8
+) -> bool8 {
+    kind >= |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && kind <= |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+}
+
+public machine field(
+    kind: u8
+) -> bool8 {
+    kind >= |st|::SCALAR_KIND_BOOLEAN_FIELD && kind <= |st|::SCALAR_KIND_IEEE_FLOAT_FIELD
+}
+
+machine absent(
+) -> |sa|::ScalarTypeLookup {
+    |sa|::ScalarTypeLookup { found: false, row: boolean() }
+}
+
+machine present(
+    row: |sa|::ScalarTypeRow
+) -> |sa|::ScalarTypeLookup {
+    |sa|::ScalarTypeLookup { found: valid_type(row), row: row }
+}
+
+machine cold_type(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::ScalarTermNode
+) -> |sa|::ScalarTypeLookup {
+    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+    let kind: u8 = node.kind;
+    let answer: |sa|::ScalarTypeLookup = match {
+        !cold.found || kind != cold.row.kind -> absent(),
+        kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> present(boolean()),
+        kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD -> present(floating(cold.row.aux_tag)),
+        kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> present(floating(cold.row.sub_tag)),
+        kind == |st|::SCALAR_KIND_INTEGER_FIELD || kind == |st|::SCALAR_KIND_VIEW_EXTENT || kind == |st|::SCALAR_KIND_WIDE_INTEGER ->
+            int_type(arena, cold.row.secondary_id),
+        kind == |st|::SCALAR_KIND_DECL_APP || kind == |st|::SCALAR_KIND_APPLICATION || kind == |st|::SCALAR_KIND_STRUCTURAL_READ ->
+            |sa|::symbolic_arena_get_scalar_type(arena, cold.row.secondary_id),
+        _ -> absent()
+    };
+    answer
+}
+
+machine shifted_type(
+    arena: @|sa|::SymbolicPropArena,
+    pair_id: u32
+) -> |sa|::ScalarTypeLookup {
+    let pair: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, pair_id);
+    transition pair.found {
+        true -> int_type(arena, pair.row.value_type_id),
+        false -> absent()
+    }
+}
+
+public machine term_type(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> |sa|::ScalarTypeLookup {
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+    let node: |sa|::ScalarTermNode = found.node;
+    let kind: u8 = node.kind;
+    let answer: |sa|::ScalarTypeLookup = match {
+        !found.found -> absent(),
+        node.type_tag == 1u8 -> cold_type(arena, node),
+        node.type_tag != 0u8 -> absent(),
+        kind == |st|::SCALAR_KIND_VALUE -> |sa|::symbolic_arena_get_scalar_type(arena, node.b),
+        kind == |st|::SCALAR_KIND_INTEGER -> int_type(arena, node.a),
+        kind >= |st|::SCALAR_KIND_BOOLEAN && kind <= |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL -> present(boolean()),
+        kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS && node.flags == (BINARY32 as u16) -> present(unsigned(32u16)),
+        kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS && node.flags == (BINARY64 as u16) -> present(unsigned(64u16)),
+        shift(kind) -> shifted_type(arena, node.aux),
+        binary(kind) || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST ->
+            int_type(arena, node.aux),
+        _ -> absent()
+    };
+    answer
+}
+
+public machine matches_type(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32,
+    expected: |sa|::ScalarTypeRow
+) -> bool8 {
+    let actual: |sa|::ScalarTypeLookup = term_type(arena, term);
+    actual.found && valid_type(expected) && same_type(actual.row, expected)
+}
+
+public machine relation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let actual: |sa|::ScalarTypeLookup = term_type(@$arena, left);
+    let agrees: bool8 = actual.found && matches_type(@$arena, right, actual.row);
+    let allowed: bool8 = kind == |sa|::PROP_NODE_EQUAL && actual.row.kind != CALLABLE || (kind == |sa|::PROP_NODE_LESS_THAN || kind == |sa|::PROP_NODE_LESS_OR_EQUAL)
+        && actual.row.kind == INTEGER;
+    transition allowed && agrees {
+        true -> |sa|::symbolic_arena_intern_scalar_relation(arena, kind, left, right),
+        false -> 0u32
+    }
+}
+
+public machine equal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    relation(arena, |sa|::PROP_NODE_EQUAL, left, right)
+}
+
+public machine conjunction(
+    arena: @mutable |sa|::SymbolicPropArena,
+    parts: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition {
+        parts.length == 0u64 -> |sa|::symbolic_arena_intern_truth(arena),
+        parts.length == 1u64 && (parts[0] as u64) <= arena.props.prop_nodes.length -> parts[0],
+        parts.length > 1u64 -> |sa|::symbolic_arena_intern_conjunction(arena, parts),
+        _ -> 0u32
+    }
+}
+
+public machine append_unique(
+    out: @mutable |db|::DynamicBuffer<u32>,
+    item: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let already: bool8 = contains (|db|::as_slice::<u32>(@$out), item, 0u64);
+    let answer: bool8 = match item != 0u32 {
+        true -> already || |db|::push_in_place::<u32>(out, item),
+        false -> false
+    };
+    answer
+}
+
+public machine contains(
+    items: @[u32],
+    item: u32,
+    offset: u64
+) -> bool8
+    requires offset <= items.length
+    terminates by items.length - offset
+{
+    transition {
+        offset >= items.length -> false,
+        items[offset] == item -> true,
+        _ -> contains (items, item, offset + 1u64)
+    }
+}
+
+// These two propositions are both required. Never turn a missing half
+// into a one-sided proof.
+public machine both(
+    arena: @mutable |sa|::SymbolicPropArena,
+    first: u32,
+    second: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable parts: |db|::DynamicBuffer<u32> = move buffer;
+            let ready: bool8 = first != 0u32 && second != 0u32 && |db|::push_in_place::<u32>(@mutable parts, first) && |db|::push_in_place::<u32>(
+                @mutable parts,
+                second
+            );
+            let prop: u32 = match ready {
+                true -> |sa|::symbolic_arena_intern_conjunction(arena, |db|::as_slice::<u32>(@parts)),
+                false -> 0u32
+            };
+            |db|::release::<u32>(move parts);
+            prop
+        }
+    };
+    answer
+}
+
+// IntegerMathTerm::embed canonicalizes plain values and inline constants.
+// A compound scalar keeps its operation and is embedded by handle.
+public machine mathematical(
+    arena: @mutable |sa|::SymbolicPropArena,
+    term: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar: |sa|::ScalarTypeLookup = term_type(@$arena, term);
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, term);
+    let node: |sa|::ScalarTermNode = found.node;
+    let magnitude: u64 = words(node.b, node.aux);
+    let result_term: u32 = match {
+        !found.found || !scalar.found || !valid_type(scalar.row) || scalar.row.kind != INTEGER -> 0u32,
+        node.kind == |st|::SCALAR_KIND_VALUE -> {
+            let type_id: u32 = int_id(arena, scalar.row);
+            |sa|::symbolic_arena_intern_math_value(arena, type_id, node.a)
+        },
+        node.kind == |st|::SCALAR_KIND_INTEGER && node.flags <= 1u16 && literal_fits(scalar.row, magnitude, node.flags == 1u16) ->
+            |sa|::symbolic_arena_intern_math_literal_inline(arena, magnitude, node.flags == 1u16),
+        node.kind == |st|::SCALAR_KIND_INTEGER -> 0u32,
+        _ -> |sa|::symbolic_arena_intern_math_embed(arena, term)
+    };
+    result_term
+}
+
+// Address arithmetic is the one mixed-carrier form. Address differences
+// produce a u64 count and adding or removing a u64 offset keeps the address.
+public machine valid_operands(
+    kind: u8,
+    result_type: |sa|::ScalarTypeRow,
+    left: |sa|::ScalarTypeRow,
+    right: |sa|::ScalarTypeRow
+) -> bool8 {
+    let count: |sa|::ScalarTypeRow = unsigned(64u16);
+    let left_matches: bool8 = same_type(left, result_type);
+    let right_matches: bool8 = same_type(right, result_type);
+    let left_count: bool8 = same_type(left, count);
+    let right_count: bool8 = same_type(right, count);
+    let difference: bool8 = same_type(left, right) && same_type(result_type, count);
+    let valid: bool8 = result_type.kind == INTEGER && left.kind == INTEGER && right.kind == INTEGER && valid_type(result_type) && valid_type(left)
+        && valid_type(right);
+    transition {
+        !valid -> false,
+        kind == |st|::SCALAR_KIND_EXACT_ADD && result_type.int_carrier == ADDRESS -> (left_matches && right_count) || (right_matches && left_count),
+        kind == |st|::SCALAR_KIND_EXACT_SUBTRACT && left.int_carrier == ADDRESS -> (left_matches && right_count) || difference,
+        kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY ->
+            left_matches && right_matches && result_type.int_carrier != ADDRESS,
+        kind >= |st|::SCALAR_KIND_EXACT_DIVIDE && kind <= |st|::SCALAR_KIND_EXACT_REMAINDER ->
+            left_matches && right_matches && result_type.int_carrier != ADDRESS,
+        kind >= |st|::SCALAR_KIND_WRAPPING_DIVIDE && kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER ->
+            left_matches && right_matches && result_type.int_carrier == FIXED,
+        kind >= |st|::SCALAR_KIND_WRAPPING_ADD && kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY ->
+            left_matches && right_matches && result_type.int_carrier == FIXED,
+        kind >= |st|::SCALAR_KIND_INTEGER_EQUAL && kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> left_matches && right_matches,
+        kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR -> left_matches && right_matches,
+        _ -> false
+    }
+}
+
+// Selectors and binding paths must agree on wide, negative and
+// out-of-range indices before they look up the same projected cell.
+public data FixedIndex [copy] {
+    literal: bool8;
+    valid: bool8;
+    position: u64;
+}
+
+public machine unknown_index(
+) -> FixedIndex {
+    FixedIndex { literal: false, valid: false, position: 0u64 }
+}
+
+machine high_zero(
+    words: @[u64],
+    offset: u64,
+    end: u64
+) -> bool8
+    requires offset <= end
+    terminates by end - offset
+{
+    transition {
+        offset == end -> end <= words.length,
+        offset < end && offset < words.length && words[offset] == 0u64 -> high_zero(words, offset + 1u64, end),
+        _ -> false
+    }
+}
+
+public machine fixed_index(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> FixedIndex {
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+    let node: |sa|::ScalarTermNode = found.node;
+    let actual: |sa|::ScalarTypeLookup = term_type(arena, term);
+    let integer: bool8 = actual.found && actual.row.kind == INTEGER;
+    let index: FixedIndex = match {
+        !found.found -> unknown_index(),
+        node.kind == |st|::SCALAR_KIND_INTEGER -> {
+            let value: u64 = words(node.b, node.aux);
+            let allowed: bool8 = integer && node.type_tag == 0u8 && node.flags == 0u16 && literal_fits(actual.row, value, false);
+            FixedIndex { literal: true, valid: allowed, position: value }
+        },
+        node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+            let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+            let words: @[u64] = |db|::as_slice::<u64>(@arena.scalars.wide_limbs);
+            let start: u64 = cold.row.span_start as u64;
+            let end: u64 = start +| (cold.row.span_len as u64);
+            let lower: u64 = match start < words.length {
+                true -> words[start],
+                false -> 0u64
+            };
+            let allowed: bool8 = integer && node.type_tag == 1u8 && cold.found && cold.row.kind == node.kind && cold.row.sub_tag == 0u8 && start < end
+                && end <= words.length && high_zero(words, start + 1u64, end) && literal_fits(actual.row, lower, false);
+            FixedIndex { literal: true, valid: allowed, position: lower }
+        },
+        _ -> unknown_index()
+    };
+    index
+}
+
+public machine value_id(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> u32 {
+    let item: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+    transition item.found && item.node.type_tag == 0u8 && item.node.kind == |st|::SCALAR_KIND_VALUE {
+        true -> item.node.a,
+        false -> 0u32
+    }
+}

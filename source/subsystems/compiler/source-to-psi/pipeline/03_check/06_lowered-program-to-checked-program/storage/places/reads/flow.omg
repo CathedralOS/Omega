@@ -1,0 +1,391 @@
+// Block identifiers are one-based. A point names a prefix of its block.
+// Use the reaching solver's block slots, dominance and cycle membership.
+// Identity comparisons never assume that operation numbers are ordered.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage06_storage_reaching}/supply.omg;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/proofs/obligations.omg;
+use {stage06_storage_bindings}/terms.omg;
+
+public data Point [copy] {
+    block_id: u32;
+    position: u64;
+}
+
+public machine point(
+    block_id: u32,
+    position: u64
+) -> Point {
+    Point { block_id: block_id, position: position }
+}
+
+public data Graph<'wave> [copy] {
+    program: @'wave |ir|::LoweredProgram;
+    cfg: @'wave |supply|::ReachingCfg;
+}
+
+public machine slot(
+    cfg: @|supply|::ReachingCfg,
+    block_id: u32
+) -> u64 {
+    let index: u64 = block_id as u64;
+    transition index > cfg.block_start && index - cfg.block_start <= cfg.block_count {
+        true -> index - cfg.block_start - 1u64,
+        false -> cfg.block_count
+    }
+}
+
+public machine valid(
+    graph: @Graph,
+    at: Point
+) -> bool8 {
+    let index: u64 = at.block_id as u64;
+    let allowed: bool8 = match index != 0u64 && index <= graph.program.blocks.length && slot(graph.cfg, at.block_id) < graph.cfg.block_count {
+        true -> {
+            let row: |ir|::LoweredBlock = |ir|::blocks_at(graph.program, index - 1u64);
+            let start: u64 = row.inst_start as u64;
+            start <= graph.program.insts.length && (row.inst_count as u64) <= graph.program.insts.length - start && at.position <= (row.inst_count as u64)
+        },
+        false -> false
+    };
+    allowed
+}
+
+public machine operation_at(
+    graph: @Graph,
+    at: Point
+) -> u64 {
+    let index: u64 = at.block_id as u64;
+    let operation: u64 = match valid(graph, at) && index != 0u64 && index <= graph.program.blocks.length && at.position != 0u64 {
+        true -> {
+            let row: |ir|::LoweredBlock = |ir|::blocks_at(graph.program, index - 1u64);
+            (row.inst_start as u64) +| at.position
+        },
+        false -> 0u64
+    };
+    operation
+}
+
+public machine dominates(
+    graph: @Graph,
+    producer: Point,
+    at: Point
+) -> bool8 {
+    let known: bool8 = valid(graph, producer) && valid(graph, at);
+    let origin: u64 = slot(graph.cfg, producer.block_id);
+    let target: u64 = slot(graph.cfg, at.block_id);
+    let result_value: bool8 = match {
+        !known -> false,
+        producer.block_id == at.block_id -> producer.position <= at.position,
+        _ -> |supply|::reaching_cfg_dominates(graph.cfg, origin, target)
+    };
+    result_value
+}
+
+// One definition per SSA slot. A zero knowledge handle means the operation
+// has no scalar expansion. Names, carriers and justifications are checked
+// against the frozen wave tables before using an expression for lookup.
+public data Definition [copy] {
+    term: u32;
+    knowledge: u32;
+    at: Point;
+}
+
+public data Inputs<'wave> [copy] {
+    graph: Graph<'wave>;
+    values: @'wave [|values|::ValueRow];
+    definitions: @'wave [Definition];
+    knowledge: @'wave [|values|::KnowledgeRow];
+    premises: @'wave [u32];
+}
+
+public machine value_id(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> u32 {
+    |terms|::value_id(arena, term)
+}
+
+public machine value(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @Inputs,
+    id: u32
+) -> u32 {
+    lookup_value(arena, inputs.values, inputs.definitions, id)
+}
+
+public machine lookup_value(
+    arena: @|sa|::SymbolicPropArena,
+    rows: @[|values|::ValueRow],
+    names: @[Definition],
+    id: u32
+) -> u32 {
+    let index: u64 = id as u64;
+    let term: u32 = match index != 0u64 && index <= names.length && index <= rows.length {
+        true -> {
+            let entry: u32 = names[index - 1u64].term;
+            let actual: |sa|::ScalarTypeLookup = |terms|::term_type(arena, entry);
+            let row: |values|::ValueRow = rows[index - 1u64];
+            match value_id(arena, entry) == id && row.origin.kind < |values|::ORIGIN_KIND_COUNT && actual.found && |terms|::valid_type(actual.row)
+                    && row.scalar_type == actual.row.kind {
+                true -> entry,
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    term
+}
+
+public machine instruction_kind(
+    graph: @Graph,
+    operation: u64
+) -> u8 {
+    let kind: u8 = match operation > 0u64 && operation <= graph.program.insts.length {
+        true -> {
+            let instruction: |ir|::LoweredInst = |ir|::insts_at(graph.program, operation - 1u64);
+            instruction.op
+        },
+        false -> |ir|::OP_NONE
+    };
+    kind
+}
+
+public machine scalar_read(
+    kind: u8
+) -> bool8 {
+    kind == |ir|::OP_INDEX_READ || kind == |ir|::OP_FIELD_READ || kind == |ir|::OP_LOAD_LOCAL || kind == |ir|::OP_DEREF || kind == |ir|::OP_COLLECTION_LENGTH
+}
+
+public machine origin_matches(
+    graph: @Graph,
+    origin: |values|::ValueOrigin,
+    operation: u64
+) -> bool8 {
+    let kind: u8 = instruction_kind(graph, operation);
+    let local: bool8 = origin.kind == |values|::ORIGIN_STORAGE_CONTENT && origin.primary_id != 0u64 && origin.secondary_id == operation;
+    transition {
+        kind == |ir|::OP_NONE -> false,
+        kind == |ir|::OP_LOAD_LOCAL -> local,
+        kind == |ir|::OP_CASE_TEST ->
+            origin.kind == |values|::ORIGIN_STORAGE_CASE && origin.primary_id != 0u64 && origin.secondary_id != 0u64 && origin.after_op == operation,
+        _ -> origin.kind == |values|::ORIGIN_OPERATION && origin.primary_id == operation
+    }
+}
+
+public machine produced(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @Inputs,
+    id: u32,
+    operation: u64
+) -> u32 {
+    let index: u64 = id as u64;
+    let rows: @[|values|::ValueRow] = inputs.values;
+    let names: @[Definition] = inputs.definitions;
+    let allowed: bool8 = index > 0u64 && index <= rows.length && index <= names.length && operation != 0u64 && origin_matches(
+        @inputs.graph,
+        rows[index - 1u64].origin,
+        operation
+    ) && operation_at(@inputs.graph, names[index - 1u64].at) == operation;
+    transition allowed {
+        true -> value(arena, inputs, id),
+        false -> 0u32
+    }
+}
+
+// Operation semantics may depend on the producer's entry roster. Only
+// earlier, affirmative facts at this machine's entry qualify.
+machine entry_premises(
+    inputs: @Inputs,
+    fact_id: u64,
+    start: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let facts: @[|values|::KnowledgeRow] = inputs.knowledge;
+    let premises: @[u32] = inputs.premises;
+    let entry: u64 = inputs.graph.cfg.block_start +| inputs.graph.cfg.entry_slot +| 1u64;
+    let valid: bool8 = match start < premises.length && count > 0u64 {
+        true -> {
+            let parent: u64 = premises[start] as u64;
+            match parent > 0u64 && parent < fact_id && parent <= facts.length {
+                true -> {
+                    let row: |values|::KnowledgeRow = facts[parent - 1u64];
+                    row.proposition != 0u32 && row.justification.holds && row.available_from.kind == |obligations|::PT_BLOCK_ENTRY && row.available_from.primary_id == entry
+                        && (row.justification.kind == |values|::JUST_ENTRY_REQUIREMENT || row.justification.kind == |values|::JUST_FORMAL_TYPE)
+                },
+                false -> false
+            }
+        },
+        false -> false
+    };
+    transition {
+        count == 0u64 -> start <= premises.length,
+        valid && start < premises.length && count > 0u64 -> entry_premises(inputs, fact_id, start + 1u64, count - 1u64),
+        _ -> false
+    }
+}
+
+public machine expression(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @Inputs,
+    id: u32
+) -> u32 {
+    let index: u64 = id as u64;
+    let rows: @[|values|::ValueRow] = inputs.values;
+    let names: @[Definition] = inputs.definitions;
+    let facts: @[|values|::KnowledgeRow] = inputs.knowledge;
+    let candidate: u32 = match index > 0u64 && index <= rows.length && index <= names.length {
+        true -> {
+            let operation: u64 = operation_at(@inputs.graph, names[index - 1u64].at);
+            let name: u32 = produced(arena, inputs, id, operation);
+            let pointer: u64 = names[index - 1u64].knowledge as u64;
+            match name != 0u32 && pointer > 0u64 && pointer <= facts.length {
+                true -> {
+                    let fact: |values|::KnowledgeRow = facts[pointer - 1u64];
+                    let prop: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, fact.proposition);
+                    let actual: |sa|::ScalarTypeLookup = |terms|::term_type(arena, name);
+                    let other: u32 = match {
+                        prop.node.a == name -> prop.node.b,
+                        prop.node.b == name -> prop.node.a,
+                        _ -> 0u32
+                    };
+                    match fact.justification.kind == |values|::JUST_OPERATION_SEMANTICS && fact.justification.primary_id == operation && fact.available_from.kind == |obligations|::PT_AFTER_OPERATION
+                            && fact.available_from.primary_id == operation && fact.justification.holds && entry_premises(
+                            inputs,
+                            pointer,
+                            fact.premise_start as u64,
+                            fact.premise_len as u64
+                        ) && prop.found && prop.node.kind == |sa|::PROP_NODE_EQUAL && other != name && actual.found && |terms|::matches_type(
+                            arena,
+                            other,
+                            actual.row
+                        ) {
+                        true -> other,
+                        false -> 0u32
+                    }
+                },
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    candidate
+}
+
+public machine single_activation(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @Inputs,
+    term: u32
+) -> bool8 {
+    let id: u32 = value_id(arena, term);
+    let index: u64 = id as u64;
+    let rows: @[|values|::ValueRow] = inputs.values;
+    let names: @[Definition] = inputs.definitions;
+    let single: bool8 = match index > 0u64 && index <= rows.length && index <= names.length && value(arena, inputs, id) == term {
+        true -> {
+            let origin: |values|::ValueOrigin = rows[index - 1u64].origin;
+            let site: Point = names[index - 1u64].at;
+            let owner: u64 = site.block_id as u64;
+            let block_slot: u64 = slot(inputs.graph.cfg, site.block_id);
+            let once: bool8 = valid(@inputs.graph, site) && block_slot / 64u64 < inputs.graph.cfg.in_cycle_words.length && !|supply|::reaching_cfg_in_cycle(
+                inputs.graph.cfg,
+                block_slot
+            );
+            match origin.kind {
+                |values|::ORIGIN_MACHINE_PARAMETER -> true,
+                |values|::ORIGIN_BLOCK_PARAMETER -> once && origin.primary_id == owner && site.position == 0u64,
+                |values|::ORIGIN_OPERATION -> once && origin.primary_id != 0u64 && operation_at(@inputs.graph, site) == origin.primary_id,
+                _ -> false
+            }
+        },
+        false -> false
+    };
+    single
+}
+
+public machine after_operation(
+    graph: @Graph,
+    operation: u32
+) -> Point {
+    let found: |supply|::OperationPointLookup = |supply|::reaching_cfg_locate_operation(graph.program, graph.cfg, operation);
+    let block: u32 = |terms|::handle(graph.cfg.block_start +| (found.block_slot as u64) +| 1u64);
+    transition found.found {
+        true -> Point { block_id: block, position: found.after_position as u64 },
+        false -> Point { block_id: 0u32, position: 0u64 }
+    }
+}
+
+// Only a dominating SSA definition can supply a read. The operation
+// reference in a lowered instruction and the SSA value in a store row
+// are different identities, even when they happen to share a number.
+public machine visible_value(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @Inputs,
+    id: u64,
+    before: Point
+) -> u32 {
+    let definitions: @[Definition] = inputs.definitions;
+    let values: @[|values|::ValueRow] = inputs.values;
+    let visible: bool8 = id != 0u64 && id <= definitions.length && id <= values.length && !values[id - 1u64].is_rigid && dominates(
+        @inputs.graph,
+        definitions[id - 1u64].at,
+        before
+    );
+    let name: u32 = |terms|::handle(id);
+    transition visible {
+        true -> value(arena, inputs, name),
+        false -> 0u32
+    }
+}
+
+public machine operand(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @Inputs,
+    id: u64,
+    operation: u64,
+    before: Point
+) -> u32 {
+    let definitions: @[Definition] = inputs.definitions;
+    let values: @[|values|::ValueRow] = inputs.values;
+    let term: u32 = visible_value(arena, inputs, id, before);
+    let valid: bool8 = match term != 0u32 && id > 0u64 && id <= definitions.length && id <= values.length && operation != 0u64 {
+        true -> {
+            let at: Point = definitions[id - 1u64].at;
+            let row: |values|::ValueOrigin = values[id - 1u64].origin;
+            let opcode: u8 = instruction_kind(@inputs.graph, operation);
+            let typed: bool8 = match row.kind {
+                |values|::ORIGIN_MACHINE_PARAMETER -> opcode == |ir|::OP_PARAM,
+                |values|::ORIGIN_BLOCK_PARAMETER -> opcode == |ir|::OP_BLOCK_PARAM && row.primary_id == (at.block_id as u64),
+                _ -> origin_matches(@inputs.graph, row, operation)
+            };
+            typed && operation_at(@inputs.graph, at) == operation
+        },
+        false -> false
+    };
+    transition valid {
+        true -> term,
+        false -> 0u32
+    }
+}
+
+public machine literal_operand(
+    graph: @Graph,
+    operand: u32,
+    position: u64,
+    before: Point
+) -> bool8 {
+    let slot: u64 = operand as u64;
+    let valid: bool8 = match slot != 0u64 && slot <= graph.program.insts.length {
+        true -> {
+            let producer: |ir|::LoweredInst = |ir|::insts_at(graph.program, slot - 1u64);
+            let at: Point = after_operation(graph, operand);
+            let literal: bool8 = producer.op == |ir|::OP_CONST_UINT || (producer.op == |ir|::OP_CONST_INT && producer.imm_u64 <= 9223372036854775807u64);
+            literal && producer.imm_u64 == position && dominates(graph, at, before)
+        },
+        false -> false
+    };
+    valid
+}

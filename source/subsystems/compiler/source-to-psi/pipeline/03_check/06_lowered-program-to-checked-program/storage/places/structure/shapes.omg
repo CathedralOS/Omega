@@ -1,20 +1,31 @@
-// Stage 06 storage shape resolution, root-type dispatch, and referent-prefix
-// extraction for backing access.
-//
-// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
-// storage/places/structure/shapes.rs using flat CSR field/case tables and
-// caller-owned prefix buffers (zero heap allocation).
+// Resolve exact storage against the declaration's fields, cases and
+// element types. The resulting cells share indices with PlaceTable.
+use {stage06_storage_bindings}/arguments.omg as args;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/values.omg;
+use collection.omg;
+use safety.omg;
+use scalar_goals.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/call_join_and_returned.omg as access;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
 
 public const REFUSAL_NONE: u64 = 0u64;
 public const REFUSAL_FOREIGN_IDENTITY: u64 = 1u64;
 
-public const ROOT_OP_RESULT: u64 = 0u64;
-public const ROOT_BYTE_LITERAL: u64 = 1u64;
-public const ROOT_PARAMETER: u64 = 2u64;
-public const ROOT_RESULT: u64 = 3u64;
-public const ROOT_BLOCK_PARAMETER: u64 = 4u64;
-public const ROOT_TRIVIAL_AFFINE_LOCAL: u64 = 5u64;
-public const ROOT_PROVIDER_ATTACHMENT: u64 = 6u64;
+public const ROOT_OP_RESULT: u64 = |layout|::ROOT_OP_RESULT;
+public const ROOT_BYTE_LITERAL: u64 = |layout|::ROOT_BYTE_LITERAL;
+public const ROOT_PARAMETER: u64 = |layout|::ROOT_PARAMETER;
+public const ROOT_RESULT: u64 = |layout|::ROOT_RESULT;
+public const ROOT_BLOCK_PARAMETER: u64 = |layout|::ROOT_BLOCK_PARAMETER;
+public const ROOT_TRIVIAL_AFFINE_LOCAL: u64 = |layout|::ROOT_TRIVIAL_AFFINE_LOCAL;
+public const ROOT_PROVIDER_ATTACHMENT: u64 = |layout|::ROOT_PROVIDER_ATTACHMENT;
 
 public const TYPE_RECORD: u64 = 0u64;
 public const TYPE_SUM: u64 = 1u64;
@@ -48,6 +59,7 @@ public const SEG_ARRAY_WINDOW: u64 = 5u64;
 public const SEG_REPR_VIEW: u64 = 6u64;
 
 public data StructuralPlaceDecl [copy] {
+    access: u64;
     place_id: u64;
     kind: u64;
     structural_type: u64;
@@ -64,6 +76,12 @@ public data StructuralParamDecl [copy] {
 }
 
 public data StructuralTypeDecl [copy] {
+    packed: bool8;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    access: u64;
+    zero_case: u64;
     type_id: u64;
     shape_kind: u64;
     // Scalar/atomic/element/referent target type ID
@@ -77,6 +95,8 @@ public data StructuralTypeDecl [copy] {
 }
 
 public data StructuralFieldDecl [copy] {
+    erased: bool8;
+    identity: u64;
     field_id: u64;
     field_kind: u64;
     target_id: u64;
@@ -95,15 +115,18 @@ public data PathSegment [copy] {
 }
 
 public data ShapeValue [copy] {
+    carrier: u64;
+    field_identity: u64;
     valid: bool8;
     refusal_code: u64;
     kind: u64;
     // type_id for TYPED/ARRAY_WINDOW, scalar_id for SCALAR, atomic_id for ATOMIC,
-    // case_index (1-based) for PAYLOAD
+    // case_index (zero-based) for PAYLOAD
     id: u64;
 }
 
 public data RootTypeResult [copy] {
+    access: u64;
     valid: bool8;
     refusal_code: u64;
     type_id: u64;
@@ -112,6 +135,8 @@ public data RootTypeResult [copy] {
 public machine shape_err(
 ) -> ShapeValue {
     ShapeValue {
+        carrier: 0u64,
+        field_identity: 0u64,
         valid: false,
         refusal_code: REFUSAL_FOREIGN_IDENTITY,
         kind: 0u64,
@@ -122,6 +147,7 @@ public machine shape_err(
 public machine root_type_err(
 ) -> RootTypeResult {
     RootTypeResult {
+        access: |layout|::NO_ID,
         valid: false,
         refusal_code: REFUSAL_FOREIGN_IDENTITY,
         type_id: 0u64
@@ -136,6 +162,12 @@ public data TypeDeclLookup [copy] {
 public machine empty_type_decl(
 ) -> StructuralTypeDecl {
     StructuralTypeDecl {
+        packed: false,
+        owns_linear_claim: false,
+        has_nominal_cleanup: false,
+        has_quotient_carrier: false,
+        access: |layout|::NO_ID,
+        zero_case: 0u64,
         type_id: 0u64,
         shape_kind: 0u64,
         target_id: 0u64,
@@ -176,23 +208,26 @@ machine find_param_step(
     requires index <= params.length
     terminates by params.length - index
 {
-    let outcome: u64 = match index < params.length {
-        false -> params.length,
-        true -> {
-            let parameter: StructuralParamDecl = params[index];
-            match parameter.block_id == block_id && parameter.position == position && parameter.place_id == place_id {
-                true -> index,
-                false -> find_param_step(params, block_id, position, place_id, index + 1u64)
-            }
-        }
-    };
-    outcome
+    let found: bool8 = index < params.length && params[index].block_id == block_id && params[index].position == position && params[index].place_id == place_id;
+    transition {
+        index == params.length || found -> index,
+        _ -> find_param_step(params, block_id, position, place_id, index + 1u64)
+    }
 }
 
 machine root_type_ok(
-    type_id: u64
+    type_id: u64,
+    authority: u64
 ) -> RootTypeResult {
-    RootTypeResult { valid: true, refusal_code: REFUSAL_NONE, type_id: type_id }
+    transition type_id != 0u64 && authority <= |layout|::ACCESS_WRITE_ONLY_BORROW {
+        true -> RootTypeResult {
+                valid: true,
+                access: authority,
+                refusal_code: REFUSAL_NONE,
+                type_id: type_id
+            },
+        false -> root_type_err()
+    }
 }
 
 // Resolves a root place's declared `StructuralTypeId` across all 7 place kinds.
@@ -210,24 +245,25 @@ public machine resolve_root_type(
             let declaration: StructuralPlaceDecl = places[root_place - 1u64];
             match {
                 declaration.place_id != root_place -> root_type_err(),
-                declaration.kind == ROOT_OP_RESULT || declaration.kind == ROOT_BYTE_LITERAL || declaration.kind == ROOT_TRIVIAL_AFFINE_LOCAL ->
-                    root_type_ok(declaration.structural_type),
+                declaration.kind == ROOT_BYTE_LITERAL -> root_type_ok(declaration.structural_type, |layout|::ACCESS_SHARED_BORROW),
+                declaration.kind == ROOT_OP_RESULT || declaration.kind == ROOT_TRIVIAL_AFFINE_LOCAL ->
+                    root_type_ok(declaration.structural_type, declaration.access),
                 declaration.kind == ROOT_PARAMETER -> {
                     let parameter_index: u64 = find_param_step(params, 0u64, declaration.position, root_place, 0u64);
                     match parameter_index < params.length {
-                        true -> root_type_ok(params[parameter_index].structural_type),
+                        true -> root_type_ok(params[parameter_index].structural_type, params[parameter_index].access),
                         false -> root_type_err()
                     }
                 },
                 declaration.kind == ROOT_RESULT ->
                     match has_result && result_place == root_place {
-                        true -> root_type_ok(result_type),
+                        true -> root_type_ok(result_type, declaration.access),
                         false -> root_type_err()
                     },
                 declaration.kind == ROOT_BLOCK_PARAMETER -> {
                     let entry_index: u64 = find_param_step(params, declaration.producer_or_block, declaration.position, root_place, 0u64);
                     match entry_index < params.length {
-                        true -> root_type_ok(params[entry_index].structural_type),
+                        true -> root_type_ok(params[entry_index].structural_type, params[entry_index].access),
                         false -> root_type_err()
                     }
                 },
@@ -242,44 +278,19 @@ machine shape_for_type(
     types: @[StructuralTypeDecl],
     type_id: u64
 ) -> ShapeValue {
-    let type_declaration_lookup: TypeDeclLookup = lookup_declaration(types, type_id);
-    let outcome: ShapeValue = match type_declaration_lookup.found {
-        false -> shape_err(),
-        true -> {
-            let structural_type_declaration: StructuralTypeDecl = type_declaration_lookup.decl;
-            match structural_type_declaration.shape_kind <= TYPE_BYTE_VIEW {
-                false -> shape_err(),
-                true ->
-                    match structural_type_declaration.shape_kind == TYPE_ATOMIC_CELL {
-                        true -> ShapeValue {
-                                valid: true,
-                                refusal_code: REFUSAL_NONE,
-                                kind: SHAPE_ATOMIC,
-                                id: structural_type_declaration.target_id
-                            },
-                        false ->
-                            match structural_type_declaration.shape_kind == TYPE_PRIMITIVE_SCALAR {
-                                true -> ShapeValue {
-                                        valid: true,
-                                        refusal_code: REFUSAL_NONE,
-                                        kind: SHAPE_SCALAR,
-                                        id: structural_type_declaration.target_id
-                                    },
-                                false -> ShapeValue {
-                                        valid: true,
-                                        refusal_code: REFUSAL_NONE,
-                                        kind: SHAPE_TYPED,
-                                        id: type_id
-                                    }
-                            }
-                    }
-            }
-        }
+    let lookup: TypeDeclLookup = lookup_declaration(types, type_id);
+    let declaration: StructuralTypeDecl = lookup.decl;
+    mutable outcome: ShapeValue = match {
+        !lookup.found || declaration.shape_kind > TYPE_BYTE_VIEW -> shape_err(),
+        declaration.shape_kind == TYPE_ATOMIC_CELL -> shape_ok(SHAPE_ATOMIC, declaration.target_id),
+        declaration.shape_kind == TYPE_PRIMITIVE_SCALAR -> shape_ok(SHAPE_SCALAR, declaration.target_id),
+        _ -> shape_ok(SHAPE_TYPED, type_id)
     };
+    outcome.carrier = type_id;
     outcome
 }
 
-machine find_field_in_range_step(
+public machine find_field_in_range_step(
     fields: @[StructuralFieldDecl],
     offset: u64,
     byte_length: u64,
@@ -289,18 +300,16 @@ machine find_field_in_range_step(
     requires step <= byte_length
     terminates by byte_length - step
 {
-    let outcome: u64 = match step < byte_length && offset <= fields.length && step < fields.length - offset {
-        false -> fields.length,
-        true ->
-            match fields[offset + step].field_id == field_id {
-                true -> offset + step,
-                false -> find_field_in_range_step(fields, offset, byte_length, step + 1u64, field_id)
-            }
-    };
-    outcome
+    let in_range: bool8 = offset <= fields.length && byte_length <= fields.length - offset;
+    let current: u64 = offset +| step;
+    transition {
+        !in_range || step == byte_length || current >= fields.length -> fields.length,
+        fields[current].field_id == field_id -> current,
+        _ -> find_field_in_range_step(fields, offset, byte_length, step + 1u64, field_id)
+    }
 }
 
-machine find_case_in_range_step(
+public machine find_case_in_range_step(
     cases: @[StructuralCaseDecl],
     offset: u64,
     byte_length: u64,
@@ -310,42 +319,51 @@ machine find_case_in_range_step(
     requires step <= byte_length
     terminates by byte_length - step
 {
-    let outcome: u64 = match step < byte_length && offset <= cases.length && step < cases.length - offset {
-        false -> cases.length,
-        true ->
-            match cases[offset + step].case_id == case_id {
-                true -> offset + step,
-                false -> find_case_in_range_step(cases, offset, byte_length, step + 1u64, case_id)
-            }
-    };
-    outcome
+    let in_range: bool8 = offset <= cases.length && byte_length <= cases.length - offset;
+    let current: u64 = offset +| step;
+    transition {
+        !in_range || step == byte_length || current >= cases.length -> cases.length,
+        cases[current].case_id == case_id -> current,
+        _ -> find_case_in_range_step(cases, offset, byte_length, step + 1u64, case_id)
+    }
 }
 
 machine shape_ok(
     kind: u64,
     id: u64
 ) -> ShapeValue {
-    ShapeValue { valid: true, refusal_code: REFUSAL_NONE, kind: kind, id: id }
+    ShapeValue {
+        carrier: 0u64,
+        field_identity: 0u64,
+        valid: true,
+        refusal_code: REFUSAL_NONE,
+        kind: kind,
+        id: id
+    }
 }
 
 machine resolve_field_decl_shape(
+    types: @[StructuralTypeDecl],
     fields: @[StructuralFieldDecl],
     offset: u64,
     byte_length: u64,
     field_id: u64
 ) -> ShapeValue {
     let field_index: u64 = find_field_in_range_step(fields, offset, byte_length, 0u64, field_id);
-    let outcome: ShapeValue = match field_index < fields.length {
+    let outcome: ShapeValue = match field_index < fields.length && offset <= fields.length && byte_length <= fields.length - offset {
         false -> shape_err(),
         true -> {
             let field: StructuralFieldDecl = fields[field_index];
-            match {
+            mutable result_shape: ShapeValue = match {
+                field.field_id == 0u64 || field.identity == 0u64 -> shape_err(),
                 field.field_kind == FIELD_SCALAR -> shape_ok(SHAPE_SCALAR, field.target_id),
                 field.field_kind == FIELD_ATOMIC -> shape_ok(SHAPE_ATOMIC, field.target_id),
-                field.field_kind == FIELD_STRUCTURAL -> shape_ok(SHAPE_TYPED, field.target_id),
+                field.field_kind == FIELD_STRUCTURAL -> shape_for_type(types, field.target_id),
                 field.field_kind == FIELD_VIEW -> shape_ok(SHAPE_VIEW, field.target_id),
                 _ -> shape_err()
-            }
+            };
+            result_shape.field_identity = field.identity;
+            result_shape
         }
     };
     outcome
@@ -360,8 +378,8 @@ machine step_typed_segment(
 ) -> ShapeValue {
     let outcome: ShapeValue = match {
         seg.kind == SEG_FIELD ->
-            match type_decl.shape_kind == TYPE_RECORD {
-                true -> resolve_field_decl_shape(fields, type_decl.fields_off, type_decl.fields_len, seg.primary),
+            match type_decl.shape_kind == TYPE_RECORD || (type_decl.shape_kind == TYPE_SUM && type_decl.fields_len != 0u64) {
+                true -> resolve_field_decl_shape(types, fields, type_decl.fields_off, type_decl.fields_len, seg.primary),
                 false -> shape_err()
             },
         seg.kind == SEG_CASE ->
@@ -369,24 +387,28 @@ machine step_typed_segment(
                 false -> shape_err(),
                 true -> {
                     let case_index: u64 = find_case_in_range_step(cases, type_decl.cases_off, type_decl.cases_len, 0u64, seg.primary);
-                    match case_index < cases.length {
-                        true -> shape_ok(SHAPE_PAYLOAD, case_index),
+                    match seg.primary != 0u64 && case_index < cases.length && type_decl.cases_off <= cases.length && type_decl.cases_len <= cases.length - type_decl.cases_off {
+                        true -> {
+                            mutable payload: ShapeValue = shape_ok(SHAPE_PAYLOAD, case_index);
+                            payload.carrier = type_decl.type_id;
+                            payload
+                        },
                         false -> shape_err()
                     }
                 }
             },
         seg.kind == SEG_FIXED_INDEX ->
-            match type_decl.shape_kind == TYPE_FIXED_ARRAY && (!type_decl.has_literal_length || seg.primary < type_decl.literal_length) {
+            match (type_decl.shape_kind == TYPE_FIXED_ARRAY && type_decl.has_literal_length && seg.primary < type_decl.literal_length) || type_decl.shape_kind == TYPE_ELEMENT_VIEW {
                 true -> shape_for_type(types, type_decl.target_id),
                 false -> shape_err()
             },
         seg.kind == SEG_RUNTIME_INDEX ->
-            match type_decl.shape_kind == TYPE_FIXED_ARRAY || type_decl.shape_kind == TYPE_ELEMENT_VIEW {
+            match seg.primary != 0u64 && (type_decl.shape_kind == TYPE_FIXED_ARRAY || type_decl.shape_kind == TYPE_ELEMENT_VIEW) {
                 true -> shape_for_type(types, type_decl.target_id),
                 false -> shape_err()
             },
         seg.kind == SEG_REFERENT ->
-            match type_decl.shape_kind == TYPE_REFERENCE {
+            match type_decl.shape_kind == TYPE_REFERENCE && seg.primary == 0u64 {
                 true -> shape_for_type(types, type_decl.target_id),
                 false -> shape_err()
             },
@@ -418,7 +440,7 @@ machine step_segment(
             match seg.kind == SEG_FIELD && current.id < cases.length {
                 true -> {
                     let case_declaration: StructuralCaseDecl = cases[current.id];
-                    resolve_field_decl_shape(fields, case_declaration.fields_off, case_declaration.fields_len, seg.primary)
+                    resolve_field_decl_shape(types, fields, case_declaration.fields_off, case_declaration.fields_len, seg.primary)
                 },
                 false -> shape_err()
             },
@@ -449,17 +471,15 @@ machine resolve_shape_step(
     requires step <= seg_len
     terminates by seg_len - step
 {
-    let outcome: ShapeValue = match step < seg_len {
-        false -> current,
-        true -> {
-            let next: ShapeValue = step_segment(types, fields, cases, current, segments[seg_off + step]);
-            match next.valid {
-                false -> shape_err(),
-                true -> resolve_shape_step(types, fields, cases, next, segments, seg_off, seg_len, step + 1u64)
-            }
-        }
+    let next: ShapeValue = match step < seg_len {
+        true -> step_segment(types, fields, cases, current, segments[seg_off + step]),
+        false -> current
     };
-    outcome
+    transition {
+        !next.valid -> shape_err(),
+        step == seg_len -> current,
+        _ -> resolve_shape_step(types, fields, cases, next, segments, seg_off, seg_len, step + 1u64)
+    }
 }
 
 // Resolves the exact shape at `(root_place, segments[seg_off..seg_off+seg_len])`.
@@ -506,22 +526,19 @@ machine collect_referent_prefixes_step(
     requires step <= seg_len
     terminates by seg_len - step
 {
-    let outcome: u64 = match step < seg_len {
-        false -> written,
-        true ->
-            match segments[seg_off + step].kind == SEG_REFERENT {
-                false -> collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written),
-                true ->
-                    match written < out_prefix_lens.length {
-                        false -> NOT_FOUND,
-                        true -> {
-                            out_prefix_lens[written] = step;
-                            collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written + 1u64)
-                        }
-                    }
-            }
+    let referent: bool8 = step < seg_len && segments[seg_off + step].kind == SEG_REFERENT;
+    let count: u64 = match {
+        !referent -> written,
+        written < out_prefix_lens.length -> {
+            out_prefix_lens[written] = step;
+            written + 1u64
+        },
+        _ -> NOT_FOUND
     };
-    outcome
+    transition {
+        count == NOT_FOUND || step == seg_len -> count,
+        _ -> collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, count)
+    }
 }
 
 public machine collect_backing_pointer_prefixes(
@@ -533,5 +550,679 @@ public machine collect_backing_pointer_prefixes(
     transition seg_off <= segments.length && seg_len <= segments.length - seg_off {
         false -> NOT_FOUND,
         true -> collect_referent_prefixes_step(segments, seg_off, seg_len, 0u64, out_prefix_lens, 0u64)
+    }
+}
+
+// Declaration IDs and scalar-type handles retain their original domains.
+// PlaceTable interns parents first, so one forward pass suffices even for
+// deeply nested fields and payloads.
+public data Declarations<'wave> [copy] {
+    roots: @'wave [StructuralPlaceDecl];
+    parameters: @'wave [StructuralParamDecl];
+    result_place: u64;
+    result_type: u64;
+    types: @'wave [StructuralTypeDecl];
+    fields: @'wave [StructuralFieldDecl];
+    cases: @'wave [StructuralCaseDecl];
+}
+
+machine unknown(
+) -> |layout|::Cell {
+    |layout|::cell(|layout|::NO_ID, 0u32, 0u32)
+}
+
+machine typed_cell(
+    declarations: @Declarations,
+    carrier: u32
+) -> |layout|::Cell {
+    let lookup: TypeDeclLookup = lookup_declaration(declarations.types, carrier as u64);
+    let declaration: StructuralTypeDecl = lookup.decl;
+    let zero: u64 = declaration.zero_case;
+    let valid_zero: bool8 = zero == 0u64 || (declaration.shape_kind == TYPE_SUM && find_case_in_range_step(
+        declarations.cases,
+        declaration.cases_off,
+        declaration.cases_len,
+        0u64,
+        zero
+    ) < declarations.cases.length);
+    let kind: u64 = match {
+        !lookup.found || !valid_zero -> |layout|::NO_ID,
+        declaration.shape_kind == TYPE_RECORD -> |layout|::SHAPE_RECORD,
+        declaration.shape_kind == TYPE_SUM -> |layout|::SHAPE_SUM,
+        declaration.shape_kind == TYPE_FIXED_ARRAY -> |layout|::SHAPE_FIXED_ARRAY,
+        declaration.shape_kind == TYPE_ELEMENT_VIEW -> |layout|::SHAPE_ELEMENT_VIEW,
+        declaration.shape_kind == TYPE_REFERENCE -> |layout|::SHAPE_REFERENCE,
+        declaration.shape_kind == TYPE_BYTE_VIEW -> |layout|::SHAPE_BYTE_VIEW,
+        _ -> |layout|::NO_ID
+    };
+    |layout|::Cell {
+        shape: kind,
+        carrier: carrier,
+        scalar_type: 0u32,
+        identity: 0u64,
+        zero_case: zero,
+        access: declaration.access,
+        known_length: declaration.has_literal_length,
+        length: declaration.literal_length
+    }
+}
+
+machine cell_for(
+    arena: @|sa|::SymbolicPropArena,
+    declarations: @Declarations,
+    resolved: ShapeValue
+) -> |layout|::Cell {
+    let carrier: u32 = |terms|::handle(resolved.carrier);
+    let scalar: u32 = |terms|::handle(resolved.id);
+    let found: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar);
+    let simple: bool8 = found.found && |terms|::valid_type(found.row);
+    mutable result_cell: |layout|::Cell = match {
+        !resolved.valid -> unknown(),
+        resolved.kind == SHAPE_TYPED -> typed_cell(declarations, carrier),
+        resolved.kind == SHAPE_PAYLOAD && resolved.id < declarations.cases.length -> |layout|::cell(|layout|::SHAPE_PAYLOAD, carrier, 0u32),
+        resolved.kind == SHAPE_VIEW -> typed_cell(declarations, scalar),
+        resolved.kind == SHAPE_ATOMIC && simple -> |layout|::cell(|layout|::SHAPE_ATOMIC, carrier, scalar),
+        resolved.kind == SHAPE_SCALAR && simple && found.row.kind == |terms|::CALLABLE -> |layout|::cell(|layout|::SHAPE_CALLABLE_SCALAR, carrier, scalar),
+        resolved.kind == SHAPE_SCALAR && simple -> |layout|::cell(|layout|::SHAPE_SCALAR, carrier, scalar),
+        _ -> unknown()
+    };
+    result_cell.identity = match resolved.kind == SHAPE_PAYLOAD {
+        true -> resolved.id +| 1u64,
+        false -> resolved.field_identity
+    };
+    result_cell
+}
+
+machine project_cell(
+    arena: @mutable |sa|::SymbolicPropArena,
+    declarations: @Declarations,
+    parent: |layout|::Cell,
+    part: |places|::PlaceSegment
+) -> |layout|::Cell
+    reaches |virtual_memory|::OsPageMemory
+{
+    let indexed: bool8 = part.kind == |places|::SEG_FIXED_INDEX || (part.kind == |places|::SEG_RUNTIME_INDEX && part.value != 0u64);
+    let descriptor: bool8 = parent.shape == |layout|::SHAPE_BYTE_VIEW || parent.shape == |layout|::SHAPE_ELEMENT_VIEW;
+    let extent: bool8 = part.kind == |places|::SEG_EXTENT && part.value == 0u64;
+    let result_cell: |layout|::Cell = match {
+        !|layout|::concrete(parent) -> unknown(),
+        extent && (descriptor || parent.shape == |layout|::SHAPE_FIXED_ARRAY) -> {
+            let count: u32 = |sa|::symbolic_arena_intern_scalar_type(arena, |terms|::unsigned(64u16));
+            |layout|::cell(|layout|::SHAPE_EXTENT, 0u32, count)
+        },
+        parent.shape == |layout|::SHAPE_BYTE_VIEW && indexed && (part.kind != |places|::SEG_FIXED_INDEX || !parent.known_length || part.value < parent.length) -> {
+            let byte: u32 = |sa|::symbolic_arena_intern_scalar_type(arena, |terms|::unsigned(8u16));
+            |layout|::cell(|layout|::SHAPE_SCALAR, 0u32, byte)
+        },
+        part.kind > |places|::SEG_REFERENT || parent.carrier == 0u32 -> unknown(),
+        _ -> {
+            let before: ShapeValue = match parent.shape == |layout|::SHAPE_PAYLOAD && parent.identity != 0u64 {
+                true -> shape_ok(SHAPE_PAYLOAD, parent.identity - 1u64),
+                false -> shape_for_type(declarations.types, parent.carrier as u64)
+            };
+            let segment: PathSegment = PathSegment { kind: part.kind as u64, primary: part.value, secondary: 0u64 };
+            let after: ShapeValue = step_segment(declarations.types, declarations.fields, declarations.cases, before, segment);
+            cell_for(@$arena, declarations, after)
+        }
+    };
+    result_cell
+}
+
+machine root_info(
+    declarations: @Declarations,
+    place: u64
+) -> RootTypeResult {
+    resolve_root_type(
+        declarations.roots,
+        declarations.parameters,
+        declarations.result_place != 0u64,
+        declarations.result_place,
+        declarations.result_type,
+        place
+    )
+}
+
+machine fill_roots(
+    declarations: @Declarations,
+    roots: @mutable [|layout|::Root],
+    index: u64
+) -> bool8
+    requires index <= roots.length
+    terminates by roots.length - index
+{
+    let written: bool8 = match index < roots.length && index < declarations.roots.length {
+        true -> {
+            let declared: StructuralPlaceDecl = declarations.roots[index];
+            let resolved: RootTypeResult = root_info(declarations, index + 1u64);
+            roots[index] = |layout|::Root {
+                place: declared.place_id,
+                kind: declared.kind,
+                access: resolved.access,
+                producer_or_block: declared.producer_or_block
+            };
+            declared.place_id == index + 1u64 && (resolved.valid || declared.kind == ROOT_PROVIDER_ATTACHMENT)
+        },
+        false -> false
+    };
+    transition {
+        index == roots.length -> index == declarations.roots.length,
+        written && index < roots.length -> fill_roots(declarations, roots, index + 1u64),
+        _ -> false
+    }
+}
+
+machine fill_cells(
+    arena: @mutable |sa|::SymbolicPropArena,
+    declarations: @Declarations,
+    table: @|places|::PlaceTable,
+    cells: @mutable [|layout|::Cell],
+    index: u64
+) -> bool8
+    requires index <= cells.length
+    terminates by cells.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let exact: u32 = |terms|::handle(index +| 1u64);
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let result_cell: |layout|::Cell = match {
+        !found.found -> unknown(),
+        found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> {
+            let root: RootTypeResult = root_info(declarations, found.node.root_place_id);
+            let head: ShapeValue = shape_for_type(declarations.types, root.type_id);
+            match root.valid {
+                true -> cell_for(@$arena, declarations, head),
+                false -> unknown()
+            }
+        },
+        found.node.origin_kind == |places|::PLACE_ORIGIN_PROJECTION && parent != 0u32 && parent < exact -> {
+            let owner: |layout|::Cell = |layout|::at(@cells[..], parent);
+            project_cell(arena, declarations, owner, found.node.segment)
+        },
+        _ -> unknown()
+    };
+    let stored: bool8 = match index < cells.length && |layout|::concrete(result_cell) {
+        true -> {
+            cells[index] = result_cell;
+            true
+        },
+        false -> false
+    };
+    transition {
+        index == cells.length -> true,
+        stored && index < cells.length -> fill_cells(arena, declarations, table, cells, index + 1u64),
+        _ -> false
+    }
+}
+
+public machine prepare(
+    arena: @mutable |sa|::SymbolicPropArena,
+    declarations: @Declarations,
+    table: @|places|::PlaceTable,
+    roots: @mutable |db|::DynamicBuffer<|layout|::Root>,
+    cells: @mutable |db|::DynamicBuffer<|layout|::Cell>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |places|::place_table_len(table);
+    let ready: bool8 = |db|::resize_zeroed_in_place::<|layout|::Root>(roots, declarations.roots.length) && |db|::resize_zeroed_in_place::<|layout|::Cell>(
+        cells,
+        count
+    ) && fill_roots(declarations, |db|::as_mut_slice::<|layout|::Root>(roots), 0u64) && fill_cells(
+        arena,
+        declarations,
+        table,
+        |db|::as_mut_slice::<|layout|::Cell>(cells),
+        0u64
+    );
+    match !ready {
+        true -> {
+            |db|::clear::<|layout|::Root>(roots);
+            |db|::clear::<|layout|::Cell>(cells);
+        },
+        false -> {}
+    };
+    ready
+}
+
+// An authored field path uses the field's declaration identity. Canonical
+// proof paths carry field IDs and can go directly to the PlaceTable index.
+machine child_with_identity(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    parent: u32,
+    identity: u64,
+    candidate: u32,
+    remaining: u64,
+    selected: u32
+) -> u32
+    terminates by remaining
+{
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, candidate);
+    let row: |layout|::Cell = |layout|::at(cells, candidate);
+    let matches: bool8 = found.found && found.node.segment.kind == |places|::SEG_FIELD && row.identity == identity;
+    let next: u32 = |terms|::handle(found.node.next_sibling);
+    let chosen: u32 = match matches {
+        true -> candidate,
+        false -> selected
+    };
+    transition {
+        identity == 0u64 || (matches && selected != 0u32) -> 0u32,
+        candidate == 0u32 && remaining == 0u64 -> selected,
+        remaining > 0u64 && found.found && found.node.parent_exact_id == (parent as u64) && (next != 0u32 || found.node.next_sibling == 0u64) ->
+            child_with_identity(table, cells, parent, identity, next, remaining - 1u64, chosen),
+        _ -> 0u32
+    }
+}
+
+public machine declared_child(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    parent: u32,
+    step: |layout|::PathStep
+) -> u32 {
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, parent);
+    let first: u32 = |terms|::handle(found.node.first_child);
+    transition {
+        !found.found -> 0u32,
+        step.kind == |layout|::STEP_FIELD -> child_with_identity(table, cells, parent, step.value, first, found.node.child_count, 0u32),
+        step.kind == |layout|::STEP_CASE -> |locations|::child(table, parent, |places|::SEG_CASE, step.value),
+        step.kind == |layout|::STEP_FIXED_INDEX -> |locations|::child(table, parent, |places|::SEG_FIXED_INDEX, step.value),
+        step.kind == |layout|::STEP_ANY_INDEX && step.value != 0u64 -> |locations|::child(table, parent, |places|::SEG_RUNTIME_INDEX, step.value),
+        step.kind == |layout|::STEP_REFERENT && step.value == 0u64 -> |locations|::child(table, parent, |places|::SEG_REFERENT, 0u64),
+        _ -> 0u32
+    }
+}
+
+machine descend(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    exact: u32,
+    path: @[|layout|::PathStep],
+    index: u64
+) -> u32
+    requires index <= path.length
+    terminates by path.length - index
+{
+    let valid: bool8 = |layout|::concrete(|layout|::at(cells, exact));
+    let child: u32 = match index < path.length {
+        true -> declared_child(table, cells, exact, path[index]),
+        false -> 0u32
+    };
+    transition {
+        !valid -> 0u32,
+        index == path.length -> exact,
+        index < path.length && child != 0u32 -> descend(table, cells, child, path, index + 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine stored_at(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    root: u64,
+    path: @[|layout|::PathStep]
+) -> u32 {
+    let base: u32 = |locations|::root(table, root);
+    descend(table, cells, base, path, 0u64)
+}
+
+public machine canonical_stored_at(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    root: u64,
+    path: @[|sa|::PathSegmentRow]
+) -> u32 {
+    let base: u32 = |locations|::root(table, root);
+    let exact: u32 = |locations|::projected(table, base, path, 0u64);
+    let valid: bool8 = |layout|::concrete(|layout|::at(cells, exact));
+    transition valid {
+        true -> exact,
+        false -> 0u32
+    }
+}
+
+machine accessible(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    exact: u32,
+    requested: u64,
+    root_access: u64
+) -> bool8
+    terminates by exact
+{
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let owner: |layout|::Cell = |layout|::at(cells, parent);
+    let through: bool8 = found.node.segment.kind == |places|::SEG_REFERENT || owner.shape == |layout|::SHAPE_ELEMENT_VIEW || owner.shape == |layout|::SHAPE_BYTE_VIEW;
+    let authority: u64 = match owner.access == |layout|::NO_ID {
+        true -> |layout|::ACCESS_OWNED,
+        false -> owner.access
+    };
+    let valid: bool8 = found.found && |layout|::concrete(|layout|::at(cells, exact));
+    let permitted: bool8 = !through || |access|::structural_access_covers(authority, requested);
+    transition {
+        !valid -> false,
+        found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> |access|::structural_access_covers(root_access, requested),
+        parent != 0u32 && parent < exact && permitted -> accessible(table, cells, parent, requested, root_access),
+        _ -> false
+    }
+}
+
+public machine storage_access(
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    exact: u32,
+    requested: u64
+) -> bool8 {
+    let location: |locations|::Location = |locations|::describe(table, exact);
+    let root: |layout|::Root = |layout|::root_at(schema.roots, location.root);
+    let authority: u64 = match root.kind == ROOT_BYTE_LITERAL {
+        true -> |layout|::ACCESS_SHARED_BORROW,
+        false -> root.access
+    };
+    location.exact != 0u32 && root.place != 0u64 && root.kind < ROOT_PROVIDER_ATTACHMENT && accessible(table, schema.cells, exact, requested, authority)
+}
+
+public const READ_BYTE_LENGTH: u8 = 1u8;
+public const READ_ELEMENT_LENGTH: u8 = 2u8;
+public const READ_BYTE_FIELD_LENGTH: u8 = 3u8;
+public const READ_SCALAR_FIELD: u8 = 4u8;
+public const READ_PRIMITIVE: u8 = 6u8;
+public const READ_ELEMENT: u8 = 7u8;
+public const READ_BYTE: u8 = 8u8;
+
+public data Read [copy] {
+    kind: u8;
+    source: u32;
+    member: u64;
+    selector_term: u32;
+    scalar_type: u32;
+}
+
+public machine read(
+    kind: u8,
+    source: u32,
+    member: u64,
+    selector_term: u32,
+    scalar_type: u32
+) -> Read {
+    Read {
+        kind: kind,
+        source: source,
+        member: member,
+        selector_term: selector_term,
+        scalar_type: scalar_type
+    }
+}
+
+public machine descriptor_length_leaf(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    descriptor: u32,
+    element: bool8
+) -> u32 {
+    let stored: |layout|::Cell = |layout|::at(cells, descriptor);
+    let valid: bool8 = (element && stored.shape == |layout|::SHAPE_ELEMENT_VIEW) || (!element && stored.shape == |layout|::SHAPE_BYTE_VIEW);
+    transition valid {
+        true -> |locations|::child(table, descriptor, |places|::SEG_EXTENT, 0u64),
+        false -> 0u32
+    }
+}
+
+public machine read_leaf(
+    arena: @|sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    operation: Read
+) -> u32 {
+    let kind: u8 = operation.kind;
+    let source: u32 = operation.source;
+    let field: bool8 = kind == READ_SCALAR_FIELD || kind == READ_BYTE_FIELD_LENGTH;
+    let indexed: bool8 = kind == READ_ELEMENT || kind == READ_BYTE;
+    let length: bool8 = kind == READ_ELEMENT_LENGTH || kind == READ_BYTE_LENGTH || kind == READ_BYTE_FIELD_LENGTH;
+    let base: u32 = match field && operation.member != 0u64 {
+        true -> |locations|::child(table, source, |places|::SEG_FIELD, operation.member),
+        false -> source
+    };
+    let exact: u32 = match {
+        field != (operation.member != 0u64) || indexed != (operation.selector_term != 0u32) -> 0u32,
+        length -> descriptor_length_leaf(table, schema.cells, base, kind == READ_ELEMENT_LENGTH),
+        indexed -> |args|::index_child(arena, table, base, operation.selector_term),
+        kind == READ_SCALAR_FIELD || kind == READ_PRIMITIVE -> base,
+        _ -> 0u32
+    };
+    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, operation.scalar_type);
+    let valid: bool8 = scalar.found && |terms|::valid_type(scalar.row) && cell.scalar_type == operation.scalar_type && ((length && cell.shape == |layout|::SHAPE_EXTENT
+        && |terms|::same_type(scalar.row, |terms|::unsigned(64u16))) || (!length && cell.shape == |layout|::SHAPE_SCALAR && scalar.row.kind != |terms|::CALLABLE)
+        || (!length && cell.shape == |layout|::SHAPE_CALLABLE_SCALAR && scalar.row.kind == |terms|::CALLABLE)) && (kind != READ_BYTE || |terms|::same_type(
+        scalar.row,
+        |terms|::unsigned(8u16)
+    )) && storage_access(table, schema, exact, |layout|::ACCESS_SHARED_BORROW);
+    transition valid {
+        true -> exact,
+        false -> 0u32
+    }
+}
+
+// The operation owns the goal. A contract's requires clauses are checked
+// against it downstream and never supply the canonical bound themselves.
+machine collection_authority(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation
+) -> bool8 {
+    let mutable_access: bool8 = |collection|::write(operation.primitive);
+    let requested: u64 = match mutable_access {
+        true -> |layout|::ACCESS_MUTABLE_BORROW,
+        false -> |layout|::ACCESS_SHARED_BORROW
+    };
+    let cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let descriptor: bool8 = cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_ELEMENT_VIEW;
+    let allowed: bool8 = match descriptor {
+        true -> cell.access != |layout|::NO_ID && |access|::structural_access_covers(cell.access, requested),
+        false -> cell.shape == |layout|::SHAPE_FIXED_ARRAY
+    };
+    allowed && storage_access(@wave.places, schema, operation.collection, requested)
+}
+
+machine access_width(
+    wave: @|tables|::WaveCheckTables,
+    cell: |layout|::Cell,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> u64 {
+    let declared: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, operation.scalar_type);
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let supplied: u32 = |collection|::value_term(@wave.body_props, values, data.terms, operation.value);
+    let writing: bool8 = operation.primitive == |collection|::WRITE;
+    let typed: bool8 = declared.found && |terms|::valid_type(declared.row) && declared.row.kind != |terms|::CALLABLE && ((writing && |terms|::matches_type(
+        @wave.body_props,
+        supplied,
+        declared.row
+    )) || (!writing && operation.value == 0u32));
+    let bytes: u64 = |collection|::width(@wave.body_props, operation.scalar_type);
+    transition {
+        !typed -> 0u64,
+        operation.form == |collection|::BYTE_ACCESS && cell.shape == |layout|::SHAPE_BYTE_VIEW -> bytes,
+        operation.form == |collection|::BYTE_FIELD_ACCESS && cell.shape == |layout|::SHAPE_BYTE_VIEW && bytes == 1u64 -> 1u64,
+        operation.form == |collection|::ELEMENT_ACCESS && cell.shape == |layout|::SHAPE_ELEMENT_VIEW -> 1u64,
+        _ -> 0u64
+    }
+}
+
+public machine collection_index_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let width: u64 = access_width(@$wave, cell, operation, data);
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let index: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.index);
+    let length: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.length);
+    let valid: bool8 = width != 0u64 && operation.obligation != 0u32 && |collection|::supported(operation) && collection_authority(@$wave, schema, operation)
+        && |collection|::measured(@wave.places, schema.cells, data, values, operation);
+    transition valid {
+        true -> |collection|::index_goal(@mutable wave.body_props, index, length, width),
+        false -> 0u32
+    }
+}
+
+machine range_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let start: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.index);
+    let end: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.end);
+    let length: u32 = |collection|::count_term(@wave.body_props, values, data.terms, operation.length);
+    let measured: bool8 = |collection|::measured(@wave.places, schema.cells, data, values, operation);
+    transition measured && start != 0u32 && end != 0u32 && length != 0u32 {
+        true -> |collection|::subslice_goal(@mutable wave.body_props, start, end, length),
+        false -> 0u32
+    }
+}
+
+machine projection_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let index: u32 = |collection|::value_term(@wave.body_props, values, data.terms, operation.index);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let projected: u32 = operation.result_place;
+    let extent: u32 = match {
+        operation.extent_term != 0u32 -> operation.extent_term,
+        |collection|::measured(@wave.places, schema.cells, data, values, operation) ->
+            |collection|::count_term(@wave.body_props, values, data.terms, operation.length),
+        _ -> 0u32
+    };
+    let valid: bool8 = projected != 0u32 && |layout|::concrete(|layout|::at(schema.cells, projected));
+    transition valid && index != 0u32 && extent != 0u32 {
+        true -> |collection|::projection_goal(@mutable wave.body_props, index, extent, cell),
+        false -> 0u32
+    }
+}
+
+machine canonical(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> |collection|::Goal
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let formation: bool8 = operation.form == |collection|::VIEW_FORMATION && cell.shape == |layout|::SHAPE_FIXED_ARRAY && operation.extent_term != 0u32
+        && operation.result_place != 0u32;
+    let bound: u32 = match operation.form {
+        |collection|::SUBSLICE -> range_goal(wave, schema, operation, data),
+        |collection|::INDEXED_PROJECTION -> projection_goal(wave, schema, operation, data),
+        |collection|::BYTE_ACCESS -> collection_index_goal(wave, schema, operation, data),
+        |collection|::BYTE_FIELD_ACCESS -> collection_index_goal(wave, schema, operation, data),
+        |collection|::ELEMENT_ACCESS -> collection_index_goal(wave, schema, operation, data),
+        _ -> 0u32
+    };
+    |collection|::Goal {
+        valid: formation || bound != 0u32,
+        required: bound != 0u32,
+        prop: bound
+    }
+}
+
+public machine collection_contract_canonical_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    contract: u32,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> |collection|::Goal
+    reaches |virtual_memory|::OsPageMemory
+{
+    let id: u64 = contract as u64;
+    let rows: @[|tables|::CollectionContractRow] = |db|::as_slice::<|tables|::CollectionContractRow>(@wave.collection_contracts);
+    let valid: bool8 = id != 0u64 && id <= rows.length && |collection|::matches(@$wave, schema.cells, rows[id - 1u64], operation, data) && collection_authority(
+        @$wave,
+        schema,
+        operation
+    );
+    transition valid {
+        true -> canonical(wave, schema, operation, data),
+        false -> |collection|::refused()
+    }
+}
+
+machine lifted_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs,
+    declarations: @|safety|::Declarations
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_cell: |layout|::Cell = |layout|::at(schema.cells, operation.collection);
+    let result_cell: |layout|::Cell = |layout|::at(schema.cells, operation.result_place);
+    let through: bool8 = result_cell.shape == |layout|::SHAPE_REFERENCE;
+    let referent: u32 = |locations|::child(@wave.places, operation.result_place, |places|::SEG_REFERENT, 0u64);
+    let target: |layout|::Cell = match through {
+        true -> |layout|::at(schema.cells, referent),
+        false -> result_cell
+    };
+    let requested: u64 = result_cell.access;
+    let mutable_access: bool8 = requested == |layout|::ACCESS_MUTABLE_BORROW;
+    let result_ok: bool8 = |safety|::result_of(@wave.places, schema, operation) && (mutable_access || requested == |layout|::ACCESS_SHARED_BORROW);
+    let allowed: bool8 = result_ok && storage_access(@wave.places, schema, operation.collection, requested);
+    let descriptor: bool8 = source_cell.shape == |layout|::SHAPE_BYTE_VIEW || source_cell.shape == |layout|::SHAPE_ELEMENT_VIEW;
+    let location: |locations|::Location = |locations|::describe(@wave.places, operation.collection);
+    let qualifications: |decl|::Presence = |decl|::root_qualifications_presence(schema, location.root);
+    let covered: bool8 = |access|::structural_access_covers(source_cell.access, requested);
+    let whole: bool8 = qualifications.valid && !qualifications.whole && !qualifications.projected;
+    transition {
+        !allowed -> 0u32,
+        operation.form == |collection|::REFERENCE_WINDOW && through && operation.scalar_type == 0u32 ->
+            |safety|::reference_byte_window_goal(wave, operation, data, declarations.layouts, mutable_access),
+        !descriptor || !covered -> 0u32,
+        operation.form == |collection|::FIXED_ARRAY_REF && through -> |safety|::count_goal(wave, schema, operation, data, declarations.layouts, target),
+        operation.form == |collection|::REPRESENTATION_COUNT && whole && !through ->
+            |safety|::count_goal(wave, schema, operation, data, declarations.layouts, target),
+        _ -> 0u32
+    }
+}
+
+public machine safety_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    requested: u32,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs,
+    declarations: @|safety|::Declarations
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owned: bool8 = |safety|::owned(@$wave, operation, requested);
+    let width: u64 = |collection|::width(@wave.body_props, operation.scalar_type);
+    let destination: bool8 = storage_access(@wave.places, schema, operation.collection, |layout|::ACCESS_WRITE_ONLY_BORROW);
+    transition {
+        !owned -> 0u32,
+        operation.form == |collection|::SCALAR_LEAF -> |scalar_goals|::safety_goal(wave, operation, data),
+        operation.form == |collection|::BYTE_ACCESS && width > 1u64 -> collection_index_goal(wave, schema, operation, data),
+        operation.form == |collection|::STORE_RANGE && destination -> |safety|::store_goal(wave, schema, operation, data, declarations),
+        operation.form == |collection|::FIXED_ARRAY_REF || operation.form == |collection|::REPRESENTATION_COUNT || operation.form == |collection|::REFERENCE_WINDOW ->
+            lifted_goal(wave, schema, operation, data, declarations),
+        _ -> 0u32
     }
 }
