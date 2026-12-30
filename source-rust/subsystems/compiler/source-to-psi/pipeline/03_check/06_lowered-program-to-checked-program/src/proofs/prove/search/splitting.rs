@@ -2928,26 +2928,89 @@ impl<'a> Prover<'a> {
                         try_greater = false;
                     }
                 }
-                if let ScalarTerm::Value { id, .. } = term
-                    && let Some(&Some(definition)) = self.definitions.get(*id)
-                    && let Proposition::Equal(_, rhs) =
-                        self.facts[self.equations[definition]].proposition()
-                    && let Some((rhs_integer, rhs_value)) = rhs.integer_value()
-                    && rhs_integer == integer
-                {
-                    match integer.compare(rhs_value, literal_value) {
-                        Some(std::cmp::Ordering::Equal) => {
-                            if self.refuting {
-                                return None;
+                if let ScalarTerm::Value { id, .. } = term {
+                    // Check O(1) recorded literal bounds before firing two
+                    // `prove_direct_subgoal` searches per disjunction arm.
+                    if try_less
+                        && let Some(upper_value) = self.recorded_literal(*id, Direction::Upper)
+                        && integer.compare(upper_value, literal_value) == Some(Ordering::Less)
+                        && let Some(upper_bound) = self.copy_recorded_bound(*id, Direction::Upper)
+                        && let Ok(upper_term) = ScalarTerm::integer(integer, upper_value)
+                        && let Some(step) =
+                            self.closed(Proposition::LessThan(upper_term, literal.clone()))
+                        && let Ok(strict) = chain(upper_bound.proof, step)
+                    {
+                        let eq_proof = if flipped {
+                            flip(build_assumption()).ok()?
+                        } else {
+                            build_assumption()
+                        };
+                        let false_relation = node(
+                            Proposition::LessThan(literal.clone(), literal.clone()),
+                            ProofRule::IntegerOrderSubstitution {
+                                relation: Arc::new(strict),
+                                equality: Arc::new(eq_proof),
+                                endpoint: 0,
+                            },
+                        );
+                        return Some(ex_falso(self.at_literals(false_relation)?, goal));
+                    }
+                    if try_greater
+                        && let Some(lower_value) = self.recorded_literal(*id, Direction::Lower)
+                        && integer.compare(literal_value, lower_value) == Some(Ordering::Less)
+                        && let Some(lower_bound) = self.copy_recorded_bound(*id, Direction::Lower)
+                        && let Ok(lower_term) = ScalarTerm::integer(integer, lower_value)
+                        && let Some(step) =
+                            self.closed(Proposition::LessThan(literal.clone(), lower_term))
+                        && let Ok(strict) = chain(step, lower_bound.proof)
+                    {
+                        let eq_proof = if flipped {
+                            flip(build_assumption()).ok()?
+                        } else {
+                            build_assumption()
+                        };
+                        let false_relation = node(
+                            Proposition::LessThan(literal.clone(), literal.clone()),
+                            ProofRule::IntegerOrderSubstitution {
+                                relation: Arc::new(strict),
+                                equality: Arc::new(eq_proof),
+                                endpoint: 1,
+                            },
+                        );
+                        return Some(ex_falso(self.at_literals(false_relation)?, goal));
+                    }
+                    if let Some(&Some(definition)) = self.definitions.get(*id)
+                        && let Proposition::Equal(_, rhs) =
+                            self.facts[self.equations[definition]].proposition()
+                        && let Some((rhs_integer, rhs_value)) = rhs.integer_value()
+                        && rhs_integer == integer
+                    {
+                        match integer.compare(rhs_value, literal_value) {
+                            Some(std::cmp::Ordering::Equal) => {
+                                if self.refuting {
+                                    return None;
+                                }
                             }
+                            Some(std::cmp::Ordering::Less) => try_greater = false,
+                            Some(std::cmp::Ordering::Greater) => try_less = false,
+                            None => {}
                         }
-                        Some(std::cmp::Ordering::Less) => try_greater = false,
-                        Some(std::cmp::Ordering::Greater) => try_less = false,
-                        None => {}
                     }
                 }
             }
+            // Also check O(1) exact_fact lookup for `term < literal` or `literal < term`
+            // before invoking full `prove_direct_subgoal`.
             let (strict, endpoint) = if try_less
+                && let Some(fact_index) =
+                    self.exact_fact(&Proposition::LessThan(term.clone(), literal.clone()))
+            {
+                (self.facts[fact_index].proof(&self.facts), 0)
+            } else if try_greater
+                && let Some(fact_index) =
+                    self.exact_fact(&Proposition::LessThan(literal.clone(), term.clone()))
+            {
+                (self.facts[fact_index].proof(&self.facts), 1)
+            } else if try_less
                 && let Ok(proof) =
                     self.prove_direct_subgoal(&Proposition::LessThan(term.clone(), literal.clone()))
             {

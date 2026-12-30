@@ -1005,6 +1005,30 @@ pub(in crate::proofs::prove) struct CachedLinearOrderPremises {
     equalities: Arc<LinearOnlyEqualities>,
     interner: AtomInterner,
     premises: Vec<CachedOrderPremise>,
+    // Dense CSR index over 2-atom slack forms `high - low + constant >= 0` with
+    // `constant <= 0`, keyed by `low: AtomId`. Replaces O(P) scans per `(low, high)`
+    // pair in `delta_minimum` and `prove_atom_pair_slack` with O(out-degree(low)).
+    pair_offsets: Vec<u32>,
+    pair_entries: Vec<(AtomId, u32)>,
+}
+
+impl CachedLinearOrderPremises {
+    #[inline]
+    fn find_pair_premise(&self, low: AtomId, high: AtomId) -> Option<(usize, i128)> {
+        let low_index = low.0 as usize;
+        if low_index + 1 >= self.pair_offsets.len() {
+            return None;
+        }
+        let start = self.pair_offsets[low_index] as usize;
+        let end = self.pair_offsets[low_index + 1] as usize;
+        for &(candidate_high, premise_index) in &self.pair_entries[start..end] {
+            if candidate_high == high {
+                let idx = premise_index as usize;
+                return Some((idx, self.premises[idx].slack_form.constant));
+            }
+        }
+        None
+    }
 }
 
 struct CachedOrderPremise {
@@ -2844,10 +2868,55 @@ impl Prover<'_> {
         if premises.is_empty() {
             return None;
         }
+        let atom_count = interner.atoms.len();
+        let mut pair_offsets = vec![0u32; atom_count + 1];
+        let mut pair_count = 0usize;
+        for premise in &premises {
+            if premise.slack_form.atoms.len() == 2 && premise.slack_form.constant <= 0 {
+                let [(a_id, a_coeff), (b_id, b_coeff)] =
+                    [premise.slack_form.atoms[0], premise.slack_form.atoms[1]];
+                let low = if a_coeff == -1 && b_coeff == 1 {
+                    Some(a_id)
+                } else if a_coeff == 1 && b_coeff == -1 {
+                    Some(b_id)
+                } else {
+                    None
+                };
+                if let Some(low) = low {
+                    pair_offsets[low.0 as usize + 1] += 1;
+                    pair_count += 1;
+                }
+            }
+        }
+        for slot in 0..atom_count {
+            pair_offsets[slot + 1] += pair_offsets[slot];
+        }
+        let mut pair_cursor = pair_offsets[..atom_count].to_vec();
+        let mut pair_entries = vec![(AtomId(0), 0u32); pair_count];
+        for (premise_index, premise) in premises.iter().enumerate() {
+            if premise.slack_form.atoms.len() == 2 && premise.slack_form.constant <= 0 {
+                let [(a_id, a_coeff), (b_id, b_coeff)] =
+                    [premise.slack_form.atoms[0], premise.slack_form.atoms[1]];
+                let pair = if a_coeff == -1 && b_coeff == 1 {
+                    Some((a_id, b_id))
+                } else if a_coeff == 1 && b_coeff == -1 {
+                    Some((b_id, a_id))
+                } else {
+                    None
+                };
+                if let Some((low, high)) = pair {
+                    let write_pos = pair_cursor[low.0 as usize] as usize;
+                    pair_cursor[low.0 as usize] += 1;
+                    pair_entries[write_pos] = (high, premise_index as u32);
+                }
+            }
+        }
         Some(CachedLinearOrderPremises {
             equalities,
             interner,
             premises,
+            pair_offsets,
+            pair_entries,
         })
     }
 
@@ -3763,21 +3832,7 @@ impl Prover<'_> {
         // unfolded `Embed(IntegerField / ViewExtent)` atoms match directly.
         let cached_match = {
             let cached = self.linear_order_premises()?;
-            cached
-                .premises
-                .iter()
-                .enumerate()
-                .find_map(|(premise_index, premise)| {
-                    if premise.slack_form.atoms.len() == 2
-                        && premise.slack_form.constant <= 0
-                        && premise.slack_form.get(high_id) == Some(1)
-                        && premise.slack_form.get(low_id) == Some(-1)
-                    {
-                        Some((premise_index, premise.slack_form.constant))
-                    } else {
-                        None
-                    }
-                })
+            cached.find_pair_premise(low_id, high_id)
         };
         if let Some((premise_index, offset_constant)) = cached_match {
             let (index, prem_strict, prem_math, subtract_offset, prem_den) = {
@@ -3941,21 +3996,11 @@ impl Prover<'_> {
                 if *available == 0 {
                     continue;
                 }
-                if let Some(pair) = cached
-                    .premises
-                    .iter()
-                    .map(|row| &row.slack_form)
-                    .find(|form| {
-                        form.atoms.len() == 2
-                            && form.constant <= 0
-                            && form.get(low) == Some(-1)
-                            && form.get(*high) == Some(1)
-                    })
-                {
+                if let Some((_, pair_constant)) = cached.find_pair_premise(low, *high) {
                     let amount = needed.min(*available);
                     needed -= amount;
                     *available -= amount;
-                    remaining = remaining.checked_sub(amount.checked_mul(pair.constant)?)?;
+                    remaining = remaining.checked_sub(amount.checked_mul(pair_constant)?)?;
                 }
             }
             if needed > 0 {
@@ -4256,5 +4301,67 @@ mod tests {
         doubled2.scale_in_place(2).unwrap();
         assert_eq!(combination(interner, doubled, vec![unit]), Some(vec![2]));
         assert_eq!(combination(interner2, unit2, vec![doubled2]), None);
+    }
+
+    #[test]
+    fn atom_indexed_pair_lookup_matches_exhaustive_scan_on_funded_and_unfunded_deltas() {
+        let unsigned_type =
+            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).unwrap();
+        let unsigned_scalar = ScalarType::Integer(unsigned_type);
+        let (values, context) = crate::proofs::prove::tests::parameter_fixture(unsigned_scalar, 8);
+        let term = |index| ScalarTerm::value(ValueId::new(index).unwrap(), unsigned_scalar);
+        let assumptions = [
+            Proposition::LessOrEqual(term(1), term(2)),
+            Proposition::LessThan(term(2), term(3)),
+            Proposition::LessOrEqual(term(3), term(4)),
+            Proposition::LessThan(term(5), term(6)),
+            Proposition::LessOrEqual(term(6), term(7)),
+            Proposition::LessOrEqual(term(1), term(8)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+        let cached = prover.linear_order_premises().expect("cached premises");
+        let atom_count = cached.interner.atoms.len() as u32;
+        for low_raw in 0..atom_count {
+            for high_raw in 0..atom_count {
+                let low = AtomId(low_raw);
+                let high = AtomId(high_raw);
+                let exhaustive = cached.premises.iter().enumerate().find_map(|(idx, row)| {
+                    (row.slack_form.atoms.len() == 2
+                        && row.slack_form.constant <= 0
+                        && row.slack_form.get(low) == Some(-1)
+                        && row.slack_form.get(high) == Some(1))
+                    .then_some((idx, row.slack_form.constant))
+                });
+                assert_eq!(
+                    cached.find_pair_premise(low, high),
+                    exhaustive,
+                    "CSR pair index must match exhaustive premise scan for ({low_raw}, {high_raw})"
+                );
+            }
+        }
+        // Funded delta: `(v3 - v2 - 1) + (v7 - v6) >= 0` (v2 < v3 and v6 <= v7).
+        let id = |index| {
+            cached
+                .interner
+                .lookup(&IntegerMathTerm::MathValue {
+                    source_type: unsigned_type,
+                    value: ValueId::new(index).unwrap(),
+                })
+                .expect("interned atom")
+        };
+        let mut funded = Form {
+            atoms: vec![(id(2), -1), (id(3), 1), (id(6), -1), (id(7), 1)],
+            constant: -1,
+        };
+        funded.atoms.sort_unstable_by_key(|&(atom, _)| atom);
+        assert!(prover.can_prove_delta_nonneg(&[], &funded));
+        // Fail-closed negative twin: reverse `v7 - v6` into unfunded `v6 - v7` with constant -1.
+        let mut unfunded = Form {
+            atoms: vec![(id(2), -1), (id(3), 1), (id(6), 1), (id(7), -1)],
+            constant: -1,
+        };
+        unfunded.atoms.sort_unstable_by_key(|&(atom, _)| atom);
+        assert!(!prover.can_prove_delta_nonneg(&[], &unfunded));
     }
 }

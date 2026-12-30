@@ -247,11 +247,22 @@ impl ExpandedFacts {
     }
 }
 
+/// Cached dominator-tree CSR children and roots computed lazily once per
+/// `SharedKnowledgeIndex` for `verify_trail` walks.
+pub(in crate::discharge) struct DominatorTreeCsr {
+    pub(in crate::discharge) offsets: Box<[u32]>,
+    pub(in crate::discharge) children: Box<[u32]>,
+    pub(in crate::discharge) roots: Box<[u32]>,
+}
+
 /// Immutable per-machine knowledge index built once per wave or discharge pass
 /// and shared by workers with independent narrowing scratch.
 pub(crate) struct SharedKnowledgeIndex {
     rows: Vec<IndexedRow>,
     trail: terminal_semantics::control_graph::DominatorTrail,
+    // Lazily cached dominator-tree CSR children reused across join waves and
+    // obligation trail passes without rebuilding per call.
+    dom_tree_csr: std::sync::OnceLock<DominatorTreeCsr>,
     // Only proof rules that read a predicate need its vocabulary form.
     // Duplicate rows share one expansion, but retain distinct origins.
     expanded: ExpandedFacts,

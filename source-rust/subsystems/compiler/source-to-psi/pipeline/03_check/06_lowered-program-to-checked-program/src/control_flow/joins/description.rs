@@ -886,11 +886,58 @@ pub(super) fn describe(
                         if let Ok(denotation) = definitions.denotation(part)
                             && denotation != *part
                         {
-                            let denotation = rename(denotation, |value| renaming.target(value))
-                                .map_err(rename_error)?;
-                            parts.push(project(denotation, &mut |atom| {
-                                in_scope_fast(&atom).then_some(atom)
-                            }));
+                            // When re-denoting a dominating `BlockInvariant` disjunction under
+                            // `fixed_values`, retain the denoted form only when it eliminates the
+                            // disjunction (collapses to a non-disjunctive fact) or strictly
+                            // simplifies arms (fewer arms, or drops a fixed value out of the
+                            // disjunction while not growing arm count); otherwise the dominating
+                            // `BlockInvariant` is already in scope at the join.
+                            let keep = if let Proposition::Disjunction(original_arms) = part {
+                                match &denotation {
+                                    Proposition::Disjunction(denoted_arms) => {
+                                        denoted_arms.len() < original_arms.len()
+                                            || (denoted_arms.len() == original_arms.len()
+                                                && !denotation.any_value_id(|value| {
+                                                    fixed_values.binary_search(&value).is_ok()
+                                                }))
+                                    }
+                                    Proposition::Truth
+                                    | Proposition::Falsehood
+                                    | Proposition::Atom(_)
+                                    | Proposition::CpuSupports(_)
+                                    | Proposition::Equal(..)
+                                    | Proposition::LessThan(..)
+                                    | Proposition::LessOrEqual(..)
+                                    | Proposition::IntegerMathEqual(..)
+                                    | Proposition::IntegerMathLessThan(..)
+                                    | Proposition::IntegerMathLessOrEqual(..)
+                                    | Proposition::IeeeFloatComparison { .. }
+                                    | Proposition::ScalarIeeeFloatComparison { .. }
+                                    | Proposition::StructuralCaseMembership { .. }
+                                    | Proposition::Conjunction(_)
+                                    | Proposition::Implication { .. }
+                                    | Proposition::ContentConservation(_)
+                                    | Proposition::FloatIntegerConversion(_)
+                                    | Proposition::IeeeFloatIntegerExact { .. }
+                                    | Proposition::IntegerIeeeFloatExact { .. }
+                                    | Proposition::DeclarationIdentity(_)
+                                    | Proposition::IsMere(_)
+                                    | Proposition::Squash(_)
+                                    | Proposition::Boxed(_)
+                                    | Proposition::Universal { .. }
+                                    | Proposition::PortWritten { .. }
+                                    | Proposition::ModelSpecificWritten { .. } => true,
+                                }
+                            } else {
+                                true
+                            };
+                            if keep {
+                                let denotation = rename(denotation, |value| renaming.target(value))
+                                    .map_err(rename_error)?;
+                                parts.push(project(denotation, &mut |atom| {
+                                    in_scope_fast(&atom).then_some(atom)
+                                }));
+                            }
                         }
                     }
                 }

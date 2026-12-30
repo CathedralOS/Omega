@@ -49,6 +49,18 @@ impl SharedKnowledgeIndex {
         if !reuse_same_machine_propositions {
             expanded.pages.clear();
         }
+        let dom_tree_csr = if reuse_same_machine_propositions
+            && let Some(prior_csr) = previous
+                .as_mut()
+                .and_then(|prior| prior.dom_tree_csr.take())
+            && prior_csr.offsets.len() == block_count + 1
+        {
+            let lock = std::sync::OnceLock::new();
+            let _ = lock.set(prior_csr);
+            lock
+        } else {
+            std::sync::OnceLock::new()
+        };
         // Only the same machine can reuse proposition hashes. Refill the row
         // buffer in order, releasing the previous graph and value indices
         // before building the next ones.
@@ -555,6 +567,7 @@ impl SharedKnowledgeIndex {
         Ok(Self {
             rows,
             trail,
+            dom_tree_csr,
             expanded,
             bad_rows,
             blocks,
@@ -592,6 +605,46 @@ impl SharedKnowledgeIndex {
 
     pub(in crate::discharge) fn block_slot(block: BlockId) -> usize {
         (block.get() - 1) as usize
+    }
+
+    pub(in crate::discharge) fn dom_tree_csr(&self, graph: &Graph) -> Checked<&DominatorTreeCsr> {
+        if let Some(cached) = self.dom_tree_csr.get() {
+            return Ok(cached);
+        }
+        let count = graph.block_count();
+        let mut offsets = vec![0u32; count + 1];
+        let mut parents = Vec::with_capacity(count);
+        let mut roots = Vec::new();
+        for block in 0..count {
+            let parent = graph
+                .immediate_dominator(BlockId::new(block as u64 + 1).expect("dense block"))?
+                .map(Self::block_slot);
+            if let Some(parent) = parent {
+                offsets[parent + 1] += 1;
+            } else {
+                roots.push(block as u32);
+            }
+            parents.push(parent);
+        }
+        for block in 0..count {
+            offsets[block + 1] += offsets[block];
+        }
+        let mut children = vec![0u32; offsets[count] as usize];
+        let mut cursor = offsets.clone();
+        for (block, parent) in parents.into_iter().enumerate() {
+            if let Some(parent) = parent {
+                let write_index = cursor[parent] as usize;
+                children[write_index] = block as u32;
+                cursor[parent] += 1;
+            }
+        }
+        let built = DominatorTreeCsr {
+            offsets: offsets.into_boxed_slice(),
+            children: children.into_boxed_slice(),
+            roots: roots.into_boxed_slice(),
+        };
+        let _ = self.dom_tree_csr.set(built);
+        Ok(self.dom_tree_csr.get().expect("initialized dom tree csr"))
     }
     pub(in crate::discharge) fn exact_edge_rows_of(
         &self,
