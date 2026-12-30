@@ -453,6 +453,72 @@ public machine test_mode_a_user_package_open_and_fail_closed()
     };
 }
 
+machine empty_verified_set(
+) -> |proof_ledgers|::VerifiedProofLedgerSet
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocation: |proof_ledgers|::VerifiedProofLedgerSetOutcome = |proof_ledgers|::verified_ledger_set_new();
+    transition allocation {
+        |proof_ledgers|::VerifiedProofLedgerSetOutcome::OutOfMemory -> {
+            crash Trap;
+        },
+        |proof_ledgers|::VerifiedProofLedgerSetOutcome::Ready { set } -> move set
+    }
+}
+
+// Collect only verified dependency artifacts. Allocation failures fail the test.
+machine verified_proof_ledgers_from_artifacts(
+    artifact_bytes: @[u8],
+    artifact_slices: @[|proof_ledgers|::ProofLedgerSlice],
+    expected_compiler: @[u8; 32]
+) -> |proof_ledgers|::VerifiedProofLedgerSet
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable set: |proof_ledgers|::VerifiedProofLedgerSet = empty_verified_set();
+    let zeros: [u8; 32] = |loading|::bytes32_zero();
+    verify_each_artifact(artifact_bytes, artifact_slices, expected_compiler, @zeros, @mutable set, 0u64);
+    move set
+
+    machine verify_each_artifact(
+        artifact_bytes: @[u8],
+        artifact_slices: @[|proof_ledgers|::ProofLedgerSlice],
+        expected_compiler: @[u8; 32],
+        zero_source: @[u8; 32],
+        set: @mutable |proof_ledgers|::VerifiedProofLedgerSet,
+        cursor: u64
+    )
+        requires cursor <= artifact_slices.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by artifact_slices.length - cursor
+    {
+        match cursor == artifact_slices.length {
+            true -> {},
+            false -> {
+                let slice: |proof_ledgers|::ProofLedgerSlice = artifact_slices[cursor];
+                match slice.start <= artifact_bytes.length && slice.len <= artifact_bytes.length - slice.start {
+                    true ->
+                        match |proof_ledgers|::open_verified_proof_ledger_from_bytes(
+                                @artifact_bytes[slice.start..slice.start + slice.len],
+                                expected_compiler,
+                                false,
+                                zero_source
+                            ) {
+                            |proof_ledgers|::OpenProofLedgerOutcome::Refused -> {},
+                            |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+                                require_true(|proof_ledgers|::append_verified_proof_ledger(set, move ledger));
+                            }
+                        },
+                    false -> {}
+                };
+                verify_each_artifact(artifact_bytes, artifact_slices, expected_compiler, zero_source, set, cursor + 1u64)
+            }
+        };
+    }
+}
+
 // Test 2: Canonical Mode B stdlib separation + unbounded `VerifiedProofLedgerSet`
 // aggregation across `[Mode A id, tampered, foreign, Mode A content-only, Mode B stdlib]`
 // with canonical `identity_hash` and Mode A `(abi_hash, content_sha256)` fallback lookups.
@@ -619,35 +685,27 @@ public machine test_mode_b_stdlib_and_verified_proof_ledger_set()
             require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable combined, @art_stdlib_buf[..art_stdlib_len]));
             slices[4u64] = |proof_ledgers|::ProofLedgerSlice { start: off4, len: art_stdlib_len };
 
-            match |proof_ledgers|::verified_proof_ledgers_from_artifacts(|dynamic_buffer|::as_slice::<u8>(@combined), @slices[..], @compiler_ok) {
-                |proof_ledgers|::VerifiedProofLedgerSetOutcome::OutOfMemory -> {
-                    |dynamic_buffer|::release::<u8>(move combined);
-                    require_true(false);
-                },
-                |proof_ledgers|::VerifiedProofLedgerSetOutcome::Ready { set } -> {
-                    // Only the 3 valid artifacts (math_lib, content_lib, stdlib) survive!
-                    require_true(|proof_ledgers|::verified_ledger_set_count(@set) == 3u64);
-                    // Lookup by canonical `identity_hash` finds both Mode A `math_lib` and Mode B `stdlib`.
-                    let hit_math_id: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_identity(@set, @id_math, 0u64);
-                    require_true(hit_math_id.found && |section6|::is_zero_digest(@hit_math_id.source_digest) && hit_math_id.span.seal_count == 1u32);
-                    let hit_stdlib_id: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_identity(@set, @id_stdlib, 0u64);
-                    require_true(hit_stdlib_id.found && !|section6|::is_zero_digest(@hit_stdlib_id.source_digest) && hit_stdlib_id.span.seal_count == 1u32);
-                    // Fallback lookup by `(abi_hash, content_sha256)` finds `content_lib` (zero identity!) AND `math_lib`,
-                    // and does NOT match Mode B `stdlib`.
-                    let hit_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_cnt, @cnt_cnt, 0u64);
-                    require_true(hit_cnt.found && |section6|::is_zero_digest(@hit_cnt.source_digest) && hit_cnt.span.seal_count == 1u32);
-                    let hit_math_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_math, @cnt_math, 0u64);
-                    require_true(hit_math_cnt.found && |section6|::is_zero_digest(@hit_math_cnt.source_digest) && hit_math_cnt.span.seal_count == 1u32);
-                    let miss_stdlib_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(
-                        @set,
-                        @abi_stdlib,
-                        @cnt_stdlib,
-                        0u64
-                    );
-                    require_true(!miss_stdlib_cnt.found);
-                    |proof_ledgers|::release_verified_proof_ledger_set(move set);
-                }
-            };
+            let set: |proof_ledgers|::VerifiedProofLedgerSet = verified_proof_ledgers_from_artifacts(
+                |dynamic_buffer|::as_slice::<u8>(@combined),
+                @slices[..],
+                @compiler_ok
+            );
+            // Only the 3 valid artifacts (math_lib, content_lib, stdlib) survive!
+            require_true(|proof_ledgers|::verified_ledger_set_count(@set) == 3u64);
+            // Lookup by canonical `identity_hash` finds both Mode A `math_lib` and Mode B `stdlib`.
+            let hit_math_id: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_identity(@set, @id_math, 0u64);
+            require_true(hit_math_id.found && |section6|::is_zero_digest(@hit_math_id.source_digest) && hit_math_id.span.seal_count == 1u32);
+            let hit_stdlib_id: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_identity(@set, @id_stdlib, 0u64);
+            require_true(hit_stdlib_id.found && !|section6|::is_zero_digest(@hit_stdlib_id.source_digest) && hit_stdlib_id.span.seal_count == 1u32);
+            // Fallback lookup by `(abi_hash, content_sha256)` finds `content_lib` (zero identity!) AND `math_lib`,
+            // and does NOT match Mode B `stdlib`.
+            let hit_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_cnt, @cnt_cnt, 0u64);
+            require_true(hit_cnt.found && |section6|::is_zero_digest(@hit_cnt.source_digest) && hit_cnt.span.seal_count == 1u32);
+            let hit_math_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_math, @cnt_math, 0u64);
+            require_true(hit_math_cnt.found && |section6|::is_zero_digest(@hit_math_cnt.source_digest) && hit_math_cnt.span.seal_count == 1u32);
+            let miss_stdlib_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_stdlib, @cnt_stdlib, 0u64);
+            require_true(!miss_stdlib_cnt.found);
+            |proof_ledgers|::release_verified_proof_ledger_set(move set);
             |dynamic_buffer|::release::<u8>(move combined);
         }
     };
@@ -809,7 +867,7 @@ machine run_workspace_e2e_case(
 
                                     let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@src_pool);
                                     let empty_edges_1: [|facade_reuse|::WorkspaceProductEdge; 1] = [|facade_reuse|::WorkspaceProductEdge { .. }];
-                                    let empty_slices_1: [|proof_ledgers|::ProofLedgerSlice; 1] = [|proof_ledgers|::ProofLedgerSlice { .. }];
+                                    let empty_ledgers: |proof_ledgers|::VerifiedProofLedgerSet = empty_verified_set();
 
                                     // 1. Compile `math_lib` standalone (`main.omg` + `math.omg`) -> emits canonical PSIART v4 + Mode A PSIALN rev 4 `math_lib.psi`.
                                     let lib_files: [|facade_reuse|::WorkspaceSourceEntry; 2] = [
@@ -829,15 +887,14 @@ machine run_workspace_e2e_case(
                                         }
                                     ];
                                     let lib_keys: [|blake3|::Digest32; 1] = [pkg_math_lib];
-                                    let lib_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                    let lib_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                         pool_view,
                                         @lib_files[..],
                                         @lib_keys[..],
                                         @empty_edges_1[..0u64],
                                         0u64,
                                         @compiler_ok,
-                                        "",
-                                        @empty_slices_1[..0u64],
+                                        @empty_ledgers,
                                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable lib_psi_buf)
                                     );
                                     let lib_psi_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@lib_psi_buf);
@@ -875,18 +932,23 @@ machine run_workspace_e2e_case(
                                     let app_edges: [|facade_reuse|::WorkspaceProductEdge; 1] = [|facade_reuse|::WorkspaceProductEdge { requester_package: 0u32, alias_start: alias_off, alias_len: alias_math.length, target_package: 1u32 }];
 
                                     let dep_slice_ok: [|proof_ledgers|::ProofLedgerSlice; 1] = [|proof_ledgers|::ProofLedgerSlice { start: 0u64, len: lib_res.written }];
+                                    let dependencies: |proof_ledgers|::VerifiedProofLedgerSet = verified_proof_ledgers_from_artifacts(
+                                        @lib_psi_view[..lib_res.written],
+                                        @dep_slice_ok[..],
+                                        @compiler_ok
+                                    );
+                                    require_true(|proof_ledgers|::verified_ledger_set_count(@dependencies) == 1u64);
                                     match scenario {
                                         WorkspaceE2eCase::WarmReuse -> {
                                             // 2. Compile `app` COLD (no dependency ledgers).
-                                            let cold_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                            let cold_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_ok[..],
                                                 @app_keys_same[..],
                                                 @app_edges[..],
                                                 0u64,
                                                 @compiler_ok,
-                                                "",
-                                                @empty_slices_1[..0u64],
+                                                @empty_ledgers,
                                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_cold_buf)
                                             );
                                             require_true(cold_res.ok && cold_res.written > 47u64 && cold_res.written <= |dynamic_buffer|::len::<u8>(@app_cold_buf));
@@ -894,15 +956,14 @@ machine run_workspace_e2e_case(
 
                                             // 3. Compile `app` WARM supplying verified `math_lib.psi` -> `reused_machines >= 2`,
                                             //    `dependency_reused >= 2`, `verified_certificates >= 2`, AND 100% BIT-IDENTICAL `.psi`!
-                                            let warm_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                            let warm_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_ok[..],
                                                 @app_keys_same[..],
                                                 @app_edges[..],
                                                 0u64,
                                                 @compiler_ok,
-                                                @lib_psi_view[..lib_res.written],
-                                                @dep_slice_ok[..],
+                                                @dependencies,
                                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
                                             );
                                             require_true(warm_res.ok && warm_res.written == cold_res.written && warm_res.written <= |dynamic_buffer|::len::<u8>(@app_warm_buf));
@@ -913,15 +974,14 @@ machine run_workspace_e2e_case(
                                         WorkspaceE2eCase::TamperedAndStale -> {
                                             // 4. Negative: 1-bit tampered `math_lib.psi` MUST fail closed (omitted -> `reused_machines == 0`),
                                             //    while cold fallback still produces bit-identical `app.psi`!
-                                            let cold_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                            let cold_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_ok[..],
                                                 @app_keys_same[..],
                                                 @app_edges[..],
                                                 0u64,
                                                 @compiler_ok,
-                                                "",
-                                                @empty_slices_1[..0u64],
+                                                @empty_ledgers,
                                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_cold_buf)
                                             );
                                             require_true(cold_res.ok && cold_res.written > 47u64 && cold_res.written <= |dynamic_buffer|::len::<u8>(@app_cold_buf));
@@ -934,17 +994,23 @@ machine run_workspace_e2e_case(
                                                         @lib_psi_view[..lib_res.written]
                                                     ));
                                                     flip_last_byte(@mutable tampered, lib_res.written);
-                                                    let tamp_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                    let rejected: |proof_ledgers|::VerifiedProofLedgerSet = verified_proof_ledgers_from_artifacts(
+                                                        |dynamic_buffer|::as_slice::<u8>(@tampered),
+                                                        @dep_slice_ok[..],
+                                                        @compiler_ok
+                                                    );
+                                                    require_true(|proof_ledgers|::verified_ledger_set_count(@rejected) == 0u64);
+                                                    let tamp_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                         pool_view,
                                                         @app_files_ok[..],
                                                         @app_keys_same[..],
                                                         @app_edges[..],
                                                         0u64,
                                                         @compiler_ok,
-                                                        |dynamic_buffer|::as_slice::<u8>(@tampered),
-                                                        @dep_slice_ok[..],
+                                                        @rejected,
                                                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
                                                     );
+                                                    |proof_ledgers|::release_verified_proof_ledger_set(move rejected);
                                                     require_true(tamp_res.ok && tamp_res.written == cold_res.written);
                                                     require_true(tamp_res.summary.reused_machines == 0u64 && tamp_res.summary.verified_certificates == 0u64);
                                                     require_true(buffers_prefix_equal(@app_cold_buf, @app_warm_buf, cold_res.written));
@@ -970,15 +1036,14 @@ machine run_workspace_e2e_case(
                                                     source_len: lib_math_broken.length
                                                 }
                                             ];
-                                            let stale_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                            let stale_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_broken[..],
                                                 @app_keys_same[..],
                                                 @app_edges[..],
                                                 0u64,
                                                 @compiler_ok,
-                                                @lib_psi_view[..lib_res.written],
-                                                @dep_slice_ok[..],
+                                                @dependencies,
                                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
                                             );
                                             require_true(!stale_res.ok && stale_res.status == |facade_reuse|::WORKSPACE_COMPILE_ERR_CHECK);
@@ -987,26 +1052,24 @@ machine run_workspace_e2e_case(
                                             // 6. Positive: Cross-package `(abi_hash, content_sha256)` fallback when `math_lib`
                                             //    has a different `package_key` (`identity_hash` differs, content matches!).
                                             let app_keys_alt: [|blake3|::Digest32; 2] = [pkg_app, pkg_math_lib_alt];
-                                            let alt_cold: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                            let alt_cold: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_ok[..],
                                                 @app_keys_alt[..],
                                                 @app_edges[..],
                                                 0u64,
                                                 @compiler_ok,
-                                                "",
-                                                @empty_slices_1[..0u64],
+                                                @empty_ledgers,
                                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_cold_buf)
                                             );
-                                            let alt_warm: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                            let alt_warm: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::execute_project_build_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_ok[..],
                                                 @app_keys_alt[..],
                                                 @app_edges[..],
                                                 0u64,
                                                 @compiler_ok,
-                                                @lib_psi_view[..lib_res.written],
-                                                @dep_slice_ok[..],
+                                                @dependencies,
                                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
                                             );
                                             require_true(alt_cold.ok && alt_warm.ok && alt_warm.written == alt_cold.written);
@@ -1016,6 +1079,8 @@ machine run_workspace_e2e_case(
                                         }
                                     };
 
+                                    |proof_ledgers|::release_verified_proof_ledger_set(move dependencies);
+                                    |proof_ledgers|::release_verified_proof_ledger_set(move empty_ledgers);
                                     |dynamic_buffer|::release::<u8>(move app_warm_buf);
                                     |dynamic_buffer|::release::<u8>(move app_cold_buf);
                                     |dynamic_buffer|::release::<u8>(move lib_psi_buf);
