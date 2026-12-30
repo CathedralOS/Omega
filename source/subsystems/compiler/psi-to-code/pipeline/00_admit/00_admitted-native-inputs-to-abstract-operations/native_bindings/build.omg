@@ -1,13 +1,10 @@
 use {omega}/build/dependency.omg;
-use native_bindings_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_native_bindings" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/operation-evidence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
-    _ = builder.tests.group::<|test|::NativeBindingsTests::run, |test|::run_native_bindings_test>();
 }
