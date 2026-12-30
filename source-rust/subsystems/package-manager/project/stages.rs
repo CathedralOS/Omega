@@ -16,23 +16,124 @@ type AssemblyJob = (
 );
 
 impl SourceHost<'_, '_> {
-    // Reserve staging directories and assign source IDs in walk order. Only
-    // closed compilation work runs on workers. Services, successor stages
-    // and logs are driven by the requesting host after the wave joins.
+    // Use the batch capture path for local siblings. A single local request
+    // can join a wider frontier from other parents. Bundled parents can also
+    // issue bundled requests, but cannot supply a local path base.
+    fn discover_products(
+        acquisitions: &mut super::BuildSourceAcquisitions<'_>,
+        parent: &AcquiredBuildSource,
+        declaration: &super::DeclaredBuildSource,
+        stage: &project_build::ReturnedPlanningStage,
+    ) -> Vec<AcquiredBuildSource> {
+        use crate::resolution::source::AcquiredSourceSelection;
+        use build_consent::source_acquisition::SourceLineage;
+        use package_compilation::build_declarations::{
+            BuildDependencySource, BuildRequest, DependencyPurpose,
+        };
+        if !declaration.backings_are_empty()
+            || acquisitions.is_locked()
+            || acquisitions.local_members.is_some()
+        {
+            return Vec::new();
+        }
+        let local = matches!(parent.lineage(), SourceLineage::ExternalLocal(_));
+        if !local && !matches!(parent.lineage(), SourceLineage::Bundled { .. }) {
+            return Vec::new();
+        }
+        let products = stage.returned().source_requests().filter_map(|request| {
+            if let BuildRequest::Dependency {
+                purpose: DependencyPurpose::Product,
+                source,
+                ..
+            } = request
+            {
+                Some(source)
+            } else {
+                None
+            }
+        });
+        let mut products = products.peekable();
+        let Some(first) = products.next() else {
+            return Vec::new();
+        };
+        if local && products.peek().is_some() {
+            return acquisitions.local_product_wave(parent, declaration);
+        }
+        let mut ready = Vec::new();
+        for source in std::iter::once(first).chain(products) {
+            let child = match source {
+                BuildDependencySource::Bundled(name) => {
+                    acquisitions.acquire_bundled_package(name.as_str(), parent.limits())
+                }
+                BuildDependencySource::Path(_) if local => {
+                    let Ok(AcquiredSourceSelection::Source(child)) = acquisitions.acquire_requests(
+                        parent,
+                        stage.returned().source_requests(),
+                        DependencyPurpose::Product,
+                        0,
+                    ) else {
+                        break;
+                    };
+                    Ok(child)
+                }
+                BuildDependencySource::Path(_) | BuildDependencySource::Git { .. } => continue,
+            };
+            // Leave acquisition failures to the ordered request walk.
+            let Ok(child) = child else { break };
+            ready.push(child);
+        }
+        ready
+    }
+
     pub(super) fn prepare_local_wave(
         &mut self,
         root: &AcquiredBuildSource,
         declaration: &super::DeclaredBuildSource,
+        stage: &project_build::ReturnedPlanningStage,
     ) {
-        let ready = self.acquisitions.local_product_wave(root, declaration);
-        if ready.len() < 2 {
-            return;
+        let mut ready = Self::discover_products(self.acquisitions, root, declaration, stage);
+        let limits = crate::resolution::graph::reconcile::PackageSourceClosureLimits::default();
+        for _depth in self.active.len()..=limits.max_depth {
+            if ready.is_empty() {
+                break;
+            }
+            let start = self.ready_builds.len();
+            self.assemble_wave(std::mem::take(&mut ready));
+            // Only inspect closed, final returns. Suspensions and errors stay
+            // queued until the serial resolver reaches their original edge.
+            for (child, _, result) in self.ready_builds.range(start..) {
+                if let Ok(std::ops::ControlFlow::Break(returned)) = result
+                    && returned.returned().successor_entry().is_none()
+                    && let Ok(declared) = child.declare_build(returned.returned())
+                    && declared.require_dependency().is_ok()
+                {
+                    ready.extend(Self::discover_products(
+                        self.acquisitions,
+                        child,
+                        &declared,
+                        returned,
+                    ));
+                }
+            }
         }
+    }
+
+    // Reserve staging directories and assign local source IDs in walk order.
+    fn assemble_wave(&mut self, ready: Vec<AcquiredBuildSource>) {
         let empty_backing = project_build::build_execution::DependencyBacking::default();
-        let mut local = Vec::new();
-        let mut isolated = Vec::new();
+        let mut local: Vec<AssemblyJob> = Vec::new();
+        let mut isolated: Vec<AssemblyJob> = Vec::new();
         for child in ready {
             if self.find_settled_by_source(&child).is_some()
+                || self.deferred.find_by_source(&child).is_some()
+                || self
+                    .ready_builds
+                    .iter()
+                    .any(|(prior, ..)| prior.same_source(&child))
+                || local
+                    .iter()
+                    .chain(&isolated)
+                    .any(|(_, prior, ..)| prior.same_source(&child))
                 || self
                     .observed
                     .iter()
@@ -87,41 +188,46 @@ impl SourceHost<'_, '_> {
             };
             queue.push((order, child, child_bundled_prep, preparation, execution));
         }
-        let mut isolated_core = self.project_core.clone();
+        let isolated_core = self.project_core.clone();
         let timings = self.timings;
         let assemble =
-            |jobs: Vec<AssemblyJob>,
+            |(order, child, bundled, preparation, execution): AssemblyJob,
              core: &mut package_compilation::source_assembly::ProjectCore| {
-                let jobs = jobs
-                    .into_iter()
-                    .map(|(order, child, bundled, preparation, execution)| {
-                        let stage = execution.and_then(|execution| {
-                            Ok(project_build::assemble_in_project(
-                                PlanningRequest {
-                                    root: &child.entry_path(),
-                                    sources: PlanningSources::CapturedWithLibraries {
-                                        source: child.source_capture(),
-                                        libraries: Vec::new(),
-                                    },
-                                    execution,
-                                    artifact_only: false,
-                                },
-                                preparation,
-                                core,
-                                planning_timings(timings),
-                            )?)
-                        });
-                        let queries = bundled
-                            .as_ref()
-                            .map(|_| services::CapturedQueries(child.clone()));
-                        ((order, child, bundled), queries, stage)
-                    })
-                    .collect();
-                project_build::finish_assembled_wave(jobs)
+                let stage = execution.and_then(|execution| {
+                    Ok(project_build::assemble_in_project(
+                        PlanningRequest {
+                            root: &child.entry_path(),
+                            sources: PlanningSources::CapturedWithLibraries {
+                                source: child.source_capture(),
+                                libraries: Vec::new(),
+                            },
+                            execution,
+                            artifact_only: false,
+                        },
+                        preparation,
+                        core,
+                        planning_timings(timings),
+                    )?)
+                });
+                let queries = bundled
+                    .as_ref()
+                    .map(|_| services::CapturedQueries(child.clone()));
+                ((order, child, bundled), queries, stage)
             };
         let (mut finished, bundled) = project_build::SourcePreparation::join_build_work(
-            || assemble(local, &mut self.project_core),
-            || assemble(isolated, &mut isolated_core),
+            || {
+                let jobs = local
+                    .into_iter()
+                    .map(|job| assemble(job, &mut self.project_core))
+                    .collect();
+                project_build::finish_assembled_wave(jobs)
+            },
+            || {
+                let jobs = project_build::map_dependency_wave(isolated, |job| {
+                    assemble(job, &mut isolated_core.clone())
+                });
+                project_build::finish_assembled_wave(jobs)
+            },
         );
         finished.extend(bundled);
         finished.sort_unstable_by_key(|((order, ..), _)| *order);

@@ -1528,6 +1528,62 @@ data BuildPlan<'storage> {
     }
 
     #[test]
+    fn float_and_stripped_preludes_match_full_build_psi() {
+        let (_dir, path, captured) = write_and_capture_temp_build(
+            "float-prelude",
+            "build.omg",
+            r#"machine build(builder: @mutable BuildPlan) {
+                builder.product = BuildProduct::Package { name: "example" };
+            }"#,
+        );
+        let preparation = SourcePreparation::default();
+        let mut core = Default::default();
+        let assembled = assemble_dependency(&path, &captured, &preparation, &mut core);
+        let source = || assembled.0.assembled.build_stage_source().unwrap();
+        let catalog = source().implicit_build_catalog().unwrap();
+        assert!(!catalog.is_empty());
+        let mut variants = Vec::new();
+        for stripped in [false, true] {
+            let compile = |share| {
+                let mut stage = source();
+                if stripped {
+                    stage.reuse_build_catalog(&catalog);
+                }
+                let key = stage.build_prelude_key().unwrap();
+                let providers = &assembled.0.execution.interpreter_providers;
+                let timings = &mut CompileTimings::default();
+                let interval = if share {
+                    stage.prepare_in_project(&core.build_frontend, providers, timings)
+                } else {
+                    stage.prepare_side_table_with_frontends(&Default::default(), providers, timings)
+                }
+                .unwrap();
+                let judgment = interval
+                    .judge_and_publish(
+                        source_compiler::BuildEntry::Selected,
+                        terminal_codec::TerminalPublication::Portable,
+                        timings,
+                    )
+                    .unwrap();
+                (
+                    key,
+                    judgment.invocation.produced.artifact().unwrap().to_bytes(),
+                )
+            };
+            let (key, expected) = compile(false);
+            let (_, cold) = compile(true);
+            assert!(compile(true).1 == cold, "warm and cold prelude Psi differ");
+            variants.push((key, cold == expected));
+        }
+        assert_ne!(variants[0].0, variants[1].0);
+        assert_eq!(
+            [variants[0].1, variants[1].1],
+            [true, true],
+            "full-path Psi parity with and without the float catalog",
+        );
+    }
+
+    #[test]
     fn dependency_wave_reuses_checked_catalog_and_returns_serial_declarations() {
         let (_first_dir, first, first_source) = write_and_capture_temp_build(
             "wave-first",
@@ -1549,14 +1605,25 @@ machine build(builder: @mutable BuildPlan) {
             assemble_dependency(path, source, &preparation, core)
         };
         let initial = assemble(&first, &first_source, &mut core);
-        assert!(cold_prelude_key(&initial).is_none());
+        let full_key = cold_prelude_key(&initial).expect("cold float prelude");
         let serial =
             crate::interpret(finish_assembled_in_project(initial).unwrap(), &mut ()).unwrap();
         assert!(preparation.build_catalog.get().is_some());
         let left = assemble(&first, &first_source, &mut core);
         let right = assemble(&second, &second_source, &mut core);
         let key = cold_prelude_key(&left).expect("reuse removes private float operations");
+        assert_ne!(full_key, key);
         assert_eq!(cold_prelude_key(&right), Some(key));
+        let isolated = assemble_dependency(
+            &second,
+            &second_source,
+            &preparation.with_shared_parsed_table(),
+            &mut core.clone(),
+        );
+        let probe = isolated.0.assembled.build_stage_source().unwrap();
+        assert_eq!(probe.build_prelude_key(), Some(full_key));
+        assert!(probe.has_warm_build_prelude(&core.build_frontend, full_key));
+        assert_eq!(cold_prelude_key(&isolated), None);
         let jobs = vec![
             (0, None::<()>, Ok::<_, CompileFailure>(left)),
             (1, None, Ok(right)),
