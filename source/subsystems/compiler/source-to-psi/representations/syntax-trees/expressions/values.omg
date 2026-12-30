@@ -423,17 +423,22 @@ public machine ensure_expression_slot(
     slot: u64
 ) -> bool8
     ensures !result || slot < table.nodes.length
+    ensures !result || slot < table.mark_call_slots.length
     ensures !result || slot < table.spans.length
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         slot >= EXPRESSION_SLOT_LIMIT -> false,
-        slot < table.nodes.length && slot < table.spans.length && slot < table.dispatch.kinds.length && slot < table.dispatch.payloads.length -> true,
+        slot < table.mark_call_slots.length && slot < table.nodes.length && slot < table.spans.length && slot < table.dispatch.kinds.length && slot < table.dispatch.payloads.length ->
+            true,
+        !|page_growth|::ensure_slot::<u32>(@mutable table.mark_call_slots, slot as u32) -> false,
         !|page_growth|::ensure_slot::<ExpressionNode>(@mutable table.nodes, slot as u32) -> false,
         !|page_growth|::ensure_slot::<|relocation|::SyntaxSourceSpan>(@mutable table.spans, slot as u32) -> false,
         !|page_growth|::ensure_slot::<u8>(@mutable table.dispatch.kinds, slot as u32) -> false,
         !|page_growth|::ensure_slot::<u32>(@mutable table.dispatch.payloads, slot as u32) -> false,
-        _ -> slot < table.nodes.length && slot < table.spans.length && slot < table.dispatch.kinds.length && slot < table.dispatch.payloads.length
+        _ ->
+            slot < table.mark_call_slots.length && slot < table.nodes.length && slot < table.spans.length && slot < table.dispatch.kinds.length
+                && slot < table.dispatch.payloads.length
     };
     outcome
 }
@@ -478,7 +483,6 @@ public const STRUCT_FIELD_CAPACITY: u64 = 5632u64;
 public const MATCH_ARM_CAPACITY: u64 = 8192u64;
 public const MATCH_FIELD_CAPACITY: u64 = 2048u64;
 
-public const MARK_CALL_CAPACITY: u64 = 256u64;
 public const MEMBER_EXPRESSION_CAPACITY: u64 = 10240u64;
 // Packed source pages request a mutable slice before the driver supplies
 // their length. Preserve its historical minimum only for this bulk loan.
@@ -531,7 +535,7 @@ public data ExpressionTable [linear]
     lifetime_count: u32;
     has_description_call: bool8;
     // Dense 1-based slots of `Call` nodes that can match `build_operands::mark`.
-    // `mark_call_count > MARK_CALL_CAPACITY` signals overflow so callers fall back to full scan.
+    // Reserve one slot per expression to cover both insertion and name rewrites.
     mark_call_slots: |dynamic_buffer|::DynamicBuffer<u32>;
     mark_call_count: u32;
     member_expressions: |dynamic_buffer|::DynamicBuffer<TableMemberExpression>;
@@ -807,22 +811,19 @@ public machine rewind(
     table.name_extra_count = saved.name_extra_count;
 }
 
-// Keep the expression and its span in the same slot. A full page returns
-// the default invalid handle without publishing either column.
+// Insertion reserves space for every expression before publishing its node.
+// A rewritten name contributes at most one call, using its original handle.
 public machine note_mark_call_slot(
     table: @mutable ExpressionTable,
     slot: u64
 ) {
     let count: u64 = table.mark_call_count as u64;
-    match {
-        count > MARK_CALL_CAPACITY -> {},
-        count < MARK_CALL_CAPACITY && slot < EXPRESSION_SLOT_LIMIT -> {
+    match count < table.mark_call_slots.length && count < EXPRESSION_SLOT_LIMIT && slot < EXPRESSION_SLOT_LIMIT {
+        true -> {
             expr_mark_call_slots_set(table, count, (slot + 1u64) as u32);
             table.mark_call_count = (count + 1u64) as u32;
         },
-        _ -> {
-            table.mark_call_count = (MARK_CALL_CAPACITY + 1u64) as u32;
-        }
+        false -> {}
     };
 }
 
@@ -2249,7 +2250,7 @@ machine expressiontablegrp2_head_create(
     let outcome: ExpressionTableGrp2HeadOutcome = match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> ExpressionTableGrp2HeadOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as lifetimes } -> {
-            match |dynamic_buffer|::allocate_zeroed::<u32>(MARK_CALL_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<u32>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|identifiers|::Identifier>(move lifetimes);
                     ExpressionTableGrp2HeadOutcome::Failed

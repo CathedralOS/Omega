@@ -135,6 +135,9 @@ public machine orchestrate_constants_pipeline(
     symbol_owners: @[|const_val_pkg|::SymbolOwnerRow],
     conformances: @[|const_val_pkg|::ConformanceRealizationRow],
     machine_ref_edges: @[|const_val_pkg|::MachineRefEdge],
+    owner_links: @mutable [|const_val_pkg|::SymbolLinks],
+    conformance_links: @mutable [|const_val_pkg|::SymbolLinks],
+    edge_links: @mutable [|const_val_pkg|::SymbolLinks],
     provider_coords: @[|const_val_pkg|::SymbolKey],
     provider_overrides: @[|const_val_pkg|::ProviderSelectionRow],
     provider_defaults: @[|const_val_pkg|::ProviderSelectionRow],
@@ -146,6 +149,7 @@ public machine orchestrate_constants_pipeline(
     provider_choices_scratch: @mutable [|const_prov_pkg|::TargetBoundaryChoice],
     resolved_selections: @mutable [|const_prov_pkg|::ProviderSelectionRow],
     supplied_selections: @mutable [|const_prov_pkg|::ProviderSelectionRow],
+    selection_slots: @mutable [u64],
     retained_symbols: @mutable [u64],
     ordered_scopes_scratch: @mutable [|const_init_pkg|::LayoutScopeCsrRow],
     last_has_scratch: @mutable [bool8],
@@ -271,7 +275,8 @@ public machine orchestrate_constants_pipeline(
                                                                 choices_outcome.offending_boundary
                                                             )),
                                                         |const_prov_pkg|::PROV_ERR_NONE -> {
-                                                            match choices_outcome.selection_count <= resolved_selections.length && choices_outcome.selection_count <= supplied_selections.length {
+                                                            match choices_outcome.selection_count <= resolved_selections.length && choices_outcome.selection_count <= supplied_selections.length
+                                                                    && supplied_selections.length < selection_slots.length {
                                                                 false ->
                                                                     empty_constants_outcome(|refusals|::refusal_with_detail(
                                                                         |refusals|::CTI_ERR_CONST_PROVIDER_MISSING,
@@ -283,7 +288,8 @@ public machine orchestrate_constants_pipeline(
                                                                         @resolved_selections[..],
                                                                         choices_outcome.selection_count,
                                                                         supplied_selections,
-                                                                        0u64
+                                                                        0u64,
+                                                                        selection_slots
                                                                     );
                                                                     let dispatch_outcome: |const_prov_pkg|::DispatchOutcome = |const_prov_pkg|::classify_provider_dispatch(
                                                                         needs_selected_provider,
@@ -316,6 +322,9 @@ public machine orchestrate_constants_pipeline(
                                                                         symbol_owners,
                                                                         conformances,
                                                                         machine_ref_edges,
+                                                                        owner_links,
+                                                                        conformance_links,
+                                                                        edge_links,
                                                                         provider_coords,
                                                                         provider_overrides,
                                                                         provider_defaults,
@@ -383,6 +392,9 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     symbol_owners: @[|const_val_pkg|::SymbolOwnerRow],
     conformances: @[|const_val_pkg|::ConformanceRealizationRow],
     machine_ref_edges: @[|const_val_pkg|::MachineRefEdge],
+    owner_links: @mutable [|const_val_pkg|::SymbolLinks],
+    conformance_links: @mutable [|const_val_pkg|::SymbolLinks],
+    edge_links: @mutable [|const_val_pkg|::SymbolLinks],
     provider_coords: @[|const_val_pkg|::SymbolKey],
     provider_overrides: @[|const_val_pkg|::ProviderSelectionRow],
     provider_defaults: @[|const_val_pkg|::ProviderSelectionRow],
@@ -498,6 +510,9 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                                                 symbol_owners,
                                                                 conformances,
                                                                 machine_ref_edges,
+                                                                owner_links,
+                                                                conformance_links,
+                                                                edge_links,
                                                                 provider_coords,
                                                                 provider_overrides,
                                                                 provider_defaults,

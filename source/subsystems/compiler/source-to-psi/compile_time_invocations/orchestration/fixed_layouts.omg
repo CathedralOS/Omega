@@ -194,6 +194,7 @@ public machine orchestrate_fixed_layouts(
     geometry_contract: FixedLayoutGeometryContract,
     constrained_nodes: @[|layout_inv_pkg|::ConstrainedTypeNode],
     target_scopes: @[|layout_inv_pkg|::TargetScopeRow],
+    scope_slots: @mutable [u64],
     existing_layouts: @[|layout_inv_pkg|::ExistingLayoutRow],
     installed_targets: @[u32],
     schema_input_fields: @[|layout_schema_pkg|::InputSchemaField],
@@ -225,6 +226,7 @@ public machine orchestrate_fixed_layouts(
     recast_pending: @mutable [u32],
     recast_storage: @mutable [u32]
 ) -> FixedLayoutsPipelineOutcome
+    requires target_scopes.length < scope_slots.length
     reaches none
 {
     // 1. Validate alignment, tagged-sum tag, and reflection depth contracts.
@@ -237,7 +239,7 @@ public machine orchestrate_fixed_layouts(
             match has_access_policy {
                 true -> empty_layouts_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN, 0u8, 0u64)),
                 false -> {
-                    let scope_status: u8 = |layout_inv_pkg|::validate_scope_facts(target_scopes);
+                    let scope_status: u8 = |layout_inv_pkg|::validate_scope_facts(target_scopes, scope_slots);
                     match scope_status == |layout_inv_pkg|::SCOPE_OK {
                         false -> empty_layouts_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
                         true -> {

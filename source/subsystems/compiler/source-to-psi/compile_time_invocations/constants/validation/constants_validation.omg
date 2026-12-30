@@ -972,211 +972,147 @@ public machine validate_constant_receipts(
 
 // --- Transitive reached-provider filtering (`References::reached_providers`) ---
 
-machine owners_sorted_loop(
-    owners: @[SymbolOwnerRow],
-    index: u64
-) -> bool8
-    requires index >= 1u64
-    requires index <= owners.length
-    terminates by owners.length - index
-{
-    let outcome: bool8 = match index < owners.length {
-        false -> true,
-        true ->
-            match sym_le(owners[index - 1u64].symbol, owners[index].symbol) {
-                true -> owners_sorted_loop(owners, index + 1u64),
-                false -> false
-            }
-    };
-    outcome
+// One bucket head and one chain link per input row. Build backwards so a
+// duplicate owner resolves to its first declaration and edges retain order.
+public data SymbolLinks [copy] {
+    head: u64;
+    next_row: u64;
 }
 
-machine lower_bound_owner_row(
-    owners: @[SymbolOwnerRow],
-    target: SymbolKey,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= owners.length
-    requires span <= owners.length - lo
-    ensures result <= owners.length
-    terminates by span
+machine clear_heads(
+    links: @mutable [SymbolLinks],
+    remaining: u64
+)
+    requires remaining <= links.length
+    terminates by remaining
 {
-    let outcome: u64 = match span == 0u64 {
-        true -> lo,
-        false -> {
-            let half: u64 = span / 2u64;
-            match half < span && half < owners.length - lo {
-                false -> lo,
-                true -> {
-                    let midpoint: u64 = lo + half;
-                    match sym_lt(owners[midpoint].symbol, target) {
-                        true -> {
-                            let remaining: u64 = span - half;
-                            match remaining >= 1u64 {
-                                true -> lower_bound_owner_row(owners, target, midpoint + 1u64, remaining - 1u64),
-                                false -> lo
-                            }
-                        },
-                        false -> lower_bound_owner_row(owners, target, lo, half)
-                    }
-                }
-            }
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            links[remaining - 1u64].head = links.length;
+            clear_heads(links, remaining - 1u64)
         }
     };
-    outcome
 }
 
-machine find_owner_row_loop(
-    owners: @[SymbolOwnerRow],
-    target: SymbolKey,
-    entry_index: u64
-) -> LookupIndex
-    requires entry_index <= owners.length
-    terminates by owners.length - entry_index
+machine bucket(
+    symbol: SymbolKey,
+    width: u64
+) -> u64
+    requires width > 0u64
+    ensures result < width
 {
-    let outcome: LookupIndex = match entry_index < owners.length {
-        false -> LookupIndex { found: false, index: 0u64 },
-        true ->
-            match sym_eq(owners[entry_index].symbol, target) {
-                true -> LookupIndex { found: true, index: entry_index },
-                false -> find_owner_row_loop(owners, target, entry_index + 1u64)
-            }
+    let mixed: u64 = (symbol.arena_index as u64) * 2654435761u64;
+    (mixed ^ symbol.generation ^ (mixed >> 32u64)) % width
+}
+
+machine link_row(
+    links: @mutable [SymbolLinks],
+    symbol: SymbolKey,
+    index: u64
+)
+    requires index < links.length
+{
+    let slot: u64 = bucket(symbol, links.length);
+    let previous: u64 = links[slot].head;
+    links[index].next_row = previous;
+    links[slot].head = index;
+}
+
+machine first_row(
+    links: @[SymbolLinks],
+    symbol: SymbolKey
+) -> u64 {
+    let first: u64 = match links.length > 0u64 {
+        true -> links[bucket(symbol, links.length)].head,
+        false -> 0u64
     };
-    outcome
+    first
+}
+
+machine index_owners(
+    rows: @[SymbolOwnerRow],
+    links: @mutable [SymbolLinks],
+    remaining: u64
+)
+    requires remaining <= rows.length && remaining <= links.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let index: u64 = remaining - 1u64;
+            link_row(links, rows[index].symbol, index);
+            index_owners(rows, links, index)
+        }
+    };
+}
+
+machine index_conformances(
+    rows: @[ConformanceRealizationRow],
+    links: @mutable [SymbolLinks],
+    remaining: u64
+)
+    requires remaining <= rows.length && remaining <= links.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let index: u64 = remaining - 1u64;
+            link_row(links, rows[index].conformance_symbol, index);
+            index_conformances(rows, links, index)
+        }
+    };
+}
+
+machine index_edges(
+    rows: @[MachineRefEdge],
+    links: @mutable [SymbolLinks],
+    remaining: u64
+)
+    requires remaining <= rows.length && remaining <= links.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let index: u64 = remaining - 1u64;
+            link_row(links, rows[index].machine_symbol, index);
+            index_edges(rows, links, index)
+        }
+    };
 }
 
 machine lookup_owner_row(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     target: SymbolKey
 ) -> LookupIndex {
-    let outcome: LookupIndex = match owners_sorted {
-        false -> find_owner_row_loop(owners, target, 0u64),
-        true -> {
-            let position: u64 = lower_bound_owner_row(owners, target, 0u64, owners.length);
-            match position < owners.length && sym_eq(owners[position].symbol, target) {
-                true -> LookupIndex { found: true, index: position },
-                false -> LookupIndex { found: false, index: 0u64 }
-            }
-        }
-    };
-    outcome
-}
+    let start: u64 = first_row(owner_links, target);
+    lookup(owners, owner_links, target, start)
 
-machine conformances_sorted_loop(
-    conformances: @[ConformanceRealizationRow],
-    index: u64
-) -> bool8
-    requires index >= 1u64
-    requires index <= conformances.length
-    terminates by conformances.length - index
-{
-    let outcome: bool8 = match index < conformances.length {
-        false -> true,
-        true ->
-            match sym_le(conformances[index - 1u64].conformance_symbol, conformances[index].conformance_symbol) {
-                true -> conformances_sorted_loop(conformances, index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine lower_bound_conformance_row(
-    conformances: @[ConformanceRealizationRow],
-    target: SymbolKey,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= conformances.length
-    requires span <= conformances.length - lo
-    ensures result <= conformances.length
-    terminates by span
-{
-    let outcome: u64 = match span == 0u64 {
-        true -> lo,
-        false -> {
-            let half: u64 = span / 2u64;
-            match half < span && half < conformances.length - lo {
-                false -> lo,
-                true -> {
-                    let midpoint: u64 = lo + half;
-                    match sym_lt(conformances[midpoint].conformance_symbol, target) {
-                        true -> {
-                            let remaining: u64 = span - half;
-                            match remaining >= 1u64 {
-                                true -> lower_bound_conformance_row(conformances, target, midpoint + 1u64, remaining - 1u64),
-                                false -> lo
-                            }
-                        },
-                        false -> lower_bound_conformance_row(conformances, target, lo, half)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine edges_sorted_loop(
-    edges: @[MachineRefEdge],
-    index: u64
-) -> bool8
-    requires index >= 1u64
-    requires index <= edges.length
-    terminates by edges.length - index
-{
-    let outcome: bool8 = match index < edges.length {
-        false -> true,
-        true ->
-            match sym_le(edges[index - 1u64].machine_symbol, edges[index].machine_symbol) {
-                true -> edges_sorted_loop(edges, index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine lower_bound_edge_row(
-    edges: @[MachineRefEdge],
-    target: SymbolKey,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= edges.length
-    requires span <= edges.length - lo
-    ensures result <= edges.length
-    terminates by span
-{
-    let outcome: u64 = match span == 0u64 {
-        true -> lo,
-        false -> {
-            let half: u64 = span / 2u64;
-            match half < span && half < edges.length - lo {
-                false -> lo,
-                true -> {
-                    let midpoint: u64 = lo + half;
-                    match sym_lt(edges[midpoint].machine_symbol, target) {
-                        true -> {
-                            let remaining: u64 = span - half;
-                            match remaining >= 1u64 {
-                                true -> lower_bound_edge_row(edges, target, midpoint + 1u64, remaining - 1u64),
-                                false -> lo
-                            }
-                        },
-                        false -> lower_bound_edge_row(edges, target, lo, half)
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    machine lookup(
+        owners: @[SymbolOwnerRow],
+        links: @[SymbolLinks],
+        target: SymbolKey,
+        index: u64
+    ) -> LookupIndex
+        terminates by 18446744073709551615u64 - index
+    {
+        let result_row: LookupIndex = match {
+            index >= owners.length || index >= links.length -> LookupIndex { found: false, index: 0u64 },
+            sym_eq(owners[index].symbol, target) -> LookupIndex { found: true, index: index },
+            links[index].next_row > index -> lookup(owners, links, target, links[index].next_row),
+            _ -> LookupIndex { found: false, index: 0u64 }
+        };
+        result_row
+    }
 }
 
 machine expand_symbol_and_owners(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     symbol: SymbolKey,
     reached: @mutable [SymbolKey],
     reached_len: u64
@@ -1188,7 +1124,7 @@ machine expand_symbol_and_owners(
     let outcome: InsertSymOutcome = match second_value.overflow {
         true -> second_value,
         false -> {
-            let lookup_index: LookupIndex = lookup_owner_row(owners, owners_sorted, symbol);
+            let lookup_index: LookupIndex = lookup_owner_row(owners, owner_links, symbol);
             match lookup_index.found && lookup_index.index < owners.length {
                 false -> second_value,
                 true -> {
@@ -1220,7 +1156,7 @@ machine expand_symbol_and_owners(
 
 machine expand_all_symbols_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     symbols: @[SymbolKey],
     index: u64,
     byte_length: u64,
@@ -1236,10 +1172,10 @@ machine expand_all_symbols_loop(
     let outcome: InsertSymOutcome = match index < byte_length {
         false -> InsertSymOutcome { inserted: true, overflow: false, len: reached_len },
         true -> {
-            let range_value: InsertSymOutcome = expand_symbol_and_owners(owners, owners_sorted, symbols[index], reached, reached_len);
+            let range_value: InsertSymOutcome = expand_symbol_and_owners(owners, owner_links, symbols[index], reached, reached_len);
             match range_value.overflow {
                 true -> range_value,
-                false -> expand_all_symbols_loop(owners, owners_sorted, symbols, index + 1u64, byte_length, reached, range_value.len)
+                false -> expand_all_symbols_loop(owners, owner_links, symbols, index + 1u64, byte_length, reached, range_value.len)
             }
         }
     };
@@ -1248,7 +1184,7 @@ machine expand_all_symbols_loop(
 
 machine subject_coords_reached_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     reached: @[SymbolKey],
     reached_len: u64,
     coords: @[SymbolKey],
@@ -1271,9 +1207,9 @@ machine subject_coords_reached_loop(
                 true -> true,
                 false ->
                     match check_parent {
-                        false -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, start, byte_length, rel + 1u64, check_parent),
+                        false -> subject_coords_reached_loop(owners, owner_links, reached, reached_len, coords, start, byte_length, rel + 1u64, check_parent),
                         true -> {
-                            let olu: LookupIndex = lookup_owner_row(owners, owners_sorted, symbol_id);
+                            let olu: LookupIndex = lookup_owner_row(owners, owner_links, symbol_id);
                             let parent_hit: bool8 = match olu.found && olu.index < owners.length && owners[olu.index].has_parent {
                                 true -> family_position(reached, reached_len, owners[olu.index].parent).found,
                                 false -> false
@@ -1281,17 +1217,7 @@ machine subject_coords_reached_loop(
                             match parent_hit {
                                 true -> true,
                                 false ->
-                                    subject_coords_reached_loop(
-                                        owners,
-                                        owners_sorted,
-                                        reached,
-                                        reached_len,
-                                        coords,
-                                        start,
-                                        byte_length,
-                                        rel + 1u64,
-                                        check_parent
-                                    )
+                                    subject_coords_reached_loop(owners, owner_links, reached, reached_len, coords, start, byte_length, rel + 1u64, check_parent)
                             }
                         }
                     }
@@ -1303,7 +1229,7 @@ machine subject_coords_reached_loop(
 
 machine subject_is_reached(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     reached: @[SymbolKey],
     reached_len: u64,
     coords: @[SymbolKey],
@@ -1316,9 +1242,9 @@ machine subject_is_reached(
         true -> false,
         false ->
             match sel.subject_kind {
-                0u8 -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, false),
-                1u8 -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
-                2u8 -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
+                0u8 -> subject_coords_reached_loop(owners, owner_links, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, false),
+                1u8 -> subject_coords_reached_loop(owners, owner_links, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
+                2u8 -> subject_coords_reached_loop(owners, owner_links, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
                 _ -> false
             }
     };
@@ -1330,63 +1256,35 @@ data PushCallsOutcome [copy] {
     calls_len: u64;
 }
 
-machine push_conformance_realizations_loop(
+machine push_conformance_run_loop(
     conformances: @[ConformanceRealizationRow],
-    provider: SymbolKey,
-    head: SymbolKey,
-    index: u64,
-    calls: @mutable [SymbolKey],
-    calls_len: u64
-) -> PushCallsOutcome
-    requires index <= conformances.length
-    requires calls_len <= calls.length
-    ensures result.calls_len <= calls.length
-    terminates by conformances.length - index
-{
-    let outcome: PushCallsOutcome = match index < conformances.length {
-        false -> PushCallsOutcome { ok: true, calls_len: calls_len },
-        true -> {
-            let row: ConformanceRealizationRow = conformances[index];
-            match sym_eq(row.conformance_symbol, provider) || sym_eq(row.conformance_symbol, head) {
-                false -> push_conformance_realizations_loop(conformances, provider, head, index + 1u64, calls, calls_len),
-                true ->
-                    match calls_len < calls.length {
-                        false -> PushCallsOutcome { ok: false, calls_len: calls_len },
-                        true -> {
-                            calls[calls_len] = row.realization_machine;
-                            push_conformance_realizations_loop(conformances, provider, head, index + 1u64, calls, calls_len + 1u64)
-                        }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine push_conformance_run_sorted_loop(
-    conformances: @[ConformanceRealizationRow],
+    links: @[SymbolLinks],
     target: SymbolKey,
     index: u64,
     calls: @mutable [SymbolKey],
     calls_len: u64
 ) -> PushCallsOutcome
-    requires index <= conformances.length
     requires calls_len <= calls.length
     ensures result.calls_len <= calls.length
-    terminates by conformances.length - index
+    terminates by 18446744073709551615u64 - index
 {
     let outcome: PushCallsOutcome = match index < conformances.length {
         false -> PushCallsOutcome { ok: true, calls_len: calls_len },
         true -> {
             let row: ConformanceRealizationRow = conformances[index];
-            match sym_eq(row.conformance_symbol, target) {
-                false -> PushCallsOutcome { ok: true, calls_len: calls_len },
-                true ->
+            let next_index: u64 = match index < links.length {
+                true -> links[index].next_row,
+                false -> index
+            };
+            match {
+                next_index <= index -> PushCallsOutcome { ok: false, calls_len: calls_len },
+                !sym_eq(row.conformance_symbol, target) -> push_conformance_run_loop(conformances, links, target, next_index, calls, calls_len),
+                _ ->
                     match calls_len < calls.length {
                         false -> PushCallsOutcome { ok: false, calls_len: calls_len },
                         true -> {
                             calls[calls_len] = row.realization_machine;
-                            push_conformance_run_sorted_loop(conformances, target, index + 1u64, calls, calls_len + 1u64)
+                            push_conformance_run_loop(conformances, links, target, next_index, calls, calls_len + 1u64)
                         }
                     }
             }
@@ -1397,7 +1295,7 @@ machine push_conformance_run_sorted_loop(
 
 machine enqueue_provider_calls(
     conformances: @[ConformanceRealizationRow],
-    conformances_sorted: bool8,
+    conformance_links: @[SymbolLinks],
     sel: ProviderSelectionRow,
     calls: @mutable [SymbolKey],
     calls_len: u64
@@ -1426,28 +1324,24 @@ machine enqueue_provider_calls(
                     };
                     match c2_output.ok {
                         false -> c2_output,
-                        true ->
-                            match conformances_sorted {
-                                false ->
-                                    push_conformance_realizations_loop(conformances, sel.provider_symbol, sel.head_symbol, 0u64, calls, c2_output.calls_len),
-                                true -> {
-                                    let p_pos: u64 = lower_bound_conformance_row(conformances, sel.provider_symbol, 0u64, conformances.length);
-                                    let p_out: PushCallsOutcome = push_conformance_run_sorted_loop(
-                                        conformances,
-                                        sel.provider_symbol,
-                                        p_pos,
-                                        calls,
-                                        c2_output.calls_len
-                                    );
-                                    match !p_out.ok || sym_eq(sel.head_symbol, sel.provider_symbol) {
-                                        true -> p_out,
-                                        false -> {
-                                            let h_pos: u64 = lower_bound_conformance_row(conformances, sel.head_symbol, 0u64, conformances.length);
-                                            push_conformance_run_sorted_loop(conformances, sel.head_symbol, h_pos, calls, p_out.calls_len)
-                                        }
-                                    }
+                        true -> {
+                            let provider_start: u64 = first_row(conformance_links, sel.provider_symbol);
+                            let provider_calls: PushCallsOutcome = push_conformance_run_loop(
+                                conformances,
+                                conformance_links,
+                                sel.provider_symbol,
+                                provider_start,
+                                calls,
+                                c2_output.calls_len
+                            );
+                            match !provider_calls.ok || sym_eq(sel.head_symbol, sel.provider_symbol) {
+                                true -> provider_calls,
+                                false -> {
+                                    let head_start: u64 = first_row(conformance_links, sel.head_symbol);
+                                    push_conformance_run_loop(conformances, conformance_links, sel.head_symbol, head_start, calls, provider_calls.calls_len)
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -1461,8 +1355,9 @@ data FollowEdgesOutcome [copy] {
     calls_len: u64;
 }
 
-machine visit_machine_edges_loop(
+machine visit_machine_edges_run(
     edges: @[MachineRefEdge],
+    links: @[SymbolLinks],
     machine_sym: SymbolKey,
     index: u64,
     symbols: @mutable [SymbolKey],
@@ -1470,78 +1365,37 @@ machine visit_machine_edges_loop(
     calls: @mutable [SymbolKey],
     calls_len: u64
 ) -> FollowEdgesOutcome
-    requires index <= edges.length
     requires symbols_len <= symbols.length
     requires calls_len <= calls.length
     ensures result.symbols_len <= symbols.length
     ensures result.calls_len <= calls.length
-    terminates by edges.length - index
+    terminates by 18446744073709551615u64 - index
 {
     let outcome: FollowEdgesOutcome = match index < edges.length {
         false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
         true -> {
             let edge: MachineRefEdge = edges[index];
-            match sym_eq(edge.machine_symbol, machine_sym) {
-                false -> visit_machine_edges_loop(edges, machine_sym, index + 1u64, symbols, symbols_len, calls, calls_len),
-                true -> {
+            let next_index: u64 = match index < links.length {
+                true -> links[index].next_row,
+                false -> index
+            };
+            match {
+                next_index <= index -> FollowEdgesOutcome { ok: false, symbols_len: symbols_len, calls_len: calls_len },
+                !sym_eq(edge.machine_symbol, machine_sym) ->
+                    visit_machine_edges_run(edges, links, machine_sym, next_index, symbols, symbols_len, calls, calls_len),
+                _ -> {
                     let s_ins: InsertSymOutcome = insert_sorted_symbol(symbols, symbols_len, edge.referenced_symbol);
                     match s_ins.overflow {
                         true -> FollowEdgesOutcome { ok: false, symbols_len: s_ins.len, calls_len: calls_len },
                         false ->
                             match edge.is_call {
-                                false -> visit_machine_edges_loop(edges, machine_sym, index + 1u64, symbols, s_ins.len, calls, calls_len),
+                                false -> visit_machine_edges_run(edges, links, machine_sym, next_index, symbols, s_ins.len, calls, calls_len),
                                 true ->
                                     match calls_len < calls.length {
                                         false -> FollowEdgesOutcome { ok: false, symbols_len: s_ins.len, calls_len: calls_len },
                                         true -> {
                                             calls[calls_len] = edge.referenced_symbol;
-                                            visit_machine_edges_loop(edges, machine_sym, index + 1u64, symbols, s_ins.len, calls, calls_len + 1u64)
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine visit_machine_edges_sorted_run(
-    edges: @[MachineRefEdge],
-    machine_sym: SymbolKey,
-    index: u64,
-    symbols: @mutable [SymbolKey],
-    symbols_len: u64,
-    calls: @mutable [SymbolKey],
-    calls_len: u64
-) -> FollowEdgesOutcome
-    requires index <= edges.length
-    requires symbols_len <= symbols.length
-    requires calls_len <= calls.length
-    ensures result.symbols_len <= symbols.length
-    ensures result.calls_len <= calls.length
-    terminates by edges.length - index
-{
-    let outcome: FollowEdgesOutcome = match index < edges.length {
-        false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
-        true -> {
-            let edge: MachineRefEdge = edges[index];
-            match sym_eq(edge.machine_symbol, machine_sym) {
-                false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
-                true -> {
-                    let s_ins: InsertSymOutcome = insert_sorted_symbol(symbols, symbols_len, edge.referenced_symbol);
-                    match s_ins.overflow {
-                        true -> FollowEdgesOutcome { ok: false, symbols_len: s_ins.len, calls_len: calls_len },
-                        false ->
-                            match edge.is_call {
-                                false -> visit_machine_edges_sorted_run(edges, machine_sym, index + 1u64, symbols, s_ins.len, calls, calls_len),
-                                true ->
-                                    match calls_len < calls.length {
-                                        false -> FollowEdgesOutcome { ok: false, symbols_len: s_ins.len, calls_len: calls_len },
-                                        true -> {
-                                            calls[calls_len] = edge.referenced_symbol;
-                                            visit_machine_edges_sorted_run(edges, machine_sym, index + 1u64, symbols, s_ins.len, calls, calls_len + 1u64)
+                                            visit_machine_edges_run(edges, links, machine_sym, next_index, symbols, s_ins.len, calls, calls_len + 1u64)
                                         }
                                     }
                             }
@@ -1561,7 +1415,7 @@ data FollowCallsOutcome [copy] {
 
 machine follow_calls_dfs_loop(
     edges: @[MachineRefEdge],
-    edges_sorted: bool8,
+    edge_links: @[SymbolLinks],
     symbols: @mutable [SymbolKey],
     symbols_len: u64,
     visited: @mutable [SymbolKey],
@@ -1592,15 +1446,10 @@ machine follow_calls_dfs_loop(
                     },
                 false ->
                     match !symbol_insertion.inserted {
-                        true -> follow_calls_dfs_loop(edges, edges_sorted, symbols, symbols_len, visited, visited_len, calls, next_calls),
+                        true -> follow_calls_dfs_loop(edges, edge_links, symbols, symbols_len, visited, visited_len, calls, next_calls),
                         false -> {
-                            let step: FollowEdgesOutcome = match edges_sorted {
-                                false -> visit_machine_edges_loop(edges, callee, 0u64, symbols, symbols_len, calls, next_calls),
-                                true -> {
-                                    let e_pos: u64 = lower_bound_edge_row(edges, callee, 0u64, edges.length);
-                                    visit_machine_edges_sorted_run(edges, callee, e_pos, symbols, symbols_len, calls, next_calls)
-                                }
-                            };
+                            let start: u64 = first_row(edge_links, callee);
+                            let step: FollowEdgesOutcome = visit_machine_edges_run(edges, edge_links, callee, start, symbols, symbols_len, calls, next_calls);
                             match step.ok && symbol_insertion.len == visited_len + 1u64 && 1048577u64 * (visited.length - symbol_insertion.len) + step.calls_len < 1048577u64 * (visited.length - visited_len) + calls_len {
                                 false -> FollowCallsOutcome {
                                         ok: false,
@@ -1608,7 +1457,7 @@ machine follow_calls_dfs_loop(
                                         visited_len: symbol_insertion.len
                                     },
                                 true ->
-                                    follow_calls_dfs_loop(edges, edges_sorted, symbols, step.symbols_len, visited, symbol_insertion.len, calls, step.calls_len)
+                                    follow_calls_dfs_loop(edges, edge_links, symbols, step.symbols_len, visited, symbol_insertion.len, calls, step.calls_len)
                             }
                         }
                     }
@@ -1626,9 +1475,9 @@ data MarkProvidersOutcome [copy] {
 
 machine mark_reached_providers_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     conformances: @[ConformanceRealizationRow],
-    conformances_sorted: bool8,
+    conformance_links: @[SymbolLinks],
     coords: @[SymbolKey],
     reached: @[SymbolKey],
     reached_len: u64,
@@ -1654,9 +1503,9 @@ machine mark_reached_providers_loop(
                 true ->
                     mark_reached_providers_loop(
                         owners,
-                        owners_sorted,
+                        owner_links,
                         conformances,
-                        conformances_sorted,
+                        conformance_links,
                         coords,
                         reached,
                         reached_len,
@@ -1668,13 +1517,13 @@ machine mark_reached_providers_loop(
                         calls_len
                     ),
                 false ->
-                    match subject_is_reached(owners, owners_sorted, reached, reached_len, coords, selections[index]) {
+                    match subject_is_reached(owners, owner_links, reached, reached_len, coords, selections[index]) {
                         false ->
                             mark_reached_providers_loop(
                                 owners,
-                                owners_sorted,
+                                owner_links,
                                 conformances,
-                                conformances_sorted,
+                                conformance_links,
                                 coords,
                                 reached,
                                 reached_len,
@@ -1687,15 +1536,15 @@ machine mark_reached_providers_loop(
                             ),
                         true -> {
                             used[index] = true;
-                            let enq: PushCallsOutcome = enqueue_provider_calls(conformances, conformances_sorted, selections[index], calls, calls_len);
+                            let enq: PushCallsOutcome = enqueue_provider_calls(conformances, conformance_links, selections[index], calls, calls_len);
                             match enq.ok {
                                 false -> MarkProvidersOutcome { ok: false, added: added + 1u64, calls_len: enq.calls_len },
                                 true ->
                                     mark_reached_providers_loop(
                                         owners,
-                                        owners_sorted,
+                                        owner_links,
                                         conformances,
-                                        conformances_sorted,
+                                        conformance_links,
                                         coords,
                                         reached,
                                         reached_len,
@@ -1732,11 +1581,11 @@ machine checked_add_u64(
 
 machine reached_providers_fixpoint_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool8,
+    owner_links: @[SymbolLinks],
     conformances: @[ConformanceRealizationRow],
-    conformances_sorted: bool8,
+    conformance_links: @[SymbolLinks],
     edges: @[MachineRefEdge],
-    edges_sorted: bool8,
+    edge_links: @[SymbolLinks],
     coords: @[SymbolKey],
     overrides: @[ProviderSelectionRow],
     defaults: @[ProviderSelectionRow],
@@ -1760,15 +1609,15 @@ machine reached_providers_fixpoint_loop(
     requires calls.length <= 1048576u64
     terminates by rem_unmatched
 {
-    let exp: InsertSymOutcome = expand_all_symbols_loop(owners, owners_sorted, @symbols[..], 0u64, symbols_len, reached, reached_len);
+    let exp: InsertSymOutcome = expand_all_symbols_loop(owners, owner_links, @symbols[..], 0u64, symbols_len, reached, reached_len);
     let outcome: bool8 = match exp.overflow {
         true -> false,
         false -> {
             let m_ov: MarkProvidersOutcome = mark_reached_providers_loop(
                 owners,
-                owners_sorted,
+                owner_links,
                 conformances,
-                conformances_sorted,
+                conformance_links,
                 coords,
                 @reached[..],
                 exp.len,
@@ -1784,9 +1633,9 @@ machine reached_providers_fixpoint_loop(
                 true -> {
                     let m_def: MarkProvidersOutcome = mark_reached_providers_loop(
                         owners,
-                        owners_sorted,
+                        owner_links,
                         conformances,
-                        conformances_sorted,
+                        conformance_links,
                         coords,
                         @reached[..],
                         exp.len,
@@ -1813,7 +1662,7 @@ machine reached_providers_fixpoint_loop(
                                                 true -> {
                                                     let follow_calls_outcome: FollowCallsOutcome = follow_calls_dfs_loop(
                                                         edges,
-                                                        edges_sorted,
+                                                        edge_links,
                                                         symbols,
                                                         symbols_len,
                                                         visited,
@@ -1826,11 +1675,11 @@ machine reached_providers_fixpoint_loop(
                                                         true ->
                                                             reached_providers_fixpoint_loop(
                                                                 owners,
-                                                                owners_sorted,
+                                                                owner_links,
                                                                 conformances,
-                                                                conformances_sorted,
+                                                                conformance_links,
                                                                 edges,
-                                                                edges_sorted,
+                                                                edge_links,
                                                                 coords,
                                                                 overrides,
                                                                 defaults,
@@ -1884,13 +1733,14 @@ machine count_true_loop(
     outcome
 }
 
-// Mirrors `References::reached_providers`, including the O(1) empty-provider
-// fast path and O(log N + outdeg) binary search on sorted `owners`,
-// `conformances`, and `edges` tables (with seamless linear fallback if unsorted).
+// Build indexes once and reuse them throughout the provider fixpoint.
 public machine filter_reached_providers(
     owners: @[SymbolOwnerRow],
     conformances: @[ConformanceRealizationRow],
     edges: @[MachineRefEdge],
+    owner_links: @mutable [SymbolLinks],
+    conformance_links: @mutable [SymbolLinks],
+    edge_links: @mutable [SymbolLinks],
     coords: @[SymbolKey],
     overrides: @[ProviderSelectionRow],
     defaults: @[ProviderSelectionRow],
@@ -1909,32 +1759,27 @@ public machine filter_reached_providers(
     let outcome: ReachedProvidersOutcome = match overrides.length == 0u64 && defaults.length == 0u64 {
         true -> ReachedProvidersOutcome { ok: true, override_count: 0u64, default_count: 0u64 },
         false ->
-            match visited.length > 1048576u64 || calls.length > 1048576u64 {
+            match visited.length > 1048576u64 || calls.length > 1048576u64 || owners.length > owner_links.length || conformances.length > conformance_links.length
+                    || edges.length > edge_links.length {
                 true -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
                 false -> {
                     let total_sum: CheckedU64 = checked_add_u64(overrides.length, defaults.length);
                     match !total_sum.ok {
                         true -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
                         false -> {
-                            let owners_sorted: bool8 = match owners.length <= 1u64 {
-                                true -> true,
-                                false -> owners_sorted_loop(owners, 1u64)
-                            };
-                            let conformances_sorted: bool8 = match conformances.length <= 1u64 {
-                                true -> true,
-                                false -> conformances_sorted_loop(conformances, 1u64)
-                            };
-                            let edges_sorted: bool8 = match edges.length <= 1u64 {
-                                true -> true,
-                                false -> edges_sorted_loop(edges, 1u64)
-                            };
+                            clear_heads(owner_links, owner_links.length);
+                            clear_heads(conformance_links, conformance_links.length);
+                            clear_heads(edge_links, edge_links.length);
+                            index_owners(owners, owner_links, owners.length);
+                            index_conformances(conformances, conformance_links, conformances.length);
+                            index_edges(edges, edge_links, edges.length);
                             let reached_providers_fixpoint_succeeded: bool8 = reached_providers_fixpoint_loop(
                                 owners,
-                                owners_sorted,
+                                @owner_links[..],
                                 conformances,
-                                conformances_sorted,
+                                @conformance_links[..],
                                 edges,
-                                edges_sorted,
+                                @edge_links[..],
                                 coords,
                                 overrides,
                                 defaults,

@@ -159,10 +159,16 @@ public machine test_reached_providers_transitive_closure()
     mutable visited: [|constants_validation|::SymbolKey; 16];
     mutable calls: [|constants_validation|::SymbolKey; 16];
 
+    mutable owner_links: [|constants_validation|::SymbolLinks; 2];
+    mutable conformance_links: [|constants_validation|::SymbolLinks; 2];
+    mutable edge_links: [|constants_validation|::SymbolLinks; 2];
     let reached_providers_outcome: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @defaults[..],
@@ -208,10 +214,16 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
     mutable visited: [|constants_validation|::SymbolKey; 8];
     mutable calls: [|constants_validation|::SymbolKey; 8];
 
+    mutable owner_links: [|constants_validation|::SymbolLinks; 2];
+    mutable conformance_links: [|constants_validation|::SymbolLinks; 2];
+    mutable edge_links: [|constants_validation|::SymbolLinks; 2];
     let reached_providers_outcome: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @defaults[..],
@@ -261,10 +273,16 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     mutable visited: [|constants_validation|::SymbolKey; 320];
     mutable calls: [|constants_validation|::SymbolKey; 320];
 
+    mutable owner_links: [|constants_validation|::SymbolLinks; 2];
+    mutable conformance_links: [|constants_validation|::SymbolLinks; 2];
+    mutable edge_links: [|constants_validation|::SymbolLinks; 300];
     let wide_out: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @defaults[..],
@@ -290,6 +308,9 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
         @owners[..],
         @conformances[..],
         @edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @defaults[..],
@@ -340,7 +361,7 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     }
 }
 
-public machine test_heapsort_receipt_validation_and_unsorted_fallback()
+public machine test_heapsort_receipt_validation_and_unsorted_provider_index()
     satisfies CompileTimeConstantsValidationTests::run
     crashes? Trap
 {
@@ -365,7 +386,7 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     require_true(|constants_validation|::validate_constant_receipts(7u64, @declarations[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_ERR_VALUE_MISMATCH);
     receipts[47u64].decoded_encoding_hash = 1000u64 + 0u64;
 
-    // Unsorted owners/conformances/edges fallback still reaches transitive providers accurately.
+    // Indexing unsorted owners, conformances and edges reaches transitive providers accurately.
     let req_a: |constants_validation|::SymbolKey = |constants_validation|::sym_key(50u32, 1u64);
     let req_b: |constants_validation|::SymbolKey = |constants_validation|::sym_key(10u32, 1u64);
     let tr_a: |constants_validation|::SymbolKey = |constants_validation|::sym_key(60u32, 1u64);
@@ -416,10 +437,16 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     mutable visited: [|constants_validation|::SymbolKey; 16];
     mutable calls: [|constants_validation|::SymbolKey; 16];
 
+    mutable owner_links: [|constants_validation|::SymbolLinks; 2];
+    mutable conformance_links: [|constants_validation|::SymbolLinks; 2];
+    mutable edge_links: [|constants_validation|::SymbolLinks; 2];
     let reached_providers_outcome: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @unsorted_owners[..],
         @unsorted_confs[..],
         @unsorted_edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @defaults[..],
