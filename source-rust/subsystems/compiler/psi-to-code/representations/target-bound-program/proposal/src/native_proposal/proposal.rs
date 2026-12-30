@@ -544,7 +544,8 @@ fn project_callback_occurrences(
                             ),
                     ]
                 })?;
-            let Some((plan, row)) = selected.selected_requirement_row(requirement) else {
+            let Some((plan_index, row)) = selected.selected_requirement_coordinate(requirement)
+            else {
                 if native_bindings
                     .rows
                     .iter()
@@ -577,6 +578,7 @@ fn project_callback_occurrences(
                 ..
             } = &row.binding
             {
+                let plan = &selected.plans()[plan_index];
                 let machine = selected
                     .specialized_requirement_row(requirement)
                     .map_or_else(
@@ -596,7 +598,7 @@ fn project_callback_occurrences(
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                     ]);
                 }
-                let plan_digest = selected.plan_digest_for(plan);
+                let plan_digest = selected.plan_digests()[plan_index];
                 let mut adapters = checked_adapters.iter().filter(|adapter| {
                     adapter.requirement_identity.as_ref() == requirement
                         && adapter.selected_requirement_identity.as_ref()

@@ -22,7 +22,7 @@ pub struct ProviderRealizationInventory {
 
 /// An independently compiled provider module supplying one selected plan.
 pub struct IndependentProviderModule<'a> {
-    pub plan_digest: build_providers::plans::ProviderPlanDigest, // Matches `SelectedProviderPlanFacts::plan_digest_for`.
+    pub plan_digest: build_providers::plans::ProviderPlanDigest, // Full identity of the independently compiled plan.
     pub module: &'a terminal_psi::TerminalModule, // Independent component's own Terminal module.
     pub candidates: Vec<(std::sync::Arc<str>, semantic_vocabulary::MachineId)>, // `(requirement_text, implementing_machine)` rows.
     pub outgoing_requirements: Vec<std::sync::Arc<str>>, // Declared outgoing provider slots; any undeclared inventory edge fails closed.
@@ -334,22 +334,27 @@ pub fn validate_provider_composition_with_analyses(
 
     // Index each selected slot by its candidates' requirement text once, so a
     // reached boundary looks up its slots instead of rescanning every candidate.
-    let mut requirement_slots = candidates
-        .iter()
-        .flat_map(|matched| {
-            matched.candidates.iter().filter_map(|candidate| {
-                let requirement = module.identities.text(candidate.requirement_identity)?;
-                Some((requirement, matched.selected))
-            })
-        })
-        .collect::<Vec<_>>();
-    for entry in independent {
-        if let Some((plan, _)) = selected
-            .plans_with_digests()
-            .find(|(_, digest)| *digest == entry.plan_digest)
-        {
-            for (requirement, _) in &entry.candidates {
-                requirement_slots.push((requirement.as_ref(), plan));
+    let mut requirement_slots = Vec::new();
+    for matched in &candidates {
+        let index = selected
+            .plan_index_of(matched.selected)
+            .ok_or("checked candidate lost its selected provider plan")?;
+        for candidate in &matched.candidates {
+            if let Some(requirement) = module.identities.text(candidate.requirement_identity) {
+                requirement_slots.push((requirement, index));
+            }
+        }
+    }
+    if !independent.is_empty() {
+        for (index, &digest) in selected.plan_digests().iter().enumerate() {
+            let first = independent_by_digest.partition_point(|&(known, _)| known < digest);
+            for &(_, position) in independent_by_digest[first..]
+                .iter()
+                .take_while(|&&(known, _)| known == digest)
+            {
+                for (requirement, _) in &independent[position].candidates {
+                    requirement_slots.push((requirement.as_ref(), index));
+                }
             }
         }
     }
@@ -357,39 +362,30 @@ pub fn validate_provider_composition_with_analyses(
         if !requirement_slots.is_sorted_by_key(|(requirement, _)| *requirement) {
             requirement_slots.sort_by_key(|(requirement, _)| *requirement);
         }
-        requirement_slots
-            .dedup_by(|left, right| left.0 == right.0 && std::ptr::eq(left.1, right.1));
+        requirement_slots.dedup();
     }
 
     let resolve_slot = |requirement: &str| -> Result<Option<SynchronousBoundaryTarget>, String> {
         let first = requirement_slots.partition_point(|(text, _)| *text < requirement);
-        let mut slot: Option<&ProviderPlan> = None;
-        for &(_, plan) in requirement_slots[first..]
+        let mut slot = selected
+            .selected_requirement_coordinate(requirement)
+            .map(|(index, _)| index);
+        for &(_, index) in requirement_slots[first..]
             .iter()
             .take_while(|(text, _)| *text == requirement)
         {
-            match slot {
-                None => slot = Some(plan),
-                Some(existing) if std::ptr::eq(existing, plan) => {}
-                Some(_) => {
-                    return Err(format!(
-                        "invoked requirement `{requirement}` has competing selected slots"
-                    ));
-                }
+            if slot.is_some_and(|existing| existing != index) {
+                return Err(format!(
+                    "invoked requirement `{requirement}` has competing selected slots"
+                ));
             }
+            slot = Some(index);
         }
-        if let Some((plan, _)) = selected.selected_requirement_row(requirement) {
-            match slot {
-                None => slot = Some(plan),
-                Some(existing) if std::ptr::eq(existing, plan) => {}
-                Some(_) => {
-                    return Err(format!(
-                        "invoked requirement `{requirement}` has competing selected slots"
-                    ));
-                }
-            }
-        }
-        Ok(slot.map(|plan| slot_target(selected, plan, requirement)))
+        Ok(slot.map(|index| SynchronousBoundaryTarget::Selected {
+            plan: selected.plan_digests()[index],
+            requirement: Some(std::sync::Arc::from(requirement)),
+            label: std::sync::Arc::from(selected.plans()[index].name.as_ref()),
+        }))
     };
 
     let candidates_by_row: Option<Vec<(usize, usize, usize)>> = if candidates.len() > 8 {
@@ -424,8 +420,10 @@ pub fn validate_provider_composition_with_analyses(
         };
         let mut targets = Vec::new();
         let mut direct_entries = Vec::new();
+        let plan_index = selected.plan_index_of(plan)
+            .ok_or_else(|| failure("checked row lost its selected provider plan".into()))?;
+        let target_digest = selected.plan_digests()[plan_index];
         if !independent.is_empty()
-            && let target_digest = selected.plan_digest_for(plan)
             && let pos = independent_by_digest.partition_point(|&(digest, _)| digest < target_digest)
             && let Some(&(_, position)) = independent_by_digest
                 .get(pos)
@@ -535,18 +533,6 @@ pub(crate) fn validate_synchronous_calls_with_analyses(
     analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<(), String> {
     validate_provider_composition_with_analyses(artifact.module(), selected, &[], analyses)
-}
-
-fn slot_target(
-    selected: &build_providers::selections::SelectedProviderPlanFacts,
-    plan: &build_providers::plans::ProviderPlan,
-    requirement: &str,
-) -> SynchronousBoundaryTarget {
-    SynchronousBoundaryTarget::Selected {
-        plan: selected.plan_digest_for(plan),
-        requirement: Some(std::sync::Arc::from(requirement)),
-        label: std::sync::Arc::from(plan.name.as_ref()),
-    }
 }
 
 pub fn matching_folded_constant_dependencies<'plan>(
