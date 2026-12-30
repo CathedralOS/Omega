@@ -113,6 +113,7 @@ mod member_lookup;
 #[path = "expressions/openings_and_records.rs"]
 mod openings_and_records;
 mod parallel_bodies;
+mod parallel_signatures;
 mod type_pool_overlay;
 use type_pool_overlay::{TypePoolOverlay, TyperTables};
 #[path = "expressions/patterns.rs"]
@@ -1305,29 +1306,33 @@ impl<'input> SideTableTyper<'input> {
 
     fn bind_symbol_type(&mut self, symbol: SymbolId, type_id: TypeId) {
         let slot = symbol.zero_based_index();
-        self.typed.symbol_types.ensure_slot_capacity(slot + 1);
-        if self.typed.sym_storage_usage.len() <= slot {
-            self.typed.sym_storage_usage.resize(slot + 1, 0);
-        }
-        let _ = self.typed.bind_symbol_type(slot as u32, type_id);
         if let Some(overlay) = &mut self.parallel_overlay {
+            overlay.symbols.append((slot as u32, type_id.raw()));
             overlay
                 .writes
                 .append(parallel_bodies::BodyWrite::SymbolType {
                     symbol_slot: slot as u32,
                     type_id,
                 });
+            return;
         }
+        self.typed.symbol_types.ensure_slot_capacity(slot + 1);
+        if self.typed.sym_storage_usage.len() <= slot {
+            self.typed.sym_storage_usage.resize(slot + 1, 0);
+        }
+        let _ = self.typed.bind_symbol_type(slot as u32, type_id);
     }
 
     #[inline]
     fn bind_item_type_recorded(&mut self, slot: u32, type_id: TypeId) {
-        let _ = self.typed.bind_item_type(slot, type_id);
         if let Some(overlay) = &mut self.parallel_overlay {
             overlay
                 .writes
                 .append(parallel_bodies::BodyWrite::ItemType { slot, type_id });
+            overlay.items.append((slot, type_id.raw()));
+            return;
         }
+        let _ = self.typed.bind_item_type(slot, type_id);
     }
 
     #[inline]
@@ -1361,7 +1366,40 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn symbol_type(&self, symbol: SymbolId) -> Option<TypeId> {
-        self.typed.symbol_type(symbol.zero_based_index() as u32)
+        let slot = symbol.zero_based_index() as u32;
+        if let Some(overlay) = &self.parallel_overlay {
+            return overlay
+                .symbols
+                .storage_slice()
+                .iter()
+                .rev()
+                .find(|entry| entry.0 == slot)
+                .and_then(|entry| TypeId::new(entry.1))
+                .or_else(|| overlay.base_typed.symbol_type(slot));
+        }
+        self.typed.symbol_type(slot)
+    }
+
+    fn read_item_type(&self, slot: u32) -> Option<TypeId> {
+        if let Some(overlay) = &self.parallel_overlay {
+            return overlay
+                .items
+                .storage_slice()
+                .iter()
+                .rev()
+                .find(|entry| entry.0 == slot)
+                .and_then(|entry| TypeId::new(entry.1))
+                .or_else(|| overlay.base_typed.item_type(slot));
+        }
+        self.typed.item_type(slot)
+    }
+
+    // Only declaration passes publish trait relations. Domain writes
+    // are recorded separately and never change the inheritance graph.
+    fn declaration_tables(&self) -> &TypedSideTable {
+        self.parallel_overlay
+            .as_ref()
+            .map_or(&self.typed, |overlay| overlay.base_typed)
     }
 
     // Record a nominal data name; if two distinct symbols share the same name (globally

@@ -250,9 +250,8 @@ pub(super) fn is_builtin_type_spelling_candidate(name: &str) -> bool {
     }
 }
 
-/// Lowers any Omega builtin type spelling, including `Unit`, `char`, `address`,
-/// `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
-pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
+/// Builtins whose IDs are fixed before signature lowering starts.
+pub(super) fn fixed_builtin_type(name: &str) -> Option<TypeId> {
     match name {
         "unit" | "Unit" => Some(TypeId::UNIT),
         "bool" | "Prop" => Some(TypeId::BOOL),
@@ -271,6 +270,17 @@ pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<
         "address" => Some(TypeId::ADDRESS),
         "f32" => Some(TypeId::F32),
         "f64" => Some(TypeId::F64),
+        _ => None,
+    }
+}
+
+/// Lowers any Omega builtin type spelling, including `Unit`, `char`, `address`,
+/// `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
+pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
+    if let Some(fixed) = fixed_builtin_type(name) {
+        return Some(fixed);
+    }
+    match name {
         "i" => Some(pool.intern(TypeKind::Int, 1, 0, 1)),
         "u" => Some(pool.intern(TypeKind::Int, 0, 0, 1)),
         _ if let Some(digits) = name.strip_prefix("bool") => {

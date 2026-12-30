@@ -231,6 +231,7 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         declaration: ItemHandle,
         trait_def: &'input TraitDefinition,
+        prepared: &[TypeId],
         symbol: Option<SymbolId>,
     ) {
         let owner_sym = symbol.map_or(0, SymbolId::raw);
@@ -286,8 +287,14 @@ impl<'input> SideTableTyper<'input> {
         let mut methods = Vec::new();
         for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
             let signature = self.ast.items.state_signature(sig_handle);
-            let (signature_type, method_generic_owner) =
-                self.lower_state_signature_type_with_owner(signature, signature.name.source_span());
+            let (signature_type, method_generic_owner) = if prepared.is_empty() {
+                self.lower_state_signature_type_with_owner(signature, signature.name.source_span())
+            } else {
+                (
+                    prepared[methods.len()],
+                    Self::signature_generic_owner(signature.name.source_span()),
+                )
+            };
             let parameter_domains = self
                 .ast
                 .items

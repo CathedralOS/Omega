@@ -254,46 +254,32 @@ impl<'input> SideTableTyper<'input> {
 
         // Second pass: lower full signatures for data fields/variants, traits,
         // capabilities, domains, propositions, measures, constants, and machines.
-        for &item_handle in &self.ast.roots.items {
-            let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
-            let item_slot = self.dense_index.item_slot(item_handle);
-            match self.ast.items.item(item_handle) {
-                Item::TypeAlias(_) => {}
-                Item::Data(data) => self.type_data_declaration(data, symbol),
-                Item::Const(constant) => self.type_const_declaration(constant, symbol, item_slot),
-                Item::Trait(trait_def) => {
-                    self.type_trait_declaration(item_handle, trait_def, symbol)
-                }
-                Item::Capability(capability) => self.type_capability_declaration(capability),
-                Item::Domain(domain) => self.type_domain_declaration(domain, symbol),
-                Item::Measure(measure) => self.type_measure_declaration(measure, symbol, item_slot),
-                Item::Conformance(_) | Item::Package(_) | Item::Use(_) | Item::Machine(_) => {}
-            }
-        }
+        let nominal: Vec<_> = self
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .filter(|&item| !matches!(self.ast.items.item(item), Item::Machine(_)))
+            .collect();
+        self.lower_signatures(&nominal);
         // An applied callback names a trait member even when the trait follows the machine.
-        let mut parallel_decl_machines: Vec<(&'input Machine, Option<SymbolId>, Option<u32>)> =
-            Vec::new();
-        let mut serial_decl_machines: Vec<(&'input Machine, Option<SymbolId>, Option<u32>)> =
-            Vec::new();
-        for &item_handle in &self.ast.roots.items {
-            if let Item::Machine(machine) = self.ast.items.item(item_handle) {
-                let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
-                let item_slot = self.dense_index.item_slot(item_handle);
-                if symbol
-                    .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
-                    .is_some()
-                {
-                    serial_decl_machines.push((machine, symbol, item_slot));
-                } else {
-                    parallel_decl_machines.push((machine, symbol, item_slot));
-                }
-            }
-        }
-        for (machine, symbol, item_slot) in parallel_decl_machines {
-            self.type_machine_declaration(machine, symbol, item_slot);
-        }
-        for (machine, symbol, item_slot) in serial_decl_machines {
-            self.type_machine_declaration(machine, symbol, item_slot);
+        let (machines, attached): (Vec<_>, Vec<_>) = self
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .filter(|&item| matches!(self.ast.items.item(item), Item::Machine(_)))
+            .partition(|&item| {
+                self.resolved
+                    .item_symbol(self.dense_index, item)
+                    .and_then(|symbol| self.resolved.attached_owner(symbol))
+                    .is_none()
+            });
+        self.lower_signatures(&machines);
+        for item in attached {
+            self.publish_signature(item, &[]);
         }
         // Third pass: check conformances after all traits, data, and machines are registered
         // so forward-declared traits (e.g. `IssuedBy satisfies AccessPolicy` before `trait AccessPolicy`)
@@ -348,5 +334,27 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         self.check_boundary_retained_custody();
+    }
+    pub(super) fn publish_signature(&mut self, item_handle: ItemHandle, prepared: &[TypeId]) {
+        let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+        let item_slot = self.dense_index.item_slot(item_handle);
+        match self.ast.items.item(item_handle) {
+            Item::TypeAlias(_) => {}
+            Item::Data(data) => self.type_data_declaration(data, symbol),
+            Item::Const(constant) => self.type_const_declaration(constant, symbol, item_slot),
+            Item::Trait(trait_def) => {
+                self.type_trait_declaration(item_handle, trait_def, prepared, symbol)
+            }
+            Item::Capability(capability) => self.type_capability_declaration(capability),
+            Item::Domain(domain) => self.type_domain_declaration(domain, symbol),
+            Item::Measure(measure) => self.type_measure_declaration(measure, symbol, item_slot),
+            Item::Conformance(_) | Item::Package(_) | Item::Use(_) => {}
+            Item::Machine(machine) => self.publish_machine_declaration(
+                machine,
+                symbol,
+                item_slot,
+                prepared.first().copied(),
+            ),
+        }
     }
 }

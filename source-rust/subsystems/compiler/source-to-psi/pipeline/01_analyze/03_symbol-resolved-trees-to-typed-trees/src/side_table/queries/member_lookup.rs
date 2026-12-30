@@ -642,7 +642,7 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn trait_inherits_or_equals(&self, concrete: SymbolId, required: SymbolId) -> bool {
-        self.typed
+        self.declaration_tables()
             .qualifications
             .inherits(concrete.raw(), required.raw())
     }
