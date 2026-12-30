@@ -4,6 +4,14 @@
 use super::{program, support};
 
 #[test]
+fn primitive_field_read_on_one_match_arm_keeps_the_affine_local_live() {
+    let source =
+        include_str!("../../fixtures/ownership/pass/affine_field_read_after_branch/main.omg");
+    let (output, report) = program::invoke(source, &["--check", "--verify"]);
+    assert!(output.status.success(), "{report}");
+}
+
+#[test]
 fn unchanged_records_cross_nested_states_when_interpreted_and_built() {
     program::assert_fixture_silent_return(
         &support::repository_root()

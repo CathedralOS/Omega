@@ -845,7 +845,8 @@ fn visit_operation_inputs(
             structural_arguments,
             ..
         } => structural_arguments.iter().for_each(argument),
-        OperationKind::ReleaseReference { source, path }
+        OperationKind::PrimitiveScalarRead { source, path }
+        | OperationKind::ReleaseReference { source, path }
         | OperationKind::StructuralLeafCopy { source, path } => visit(*source, path),
         OperationKind::ActivateTaskRegister {
             gdt,
@@ -1020,7 +1021,6 @@ fn visit_operation_inputs(
         | OperationKind::EstablishZeroedStructural {}
         | OperationKind::EstablishStructuralLocal {}
         | OperationKind::EstablishPrimitiveLocal { .. }
-        | OperationKind::PrimitiveScalarRead { .. }
         | OperationKind::EstablishScalarCase { .. }
         | OperationKind::EstablishByteSequenceLiteral { .. }
         | OperationKind::EstablishTrivialAffineLocal { .. }

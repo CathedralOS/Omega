@@ -1,0 +1,17 @@
+data Work {
+    value: u64;
+}
+
+public machine check(
+    input: u64
+) -> bool8
+    reaches none
+{
+    mutable work: Work;
+    work.value = input;
+    let ok: bool8 = match {
+        work.value == 0 -> false,
+        _ -> work.value > 1
+    };
+    ok
+}
