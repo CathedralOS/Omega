@@ -1,0 +1,1422 @@
+// Positive and fail-closed negative twin tests for `pm_review_driver`
+// (`candidate_driver.omg` + `inspect_driver.omg`).
+
+use candidate_driver.omg;
+use inspect_driver.omg;
+use {package_manager_review_candidate}/bundled_review_store.omg;
+use {package_manager_review_candidate}/candidate.omg;
+use {package_manager_review_candidate}/records/review_set.omg;
+use {package_manager_review_inspect}/inspect_packages.omg;
+use {package_manager_review_inspect}/policy/policy_authority_render.omg;
+use {package_manager_review_inspect}/policy/policy_baseline_render.omg;
+use {package_manager_review_inspect}/policy/policy_sections_render.omg;
+use {package_manager_review_inspect}/reports/package_report.omg;
+use {package_manager_review_inspect}/reports/package_report_render.omg;
+use {package_manager_review_inspect}/reports/rendering.omg;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg;
+use {package_manager_transaction_review_and_state}/source_review_render.omg;
+use {package_review_decision}/document/document.omg as review_document;
+use {package_review_decision}/model/decision_model.omg;
+use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
+use {pm_review_document_and_report}/review_document_and_report.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ReviewDriverTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest32(
+    seed: u8
+) -> [u8; 32]
+    reaches none
+{
+    mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
+    _ = fill_digest(@mutable digest, seed, 0u64);
+    digest
+
+    machine fill_digest(
+        target: @mutable [u8; 32],
+        base: u8,
+        index: u64
+    ) -> bool8
+        requires index <= 32u64
+        terminates by 32u64 - index
+        reaches none
+    {
+        let done: bool8 = match index < 32u64 {
+            false -> true,
+            true -> {
+                target [index] = base ^ (index as u8);
+                fill_digest(target, base, index + 1u64)
+            }
+        };
+        done
+    }
+}
+
+machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool8
+    reaches none
+{
+    scan_digests(left, right, 0u64)
+
+    machine scan_digests(
+        first: @[u8; 32],
+        second: @[u8; 32],
+        index: u64
+    ) -> bool8
+        requires index <= 32u64
+        terminates by 32u64 - index
+        reaches none
+    {
+        let matched: bool8 = match index < 32u64 {
+            false -> true,
+            true ->
+                match first[index] == second[index] {
+                    false -> false,
+                    true -> scan_digests(first, second, index + 1u64)
+                }
+        };
+        matched
+    }
+}
+
+machine contains_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8
+    reaches none
+{
+    let found: bool8 = match {
+        needle.length == 0u64 -> true,
+        needle.length > haystack.length -> false,
+        _ -> scan_positions(haystack, needle, 0u64)
+    };
+    found
+
+    machine match_at(
+        text: @[u8],
+        pattern: @[u8],
+        start: u64,
+        offset: u64
+    ) -> bool8
+        requires start <= text.length, pattern.length <= text.length - start, offset <= pattern.length
+        terminates by pattern.length - offset
+        reaches none
+    {
+        let matched: bool8 = match offset < pattern.length {
+            false -> true,
+            true ->
+                match text[start + offset] == pattern[offset] {
+                    false -> false,
+                    true -> match_at(text, pattern, start, offset + 1u64)
+                }
+        };
+        matched
+    }
+
+    machine scan_positions(
+        text: @[u8],
+        pattern: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= text.length
+        terminates by text.length - position
+        reaches none
+    {
+        let found_here: bool8 = match pattern.length <= text.length - position && position < text.length {
+            false -> false,
+            true ->
+                match match_at(text, pattern, position, 0u64) {
+                    true -> true,
+                    false -> scan_positions(text, pattern, position + 1u64)
+                }
+        };
+        found_here
+    }
+}
+
+machine append_pool_text(
+    pool: @mutable [u8],
+    cursor: @mutable u64,
+    text: @[u8]
+) -> |rendering|::TextSpan
+    reaches none
+{
+    let start: u64 = $cursor;
+    let outcome: |rendering|::TextSpan = match start <= pool.length && text.length <= pool.length - start {
+        false -> |rendering|::TextSpan { start: 0u64, len: 0u64 },
+        true -> {
+            _ = copy_into(pool, start, text, 0u64);
+            $cursor = start + text.length;
+            |rendering|::TextSpan { start: start, len: text.length }
+        }
+    };
+    outcome
+
+    machine copy_into(
+        destination: @mutable [u8],
+        base: u64,
+        source: @[u8],
+        index: u64
+    ) -> bool8
+        requires base <= destination.length, source.length <= destination.length - base, index <= source.length
+        terminates by source.length - index
+        reaches none
+    {
+        let done: bool8 = match index < source.length {
+            false -> true,
+            true -> {
+                destination[base + index] = source[index];
+                copy_into(destination, base, source, index + 1u64)
+            }
+        };
+        done
+    }
+}
+
+machine package_symbol(
+    owner_digest: [u8; 32],
+    symbol_path: |rendering|::TextSpan
+) -> |policy_authority_render|::NominalIdentityRef
+    reaches none
+{
+    |policy_authority_render|::NominalIdentityRef {
+        owner_kind: |package_report|::OWNER_KIND_PACKAGE,
+        owner_digest: owner_digest,
+        symbol_path: symbol_path
+    }
+}
+
+machine make_observation(
+    package_id: u32,
+    purpose: u8,
+    target_id: u32,
+    execution_id: u32,
+    commit_seed: u64,
+    tag_byte: u8
+) -> |candidate|::OccurrenceCompileObservation
+    reaches none
+{
+    let tag_digest: [u8; 32] = make_digest32(tag_byte);
+    |candidate|::OccurrenceCompileObservation {
+        package_id: package_id,
+        purpose: purpose,
+        bundled_eligible: false,
+        has_bundled_store_key: false,
+        bundled_store_key: tag_digest,
+        evaluated_build_product_digest: tag_digest,
+        build_snapshot_digest: make_digest32(0x01u8),
+        inputs_digest: tag_digest,
+        source_inputs_digest: tag_digest,
+        provider_inputs_digest: tag_digest,
+        same_restricted_requests: true,
+        same_eval_usage: true,
+        same_observation_summary: true,
+        same_preparations: true,
+        same_build_handoff: true,
+        compiled_invariants: |cand_ros|::CompiledOccurrenceCheck {
+            key_id: package_id as u64,
+            subject_root_id: package_id as u64,
+            handoff_root_id: package_id as u64,
+            source_commit: commit_seed,
+            handoff_commit: commit_seed,
+            bundle_pkg_id: package_id as u64,
+            bundle_commit: commit_seed,
+            bundle_target: target_id as u64,
+            expected_target: target_id as u64,
+            bundle_exec_profile: execution_id as u64,
+            expected_exec_profile: execution_id as u64,
+            selection_observation_digest: 0u64,
+            observation_summary_digest: 0u64,
+            purpose: purpose,
+            bundle_purpose: purpose,
+            bundle_exec_profile_present: true,
+            expected_exec_profile_present: true,
+            has_selection_observation: false,
+            has_observation_summary: false
+        },
+        consumed_source_commitment: commit_seed,
+        review_source_commitment: commit_seed,
+        has_handoff_consumed_units: true,
+        handoff_consumed_commitment: commit_seed,
+        review_handoff_commitment: commit_seed,
+        has_component_description: false,
+        component_description_package: 0u64,
+        service_audit_digest: 555u64,
+        policy_canonical_bytes: 64u64,
+        reencoded_policy_bytes: 64u64,
+        policy_commitment: tag_digest,
+        candidate_count: 0u64,
+        candidate_start: 0u64,
+        completion_receipts: 2u64,
+        completion_units: 5u64,
+        required_dep_count: 0u64,
+        required_dep_start: 0u64,
+        scope_package_count: 1u64,
+        scope_package_start: 0u64
+    }
+}
+
+data CandidateFortyFixture {
+    packages: [|candidate|::CandidatePackageDescriptor; 40];
+    edges: [|cand_ros|::DependencyEdge; 39];
+    dep_first_order: [u64; 40];
+    custody_entries: [|review_set|::SourceCustodyEntry; 40];
+    discovery_observations: [|candidate|::OccurrenceCompileObservation; 40];
+    bound_observations: [|candidate|::OccurrenceCompileObservation; 40];
+    dependencies: [|candidate|::RequiredDependencyRef; 39];
+    scope_packages: [u32; 40];
+    candidates: [|review_set|::SemanticBindingReviewCandidate; 20];
+}
+
+machine fill_candidate_forty_fixture(
+    fixture: @mutable CandidateFortyFixture,
+    store: @mutable |candidate_driver|::BundledReviewStoreDriver,
+    package_index: u64
+) -> bool8
+    requires package_index <= 40u64
+    terminates by 40u64 - package_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let done: bool8 = match package_index < 40u64 {
+        false -> true,
+        true -> {
+            let package_id: u32 = 1000u32 + (package_index as u32);
+            fixture.packages[package_index] = |candidate|::CandidatePackageDescriptor {
+                package_id: package_id,
+                custody_package_id: package_id,
+                coverage_package_id: package_id,
+                resolution_id: 5000u64 + package_index
+            };
+            fixture.custody_entries[package_index] = |review_set|::SourceCustodyEntry {
+                package_id: package_id,
+                has_captured_source: true,
+                snapshot_valid: true,
+                selection_evidence_valid: true
+            };
+            match package_index < 39u64 {
+                true -> {
+                    fixture.edges[package_index] = |cand_ros|::DependencyEdge {
+                        requester_idx: package_index,
+                        selected_idx: package_index + 1u64,
+                        purpose: |cand_ros|::PURPOSE_PRODUCT
+                    };
+                },
+                false -> {}
+            };
+            let order_slot: u64 = 39u64 - package_index;
+            fixture.dep_first_order[order_slot] = package_index;
+
+            let tag_byte: u8 = (10u64 + package_index) as u8;
+            let tag_digest: [u8; 32] = make_digest32(tag_byte);
+            let inserted: |bundled_review_store|::RetainedInsertResult = |candidate_driver|::bundled_store_insert(
+                store,
+                |bundled_review_store|::RetainedReviewSlot {
+                    key: tag_digest,
+                    record_handle: 2000u64 + package_index,
+                    policy_bytes: 64u64,
+                    policy_commitment: tag_digest
+                }
+            );
+            let insert_ok: bool8 = inserted.status == |bundled_review_store|::REVIEW_STORE_OK;
+
+            mutable entry: |candidate|::OccurrenceCompileObservation = make_observation(
+                package_id,
+                |review_set|::PURPOSE_PRODUCT,
+                10u32,
+                20u32,
+                7000u64 + package_index,
+                tag_byte
+            );
+            entry.scope_package_start = package_index;
+            fixture.scope_packages[package_index] = package_id;
+            match package_index < 39u64 {
+                true -> {
+                    entry.required_dep_count = 1u64;
+                    entry.required_dep_start = package_index;
+                    fixture.dependencies[package_index] = |candidate|::RequiredDependencyRef {
+                        package_position: package_index + 1u64,
+                        package_id: 1000u32 + ((package_index + 1u64) as u32),
+                        purpose: |review_set|::PURPOSE_PRODUCT
+                    };
+                },
+                false -> {}
+            };
+            match package_index < 20u64 {
+                true -> {
+                    entry.candidate_count = 1u64;
+                    entry.candidate_start = package_index;
+                    fixture.candidates[package_index] = |review_set|::SemanticBindingReviewCandidate {
+                        binding: |review_set|::SemanticBindingEntry {
+                            role: |review_set|::ROLE_CONSOLE,
+                            provider_id: 1039u32,
+                            permission_count: 1u32,
+                            permission_hash: 900u64 + package_index
+                        },
+                        has_settled_permissions: false,
+                        settled_permission_count: 0u32,
+                        settled_permission_hash: 0u64
+                    };
+                },
+                false -> {}
+            };
+            match package_index >= 20u64 {
+                true -> {
+                    entry.bundled_eligible = true;
+                    entry.has_bundled_store_key = true;
+                },
+                false -> {}
+            };
+            fixture.discovery_observations[order_slot] = entry;
+            fixture.bound_observations[order_slot] = entry;
+            match insert_ok {
+                false -> false,
+                true -> fill_candidate_forty_fixture(fixture, store, package_index + 1u64)
+            }
+        }
+    };
+    done
+}
+
+// =========================================================================
+// Test 1: Two-pass candidate review driver (40 packages, >32 legacy cap)
+// =========================================================================
+
+public machine test_candidate_driver_two_pass_40_packages()
+    satisfies ReviewDriverTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |candidate_driver|::candidate_scratch_create() {
+        |candidate_driver|::CandidateScratchCreateOutcome::AllocationFailed -> {
+            crash Trap;
+        },
+        |candidate_driver|::CandidateScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: |candidate_driver|::CandidateDriverScratch = move raw_scratch;
+            match |candidate_driver|::bundled_store_create() {
+                |candidate_driver|::BundledStoreCreateOutcome::AllocationFailed -> {
+                    |candidate_driver|::candidate_scratch_release(move scratch);
+                    crash Trap;
+                },
+                |candidate_driver|::BundledStoreCreateOutcome::Ok { store as raw_store } -> {
+                    mutable store: |candidate_driver|::BundledReviewStoreDriver = move raw_store;
+                    mutable fixture: CandidateFortyFixture;
+                    let seeded: bool8 = fill_candidate_forty_fixture(@mutable fixture, @mutable store, 0u64);
+                    let store_count_ok: bool8 = seeded && |candidate_driver|::bundled_store_count(@store) == 40u64;
+
+                    let outcome: |candidate|::TwoPassReviewOutcome = |candidate_driver|::run_candidate_two_pass_review(
+                        @mutable scratch,
+                        true,
+                        @fixture.packages[..],
+                        0u64,
+                        @fixture.edges[..],
+                        @fixture.dep_first_order[..],
+                        @fixture.custody_entries[..],
+                        10u32,
+                        true,
+                        20u32,
+                        @fixture.discovery_observations[..],
+                        @fixture.bound_observations[..],
+                        @fixture.dependencies[..],
+                        @fixture.scope_packages[..],
+                        @fixture.candidates[..],
+                        @store
+                    );
+                    let pass_ok: bool8 = outcome.status == |candidate|::CAND_OK && outcome.ran_bound_pass && outcome.occurrence_count == 40u64
+                        && outcome.discovered_binding_count == 20u64 && |candidate_driver|::candidate_scratch_final_reviews(@scratch).length == 40u64
+                        && |candidate_driver|::candidate_scratch_plan_occurrences(@scratch).length == 40u64 && |candidate_driver|::candidate_scratch_binding_groups(@scratch).length == 20u64
+                        && outcome.discovery_accounting.bundled_store_hits == 20u64 && outcome.discovery_accounting.fresh_compiled_occurrences == 20u64
+                        && outcome.bound_accounting.carried_occurrences == 40u64;
+
+                    |candidate_driver|::bundled_store_release(move store);
+                    |candidate_driver|::candidate_scratch_release(move scratch);
+                    require_true(store_count_ok && pass_ok);
+                }
+            };
+        }
+    };
+}
+
+// =========================================================================
+// Test 1b: Candidate review driver fail-closed refusals
+// =========================================================================
+
+public machine test_candidate_driver_fail_closed_refusals()
+    satisfies ReviewDriverTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |candidate_driver|::candidate_scratch_create() {
+        |candidate_driver|::CandidateScratchCreateOutcome::AllocationFailed -> {
+            crash Trap;
+        },
+        |candidate_driver|::CandidateScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: |candidate_driver|::CandidateDriverScratch = move raw_scratch;
+            match |candidate_driver|::bundled_store_create() {
+                |candidate_driver|::BundledStoreCreateOutcome::AllocationFailed -> {
+                    |candidate_driver|::candidate_scratch_release(move scratch);
+                    crash Trap;
+                },
+                |candidate_driver|::BundledStoreCreateOutcome::Ok { store as raw_store } -> {
+                    mutable store: |candidate_driver|::BundledReviewStoreDriver = move raw_store;
+                    mutable fixture: CandidateFortyFixture;
+                    let seeded: bool8 = fill_candidate_forty_fixture(@mutable fixture, @mutable store, 0u64);
+
+                    // Negative twin 1: closed session fails closed with CAND_ERR_SESSION_CLOSED.
+                    let closed: |candidate|::TwoPassReviewOutcome = |candidate_driver|::run_candidate_two_pass_review(
+                        @mutable scratch,
+                        false,
+                        @fixture.packages[..],
+                        0u64,
+                        @fixture.edges[..],
+                        @fixture.dep_first_order[..],
+                        @fixture.custody_entries[..],
+                        10u32,
+                        true,
+                        20u32,
+                        @fixture.discovery_observations[..],
+                        @fixture.bound_observations[..],
+                        @fixture.dependencies[..],
+                        @fixture.scope_packages[..],
+                        @fixture.candidates[..],
+                        @store
+                    );
+                    let closed_refused: bool8 = closed.status == |candidate|::CAND_ERR_SESSION_CLOSED;
+
+                    // Negative twin 2a: corrupted persistent on-disk snapshot fails closed with CAND_ERR_SOURCE_CUSTODY.
+                    fixture.custody_entries[5u64].has_captured_source = false;
+                    fixture.custody_entries[5u64].snapshot_valid = false;
+                    let bad_snapshot: |candidate|::TwoPassReviewOutcome = |candidate_driver|::run_candidate_two_pass_review(
+                        @mutable scratch,
+                        true,
+                        @fixture.packages[..],
+                        0u64,
+                        @fixture.edges[..],
+                        @fixture.dep_first_order[..],
+                        @fixture.custody_entries[..],
+                        10u32,
+                        true,
+                        20u32,
+                        @fixture.discovery_observations[..],
+                        @fixture.bound_observations[..],
+                        @fixture.dependencies[..],
+                        @fixture.scope_packages[..],
+                        @fixture.candidates[..],
+                        @store
+                    );
+                    let snapshot_refused: bool8 = bad_snapshot.status == |candidate|::CAND_ERR_SOURCE_CUSTODY;
+                    fixture.custody_entries[5u64].has_captured_source = true;
+                    fixture.custody_entries[5u64].snapshot_valid = true;
+
+                    // Negative twin 2b: invalid selection evidence on captured source fails closed with CAND_ERR_SOURCE_CUSTODY.
+                    fixture.custody_entries[5u64].selection_evidence_valid = false;
+                    let bad_selection: |candidate|::TwoPassReviewOutcome = |candidate_driver|::run_candidate_two_pass_review(
+                        @mutable scratch,
+                        true,
+                        @fixture.packages[..],
+                        0u64,
+                        @fixture.edges[..],
+                        @fixture.dep_first_order[..],
+                        @fixture.custody_entries[..],
+                        10u32,
+                        true,
+                        20u32,
+                        @fixture.discovery_observations[..],
+                        @fixture.bound_observations[..],
+                        @fixture.dependencies[..],
+                        @fixture.scope_packages[..],
+                        @fixture.candidates[..],
+                        @store
+                    );
+                    let custody_refused: bool8 = snapshot_refused && bad_selection.status == |candidate|::CAND_ERR_SOURCE_CUSTODY;
+                    fixture.custody_entries[5u64].selection_evidence_valid = true;
+
+                    // Negative twin 3: build activation without execution profile fails closed
+                    // on a reachable 2-package graph `[root -> build_dep]`.
+                    let two_pkgs: [|candidate|::CandidatePackageDescriptor; 2] = [fixture.packages[0u64], fixture.packages[1u64]];
+                    let build_edges: [|cand_ros|::DependencyEdge; 1] = [|cand_ros|::DependencyEdge { requester_idx: 0u64, selected_idx: 1u64, purpose: |cand_ros|::PURPOSE_BUILD }];
+                    let two_order: [u64; 2] = [1u64, 0u64];
+                    let no_exec_profile: |candidate|::TwoPassReviewOutcome = |candidate_driver|::run_candidate_two_pass_review(
+                        @mutable scratch,
+                        true,
+                        @two_pkgs[..],
+                        0u64,
+                        @build_edges[..],
+                        @two_order[..],
+                        @fixture.custody_entries[0u64..2u64],
+                        10u32,
+                        false,
+                        0u32,
+                        @fixture.discovery_observations[0u64..2u64],
+                        @fixture.bound_observations[0u64..2u64],
+                        @fixture.dependencies[0u64..0u64],
+                        @fixture.scope_packages[0u64..2u64],
+                        @fixture.candidates[0u64..0u64],
+                        @store
+                    );
+                    let build_activation_refused: bool8 = no_exec_profile.status == |candidate|::CAND_ERR_UNSUPPORTED_BUILD_ACTIVATION;
+
+                    |candidate_driver|::bundled_store_release(move store);
+                    |candidate_driver|::candidate_scratch_release(move scratch);
+                    require_true(seeded && closed_refused && custody_refused && build_activation_refused);
+                }
+            };
+        }
+    };
+}
+
+// =========================================================================
+// Test 2: Bundled review store DynamicBuffer cache, key domain separation & refusals
+// =========================================================================
+
+public machine test_bundled_review_store_driver_reuse_and_refusals()
+    satisfies ReviewDriverTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inputs_digest: [u8; 32] = |candidate_driver|::bundled_store_compute_inputs_digest("inputs-v1");
+    let evaluated_digest: [u8; 32] = |candidate_driver|::bundled_store_compute_evaluated_digest("eval-v1");
+    mutable key_input: |bundled_review_store|::ReviewKeyInputs = |bundled_review_store|::ReviewKeyInputs {
+        restricted_build_request_count: 0u64,
+        preparation_count: 0u64,
+        is_activation_snapshot: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        compiler_identity: make_digest32(0x11u8),
+        bundled_store_key: make_digest32(0x21u8),
+        package_identity_digest: make_digest32(0x33u8),
+        library_digest: make_digest32(0x22u8),
+        content_digest: make_digest32(0x44u8),
+        purpose: |bundled_review_store|::PURPOSE_PRODUCT,
+        has_execution_profile: false,
+        inputs_digest: inputs_digest,
+        evaluated_digest: evaluated_digest
+    };
+    let product_key_1: |bundled_review_store|::ReviewKeyResult = |candidate_driver|::bundled_store_compute_key(
+        @key_input,
+        "/toolchain",
+        "omega_core",
+        "core",
+        "linux_x86_64",
+        ""
+    );
+    let product_key_2: |bundled_review_store|::ReviewKeyResult = |candidate_driver|::bundled_store_compute_key(
+        @key_input,
+        "/toolchain",
+        "omega_core",
+        "core",
+        "linux_x86_64",
+        ""
+    );
+    key_input.purpose = |bundled_review_store|::PURPOSE_BUILD;
+    key_input.has_execution_profile = true;
+    let build_key: |bundled_review_store|::ReviewKeyResult = |candidate_driver|::bundled_store_compute_key(
+        @key_input,
+        "/toolchain",
+        "omega_core",
+        "core",
+        "linux_x86_64",
+        "host_linux_x86_64"
+    );
+    let keys_ok: bool8 = product_key_1.eligible && product_key_2.eligible && build_key.eligible && digests_equal(@product_key_1.key, @product_key_2.key)
+        && !digests_equal(@product_key_1.key, @build_key.key);
+
+    // Native operation authority positive + negative twins.
+    let rw_atoms: u8 = |bundled_review_store|::UNSAFE_ATOM_RAW_MEMORY_READ | |bundled_review_store|::UNSAFE_ATOM_RAW_MEMORY_WRITE;
+    let native_auth_ok: bool8 = |candidate_driver|::bundled_store_verify_native_operation(
+        "upgrade_mutability",
+        |bundled_review_store|::UNSAFE_ATOM_BORROW_MUTABILITY_UPGRADE
+    ) == |bundled_review_store|::REVIEW_STORE_OK && |candidate_driver|::bundled_store_verify_native_operation("borrow_slice_mut_at", rw_atoms) == |bundled_review_store|::REVIEW_STORE_OK
+        && |candidate_driver|::bundled_store_verify_native_operation("unknown_op", |bundled_review_store|::UNSAFE_ATOM_RAW_MEMORY_READ) == |bundled_review_store|::REVIEW_STORE_ERR_UNKNOWN_NATIVE_OP
+        && |candidate_driver|::bundled_store_verify_native_operation("borrow_slice_mut_at", |bundled_review_store|::UNSAFE_ATOM_RAW_MEMORY_READ) == |bundled_review_store|::REVIEW_STORE_ERR_NATIVE_ATOMS_MISMATCH;
+
+    // Context eligibility positive + negative twins.
+    let eligibility_ok: bool8 = |candidate_driver|::bundled_store_is_eligible_context(true, true, true, true, true) && !|candidate_driver|::bundled_store_is_eligible_context(
+        false,
+        true,
+        true,
+        true,
+        true
+    ) && !|candidate_driver|::bundled_store_is_eligible_context(true, true, true, false, true);
+
+    // DynamicBuffer sorted insert, merge, update, hit, and miss across 40 slots.
+    match |candidate_driver|::bundled_store_create() {
+        |candidate_driver|::BundledStoreCreateOutcome::AllocationFailed -> {
+            crash Trap;
+        },
+        |candidate_driver|::BundledStoreCreateOutcome::Ok { store as raw_store } -> {
+            mutable store: |candidate_driver|::BundledReviewStoreDriver = move raw_store;
+            let first_ins: |bundled_review_store|::RetainedInsertResult = |candidate_driver|::bundled_store_insert(
+                @mutable store,
+                |bundled_review_store|::RetainedReviewSlot {
+                    key: product_key_1.key,
+                    record_handle: 101u64,
+                    policy_bytes: 512u64,
+                    policy_commitment: make_digest32(0xA1u8)
+                }
+            );
+            let additions: [|bundled_review_store|::RetainedReviewSlot; 2] = [
+                |bundled_review_store|::RetainedReviewSlot {
+                    key: build_key.key,
+                    record_handle: 202u64,
+                    policy_bytes: 1024u64,
+                    policy_commitment: make_digest32(0xB2u8)
+                },
+                |bundled_review_store|::RetainedReviewSlot {
+                    key: product_key_1.key,
+                    record_handle: 999u64,
+                    policy_bytes: 512u64,
+                    policy_commitment: make_digest32(0xA1u8)
+                }
+            ];
+            let merged: |bundled_review_store|::RetainedInsertResult = |candidate_driver|::bundled_store_merge_sorted(@mutable store, @additions[..]);
+            let hit_product: |bundled_review_store|::RetainedLookupResult = |candidate_driver|::bundled_store_lookup(@store, @product_key_1.key);
+            let hit_build: |bundled_review_store|::RetainedLookupResult = |candidate_driver|::bundled_store_lookup(@store, @build_key.key);
+            let absent_key: [u8; 32] = make_digest32(0xFEu8);
+            let miss: |bundled_review_store|::RetainedLookupResult = |candidate_driver|::bundled_store_lookup(@store, @absent_key);
+
+            let store_ops_ok: bool8 = first_ins.status == |bundled_review_store|::REVIEW_STORE_OK && merged.status == |bundled_review_store|::REVIEW_STORE_OK
+                && |candidate_driver|::bundled_store_count(@store) == 2u64 && hit_product.found && hit_product.record_handle == 999u64 && hit_build.found
+                && hit_build.record_handle == 202u64 && !miss.found;
+
+            |candidate_driver|::bundled_store_release(move store);
+            require_true(keys_ok && native_auth_ok && eligibility_ok && store_ops_ok);
+        }
+    };
+}
+
+// =========================================================================
+// Test 3: Inspect driver policy sections, package report, session & tx renderers
+// =========================================================================
+
+public machine test_inspect_driver_policy_sections_and_reports()
+    satisfies ReviewDriverTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |inspect_driver|::inspect_scratch_create() {
+        |inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> {
+            crash Trap;
+        },
+        |inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: |inspect_driver|::InspectDriverScratch = move raw_scratch;
+            // 1. Report validation + disambiguation + DirectSorted lookup via inspect_driver.
+            mutable report_check: |review_document_and_report|::ReportCheckInput = |review_document_and_report|::ReportCheckInput {
+                requested_target: 1u32,
+                has_accepted: true,
+                accepted_target: 1u32,
+                accepted_source_fp: 42u64,
+                has_fresh: true,
+                has_unavailable: false,
+                fresh_source_target: 1u32,
+                fresh_source_fp: 99u64,
+                changes_candidate_fp: 99u64,
+                has_changes_baseline_fp: true,
+                changes_baseline_fp: 42u64,
+                reviews_len: 2u64,
+                expected_occurrence_count: 2u64,
+                all_occurrences_consistent: true
+            };
+            let check_ok: bool8 = |inspect_driver|::driver_validate_report_inputs(report_check) == |review_document_and_report|::REPORT_OK;
+            report_check.has_unavailable = true;
+            let check_refused: bool8 = |inspect_driver|::driver_validate_report_inputs(report_check) == |review_document_and_report|::ERR_FRESH_AND_UNAVAILABLE;
+            let sorted_keys: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
+            let lookup_range: |review_document_and_report|::ReviewKeyRange = |inspect_driver|::driver_find_review_range_direct_sorted(@sorted_keys[..], 20u64);
+            let helper_ok: bool8 = check_ok && check_refused && |inspect_driver|::driver_reviews_sorted_by_key(@sorted_keys[..]) && lookup_range.start_index == 1u64
+                && lookup_range.match_count == 2u64;
+
+            // 2. Build display index and text pool for critical / native / unsafe policy sections.
+            mutable pool: [u8; 1024] = zero_value::<[u8; 1024]>();
+            mutable pool_cursor: u64 = 0u64;
+            let span_app: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "app");
+            let span_dep: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "dep");
+            let span_file_write: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "FileWrite");
+            let span_net_connect: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "NetworkConnect");
+            let span_fs: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "Fs");
+            let span_write_arg: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "Write");
+            let span_net: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "Net");
+            let span_write_file: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "write_file");
+            let span_connect: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "connect");
+            let span_main: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "main");
+            let span_load_call: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "load_and_call");
+            let span_loader: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "Loader");
+            let span_elf_loader: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "ElfLoader");
+            let span_elf_impl: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "elf_impl");
+            let span_soname: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "libfoo.so.1");
+            let span_elf_symbol: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "foo_open");
+            let span_elf_version: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "GLIBC_2.2.5");
+            let span_atom_load: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "NativeImageLoad");
+            let span_atom_ffi: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "ForeignCodeExecution");
+            let span_dlopen: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "dlopen");
+            let span_target: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "linux_x86_64");
+            let span_root: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "/proj");
+            let span_unavail: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "offline cache miss");
+            let span_diff_patch: |rendering|::TextSpan = append_pool_text(
+                @mutable pool[..],
+                @mutable pool_cursor,
+                "--- a/x.omg\n+++ b/x.omg\n@@ -1 +1 @@\n-old\n+new\n"
+            );
+
+            let app_digest: [u8; 32] = make_digest32(0x11u8);
+            let dep_digest: [u8; 32] = make_digest32(0x22u8);
+            let missing_digest: [u8; 32] = make_digest32(0x99u8);
+            let index_records: [|package_report|::InspectionPackageRecord; 2] = [
+                |package_report|::InspectionPackageRecord {
+                    key_digest: app_digest,
+                    resolution_digest: make_digest32(0x31u8),
+                    name: span_app
+                },
+                |package_report|::InspectionPackageRecord {
+                    key_digest: dep_digest,
+                    resolution_digest: make_digest32(0x32u8),
+                    name: span_dep
+                }
+            ];
+            let display_built: bool8 = |inspect_driver|::driver_build_display_index(@mutable scratch, @index_records[..], @pool[..]) && |inspect_driver|::inspect_scratch_display_entries(@scratch).length == 2u64;
+
+            let app_main_id: |policy_authority_render|::NominalIdentityRef = package_symbol(app_digest, span_main);
+            let dep_write_id: |policy_authority_render|::NominalIdentityRef = package_symbol(dep_digest, span_write_file);
+            let dep_connect_id: |policy_authority_render|::NominalIdentityRef = package_symbol(dep_digest, span_connect);
+            let dep_load_id: |policy_authority_render|::NominalIdentityRef = package_symbol(dep_digest, span_load_call);
+
+            // 3. Critical authority section (positive + tight byte-limit refusal).
+            let fs_service: |policy_authority_render|::ServiceIdentityRef = |policy_authority_render|::ServiceIdentityRef {
+                declaration: |policy_authority_render|::NominalIdentityRef {
+                    owner_kind: |package_report|::OWNER_KIND_UNRESOLVED,
+                    owner_digest: app_digest,
+                    symbol_path: span_fs
+                },
+                has_application: true,
+                application: span_write_arg
+            };
+            let net_service: |policy_authority_render|::ServiceIdentityRef = |policy_authority_render|::ServiceIdentityRef {
+                declaration: package_symbol(dep_digest, span_net),
+                has_application: false,
+                application: |rendering|::TextSpan { start: 0u64, len: 0u64 }
+            };
+            let dangers: [|policy_authority_render|::DangerousCapabilityEntry; 1] = [|policy_authority_render|::DangerousCapabilityEntry { class_debug: span_file_write, service: fs_service, exposed_by_offset: 0u64, exposed_by_count: 1u64 }];
+            let exposed_by: [|policy_authority_render|::NominalIdentityRef; 1] = [dep_write_id];
+            let slacks: [|policy_authority_render|::SlackUseEntry; 1] = [|policy_authority_render|::SlackUseEntry { class_debug: span_net_connect, service: net_service, callable: dep_connect_id }];
+            let crit_res: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_critical_authority(
+                @mutable scratch,
+                @dangers[..],
+                @exposed_by[..],
+                @slacks[..],
+                @pool[..],
+                16384u64
+            );
+            let crit_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let crit_pos_ok: bool8 = crit_res.status == |package_report|::REPORT_OK && contains_bytes(crit_bytes, "  dangerous-authority 1") && contains_bytes(
+                crit_bytes,
+                "FileWrite"
+            ) && contains_bytes(crit_bytes, "NetworkConnect");
+            let crit_tiny: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_critical_authority(
+                @mutable scratch,
+                @dangers[..],
+                @exposed_by[..],
+                @slacks[..],
+                @pool[..],
+                24u64
+            );
+            let crit_neg_ok: bool8 = crit_tiny.status == |package_report|::REPORT_ERR_BYTE_LIMIT;
+
+            // 4. Native execution section (positive + tight byte-limit refusal).
+            let native_ops: [|policy_authority_render|::NativeExecutionOperationRow; 1] = [|policy_authority_render|::NativeExecutionOperationRow { callable: dep_load_id, requirement_index: 0u64, loads_native_image: true, executes_foreign_code: true, call_path_offset: 0u64, call_path_count: 1u64 }];
+            let providers: [|policy_authority_render|::SelectedProviderBindingRow; 1] = [|policy_authority_render|::SelectedProviderBindingRow { requirement_index: 0u64, has_provider_decl: true, provider_decl: package_symbol(dep_digest, span_loader), provider_type_text: span_elf_loader, has_realization: true, realization: package_symbol(dep_digest, span_elf_impl) }];
+            let native_bindings: [|policy_authority_render|::NativeBindingRow; 1] = [|policy_authority_render|::NativeBindingRow { requirement_index: 0u64, binding_kind: |policy_authority_render|::BINDING_KIND_ELF_VERSIONED, primary: span_soname, secondary: span_elf_symbol, tertiary: span_elf_version, numeric_value: 0u64 }];
+            let call_paths: [|policy_authority_render|::CallPathSlice; 1] = [|policy_authority_render|::CallPathSlice { step_offset: 0u64, step_count: 2u64 }];
+            let call_steps: [|policy_authority_render|::NominalIdentityRef; 2] = [app_main_id, dep_load_id];
+            let native_res: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_native_execution(
+                @mutable scratch,
+                @native_ops[..],
+                @providers[..],
+                @native_bindings[..],
+                @call_paths[..],
+                @call_steps[..],
+                @pool[..],
+                16384u64
+            );
+            let native_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let native_pos_ok: bool8 = native_res.status == |package_report|::REPORT_OK && contains_bytes(native_bytes, "  native-execution 1\n")
+                && contains_bytes(native_bytes, "libfoo.so.1") && contains_bytes(native_bytes, "foo_open");
+            let native_tiny: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_native_execution(
+                @mutable scratch,
+                @native_ops[..],
+                @providers[..],
+                @native_bindings[..],
+                @call_paths[..],
+                @call_steps[..],
+                @pool[..],
+                20u64
+            );
+            let native_neg_ok: bool8 = native_tiny.status == |package_report|::REPORT_ERR_BYTE_LIMIT;
+
+            // 5. Unsafe authority section (positive + missing dependency target refusal + byte limit refusal).
+            let enabled_atoms: [|rendering|::TextSpan; 1] = [span_atom_load];
+            let atom_spans: [|rendering|::TextSpan; 2] = [span_atom_ffi, span_atom_load];
+            mutable unsafe_edges: [|policy_authority_render|::UnsafeDependencyEdgeRow; 1] = [|policy_authority_render|::UnsafeDependencyEdgeRow { alias: span_dep, target_digest: dep_digest, admit_atom_offset: 0u64, admit_atom_count: 1u64 }];
+            let origins: [|policy_authority_render|::UnsafeOriginRow; 1] = [|policy_authority_render|::UnsafeOriginRow { kind: |policy_authority_render|::UNSAFE_ORIGIN_NATIVE_OPERATION, operation_id: 7u64, operation_name: span_dlopen, atom_offset: 1u64, atom_count: 1u64 }];
+            let admission_paths: [|policy_authority_render|::UnsafeAdmissionPathRow; 1] = [|policy_authority_render|::UnsafeAdmissionPathRow { admission_kind: |policy_authority_render|::UNSAFE_ADMISSION_PRODUCT, alias: |rendering|::TextSpan { start: 0u64, len: 0u64 }, has_requester: false, requester_digest: app_digest, target_digest: dep_digest, call_step_offset: 0u64, call_step_count: 2u64 }];
+            let findings: [|policy_authority_render|::UnsafeFindingRow; 1] = [|policy_authority_render|::UnsafeFindingRow { callable: dep_load_id, origin_offset: 0u64, origin_count: 1u64, path_offset: 0u64, path_count: 1u64 }];
+            let unsafe_res: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_unsafe_authority(
+                @mutable scratch,
+                @enabled_atoms[..],
+                @unsafe_edges[..],
+                @atom_spans[..],
+                @findings[..],
+                @origins[..],
+                @admission_paths[..],
+                @call_steps[..],
+                @pool[..],
+                16384u64
+            );
+            let unsafe_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let unsafe_pos_ok: bool8 = unsafe_res.status == |package_report|::REPORT_OK && contains_bytes(unsafe_bytes, "  Unsafe\n") && contains_bytes(
+                unsafe_bytes,
+                "|unsafe|::dlopen"
+            );
+            unsafe_edges[0u64].target_digest = missing_digest;
+            let unsafe_missing: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_unsafe_authority(
+                @mutable scratch,
+                @enabled_atoms[..],
+                @unsafe_edges[..],
+                @atom_spans[..],
+                @findings[..],
+                @origins[..],
+                @admission_paths[..],
+                @call_steps[..],
+                @pool[..],
+                16384u64
+            );
+            let unsafe_neg_ok: bool8 = unsafe_missing.status == |policy_authority_render|::REPORT_ERR_MISSING_UNSAFE_DEPENDENCY_TARGET;
+
+            // 5b. Policy baseline renderer (positive + byte-limit refusal).
+            let span_baseline_label: |rendering|::TextSpan = append_pool_text(@mutable pool[..], @mutable pool_cursor, "policy");
+            let baseline_header: |policy_baseline_render|::PolicyBaselineHeader = |policy_baseline_render|::PolicyBaselineHeader {
+                label: span_baseline_label,
+                public_data_count: 1u64,
+                public_conformance_count: 0u64,
+                public_proposition_count: 0u64,
+                semantic_dependency_count: 0u64,
+                verbose: false,
+                has_canonical_policy_text: false,
+                canonical_policy_text: |rendering|::TextSpan { start: 0u64, len: 0u64 }
+            };
+            let empty_aliases: [|policy_baseline_render|::PublicTypeAliasRow; 0] = [];
+            let empty_math: [|policy_baseline_render|::MathematicalDefinitionRow; 0] = [];
+            let empty_domains: [|policy_sections_render|::DomainShapeRow; 0] = [];
+            let empty_domain_digests: [|policy_baseline_render|::DomainRestrictedDigestRef; 0] = [];
+            let empty_accepted_domains: [[u8; 32]; 0] = [];
+            let empty_routes: [|policy_sections_render|::DomainEstablishmentRouteRow; 0] = [];
+            let empty_plans: [|policy_sections_render|::DomainAccessPlanRow; 0] = [];
+            let empty_rules: [|policy_sections_render|::DomainAccessCallerRuleRow; 0] = [];
+            let empty_callers: [|policy_sections_render|::DomainAccessCallerEntry; 0] = [];
+            let empty_obs: [|policy_sections_render|::DomainObservationRow; 0] = [];
+            let empty_atoms: [|policy_sections_render|::DomainRequirementAtomRow; 0] = [];
+            let empty_spans: [|rendering|::TextSpan; 0] = [];
+            let empty_uses: [|policy_sections_render|::DomainUseSiteIdentityRow; 0] = [];
+            let empty_nominals: [|policy_authority_render|::NominalIdentityRef; 0] = [];
+            let empty_callables: [|policy_sections_render|::PolicyCallableRow; 0] = [];
+            let empty_traits: [|policy_baseline_render|::PublicTraitRow; 0] = [];
+            let empty_trait_reqs: [|policy_baseline_render|::TraitRequirementRow; 0] = [];
+            let empty_ops: [|policy_baseline_render|::PublicOperatorRow; 0] = [];
+            let empty_ext: [|policy_baseline_render|::ExternalSupplyRow; 0] = [];
+            let empty_pnb: [|policy_baseline_render|::PolicyNativeBindingRow; 0] = [];
+            let empty_pplans: [|policy_sections_render|::ProviderPlanRow; 0] = [];
+            let empty_pbind: [|policy_sections_render|::ProviderPlanBindingRow; 0] = [];
+            let empty_pfam: [|policy_sections_render|::ProviderFamilyRow; 0] = [];
+            let empty_pcoord: [|policy_sections_render|::ProviderFamilyCoordinateRow; 0] = [];
+            let empty_tserv: [|policy_baseline_render|::TerminalPermissionServiceRow; 0] = [];
+            let empty_tperm: [|policy_baseline_render|::TerminalPermissionEntryRow; 0] = [];
+            let empty_methods: [|policy_sections_render|::ServiceMethodRow; 0] = [];
+            let empty_services: [|policy_authority_render|::ServiceIdentityRef; 0] = [];
+            let empty_invoc: [|policy_sections_render|::SynchronousInvocationRef; 0] = [];
+            let empty_flows: [|policy_sections_render|::CapabilityFlowRow; 0] = [];
+            let empty_inst: [|policy_sections_render|::UnresolvedInstallationRow; 0] = [];
+            let empty_ocand: [|policy_sections_render|::OpaqueCandidateRow; 0] = [];
+            let empty_osel: [|policy_sections_render|::OpaqueSelectionRow; 0] = [];
+            let empty_odem: [|policy_sections_render|::OpaqueDemandRow; 0] = [];
+            let empty_carried: [|policy_baseline_render|::CarriedTypeDependencyRow; 0] = [];
+            let empty_bdem: [|policy_baseline_render|::BoundaryDemandRow; 0] = [];
+            let empty_breal: [|policy_baseline_render|::BoundaryRealizationRow; 0] = [];
+            let baseline_res: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_policy_baseline(
+                @mutable scratch,
+                @baseline_header,
+                @empty_aliases[..],
+                @empty_math[..],
+                @empty_domains[..],
+                @empty_domain_digests[..],
+                @empty_accepted_domains[..],
+                @empty_routes[..],
+                @empty_plans[..],
+                @empty_rules[..],
+                @empty_callers[..],
+                @empty_obs[..],
+                @empty_atoms[..],
+                @empty_spans[..],
+                @empty_uses[..],
+                @empty_nominals[..],
+                @empty_callables[..],
+                @empty_traits[..],
+                @empty_trait_reqs[..],
+                @empty_ops[..],
+                @dangers[..],
+                @exposed_by[..],
+                @slacks[..],
+                @empty_ext[..],
+                @empty_pnb[..],
+                @empty_spans[..],
+                @empty_pplans[..],
+                @empty_pbind[..],
+                @empty_pfam[..],
+                @empty_pcoord[..],
+                @empty_tserv[..],
+                @empty_tperm[..],
+                @empty_methods[..],
+                @empty_services[..],
+                @empty_invoc[..],
+                @empty_flows[..],
+                @empty_inst[..],
+                @empty_spans[..],
+                @empty_nominals[..],
+                @empty_ocand[..],
+                @empty_osel[..],
+                @empty_odem[..],
+                @empty_carried[..],
+                @empty_bdem[..],
+                @empty_breal[..],
+                @pool[..],
+                16384u64
+            );
+            let baseline_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let baseline_pos_ok: bool8 = baseline_res.status == |package_report|::REPORT_OK && contains_bytes(baseline_bytes, "  dangerous-authority 1");
+            let baseline_tiny: |inspect_driver|::PolicyRenderOutcome = |inspect_driver|::driver_render_policy_baseline(
+                @mutable scratch,
+                @baseline_header,
+                @empty_aliases[..],
+                @empty_math[..],
+                @empty_domains[..],
+                @empty_domain_digests[..],
+                @empty_accepted_domains[..],
+                @empty_routes[..],
+                @empty_plans[..],
+                @empty_rules[..],
+                @empty_callers[..],
+                @empty_obs[..],
+                @empty_atoms[..],
+                @empty_spans[..],
+                @empty_uses[..],
+                @empty_nominals[..],
+                @empty_callables[..],
+                @empty_traits[..],
+                @empty_trait_reqs[..],
+                @empty_ops[..],
+                @dangers[..],
+                @exposed_by[..],
+                @slacks[..],
+                @empty_ext[..],
+                @empty_pnb[..],
+                @empty_spans[..],
+                @empty_pplans[..],
+                @empty_pbind[..],
+                @empty_pfam[..],
+                @empty_pcoord[..],
+                @empty_tserv[..],
+                @empty_tperm[..],
+                @empty_methods[..],
+                @empty_services[..],
+                @empty_invoc[..],
+                @empty_flows[..],
+                @empty_inst[..],
+                @empty_spans[..],
+                @empty_nominals[..],
+                @empty_ocand[..],
+                @empty_osel[..],
+                @empty_odem[..],
+                @empty_carried[..],
+                @empty_bdem[..],
+                @empty_breal[..],
+                @pool[..],
+                16u64
+            );
+            let baseline_neg_ok: bool8 = baseline_tiny.status == |package_report|::REPORT_ERR_BYTE_LIMIT;
+
+            // 6. Prepared multi-target inspection session (positive + project-files-changed refusal).
+            let before_build: [u8; 32] = make_digest32(0x41u8);
+            let after_build_changed: [u8; 32] = make_digest32(0x42u8);
+            let lock_digest: [u8; 32] = make_digest32(0x43u8);
+            let ctx_digest: [u8; 32] = make_digest32(0x44u8);
+            let target_entry: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 1u32, identity_span: span_target };
+            let requested_targets: [|inspect_packages|::TargetIdentityEntry; 1] = [target_entry];
+            let root_req: |inspect_packages|::RootSourceRequestSummary = |inspect_packages|::RootSourceRequestSummary {
+                is_external_local: true,
+                requested_root: span_root,
+                source_context: ctx_digest
+            };
+            let begin_res: |inspect_packages|::BeginInspectionResult = |inspect_driver|::driver_begin_package_inspection(
+                @mutable scratch,
+                777u64,
+                false,
+                true,
+                @before_build,
+                true,
+                @lock_digest,
+                @requested_targets[..],
+                true,
+                @requested_targets[..],
+                true,
+                @root_req,
+                span_root,
+                @ctx_digest,
+                true,
+                target_entry,
+                65536u64,
+                @pool[..]
+            );
+            let zero_span: |rendering|::TextSpan = |rendering|::TextSpan { start: 0u64, len: 0u64 };
+            let zero_lineage: |rendering|::SourceLineageView = |rendering|::SourceLineageView {
+                kind: |rendering|::LINEAGE_WORKSPACE,
+                git_transport: 0u8,
+                has_a: false,
+                a: zero_span,
+                b: zero_span,
+                has_port: false,
+                port: 0u16,
+                c: zero_span,
+                digest: make_digest32(0x00u8)
+            };
+            let empty_graph: |package_report_render|::GraphSummary = |package_report_render|::GraphSummary {
+                root_name: span_app,
+                root_digest: app_digest,
+                root_lineage: zero_lineage,
+                root_role: |package_report_render|::ROOT_ROLE_PACKAGE,
+                package_offset: 0u64,
+                package_count: 0u64,
+                edge_offset: 0u64,
+                edge_count: 0u64
+            };
+            let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
+                target_identity: span_target,
+                has_accepted: false,
+                accepted_target_matches: false,
+                accepted_graph: empty_graph,
+                has_fresh: false,
+                requires_review: false,
+                fresh_graph: empty_graph,
+                has_unavailable: true,
+                unavailable_reason: span_unavail,
+                verbose: false
+            };
+            let target_review_in: |inspect_packages|::TargetSourcesReviewInput = |inspect_packages|::TargetSourcesReviewInput {
+                target: target_entry,
+                sources_available: false,
+                sources_identity_token: 777u64,
+                has_accepted_baseline: false,
+                local_graph_matches: true,
+                fresh_review_succeeded: false,
+                target_requires_decision: false,
+                unavailable_reason_span: span_unavail,
+                has_explicit_unavailable_reason: true
+            };
+            let empty_nodes: [|package_report_render|::GraphPackageNode; 0] = [];
+            let empty_edges: [|package_report_render|::GraphEdgeRow; 0] = [];
+            let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
+            let empty_acc_occ: [|package_report_render|::AcceptedOccurrenceRow; 0] = [];
+            let empty_hist: [|package_report_render|::AcceptedHistoricalRow; 0] = [];
+            let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
+            let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
+            let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
+            let empty_settled: [|rendering|::TextSpan; 0] = [];
+            let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
+            let target_res: |inspect_packages|::ReviewTargetResult = |inspect_driver|::driver_review_package_inspection_target(
+                @mutable scratch,
+                @target_review_in,
+                report_input,
+                @empty_nodes[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                @pool[..]
+            );
+            let finish_ok: |inspect_packages|::PackageInspectionOutcome = |inspect_driver|::driver_finish_package_inspection(
+                @scratch,
+                @before_build,
+                true,
+                @lock_digest
+            );
+            let finish_changed: |inspect_packages|::PackageInspectionOutcome = |inspect_driver|::driver_finish_package_inspection(
+                @scratch,
+                @after_build_changed,
+                true,
+                @lock_digest
+            );
+            let session_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let session_ok: bool8 = begin_res.status == |inspect_packages|::INSPECT_OK && target_res.status == |inspect_packages|::INSPECT_OK
+                && finish_ok.status == |inspect_packages|::INSPECT_OK && !finish_ok.complete && session_bytes.length > 0u64 && finish_changed.status == |inspect_packages|::INSPECT_ERR_PROJECT_FILES_CHANGED;
+
+            // 6b. Direct package inspection report renderer (positive + fresh-and-unavailable refusal + byte-limit refusal).
+            let direct_rep_ok: |package_report_render|::PackageInspectionReportResult = |inspect_driver|::driver_render_package_report(
+                @mutable scratch,
+                report_input,
+                @empty_nodes[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                @pool[..],
+                16384u64
+            );
+            mutable conflict_input: |package_report_render|::PackageInspectionReportInput = report_input;
+            conflict_input.has_fresh = true;
+            let direct_rep_conflict: |package_report_render|::PackageInspectionReportResult = |inspect_driver|::driver_render_package_report(
+                @mutable scratch,
+                conflict_input,
+                @empty_nodes[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                @pool[..],
+                16384u64
+            );
+            let direct_rep_tiny: |package_report_render|::PackageInspectionReportResult = |inspect_driver|::driver_render_package_report(
+                @mutable scratch,
+                report_input,
+                @empty_nodes[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                @pool[..],
+                16u64
+            );
+            let direct_report_ok: bool8 = direct_rep_ok.status == |package_report|::REPORT_OK && direct_rep_ok.written_bytes > 0u64 && direct_rep_conflict.status == |package_report|::REPORT_ERR_FRESH_AND_UNAVAILABLE
+                && direct_rep_tiny.status == |package_report|::REPORT_ERR_BYTE_LIMIT;
+
+            // 7. Change-decisions and source-review renderers via inspect_driver.
+            let cd_rows: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [|change_decisions_render|::ChangeDecisionTargetRow { target_name_offset: span_target.start, target_name_length: span_target.len, rendered_bytes: 128u64, disk_present: true, disk_bytes: 128u64, recovery_outcome: |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+            let empty_audits: [|change_decisions_render|::AuditPackageEntry; 0] = [];
+            let cd_ok_res: |change_decisions_render|::ChangeDecisionsReportOutcome = |inspect_driver|::driver_assemble_change_decisions_report(
+                @mutable scratch,
+                @cd_rows[..],
+                @empty_audits[..],
+                @pool[..],
+                true,
+                false,
+                65536u64
+            );
+            let cd_missing_rows: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [|change_decisions_render|::ChangeDecisionTargetRow { target_name_offset: span_target.start, target_name_length: span_target.len, rendered_bytes: 128u64, disk_present: false, disk_bytes: 0u64, recovery_outcome: |change_decisions_render|::CD_RECOVER_UNRESOLVED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+            let cd_unresolved_rows: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [|change_decisions_render|::ChangeDecisionTargetRow { target_name_offset: span_target.start, target_name_length: span_target.len, rendered_bytes: 128u64, disk_present: true, disk_bytes: 128u64, recovery_outcome: |change_decisions_render|::CD_RECOVER_UNRESOLVED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+            let cd_unresolved_res: |change_decisions_render|::ChangeDecisionsReportOutcome = |inspect_driver|::driver_assemble_change_decisions_report(
+                @mutable scratch,
+                @cd_unresolved_rows[..],
+                @empty_audits[..],
+                @pool[..],
+                true,
+                false,
+                65536u64
+            );
+            let cd_missing_res: |change_decisions_render|::ChangeDecisionsReportOutcome = |inspect_driver|::driver_assemble_change_decisions_report(
+                @mutable scratch,
+                @cd_missing_rows[..],
+                @empty_audits[..],
+                @pool[..],
+                true,
+                false,
+                65536u64
+            );
+            let cd_missing_err_bytes: @[u8] = |inspect_driver|::inspect_scratch_error_bytes(@scratch);
+            let cd_missing_ok: bool8 = cd_missing_res.status == |change_decisions_render|::CD_ERR_MISSING_DOC && cd_missing_res.error_written > 0u64
+                && contains_bytes(cd_missing_err_bytes, "missing review document");
+            let src_rows: [|source_review_render|::SourceReviewPackageRow; 1] = [|source_review_render|::SourceReviewPackageRow { name_offset: span_dep.start, name_length: span_dep.len, identity_prefix: "222222", baseline_kind: |source_review_render|::BASELINE_PRESENT, baseline_reason_offset: 0u64, baseline_reason_length: 0u64, patch_status: |source_review_render|::PATCH_OK, patch_offset: span_diff_patch.start, patch_length: span_diff_patch.len, changed_entries: 1u64, requires_standalone_audit: false }];
+            let src_res: |source_review_render|::SourceReviewAssemblyOutcome = |inspect_driver|::driver_assemble_source_review(
+                @mutable scratch,
+                @src_rows[..],
+                @pool[..],
+                true,
+                ".omega/review/source-diff.txt",
+                65536u64
+            );
+            let tx_render_ok: bool8 = cd_ok_res.status == |change_decisions_render|::CD_OK && !cd_ok_res.blocked && cd_unresolved_res.status == |change_decisions_render|::CD_OK
+                && cd_unresolved_res.blocked && cd_missing_ok && src_res.status == |source_review_render|::SOURCE_REVIEW_OK && |inspect_driver|::inspect_scratch_document_bytes(@scratch).length == src_res.document_written
+                && src_res.document_written > 0u64 && src_res.report_written > 0u64;
+
+            |inspect_driver|::inspect_scratch_release(move scratch);
+            require_true(helper_ok && display_built && crit_pos_ok && crit_neg_ok && native_pos_ok && native_neg_ok && unsafe_pos_ok && unsafe_neg_ok
+                && baseline_pos_ok && baseline_neg_ok && session_ok && direct_report_ok && tx_render_ok);
+        }
+    };
+}
+
+// =========================================================================
+// Test 4: Sole tamper-proof review document recovery via `review/decision/document`
+// =========================================================================
+
+public machine test_inspect_driver_sole_review_document_recovery_and_refusals()
+    satisfies ReviewDriverTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |inspect_driver|::inspect_scratch_create() {
+        |inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> {
+            crash Trap;
+        },
+        |inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: |inspect_driver|::InspectDriverScratch = move raw_scratch;
+            let changes_fp: [u8; 32] = make_digest32(0x5Au8);
+            let root_subj: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::PackagePolicyDecisionSubject {
+                kind: |decision_model|::SUBJECT_ROOT_ROLE,
+                digest: make_digest32(0x00u8)
+            };
+            let row_subj: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::PackagePolicyDecisionSubject {
+                kind: |decision_model|::SUBJECT_ROW,
+                digest: make_digest32(0x77u8)
+            };
+            let specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 2] = [
+                |decision_model|::PackagePolicyChangeSubjectSpec { subject: root_subj, requires_decision: true },
+                |decision_model|::PackagePolicyChangeSubjectSpec { subject: row_subj, requires_decision: true }
+            ];
+            let template_subjects: [|decision_model|::PackagePolicyDecisionSubject; 2] = [root_subj, row_subj];
+
+            let tmpl: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role pending\ndecision row 77 pending\nend-review\n";
+
+            // Positive: valid accept + reject recovers both decisions via sole review/decision/document path.
+            let valid_edit: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 77 reject\nend-review\n";
+            let ok_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                valid_edit,
+                4096u64
+            );
+            let recovered: @[|decision_model|::PackagePolicyDecision] = |inspect_driver|::inspect_scratch_resolved_decisions(@scratch);
+            let pos_ok: bool8 = ok_res.status == |review_document|::DOC_OK && ok_res.resolution.decisions_len == 2u64 && recovered.length == 2u64
+                && recovered[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT && recovered[1u64].disposition == |decision_model|::DISPOSITION_REJECT;
+
+            // Negative twin 1: tampered non-decision finding line -> DOC_ERR_CHANGED_FINDINGS.
+            let tampered_findings: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 77 reject\nend-review\nextra\n";
+            let tampered_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                tampered_findings,
+                4096u64
+            );
+            let tampered_refused: bool8 = tampered_res.status == |review_document|::DOC_ERR_CHANGED_FINDINGS && |inspect_driver|::inspect_scratch_resolved_decisions(@scratch).length == 0u64;
+
+            // Negative twin 2: altered comparison header -> DOC_ERR_DECISION_FAILED + DECISION_ERR_WRONG_COMPARISON.
+            let wrong_comp: @[u8] = "omega-package-review 1\ncomparison cafebabe\ndecision root-role accept\ndecision row 77 reject\nend-review\n";
+            let comp_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                wrong_comp,
+                4096u64
+            );
+            let comp_refused: bool8 = comp_res.status == |review_document|::DOC_ERR_DECISION_FAILED && comp_res.decision_error == |decision_model|::DECISION_ERR_WRONG_COMPARISON;
+
+            // Negative twin 3: unresolved pending decision -> DOC_ERR_UNRESOLVED_DECISION with exact subject.
+            let unresolved_edit: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 77 pending\nend-review\n";
+            let unres_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                unresolved_edit,
+                4096u64
+            );
+            let unres_refused: bool8 = unres_res.status == |review_document|::DOC_ERR_UNRESOLVED_DECISION && |decision_model|::subject_eq(
+                unres_res.unresolved_subject,
+                row_subj
+            );
+
+            // Negative twin 4: invalid decision token -> DOC_ERR_INVALID_DECISION.
+            let invalid_token: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role maybe\ndecision row 77 reject\nend-review\n";
+            let token_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                invalid_token,
+                4096u64
+            );
+            let token_refused: bool8 = token_res.status == |review_document|::DOC_ERR_INVALID_DECISION;
+
+            // Negative twin 5: CRLF line ending injection -> DOC_ERR_CHANGED_FINDINGS.
+            let crlf_edit: @[u8] = "omega-package-review 1\r\ncomparison deadbeef\ndecision root-role accept\ndecision row 77 reject\nend-review\n";
+            let crlf_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                crlf_edit,
+                4096u64
+            );
+            let crlf_refused: bool8 = crlf_res.status == |review_document|::DOC_ERR_CHANGED_FINDINGS;
+
+            // Negative twin 6: byte limit exceeded -> DOC_ERR_BYTE_LIMIT.
+            let limit_res: |review_document|::DocumentRecoverySliceResult = |inspect_driver|::driver_recover_policy_review_document(
+                @mutable scratch,
+                changes_fp,
+                @specs[..],
+                tmpl,
+                @template_subjects[..],
+                valid_edit,
+                16u64
+            );
+            let limit_refused: bool8 = limit_res.status == |review_document|::DOC_ERR_BYTE_LIMIT;
+
+            |inspect_driver|::inspect_scratch_release(move scratch);
+            require_true(pos_ok && tampered_refused && comp_refused && unres_refused && token_refused && crlf_refused && limit_refused);
+        }
+    };
+}

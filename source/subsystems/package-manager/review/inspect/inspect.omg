@@ -49,6 +49,18 @@ public machine inspection_reviews_sorted_by_key(
     |review_document_and_report|::reviews_sorted_by_key(review_keys, review_count)
 }
 
+public machine inspection_find_review_range_direct_sorted(
+    review_keys: @[u64],
+    review_count: u64,
+    target_key: u64
+) -> |review_document_and_report|::ReviewKeyRange
+    requires review_count <= review_keys.length
+    ensures result.start_index <= review_count
+    ensures result.match_count <= review_count - result.start_index
+{
+    |review_document_and_report|::find_review_range_direct_sorted(review_keys, review_count, target_key)
+}
+
 public machine inspect_render_package_report(
     input: |package_report_render|::PackageInspectionReportInput,
     packages: @[|package_report_render|::GraphPackageNode],
