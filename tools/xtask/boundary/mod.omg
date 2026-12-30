@@ -18,6 +18,7 @@ use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 use {xtask_shared}/optimization_inventory.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -278,12 +279,12 @@ machine run_checked_root(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match blocks? |support|::canonicalize_path(root) {
-        |support|::CanonicalPathOutcome::Failed -> {
+    let outcome: u64 = match blocks? |host_io|::canonicalize_path(root) {
+        |host_io|::BufferLookup::Missing -> {
             |support|::write_stderr_line("boundary check failed: unable to resolve workspace root");
             EXIT_OPERATIONAL_FAILURE
         },
-        |support|::CanonicalPathOutcome::Ok { path as resolved_root } -> {
+        |host_io|::BufferLookup::Found { value as resolved_root } -> {
             let status: u64 = blocks? run_boundary_checks(root, |byte_buffer|::buffer_as_bytes(@resolved_root), ownership_only);
             |byte_buffer|::buffer_release(move resolved_root);
             status
@@ -303,18 +304,6 @@ public machine check_evaluated_arguments(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     blocks? |evaluated|::check_evaluated_arguments(root, arguments, start_index)
-}
-
-public machine check_evaluated_slice(
-    root: @[u8],
-    arguments: @[@[u8]]
-) -> u64
-    blocks?
-    terminates?
-    crashes? Abort
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    blocks? |evaluated|::check_evaluated_slice(root, arguments)
 }
 
 public machine run_cli(

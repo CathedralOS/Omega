@@ -252,7 +252,7 @@ machine test_selection_earlier_forms(
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let plan: @[u8] = |representations|::prepared_execution_plan();
+    let plan: @[u8] = |paths|::prepared_execution_plan();
     let helper: @[u8] = "omega-rust/omega/compilation/backend/helper";
     let unit: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit";
     mutable metadata: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
@@ -261,13 +261,7 @@ machine test_selection_earlier_forms(
     |x4_tests_helpers|::insert_package(@mutable metadata, "optimization-unit", unit);
     let roots: [@[u8]; 1] = [plan];
     mutable violations: |text_list|::TextList = |text_list|::text_list_create();
-    let ok: bool8 = |dependency_rules|::transitive_forbidden_violations(
-        @metadata,
-        @roots[..],
-        |representations|::earlier_program_forms(),
-        "no",
-        @mutable violations
-    );
+    let ok: bool8 = |dependency_rules|::transitive_forbidden_violations(@metadata, @roots[..], |paths|::earlier_program_forms(), "no", @mutable violations);
     let count_matched: bool8 = ok && |text_list|::text_list_count(@violations) == expected_count && (expected_count == 0u64 || |x4_tests_helpers|::violations_count_matching(
         @violations,
         "legalized-operations -> helper -> optimization-unit: no"
@@ -322,7 +316,7 @@ public machine test_nested_package_isolation()
     reaches |virtual_memory|::OsPageMemory
 {
     let form: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/machine-code";
-    let working: @[u8] = |representations|::stage_02_working_form();
+    let working: @[u8] = |paths|::stage_02_working_form();
     let vocabulary: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary";
     let roots: [@[u8]; 1] = [form];
 
@@ -374,7 +368,7 @@ public machine test_every_later_form()
             true -> {
                 let form: @[u8] = |representations|::after_selection_at(form_index);
                 let helper: @[u8] = "omega-rust/omega/compilation/backend/helper";
-                let prepared_plan: @[u8] = |representations|::prepared_execution_plan();
+                let prepared_plan: @[u8] = |paths|::prepared_execution_plan();
                 mutable metadata: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
                 |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "later-form", form, "helper", helper, false, false);
                 |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "helper", helper, "legalized-operations", prepared_plan, false, true);
@@ -424,10 +418,10 @@ public machine test_native_forms_sealed_module()
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let plan: @[u8] = |representations|::prepared_execution_plan();
+    let plan: @[u8] = |paths|::prepared_execution_plan();
     let helper: @[u8] = "omega-rust/omega/compilation/backend/helper";
     let wire: @[u8] = "source-rust/subsystems/compiler/psi/artifact/wire";
-    let sealed: @[u8] = |representations|::sealed_terminal_module();
+    let sealed: @[u8] = |paths|::sealed_terminal_module();
     let roots: [@[u8]; 1] = [plan];
 
     let metadata_wire: |dependencies|::CargoMetadata = make_sealed_graph(plan, helper, wire, sealed, wire, false);
@@ -870,7 +864,7 @@ public machine test_deps_selection_and_frontend_forbidden()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    check_forbidden_case(|native_stages|::instruction_selection(), |representations|::earlier_program_forms(), false, false, false);
+    check_forbidden_case(|native_stages|::instruction_selection(), |paths|::earlier_program_forms(), false, false, false);
     check_forbidden_case(
         |native_stages|::instruction_selection(),
         "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
@@ -879,8 +873,8 @@ public machine test_deps_selection_and_frontend_forbidden()
         false
     );
     check_forbidden_case(|native_stages|::instruction_selection(), "source-rust/subsystems/compiler/psi/artifact/codec", false, false, false);
-    check_forbidden_case(|native_stages|::instruction_selection(), |representations|::earlier_program_forms(), true, false, true);
-    check_forbidden_case(|native_stages|::instruction_selection(), |representations|::prepared_execution_plan(), false, false, true);
+    check_forbidden_case(|native_stages|::instruction_selection(), |paths|::earlier_program_forms(), true, false, true);
+    check_forbidden_case(|native_stages|::instruction_selection(), |paths|::prepared_execution_plan(), false, false, true);
     check_forbidden_case(
         |native_stages|::instruction_selection(),
         "source-rust/subsystems/compiler/psi-to-code/representations/operation-operands",

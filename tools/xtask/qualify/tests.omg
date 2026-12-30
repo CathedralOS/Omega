@@ -6,6 +6,7 @@ use producer_pin.omg;
 use qualify.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/optimization_inventory.omg as inventory_audit;
 use {xtask_shared}/text_list.omg;
 
@@ -40,15 +41,15 @@ machine replace_first_bytes(
     source: @[u8],
     needle: @[u8],
     replacement: @[u8]
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
     let match_offset: u64 = |byte_buffer|::find_bytes(source, needle);
     let tail_start: u64 = match_offset +| needle.length;
-    let outcome: |arithmetic|::OptionalBuffer = match needle.length == 0u64 || match_offset >= source.length || tail_start > source.length {
-        true -> |arithmetic|::optional_buffer_missing(),
-        false -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_join3(@source[0..match_offset], replacement, @source[tail_start..source.length]))
+    let outcome: |shared_host_io|::BufferLookup = match needle.length == 0u64 || match_offset >= source.length || tail_start > source.length {
+        true -> |shared_host_io|::buffer_lookup_missing(),
+        false -> |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_join3(@source[0..match_offset], replacement, @source[tail_start..source.length]))
     };
     move outcome
 }
@@ -196,19 +197,25 @@ machine test_arithmetic_lcg_generation_stats_and_roster()
         let bad_missing_rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(|byte_buffer|::buffer_as_bytes(@short_report), host);
         |byte_buffer|::buffer_release(move short_report);
 
-        let bad_bindings: |arithmetic|::OptionalBuffer = replace_first_bytes(valid_slice, "bindings: none", "bindings: foo");
-        let bad_bindings_rejected: bool8 = bad_bindings.valid && !|arithmetic|::verify_arithmetic_compare_report(
-            |byte_buffer|::buffer_as_bytes(@bad_bindings.value),
-            host
-        );
-        |arithmetic|::optional_buffer_release(move bad_bindings);
+        let bad_bindings: |shared_host_io|::BufferLookup = replace_first_bytes(valid_slice, "bindings: none", "bindings: foo");
+        let bad_bindings_rejected: bool8 = match move bad_bindings {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(|byte_buffer|::buffer_as_bytes(@value), host);
+                |byte_buffer|::buffer_release(move value);
+                rejected
+            }
+        };
 
-        let bad_group: |arithmetic|::OptionalBuffer = replace_first_bytes(valid_slice, "Arithmetic::check", "Other::check");
-        let bad_group_rejected: bool8 = bad_group.valid && !|arithmetic|::verify_arithmetic_compare_report(
-            |byte_buffer|::buffer_as_bytes(@bad_group.value),
-            host
-        );
-        |arithmetic|::optional_buffer_release(move bad_group);
+        let bad_group: |shared_host_io|::BufferLookup = replace_first_bytes(valid_slice, "Arithmetic::check", "Other::check");
+        let bad_group_rejected: bool8 = match move bad_group {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(|byte_buffer|::buffer_as_bytes(@value), host);
+                |byte_buffer|::buffer_release(move value);
+                rejected
+            }
+        };
 
         |byte_buffer|::buffer_release(move valid_report);
         positive_passed && bad_host_rejected && bad_extra_rejected && bad_missing_rejected && bad_bindings_rejected && bad_group_rejected
@@ -270,9 +277,15 @@ machine test_bridge_roster_all_suites_and_twins()
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let mutated: |arithmetic|::OptionalBuffer = replace_first_bytes(base_report, needle, replacement);
-        let rejected: bool8 = mutated.valid && !|bridge|::compare_roster_report(suite_index, |byte_buffer|::buffer_as_bytes(@mutated.value), host);
-        |arithmetic|::optional_buffer_release(move mutated);
+        let mutated: |shared_host_io|::BufferLookup = replace_first_bytes(base_report, needle, replacement);
+        let rejected: bool8 = match move mutated {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let is_rejected: bool8 = !|bridge|::compare_roster_report(suite_index, |byte_buffer|::buffer_as_bytes(@value), host);
+                |byte_buffer|::buffer_release(move value);
+                is_rejected
+            }
+        };
         rejected
     }
 
@@ -481,13 +494,19 @@ machine verify_synthetic_77_rule_inventory(
                 "public const OPT_NONE: u8 = 0u8;",
                 "public const OPT_NONE: u8 = 0u8;\npublic const OPT_UNEXPECTED_EXTRA: u8 = 99u8;"
             );
-            let bad_rust: |arithmetic|::OptionalBuffer = replace_first_bytes(rust_bytes, "    Self::RuleAa,\n", "");
-            let rust_mismatch_rejected: bool8 = bad_rust.valid && !|inventory_audit|::validate_catalog_rules_and_rust_strict(
-                rules_bytes,
-                catalog_bytes,
-                |byte_buffer|::buffer_as_bytes(@bad_rust.value)
-            );
-            |arithmetic|::optional_buffer_release(move bad_rust);
+            let bad_rust: |shared_host_io|::BufferLookup = replace_first_bytes(rust_bytes, "    Self::RuleAa,\n", "");
+            let rust_mismatch_rejected: bool8 = match move bad_rust {
+                |shared_host_io|::BufferLookup::Missing -> false,
+                |shared_host_io|::BufferLookup::Found { value } -> {
+                    let is_rejected: bool8 = !|inventory_audit|::validate_catalog_rules_and_rust_strict(
+                        rules_bytes,
+                        catalog_bytes,
+                        |byte_buffer|::buffer_as_bytes(@value)
+                    );
+                    |byte_buffer|::buffer_release(move value);
+                    is_rejected
+                }
+            };
             let pool_type_mismatch_rejected: bool8 = reject_catalog_mutation(
                 rules_bytes,
                 catalog_bytes,
@@ -512,12 +531,15 @@ machine verify_synthetic_77_rule_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let mutated: |arithmetic|::OptionalBuffer = replace_first_bytes(catalog_bytes, needle, replacement);
-        let rejected: bool8 = mutated.valid && !|inventory_audit|::validate_catalog_and_rules_strict(
-            rules_bytes,
-            |byte_buffer|::buffer_as_bytes(@mutated.value)
-        );
-        |arithmetic|::optional_buffer_release(move mutated);
+        let mutated: |shared_host_io|::BufferLookup = replace_first_bytes(catalog_bytes, needle, replacement);
+        let rejected: bool8 = match move mutated {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let is_rejected: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict(rules_bytes, |byte_buffer|::buffer_as_bytes(@value));
+                |byte_buffer|::buffer_release(move value);
+                is_rejected
+            }
+        };
         rejected
     }
 
@@ -999,9 +1021,15 @@ machine test_dag_reports_twin_checks()
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let mutated: |arithmetic|::OptionalBuffer = replace_first_bytes(valid_dag, needle, replacement);
-        let rejected: bool8 = mutated.valid && !|dag_reports|::check_dag_reports(|byte_buffer|::buffer_as_bytes(@mutated.value));
-        |arithmetic|::optional_buffer_release(move mutated);
+        let mutated: |shared_host_io|::BufferLookup = replace_first_bytes(valid_dag, needle, replacement);
+        let rejected: bool8 = match move mutated {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let is_rejected: bool8 = !|dag_reports|::check_dag_reports(|byte_buffer|::buffer_as_bytes(@value));
+                |byte_buffer|::buffer_release(move value);
+                is_rejected
+            }
+        };
         rejected
     }
 }

@@ -174,123 +174,6 @@ machine allocate_zeroed_bytes(
     }
 }
 
-machine failed_byte_buffer_result(
-) -> ByteBufferResult
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    ByteBufferResult {
-        succeeded: false,
-        payload: |byte_buffer|::buffer_create(64u64)
-    }
-}
-
-machine canonicalize_directory_path(
-    directory_path: @[u8]
-) -> ByteBufferResult
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let valid_path: bool8 = |byte_observation|::no_nul(directory_path);
-    let outcome: ByteBufferResult = match valid_path {
-        false -> failed_byte_buffer_result(),
-        true -> blocks? canonicalize_valid_path(directory_path)
-    };
-    move outcome
-
-    machine canonicalize_valid_path(
-        valid_path: @[u8]
-    ) -> ByteBufferResult
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
-        mutable stack_scratch: [u8; 4096];
-        let initial_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(typed_path, @mutable stack_scratch[..]);
-        let outcome: ByteBufferResult = match initial_outcome {
-            |filesystem|::UnitResult::Ok -> finish_canonical_bytes(@stack_scratch[..]),
-            |filesystem|::UnitResult::Error { kind } ->
-                match kind {
-                    |filesystem|::ErrorKind::Other -> blocks? canonicalize_large(typed_path),
-                    |filesystem|::ErrorKind::InvalidInput -> blocks? canonicalize_large(typed_path),
-                    |filesystem|::ErrorKind::NotFound -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::PermissionDenied -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::AlreadyExists -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::BadDescriptor -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::IsADirectory -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::WouldBlock -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::Unsupported -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::WriteZero -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::BrokenPipe -> failed_byte_buffer_result(),
-                    |filesystem|::ErrorKind::Interrupted -> failed_byte_buffer_result()
-                }
-        };
-        move outcome
-    }
-
-    machine canonicalize_large(
-        typed_path: @[u8] in |filesystem_host|::Path
-    ) -> ByteBufferResult
-        blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        mutable large_storage: |dynamic_buffer|::DynamicBuffer<u8> = allocate_zeroed_bytes(131072u64);
-        let call_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(
-            typed_path,
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable large_storage)
-        );
-        let outcome: ByteBufferResult = match call_outcome {
-            |filesystem|::UnitResult::Ok -> finish_canonical_bytes(|dynamic_buffer|::as_slice::<u8>(@large_storage)),
-            |filesystem|::UnitResult::Error { kind as _canonical_error } -> failed_byte_buffer_result()
-        };
-        |dynamic_buffer|::release::<u8>(move large_storage);
-        move outcome
-    }
-
-    machine finish_canonical_bytes(
-        canonical_buffer: @[u8]
-    ) -> ByteBufferResult
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let nul_offset: u64 = |byte_buffer|::find_byte(canonical_buffer, 0u8);
-        let outcome: ByteBufferResult = match nul_offset == 0u64 {
-            true -> failed_byte_buffer_result(),
-            false -> ByteBufferResult {
-                    succeeded: true,
-                    payload: strip_windows_verbatim_path(@canonical_buffer[0..nul_offset])
-                }
-        };
-        move outcome
-    }
-}
-
-public machine resolve_directory_path(
-    directory_path: @[u8]
-) -> ByteBufferResult
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    blocks? canonicalize_directory_path(directory_path)
-}
-
-public machine parse_release_args(
-    arguments: @|text_list|::TextList
-) -> ReleaseParseResult
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    parse_release_args_from(arguments, 1u64)
-}
-
 public machine parse_release_args_from(
     arguments: @|text_list|::TextList,
     start_position: u64
@@ -340,32 +223,7 @@ public machine preflight_cli_args(
     exit_code
 }
 
-public machine run_cli(
-    arguments: @|text_list|::TextList
-) -> u8
-    blocks?
-    terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    crashes? Trap
-    crashes? Abort
-{
-    blocks? run_subcommand_args(arguments, 1u64)
-}
-
 public machine run_subcommand_args(
-    arguments: @|text_list|::TextList,
-    start_position: u64
-) -> u8
-    blocks?
-    terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    crashes? Trap
-    crashes? Abort
-{
-    blocks? run_subcommand_text_list(arguments, start_position)
-}
-
-machine run_subcommand_text_list(
     arguments: @|text_list|::TextList,
     start_position: u64
 ) -> u8
@@ -1276,12 +1134,15 @@ machine execute_release_bundle(
                     succeeded: false,
                     payload: |byte_buffer|::buffer_create(64u64)
                 },
-            true -> {
-                let resolved_target: ByteBufferResult = blocks? resolve_directory_path(|byte_buffer|::buffer_as_bytes(@target_directory));
-                let ByteBufferResult { succeeded, payload as canonical_target } = move resolved_target;
-                match succeeded {
-                    false -> ByteBufferResult { succeeded: false, payload: move canonical_target },
-                    true -> {
+            true ->
+                match blocks? |host_io|::canonicalize_path(|byte_buffer|::buffer_as_bytes(@target_directory)) {
+                    |host_io|::BufferLookup::Missing -> ByteBufferResult {
+                            succeeded: false,
+                            payload: |byte_buffer|::buffer_create(64u64)
+                        },
+                    |host_io|::BufferLookup::Found { value as raw_canonical } -> {
+                        let canonical_target: |byte_buffer|::ByteBuffer = strip_windows_verbatim_path(|byte_buffer|::buffer_as_bytes(@raw_canonical));
+                        |byte_buffer|::buffer_release(move raw_canonical);
                         let initial_nonce: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
                         let exclusive_work: ByteBufferResult = blocks? create_exclusive_directory_with_nonce(
                             |byte_buffer|::buffer_as_bytes(@canonical_target),
@@ -1293,7 +1154,6 @@ machine execute_release_bundle(
                         move exclusive_work
                     }
                 }
-            }
         };
         |byte_buffer|::buffer_release(move target_directory);
         move outcome

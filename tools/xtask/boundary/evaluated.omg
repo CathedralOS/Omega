@@ -1256,11 +1256,11 @@ public machine validate_entry_paths(
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let canonical_outcome: |support|::CanonicalPathOutcome = blocks? |support|::canonicalize_path(|byte_buffer|::buffer_as_bytes(@joined_buffer));
+        let canonical_outcome: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(|byte_buffer|::buffer_as_bytes(@joined_buffer));
         |byte_buffer|::buffer_release(move joined_buffer);
         transition move canonical_outcome {
-            |support|::CanonicalPathOutcome::Failed -> invalid_entry_suffix(entry_slice, ": cannot canonicalize"),
-            |support|::CanonicalPathOutcome::Ok { path as canonical_path } -> check_subsystems_prefix(move canonical_path, canonical_root_slash, entry_slice)
+            |host_io|::BufferLookup::Missing -> invalid_entry_suffix(entry_slice, ": cannot canonicalize"),
+            |host_io|::BufferLookup::Found { value as canonical_path } -> check_subsystems_prefix(move canonical_path, canonical_root_slash, entry_slice)
         }
     }
 
@@ -1997,12 +1997,12 @@ public machine evaluate_options(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match blocks? |support|::canonicalize_path(root) {
-        |support|::CanonicalPathOutcome::Failed -> {
+    let outcome: u64 = match blocks? |host_io|::canonicalize_path(root) {
+        |host_io|::BufferLookup::Missing -> {
             emit_prefixed_stderr("evaluated boundary check failed: ", "unable to resolve canonical root");
             1u64
         },
-        |support|::CanonicalPathOutcome::Ok { path as canonical_native } -> {
+        |host_io|::BufferLookup::Found { value as canonical_native } -> {
             let native_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@canonical_native);
             mutable slash_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(native_slice.length +| 4u64);
             normalize_canonical_forward_slashes(native_slice, @mutable slash_buffer);
@@ -2127,30 +2127,6 @@ public machine check_evaluated_arguments(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let outcome: u64 = match options_parse(arguments, start_index) {
-        OptionsParseOutcome::Error { message } -> {
-            emit_prefixed_stderr("check-boundary: ", |byte_buffer|::buffer_as_bytes(@message));
-            |byte_buffer|::buffer_release(move message);
-            2u64
-        },
-        OptionsParseOutcome::Ok { options } -> {
-            let code: u64 = blocks? evaluate_options(root, @options);
-            options_release(move options);
-            code
-        }
-    };
-    outcome
-}
-
-public machine check_evaluated_slice(
-    root: @[u8],
-    arguments: @[@[u8]]
-) -> u64
-    blocks?
-    terminates?
-    crashes? Abort
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let outcome: u64 = match options_parse_slice(arguments) {
         OptionsParseOutcome::Error { message } -> {
             emit_prefixed_stderr("check-boundary: ", |byte_buffer|::buffer_as_bytes(@message));
             |byte_buffer|::buffer_release(move message);

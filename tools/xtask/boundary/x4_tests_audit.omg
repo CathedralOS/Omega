@@ -11,7 +11,6 @@ use rust_audit.omg;
 use rust_lexer.omg;
 use source_graph.omg;
 use source_pipeline.omg;
-use support.omg;
 use x4_tests_helpers.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -344,13 +343,13 @@ public machine test_evaluated_pipeline_stages_on_disk()
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "build.omg", "machine build(builder: @mutable BuildPlan) {}\n");
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source/subsystems/compiler/psi/build.omg", "machine build(builder: @mutable BuildPlan) {}\n");
 
-    let canonical_root_buffer: |byte_buffer|::ByteBuffer = match blocks? |support|::canonicalize_path(root_slice) {
-        |support|::CanonicalPathOutcome::Failed -> {
+    let canonical_root_buffer: |byte_buffer|::ByteBuffer = match blocks? |host_io|::canonicalize_path(root_slice) {
+        |host_io|::BufferLookup::Missing -> {
             blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
             |byte_buffer|::buffer_release(move temporary_directory);
             crash Trap;
         },
-        |support|::CanonicalPathOutcome::Ok { path } -> move path
+        |host_io|::BufferLookup::Found { value } -> move value
     };
     let canonical_native_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@canonical_root_buffer);
     mutable canonical_slash_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(canonical_native_slice.length +| 4u64);
@@ -777,13 +776,13 @@ public machine test_source_pipeline_canonical_root_layout_regression()
         "machine build(builder: @mutable BuildPlan) {}\n"
     );
 
-    let canonical_root_buffer: |byte_buffer|::ByteBuffer = match blocks? |support|::canonicalize_path(root_slice) {
-        |support|::CanonicalPathOutcome::Failed -> {
+    let canonical_root_buffer: |byte_buffer|::ByteBuffer = match blocks? |host_io|::canonicalize_path(root_slice) {
+        |host_io|::BufferLookup::Missing -> {
             blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
             |byte_buffer|::buffer_release(move temporary_directory);
             crash Trap;
         },
-        |support|::CanonicalPathOutcome::Ok { path } -> move path
+        |host_io|::BufferLookup::Found { value } -> move value
     };
     let graph: |source_graph|::SourceGraph = |source_graph|::source_graph_create();
     mutable layout_violations: |text_list|::TextList = |text_list|::text_list_create();

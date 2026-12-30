@@ -4,6 +4,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/time/time_host.omg;
@@ -13,6 +14,7 @@ use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/json_codec.omg;
 use {xtask_shared}/optimization_inventory.omg as inventory_audit;
+use {xtask_shared}/process.omg as shared_process;
 use {xtask_shared}/sha256.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -482,44 +484,38 @@ machine run_git_capture(
     third_argument: @[u8],
     fourth_argument: @[u8],
     fifth_argument: @[u8]
-) -> |arithmetic|::CapturedProcess
+) -> |shared_process|::ProcessCapture
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let git_path_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::resolve_tool_on_path("git");
-    let captured: |arithmetic|::CapturedProcess = match !git_path_result.valid {
-        true ->
-            |arithmetic|::CapturedProcess {
-                spawned: false,
-                timed_out: false,
-                exited: false,
-                exit_code: 1u32,
-                stdout_bytes: |byte_buffer|::buffer_create(0u64),
-                stderr_bytes: |byte_buffer|::buffer_create(0u64)
-            },
-        false -> {
+    let git_path_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::discover_tool_path("git");
+    let captured: |shared_process|::ProcessCapture = match move git_path_result {
+        |shared_host_io|::BufferLookup::Missing -> |shared_process|::failed_process_capture(|console_process|::ProcessErrorKind::NotFound),
+        |shared_host_io|::BufferLookup::Found { value as git_path } -> {
             let arg_one: |text_list|::TextList = push_nonempty_argument(|text_list|::text_list_create(), first_argument);
             let arg_two: |text_list|::TextList = push_nonempty_argument(move arg_one, second_argument);
             let arg_three: |text_list|::TextList = push_nonempty_argument(move arg_two, third_argument);
             let arg_four: |text_list|::TextList = push_nonempty_argument(move arg_three, fourth_argument);
             let arguments: |text_list|::TextList = push_nonempty_argument(move arg_four, fifth_argument);
             let environment: |text_list|::TextList = |arithmetic|::append_standard_inherited_env(|text_list|::text_list_create(), "", "", "");
-            let process_result: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
-                |byte_buffer|::buffer_as_bytes(@git_path_result.value),
+            let process_result: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+                |byte_buffer|::buffer_as_bytes(@git_path),
                 @arguments,
                 working_directory,
                 @environment,
-                0u64
+                "",
+                0u64,
+                0u32
             );
+            |byte_buffer|::buffer_release(move git_path);
             |text_list|::text_list_release(move arguments);
             |text_list|::text_list_release(move environment);
             move process_result
         }
     };
-    |arithmetic|::optional_buffer_release(move git_path_result);
     move captured
 
     machine push_nonempty_argument(
@@ -537,24 +533,24 @@ machine run_git_capture(
 }
 
 machine extract_capture_stdout(
-    captured: |arithmetic|::CapturedProcess,
+    captured: |shared_process|::ProcessCapture,
     trim_output: bool8
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let succeeded: bool8 = |arithmetic|::captured_process_succeeded(@captured);
-    let outcome: |arithmetic|::OptionalBuffer = match !succeeded {
-        true -> |arithmetic|::optional_buffer_missing(),
+    let succeeded: bool8 = |shared_process|::process_capture_succeeded(@captured);
+    let outcome: |shared_host_io|::BufferLookup = match !succeeded {
+        true -> |shared_host_io|::buffer_lookup_missing(),
         false -> copy_stdout_optional(@captured.stdout_bytes, trim_output)
     };
-    |arithmetic|::captured_process_release(move captured);
+    |shared_process|::process_capture_release(move captured);
     move outcome
 
     machine copy_stdout_optional(
         stdout_buffer: @|byte_buffer|::ByteBuffer,
         trim_output: bool8
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
@@ -563,7 +559,7 @@ machine extract_capture_stdout(
             true -> |byte_buffer|::trim_ascii_bytes(raw_stdout),
             false -> raw_stdout
         };
-        |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(selected))
+        |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(selected))
     }
 }
 
@@ -572,14 +568,14 @@ machine run_git_trimmed(
     first_argument: @[u8],
     second_argument: @[u8],
     third_argument: @[u8]
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let captured: |arithmetic|::CapturedProcess = blocks? run_git_capture(working_directory, first_argument, second_argument, third_argument, "", "");
+    let captured: |shared_process|::ProcessCapture = blocks? run_git_capture(working_directory, first_argument, second_argument, third_argument, "", "");
     extract_capture_stdout(move captured, true)
 }
 
@@ -610,38 +606,30 @@ public machine capture_source_identity(
     crashes? Trap
     crashes? Abort
 {
-    let revision_result: |arithmetic|::OptionalBuffer = blocks? run_git_trimmed(repository_root, "rev-parse", "HEAD", "");
-    let outcome: SourceIdentityOutcome = match !revision_result.valid {
-        true -> {
-            |arithmetic|::optional_buffer_release(move revision_result);
-            source_identity_failed()
-        },
-        false -> {
-            let tree_result: |arithmetic|::OptionalBuffer = blocks? run_git_trimmed(repository_root, "rev-parse", "HEAD^{tree}", "");
-            match !tree_result.valid {
-                true -> {
-                    |arithmetic|::optional_buffer_release(move revision_result);
-                    |arithmetic|::optional_buffer_release(move tree_result);
+    let revision_result: |shared_host_io|::BufferLookup = blocks? run_git_trimmed(repository_root, "rev-parse", "HEAD", "");
+    let outcome: SourceIdentityOutcome = match move revision_result {
+        |shared_host_io|::BufferLookup::Missing -> source_identity_failed(),
+        |shared_host_io|::BufferLookup::Found { value as revision_buffer } -> {
+            let tree_result: |shared_host_io|::BufferLookup = blocks? run_git_trimmed(repository_root, "rev-parse", "HEAD^{tree}", "");
+            match move tree_result {
+                |shared_host_io|::BufferLookup::Missing -> {
+                    |byte_buffer|::buffer_release(move revision_buffer);
                     source_identity_failed()
                 },
-                false -> {
-                    let tracked_result: |arithmetic|::OptionalBuffer = blocks? run_git_trimmed(
+                |shared_host_io|::BufferLookup::Found { value as tree_buffer } -> {
+                    let tracked_result: |shared_host_io|::BufferLookup = blocks? run_git_trimmed(
                         repository_root,
                         "status",
                         "--porcelain",
                         "--untracked-files=normal"
                     );
-                    match !tracked_result.valid {
-                        true -> {
-                            |arithmetic|::optional_buffer_release(move revision_result);
-                            |arithmetic|::optional_buffer_release(move tree_result);
-                            |arithmetic|::optional_buffer_release(move tracked_result);
+                    match move tracked_result {
+                        |shared_host_io|::BufferLookup::Missing -> {
+                            |byte_buffer|::buffer_release(move revision_buffer);
+                            |byte_buffer|::buffer_release(move tree_buffer);
                             source_identity_failed()
                         },
-                        false -> {
-                            let |arithmetic|::OptionalBuffer { valid as _, value as revision_buffer } = move revision_result;
-                            let |arithmetic|::OptionalBuffer { valid as _, value as tree_buffer } = move tree_result;
-                            let |arithmetic|::OptionalBuffer { valid as _, value as tracked_buffer } = move tracked_result;
+                        |shared_host_io|::BufferLookup::Found { value as tracked_buffer } -> {
                             let is_dirty: bool8 = !|byte_buffer|::buffer_is_empty(@tracked_buffer);
                             match !is_dirty {
                                 true ->
@@ -656,17 +644,15 @@ public machine capture_source_identity(
                                         }
                                     },
                                 false -> {
-                                    let dirty_result: |arithmetic|::OptionalBuffer = blocks? compute_dirty_inputs_digest(repository_root);
-                                    let |arithmetic|::OptionalBuffer { valid as dirty_ok, value as dirty_buffer } = move dirty_result;
-                                    match !dirty_ok {
-                                        true -> {
+                                    let dirty_result: |shared_host_io|::BufferLookup = blocks? compute_dirty_inputs_digest(repository_root);
+                                    match move dirty_result {
+                                        |shared_host_io|::BufferLookup::Missing -> {
                                             |byte_buffer|::buffer_release(move revision_buffer);
                                             |byte_buffer|::buffer_release(move tree_buffer);
                                             |byte_buffer|::buffer_release(move tracked_buffer);
-                                            |byte_buffer|::buffer_release(move dirty_buffer);
                                             source_identity_failed()
                                         },
-                                        false ->
+                                        |shared_host_io|::BufferLookup::Found { value as dirty_buffer } ->
                                             SourceIdentityOutcome {
                                                 valid: true,
                                                 identity: SourceIdentity {
@@ -728,14 +714,14 @@ machine nth_space_tail<'view>(
 
 machine compute_dirty_inputs_digest(
     repository_root: @[u8]
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let captured: |arithmetic|::CapturedProcess = blocks? run_git_capture(
+    let captured: |shared_process|::ProcessCapture = blocks? run_git_capture(
         repository_root,
         "status",
         "--porcelain=v2",
@@ -743,20 +729,17 @@ machine compute_dirty_inputs_digest(
         "--no-renames",
         "--untracked-files=all"
     );
-    let root_entries_result: |arithmetic|::OptionalBuffer = extract_capture_stdout(move captured, false);
-    let outcome: |arithmetic|::OptionalBuffer = match !root_entries_result.valid {
-        true -> {
-            |arithmetic|::optional_buffer_release(move root_entries_result);
-            |arithmetic|::optional_buffer_missing()
-        },
-        false -> {
+    let root_entries_result: |shared_host_io|::BufferLookup = extract_capture_stdout(move captured, false);
+    let outcome: |shared_host_io|::BufferLookup = match move root_entries_result {
+        |shared_host_io|::BufferLookup::Missing -> |shared_host_io|::buffer_lookup_missing(),
+        |shared_host_io|::BufferLookup::Found { value as root_entries } -> {
             let initial_stack: DirtyRepoStack = dirty_stack_push_frame(
                 dirty_stack_create(),
                 0u64,
                 repository_root,
-                |byte_buffer|::buffer_as_bytes(@root_entries_result.value)
+                |byte_buffer|::buffer_as_bytes(@root_entries)
             );
-            |arithmetic|::optional_buffer_release(move root_entries_result);
+            |byte_buffer|::buffer_release(move root_entries);
             blocks? step_dirty_stack(move initial_stack, |byte_buffer|::buffer_create(4096u64))
         }
     };
@@ -860,9 +843,15 @@ machine compute_dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
     {
-        let prefix_result: |arithmetic|::OptionalBuffer = blocks? run_git_trimmed(child_repository_path, "rev-parse", "--show-prefix", "");
-        let is_repository_root: bool8 = prefix_result.valid && |byte_buffer|::buffer_is_empty(@prefix_result.value);
-        |arithmetic|::optional_buffer_release(move prefix_result);
+        let prefix_result: |shared_host_io|::BufferLookup = blocks? run_git_trimmed(child_repository_path, "rev-parse", "--show-prefix", "");
+        let is_repository_root: bool8 = match move prefix_result {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let is_empty: bool8 = |byte_buffer|::buffer_is_empty(@value);
+                |byte_buffer|::buffer_release(move value);
+                is_empty
+            }
+        };
         let outcome: ChildRepoPayload = match !is_repository_root {
             true -> ChildRepoPayload {
                     valid: false,
@@ -870,24 +859,22 @@ machine compute_dirty_inputs_digest(
                     child_entries: |byte_buffer|::buffer_create(0u64)
                 },
             false -> {
-                let revision_result: |arithmetic|::OptionalBuffer = blocks? run_git_trimmed(child_repository_path, "rev-parse", "--revs-only", "HEAD");
-                match !revision_result.valid {
-                    true -> {
-                        |arithmetic|::optional_buffer_release(move revision_result);
+                let revision_result: |shared_host_io|::BufferLookup = blocks? run_git_trimmed(child_repository_path, "rev-parse", "--revs-only", "HEAD");
+                match move revision_result {
+                    |shared_host_io|::BufferLookup::Missing ->
                         ChildRepoPayload {
                             valid: false,
                             parent_with_header: move accumulator,
                             child_entries: |byte_buffer|::buffer_create(0u64)
-                        }
-                    },
-                    false -> {
-                        let revision_digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@revision_result.value));
-                        |arithmetic|::optional_buffer_release(move revision_result);
+                        },
+                    |shared_host_io|::BufferLookup::Found { value as revision_value } -> {
+                        let revision_digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@revision_value));
+                        |byte_buffer|::buffer_release(move revision_value);
                         let parent_with_header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                             |byte_buffer|::buffer_push_bytes(move accumulator, "repository"),
                             @revision_digest[..]
                         );
-                        let child_capture: |arithmetic|::CapturedProcess = blocks? run_git_capture(
+                        let child_capture: |shared_process|::ProcessCapture = blocks? run_git_capture(
                             child_repository_path,
                             "status",
                             "--porcelain=v2",
@@ -895,12 +882,20 @@ machine compute_dirty_inputs_digest(
                             "--no-renames",
                             "--untracked-files=all"
                         );
-                        let child_entries_result: |arithmetic|::OptionalBuffer = extract_capture_stdout(move child_capture, false);
-                        let |arithmetic|::OptionalBuffer { valid as entries_ok, value as entries_bytes } = move child_entries_result;
-                        ChildRepoPayload {
-                            valid: entries_ok,
-                            parent_with_header: move parent_with_header,
-                            child_entries: move entries_bytes
+                        let child_entries_result: |shared_host_io|::BufferLookup = extract_capture_stdout(move child_capture, false);
+                        match move child_entries_result {
+                            |shared_host_io|::BufferLookup::Missing ->
+                                ChildRepoPayload {
+                                    valid: false,
+                                    parent_with_header: move parent_with_header,
+                                    child_entries: |byte_buffer|::buffer_create(0u64)
+                                },
+                            |shared_host_io|::BufferLookup::Found { value as entries_bytes } ->
+                                ChildRepoPayload {
+                                    valid: true,
+                                    parent_with_header: move parent_with_header,
+                                    child_entries: move entries_bytes
+                                }
                         }
                     }
                 }
@@ -912,7 +907,7 @@ machine compute_dirty_inputs_digest(
     machine step_dirty_stack(
         stack: DirtyRepoStack,
         current_accumulator: |byte_buffer|::ByteBuffer
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -920,11 +915,11 @@ machine compute_dirty_inputs_digest(
         crashes? Abort
     {
         let frame_count: u64 = |dynamic_buffer|::len::<DirtyFrameMeta>(@stack.frames);
-        let outcome: |arithmetic|::OptionalBuffer = match frame_count == 0u64 {
+        let outcome: |shared_host_io|::BufferLookup = match frame_count == 0u64 {
             true -> {
                 dirty_stack_release(move stack);
                 |byte_buffer|::buffer_release(move current_accumulator);
-                |arithmetic|::optional_buffer_missing()
+                |shared_host_io|::buffer_lookup_missing()
             },
             false -> {
                 let current_frame: DirtyFrameMeta = dirty_stack_peek_top(@stack);
@@ -941,7 +936,7 @@ machine compute_dirty_inputs_digest(
         stack: DirtyRepoStack,
         current_accumulator: |byte_buffer|::ByteBuffer,
         current_frame: DirtyFrameMeta
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -952,10 +947,10 @@ machine compute_dirty_inputs_digest(
         |byte_buffer|::buffer_release(move current_accumulator);
         let popped_stack: DirtyRepoStack = dirty_stack_pop_frame(move stack, current_frame.frame_bytes_base);
         let remaining_frames: u64 = |dynamic_buffer|::len::<DirtyFrameMeta>(@popped_stack.frames);
-        let outcome: |arithmetic|::OptionalBuffer = match remaining_frames == 0u64 {
+        let outcome: |shared_host_io|::BufferLookup = match remaining_frames == 0u64 {
             true -> {
                 dirty_stack_release(move popped_stack);
-                |arithmetic|::optional_buffer_ok(move frame_hex)
+                |shared_host_io|::buffer_lookup_found(move frame_hex)
             },
             false -> {
                 let restored: ParentRestore = restore_parent_frame(@popped_stack, |byte_buffer|::buffer_as_bytes(@frame_hex));
@@ -972,7 +967,7 @@ machine compute_dirty_inputs_digest(
         stack: DirtyRepoStack,
         current_accumulator: |byte_buffer|::ByteBuffer,
         current_frame: DirtyFrameMeta
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -986,7 +981,7 @@ machine compute_dirty_inputs_digest(
             accumulator as updated_accumulator,
             full_path as full_path_buffer
         } = move step;
-        let outcome: |arithmetic|::OptionalBuffer = match action == 0u8 {
+        let outcome: |shared_host_io|::BufferLookup = match action == 0u8 {
             true -> {
                 |byte_buffer|::buffer_release(move full_path_buffer);
                 let advanced_meta: DirtyFrameMeta = DirtyFrameMeta {
@@ -1007,7 +1002,7 @@ machine compute_dirty_inputs_digest(
                         |byte_buffer|::buffer_release(move full_path_buffer);
                         |byte_buffer|::buffer_release(move updated_accumulator);
                         dirty_stack_release(move stack);
-                        |arithmetic|::optional_buffer_missing()
+                        |shared_host_io|::buffer_lookup_missing()
                     },
                     true -> blocks? process_dirty_entry(move stack, move updated_accumulator, current_frame, next_offset, move full_path_buffer)
                 }
@@ -1021,7 +1016,7 @@ machine compute_dirty_inputs_digest(
         current_frame: DirtyFrameMeta,
         next_offset: u64,
         full_path_buffer: |byte_buffer|::ByteBuffer
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -1039,7 +1034,7 @@ machine compute_dirty_inputs_digest(
             saved_accum_start: current_frame.saved_accum_start,
             saved_accum_length: current_frame.saved_accum_length
         };
-        let outcome: |arithmetic|::OptionalBuffer = match stat_outcome {
+        let outcome: |shared_host_io|::BufferLookup = match stat_outcome {
             |shared_host_io|::FileStatInfo::Missing -> {
                 |byte_buffer|::buffer_release(move full_path_buffer);
                 let updated: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move accumulator, "deleted");
@@ -1049,7 +1044,7 @@ machine compute_dirty_inputs_digest(
                 |byte_buffer|::buffer_release(move full_path_buffer);
                 |byte_buffer|::buffer_release(move accumulator);
                 dirty_stack_release(move stack);
-                |arithmetic|::optional_buffer_missing()
+                |shared_host_io|::buffer_lookup_missing()
             },
             |shared_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                 match kind {
@@ -1060,12 +1055,12 @@ machine compute_dirty_inputs_digest(
                             |shared_host_io|::FileReadOutcome::Missing -> {
                                 |byte_buffer|::buffer_release(move accumulator);
                                 dirty_stack_release(move stack);
-                                |arithmetic|::optional_buffer_missing()
+                                |shared_host_io|::buffer_lookup_missing()
                             },
                             |shared_host_io|::FileReadOutcome::Failed { kind as _ } -> {
                                 |byte_buffer|::buffer_release(move accumulator);
                                 dirty_stack_release(move stack);
-                                |arithmetic|::optional_buffer_missing()
+                                |shared_host_io|::buffer_lookup_missing()
                             },
                             |shared_host_io|::FileReadOutcome::Ok { contents } -> {
                                 let digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@contents));
@@ -1079,18 +1074,17 @@ machine compute_dirty_inputs_digest(
                         }
                     },
                     |filesystem|::FileKind::Symlink -> {
-                        let target_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_symlink_target(|byte_buffer|::buffer_as_bytes(@full_path_buffer));
+                        let target_result: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_symlink_target(|byte_buffer|::buffer_as_bytes(@full_path_buffer));
                         |byte_buffer|::buffer_release(move full_path_buffer);
-                        match !target_result.valid {
-                            true -> {
-                                |arithmetic|::optional_buffer_release(move target_result);
+                        match move target_result {
+                            |shared_host_io|::BufferLookup::Missing -> {
                                 |byte_buffer|::buffer_release(move accumulator);
                                 dirty_stack_release(move stack);
-                                |arithmetic|::optional_buffer_missing()
+                                |shared_host_io|::buffer_lookup_missing()
                             },
-                            false -> {
-                                let target_digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@target_result.value));
-                                |arithmetic|::optional_buffer_release(move target_result);
+                            |shared_host_io|::BufferLookup::Found { value as target_value } -> {
+                                let target_digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@target_value));
+                                |byte_buffer|::buffer_release(move target_value);
                                 let updated: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                                     |byte_buffer|::buffer_push_bytes(move accumulator, "link"),
                                     @target_digest[..]
@@ -1105,31 +1099,31 @@ machine compute_dirty_inputs_digest(
                         |byte_buffer|::buffer_release(move full_path_buffer);
                         |byte_buffer|::buffer_release(move accumulator);
                         dirty_stack_release(move stack);
-                        |arithmetic|::optional_buffer_missing()
+                        |shared_host_io|::buffer_lookup_missing()
                     },
                     |filesystem|::FileKind::BlockDevice -> {
                         |byte_buffer|::buffer_release(move full_path_buffer);
                         |byte_buffer|::buffer_release(move accumulator);
                         dirty_stack_release(move stack);
-                        |arithmetic|::optional_buffer_missing()
+                        |shared_host_io|::buffer_lookup_missing()
                     },
                     |filesystem|::FileKind::Fifo -> {
                         |byte_buffer|::buffer_release(move full_path_buffer);
                         |byte_buffer|::buffer_release(move accumulator);
                         dirty_stack_release(move stack);
-                        |arithmetic|::optional_buffer_missing()
+                        |shared_host_io|::buffer_lookup_missing()
                     },
                     |filesystem|::FileKind::Socket -> {
                         |byte_buffer|::buffer_release(move full_path_buffer);
                         |byte_buffer|::buffer_release(move accumulator);
                         dirty_stack_release(move stack);
-                        |arithmetic|::optional_buffer_missing()
+                        |shared_host_io|::buffer_lookup_missing()
                     },
                     |filesystem|::FileKind::Other -> {
                         |byte_buffer|::buffer_release(move full_path_buffer);
                         |byte_buffer|::buffer_release(move accumulator);
                         dirty_stack_release(move stack);
-                        |arithmetic|::optional_buffer_missing()
+                        |shared_host_io|::buffer_lookup_missing()
                     }
                 }
         };
@@ -1142,7 +1136,7 @@ machine compute_dirty_inputs_digest(
         current_frame: DirtyFrameMeta,
         next_offset: u64,
         child_path_buffer: |byte_buffer|::ByteBuffer
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -1151,13 +1145,13 @@ machine compute_dirty_inputs_digest(
     {
         let child_payload: ChildRepoPayload = blocks? prepare_child_repository(|byte_buffer|::buffer_as_bytes(@child_path_buffer), move accumulator);
         let ChildRepoPayload { valid as child_ok, parent_with_header, child_entries } = move child_payload;
-        let outcome: |arithmetic|::OptionalBuffer = match !child_ok {
+        let outcome: |shared_host_io|::BufferLookup = match !child_ok {
             true -> {
                 |byte_buffer|::buffer_release(move child_path_buffer);
                 |byte_buffer|::buffer_release(move parent_with_header);
                 |byte_buffer|::buffer_release(move child_entries);
                 dirty_stack_release(move stack);
-                |arithmetic|::optional_buffer_missing()
+                |shared_host_io|::buffer_lookup_missing()
             },
             false -> {
                 let next_stack: DirtyRepoStack = dirty_stack_suspend_and_push_child(
@@ -1239,41 +1233,55 @@ public machine audit_and_emit_inventory_file(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let rules_read: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(
+    let rules_read: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(
         repository_root,
         "source-rust/subsystems/compiler/foundation/optimization-selections/rules.md"
     );
-    let catalog_read: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(
-        repository_root,
-        "source/subsystems/compiler/foundation/optimization-selections/catalog.omg"
-    );
-    let rust_read: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(
-        repository_root,
-        "source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs"
-    );
-    let emitted: bool8 = match !(rules_read.valid && catalog_read.valid && rust_read.valid) {
-        true -> false,
-        false ->
-            match |inventory_audit|::validate_and_emit_optimization_inventory(
-                    |byte_buffer|::buffer_as_bytes(@rules_read.value),
-                    |byte_buffer|::buffer_as_bytes(@catalog_read.value),
-                    |byte_buffer|::buffer_as_bytes(@rust_read.value)
-                ) {
-                |inventory_audit|::InventoryJsonOutcome::Failed -> false,
-                |inventory_audit|::InventoryJsonOutcome::Ready { json_bytes } -> {
-                    let wrote: bool8 = blocks? |arithmetic|::write_relative_file(
-                        output_directory,
-                        "optimization-inventory.json",
-                        |byte_buffer|::buffer_as_bytes(@json_bytes)
+    let emitted: bool8 = match move rules_read {
+        |shared_host_io|::BufferLookup::Missing -> false,
+        |shared_host_io|::BufferLookup::Found { value as rules_buffer } -> {
+            let catalog_read: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(
+                repository_root,
+                "source/subsystems/compiler/foundation/optimization-selections/catalog.omg"
+            );
+            let catalog_ok: bool8 = match move catalog_read {
+                |shared_host_io|::BufferLookup::Missing -> false,
+                |shared_host_io|::BufferLookup::Found { value as catalog_buffer } -> {
+                    let rust_read: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(
+                        repository_root,
+                        "source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs"
                     );
-                    |byte_buffer|::buffer_release(move json_bytes);
-                    wrote
+                    let rust_ok: bool8 = match move rust_read {
+                        |shared_host_io|::BufferLookup::Missing -> false,
+                        |shared_host_io|::BufferLookup::Found { value as rust_buffer } -> {
+                            let wrote_ok: bool8 = match |inventory_audit|::validate_and_emit_optimization_inventory(
+                                    |byte_buffer|::buffer_as_bytes(@rules_buffer),
+                                    |byte_buffer|::buffer_as_bytes(@catalog_buffer),
+                                    |byte_buffer|::buffer_as_bytes(@rust_buffer)
+                                ) {
+                                |inventory_audit|::InventoryJsonOutcome::Failed -> false,
+                                |inventory_audit|::InventoryJsonOutcome::Ready { json_bytes } -> {
+                                    let wrote: bool8 = blocks? |arithmetic|::write_relative_file(
+                                        output_directory,
+                                        "optimization-inventory.json",
+                                        |byte_buffer|::buffer_as_bytes(@json_bytes)
+                                    );
+                                    |byte_buffer|::buffer_release(move json_bytes);
+                                    wrote
+                                }
+                            };
+                            |byte_buffer|::buffer_release(move rust_buffer);
+                            wrote_ok
+                        }
+                    };
+                    |byte_buffer|::buffer_release(move catalog_buffer);
+                    rust_ok
                 }
-            }
+            };
+            |byte_buffer|::buffer_release(move rules_buffer);
+            catalog_ok
+        }
     };
-    |arithmetic|::optional_buffer_release(move rules_read);
-    |arithmetic|::optional_buffer_release(move catalog_read);
-    |arithmetic|::optional_buffer_release(move rust_read);
     emitted
 }
 
@@ -1290,15 +1298,15 @@ public machine archive_head_and_write_metadata(
 {
     let archive_path_buffer: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(output_directory, "source.zip");
     let archive_path: @[u8] = |byte_buffer|::buffer_as_bytes(@archive_path_buffer);
-    let captured: |arithmetic|::CapturedProcess = blocks? run_git_capture(repository_root, "archive", "--format=zip", "-o", archive_path, "HEAD");
+    let captured: |shared_process|::ProcessCapture = blocks? run_git_capture(repository_root, "archive", "--format=zip", "-o", archive_path, "HEAD");
     let ran_ok: bool8 = match !captured.spawned {
         true -> false,
         false -> {
             let logs_ok: bool8 = blocks? |arithmetic|::write_process_logs(output_directory, "source-archive", @captured);
-            logs_ok && |arithmetic|::captured_process_succeeded(@captured)
+            logs_ok && |shared_process|::process_capture_succeeded(@captured)
         }
     };
-    |arithmetic|::captured_process_release(move captured);
+    |shared_process|::process_capture_release(move captured);
     let metadata_ok: bool8 = match ran_ok {
         false -> false,
         true -> blocks? write_archive_metadata(output_directory, archive_path, source_identity)
@@ -1492,43 +1500,51 @@ public machine build_and_retain_fixture_host(
     crashes? Trap
     crashes? Abort
 {
-    let mbx_path_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::resolve_tool_on_path("mbx");
+    let mbx_path_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::discover_tool_path("mbx");
     let environment_outcome: EnvironmentListOutcome = push_producer_build_env(|text_list|::text_list_create());
-    let outcome: PreparedLibraryResult = match !(mbx_path_result.valid && environment_outcome.valid) {
-        true -> prepared_library_failed(),
-        false -> {
-            let step_one: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "build");
-            let step_two: |text_list|::TextList = |text_list|::text_list_push(move step_one, "--release");
-            let step_three: |text_list|::TextList = |text_list|::text_list_push(move step_two, "--locked");
-            let step_four: |text_list|::TextList = |text_list|::text_list_push(move step_three, "--message-format=json");
-            let step_five: |text_list|::TextList = |text_list|::text_list_push(move step_four, "-p");
-            let step_six: |text_list|::TextList = |text_list|::text_list_push(move step_five, "omega");
-            let step_seven: |text_list|::TextList = |text_list|::text_list_push(move step_six, "--example");
-            let command_arguments: |text_list|::TextList = |text_list|::text_list_push(move step_seven, "sample_fixture_host");
-            let captured: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
-                |byte_buffer|::buffer_as_bytes(@mbx_path_result.value),
-                @command_arguments,
-                repository_root,
-                @environment_outcome.entries,
-                0u64
-            );
-            |text_list|::text_list_release(move command_arguments);
-            let build_result: PreparedLibraryResult = match !captured.spawned {
+    let outcome: PreparedLibraryResult = match move mbx_path_result {
+        |shared_host_io|::BufferLookup::Missing -> prepared_library_failed(),
+        |shared_host_io|::BufferLookup::Found { value as mbx_path } -> {
+            let build_result: PreparedLibraryResult = match !environment_outcome.valid {
                 true -> prepared_library_failed(),
                 false -> {
-                    let logs_ok: bool8 = blocks? |arithmetic|::write_process_logs(evidence_directory, "fixture-host-build", @captured);
-                    let process_ok: bool8 = |arithmetic|::captured_process_succeeded(@captured);
-                    match !(logs_ok && process_ok) {
+                    let step_one: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "build");
+                    let step_two: |text_list|::TextList = |text_list|::text_list_push(move step_one, "--release");
+                    let step_three: |text_list|::TextList = |text_list|::text_list_push(move step_two, "--locked");
+                    let step_four: |text_list|::TextList = |text_list|::text_list_push(move step_three, "--message-format=json");
+                    let step_five: |text_list|::TextList = |text_list|::text_list_push(move step_four, "-p");
+                    let step_six: |text_list|::TextList = |text_list|::text_list_push(move step_five, "omega");
+                    let step_seven: |text_list|::TextList = |text_list|::text_list_push(move step_six, "--example");
+                    let command_arguments: |text_list|::TextList = |text_list|::text_list_push(move step_seven, "sample_fixture_host");
+                    let captured: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+                        |byte_buffer|::buffer_as_bytes(@mbx_path),
+                        @command_arguments,
+                        repository_root,
+                        @environment_outcome.entries,
+                        "",
+                        0u64,
+                        0u32
+                    );
+                    |text_list|::text_list_release(move command_arguments);
+                    let retained_result: PreparedLibraryResult = match !captured.spawned {
                         true -> prepared_library_failed(),
-                        false -> blocks? retain_fixture_host_from_ndjson(evidence_directory, |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes))
-                    }
+                        false -> {
+                            let logs_ok: bool8 = blocks? |arithmetic|::write_process_logs(evidence_directory, "fixture-host-build", @captured);
+                            let process_ok: bool8 = |shared_process|::process_capture_succeeded(@captured);
+                            match !(logs_ok && process_ok) {
+                                true -> prepared_library_failed(),
+                                false -> blocks? retain_fixture_host_from_ndjson(evidence_directory, |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes))
+                            }
+                        }
+                    };
+                    |shared_process|::process_capture_release(move captured);
+                    move retained_result
                 }
             };
-            |arithmetic|::captured_process_release(move captured);
+            |byte_buffer|::buffer_release(move mbx_path);
             move build_result
         }
     };
-    |arithmetic|::optional_buffer_release(move mbx_path_result);
     environment_list_outcome_release(move environment_outcome);
     move outcome
 
@@ -1640,33 +1656,35 @@ public machine prepare_pinned_producer(
         crashes? Trap
         crashes? Abort
     {
-        let resolved_tool: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::resolve_tool_on_path(executable_name);
-        let succeeded: bool8 = match !resolved_tool.valid {
-            true -> false,
-            false -> {
+        let resolved_tool: |shared_host_io|::BufferLookup = blocks? |shared_process|::discover_tool_path(executable_name);
+        let succeeded: bool8 = match move resolved_tool {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value as tool_path } -> {
                 let arguments: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), argument_value);
                 let environment: |text_list|::TextList = |arithmetic|::append_standard_inherited_env(|text_list|::text_list_create(), "", "", "");
-                let captured: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
-                    |byte_buffer|::buffer_as_bytes(@resolved_tool.value),
+                let captured: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+                    |byte_buffer|::buffer_as_bytes(@tool_path),
                     @arguments,
                     repository_root,
                     @environment,
-                    60000u64
+                    "",
+                    60000u64,
+                    0u32
                 );
+                |byte_buffer|::buffer_release(move tool_path);
                 |text_list|::text_list_release(move arguments);
                 |text_list|::text_list_release(move environment);
                 let tool_ok: bool8 = match !captured.spawned {
                     true -> false,
                     false -> {
                         let logs_ok: bool8 = blocks? |arithmetic|::write_process_logs(producer_directory, label, @captured);
-                        logs_ok && |arithmetic|::captured_process_succeeded(@captured)
+                        logs_ok && |shared_process|::process_capture_succeeded(@captured)
                     }
                 };
-                |arithmetic|::captured_process_release(move captured);
+                |shared_process|::process_capture_release(move captured);
                 tool_ok
             }
         };
-        |arithmetic|::optional_buffer_release(move resolved_tool);
         succeeded
     }
 
@@ -1759,50 +1777,58 @@ public machine prepare_pinned_producer(
         crashes? Trap
         crashes? Abort
     {
-        let mbx_path_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::resolve_tool_on_path("mbx");
+        let mbx_path_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::discover_tool_path("mbx");
         let environment_outcome: EnvironmentListOutcome = push_producer_build_env(|text_list|::text_list_create());
-        let outcome: PreparedProducerOutcome = match !(mbx_path_result.valid && environment_outcome.valid) {
-            true -> prepared_producer_failed(),
-            false -> {
-                let step_one: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "build");
-                let step_two: |text_list|::TextList = |text_list|::text_list_push(move step_one, "--release");
-                let step_three: |text_list|::TextList = |text_list|::text_list_push(move step_two, "--locked");
-                let step_four: |text_list|::TextList = |text_list|::text_list_push(move step_three, "--message-format=json");
-                let step_five: |text_list|::TextList = |text_list|::text_list_push(move step_four, "-p");
-                let step_six: |text_list|::TextList = |text_list|::text_list_push(move step_five, "omega");
-                let step_seven: |text_list|::TextList = |text_list|::text_list_push(move step_six, "--bin");
-                let command_arguments: |text_list|::TextList = |text_list|::text_list_push(move step_seven, "omega");
-                let captured: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
-                    |byte_buffer|::buffer_as_bytes(@mbx_path_result.value),
-                    @command_arguments,
-                    repository_root,
-                    @environment_outcome.entries,
-                    0u64
-                );
-                |text_list|::text_list_release(move command_arguments);
-                let build_outcome: PreparedProducerOutcome = match !captured.spawned {
+        let outcome: PreparedProducerOutcome = match move mbx_path_result {
+            |shared_host_io|::BufferLookup::Missing -> prepared_producer_failed(),
+            |shared_host_io|::BufferLookup::Found { value as mbx_path } -> {
+                let build_outcome: PreparedProducerOutcome = match !environment_outcome.valid {
                     true -> prepared_producer_failed(),
                     false -> {
-                        let logs_ok: bool8 = blocks? |arithmetic|::write_process_logs(producer_directory, "cli-build", @captured);
-                        let process_ok: bool8 = |arithmetic|::captured_process_succeeded(@captured);
-                        match !(logs_ok && process_ok) {
+                        let step_one: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "build");
+                        let step_two: |text_list|::TextList = |text_list|::text_list_push(move step_one, "--release");
+                        let step_three: |text_list|::TextList = |text_list|::text_list_push(move step_two, "--locked");
+                        let step_four: |text_list|::TextList = |text_list|::text_list_push(move step_three, "--message-format=json");
+                        let step_five: |text_list|::TextList = |text_list|::text_list_push(move step_four, "-p");
+                        let step_six: |text_list|::TextList = |text_list|::text_list_push(move step_five, "omega");
+                        let step_seven: |text_list|::TextList = |text_list|::text_list_push(move step_six, "--bin");
+                        let command_arguments: |text_list|::TextList = |text_list|::text_list_push(move step_seven, "omega");
+                        let captured: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+                            |byte_buffer|::buffer_as_bytes(@mbx_path),
+                            @command_arguments,
+                            repository_root,
+                            @environment_outcome.entries,
+                            "",
+                            0u64,
+                            0u32
+                        );
+                        |text_list|::text_list_release(move command_arguments);
+                        let producer_result: PreparedProducerOutcome = match !captured.spawned {
                             true -> prepared_producer_failed(),
-                            false ->
-                                blocks? process_build_ndjson(
-                                    repository_root,
-                                    producer_directory,
-                                    host_name,
-                                    before_source,
-                                    |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes)
-                                )
-                        }
+                            false -> {
+                                let logs_ok: bool8 = blocks? |arithmetic|::write_process_logs(producer_directory, "cli-build", @captured);
+                                let process_ok: bool8 = |shared_process|::process_capture_succeeded(@captured);
+                                match !(logs_ok && process_ok) {
+                                    true -> prepared_producer_failed(),
+                                    false ->
+                                        blocks? process_build_ndjson(
+                                            repository_root,
+                                            producer_directory,
+                                            host_name,
+                                            before_source,
+                                            |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes)
+                                        )
+                                }
+                            }
+                        };
+                        |shared_process|::process_capture_release(move captured);
+                        move producer_result
                     }
                 };
-                |arithmetic|::captured_process_release(move captured);
+                |byte_buffer|::buffer_release(move mbx_path);
                 move build_outcome
             }
         };
-        |arithmetic|::optional_buffer_release(move mbx_path_result);
         environment_list_outcome_release(move environment_outcome);
         move outcome
     }
@@ -1991,16 +2017,16 @@ machine json_string_equals(
 machine decode_json_string_optional(
     json_bytes: @[u8],
     value_span: |json_codec|::JsonSpan
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let outcome: |arithmetic|::OptionalBuffer = match !is_json_string(json_bytes, value_span) {
-        true -> |arithmetic|::optional_buffer_missing(),
+    let outcome: |shared_host_io|::BufferLookup = match !is_json_string(json_bytes, value_span) {
+        true -> |shared_host_io|::buffer_lookup_missing(),
         false ->
             match |json_codec|::json_decode_string(json_bytes, value_span) {
-                |json_codec|::JsonStringOutcome::Invalid -> |arithmetic|::optional_buffer_missing(),
-                |json_codec|::JsonStringOutcome::Ok { decoded } -> |arithmetic|::optional_buffer_ok(move decoded)
+                |json_codec|::JsonStringOutcome::Invalid -> |shared_host_io|::buffer_lookup_missing(),
+                |json_codec|::JsonStringOutcome::Ok { decoded } -> |shared_host_io|::buffer_lookup_found(move decoded)
             }
     };
     move outcome
@@ -2095,42 +2121,40 @@ machine extract_artifact_details(
     let outcome: ArtifactMatch = match !(is_json_string(line, opt_span) && is_json_array(line, filenames_span)) {
         true -> artifact_match_missing(),
         false -> {
-            let file_result: |arithmetic|::OptionalBuffer = choose_artifact_file(line, filenames_span, executable_span, want_executable);
-            let |arithmetic|::OptionalBuffer { valid as has_file, value as file_buffer } = move file_result;
-            let in_filenames: bool8 = match has_file {
-                false -> false,
-                true ->
-                    filenames_contains_exact(
+            let file_result: |shared_host_io|::BufferLookup = choose_artifact_file(line, filenames_span, executable_span, want_executable);
+            match move file_result {
+                |shared_host_io|::BufferLookup::Missing -> artifact_match_missing(),
+                |shared_host_io|::BufferLookup::Found { value as file_buffer } -> {
+                    let in_filenames: bool8 = filenames_contains_exact(
                         line,
                         filenames_span,
                         0u64,
                         |json_codec|::json_array_length(line, filenames_span),
                         |byte_buffer|::buffer_as_bytes(@file_buffer)
-                    )
-            };
-            match !in_filenames {
-                true -> {
-                    |byte_buffer|::buffer_release(move file_buffer);
-                    artifact_match_missing()
-                },
-                false -> {
-                    let opt_result: |arithmetic|::OptionalBuffer = decode_json_string_optional(line, opt_span);
-                    let |arithmetic|::OptionalBuffer { valid as has_opt, value as opt_buffer } = move opt_result;
-                    match !has_opt {
+                    );
+                    match !in_filenames {
                         true -> {
                             |byte_buffer|::buffer_release(move file_buffer);
-                            |byte_buffer|::buffer_release(move opt_buffer);
                             artifact_match_missing()
                         },
-                        false ->
-                            ArtifactMatch {
-                                found: true,
-                                artifact_json: |byte_buffer|::buffer_from_bytes(line),
-                                artifact_file: move file_buffer,
-                                target_name: normalize_target_name(wanted_target),
-                                opt_level: move opt_buffer,
-                                is_binary: want_executable
+                        false -> {
+                            let opt_result: |shared_host_io|::BufferLookup = decode_json_string_optional(line, opt_span);
+                            match move opt_result {
+                                |shared_host_io|::BufferLookup::Missing -> {
+                                    |byte_buffer|::buffer_release(move file_buffer);
+                                    artifact_match_missing()
+                                },
+                                |shared_host_io|::BufferLookup::Found { value as opt_buffer } ->
+                                    ArtifactMatch {
+                                        found: true,
+                                        artifact_json: |byte_buffer|::buffer_from_bytes(line),
+                                        artifact_file: move file_buffer,
+                                        target_name: normalize_target_name(wanted_target),
+                                        opt_level: move opt_buffer,
+                                        is_binary: want_executable
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -2144,11 +2168,11 @@ machine choose_artifact_file(
     filenames_span: |json_codec|::JsonSpan,
     executable_span: |json_codec|::JsonSpan,
     want_executable: bool8
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let outcome: |arithmetic|::OptionalBuffer = match want_executable {
+    let outcome: |shared_host_io|::BufferLookup = match want_executable {
         true -> decode_json_string_optional(line, executable_span),
         false -> find_rlib_filename(line, filenames_span, 0u64, |json_codec|::json_array_length(line, filenames_span))
     };
@@ -2159,23 +2183,27 @@ machine choose_artifact_file(
         array_span: |json_codec|::JsonSpan,
         item_index: u64,
         total_count: u64
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         requires item_index <= total_count
         terminates by total_count - item_index
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let found: |arithmetic|::OptionalBuffer = match item_index >= total_count {
-            true -> |arithmetic|::optional_buffer_missing(),
+        let found: |shared_host_io|::BufferLookup = match item_index >= total_count {
+            true -> |shared_host_io|::buffer_lookup_missing(),
             false -> {
                 let element_span: |json_codec|::JsonSpan = |json_codec|::json_array_element_at(json_bytes, array_span, item_index);
-                let decoded: |arithmetic|::OptionalBuffer = decode_json_string_optional(json_bytes, element_span);
-                match decoded.valid && |byte_buffer|::bytes_ends_with(|byte_buffer|::buffer_as_bytes(@decoded.value), ".rlib") {
-                    true -> move decoded,
-                    false -> {
-                        |arithmetic|::optional_buffer_release(move decoded);
-                        find_rlib_filename(json_bytes, array_span, item_index + 1u64, total_count)
-                    }
+                let decoded: |shared_host_io|::BufferLookup = decode_json_string_optional(json_bytes, element_span);
+                match move decoded {
+                    |shared_host_io|::BufferLookup::Missing -> find_rlib_filename(json_bytes, array_span, item_index + 1u64, total_count),
+                    |shared_host_io|::BufferLookup::Found { value as decoded_value } ->
+                        match |byte_buffer|::bytes_ends_with(|byte_buffer|::buffer_as_bytes(@decoded_value), ".rlib") {
+                            true -> |shared_host_io|::buffer_lookup_found(move decoded_value),
+                            false -> {
+                                |byte_buffer|::buffer_release(move decoded_value);
+                                find_rlib_filename(json_bytes, array_span, item_index + 1u64, total_count)
+                            }
+                        }
                 }
             }
         };
@@ -2316,27 +2344,29 @@ machine retain_and_authenticate_artifact(
                         |shared_host_io|::FileReadOutcome::Failed { kind as _ } -> retained_receipt_invalid(),
                         |shared_host_io|::FileReadOutcome::Ok { contents as source_bytes } -> {
                             let sha256_buffer: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex(|byte_buffer|::buffer_as_bytes(@source_bytes));
-                            let fingerprint_path_result: |arithmetic|::OptionalBuffer = blocks? discover_unique_fingerprint_path(
+                            let fingerprint_path_result: |shared_host_io|::BufferLookup = blocks? discover_unique_fingerprint_path(
                                 source_path,
                                 |byte_buffer|::buffer_as_bytes(@artifact.target_name),
                                 |byte_buffer|::buffer_as_bytes(@sha256_buffer),
                                 artifact.is_binary
                             );
-                            let receipt: RetainedArtifactReceipt = match !fingerprint_path_result.valid {
-                                true -> retained_receipt_invalid(),
-                                false ->
-                                    blocks? verify_fingerprint_and_copy(
+                            let receipt: RetainedArtifactReceipt = match move fingerprint_path_result {
+                                |shared_host_io|::BufferLookup::Missing -> retained_receipt_invalid(),
+                                |shared_host_io|::BufferLookup::Found { value as fingerprint_path } -> {
+                                    let verified_receipt: RetainedArtifactReceipt = blocks? verify_fingerprint_and_copy(
                                         producer_directory,
                                         source_path,
                                         base_name,
                                         |byte_buffer|::buffer_as_bytes(@source_bytes),
                                         |byte_buffer|::buffer_as_bytes(@sha256_buffer),
-                                        |byte_buffer|::buffer_as_bytes(@fingerprint_path_result.value),
+                                        |byte_buffer|::buffer_as_bytes(@fingerprint_path),
                                         |byte_buffer|::buffer_as_bytes(@artifact.opt_level),
                                         |byte_buffer|::buffer_as_bytes(@artifact.artifact_json)
-                                    )
+                                    );
+                                    |byte_buffer|::buffer_release(move fingerprint_path);
+                                    move verified_receipt
+                                }
                             };
-                            |arithmetic|::optional_buffer_release(move fingerprint_path_result);
                             |byte_buffer|::buffer_release(move sha256_buffer);
                             |byte_buffer|::buffer_release(move source_bytes);
                             move receipt
@@ -2406,7 +2436,7 @@ machine verify_fingerprint_and_copy(
             false -> {
                 let fingerprint_sha256: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex(fingerprint_slice);
                 let destination_path_buffer: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(producer_directory, base_name);
-                let receipt_json_result: |arithmetic|::OptionalBuffer = blocks? copy_verify_and_format_receipt(
+                let receipt_json_result: |shared_host_io|::BufferLookup = blocks? copy_verify_and_format_receipt(
                     source_path,
                     source_bytes,
                     expected_sha256,
@@ -2417,14 +2447,12 @@ machine verify_fingerprint_and_copy(
                     |byte_buffer|::buffer_as_bytes(@destination_path_buffer)
                 );
                 |byte_buffer|::buffer_release(move fingerprint_sha256);
-                let |arithmetic|::OptionalBuffer { valid as receipt_ok, value as receipt_json } = move receipt_json_result;
-                match !receipt_ok {
-                    true -> {
-                        |byte_buffer|::buffer_release(move receipt_json);
+                match move receipt_json_result {
+                    |shared_host_io|::BufferLookup::Missing -> {
                         |byte_buffer|::buffer_release(move destination_path_buffer);
                         retained_receipt_invalid()
                     },
-                    false ->
+                    |shared_host_io|::BufferLookup::Found { value as receipt_json } ->
                         RetainedArtifactReceipt {
                             valid: true,
                             retained_path: move destination_path_buffer,
@@ -2446,7 +2474,7 @@ machine verify_fingerprint_and_copy(
         fingerprint_sha256: @[u8],
         fingerprint_slice: @[u8],
         destination_path: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -2464,10 +2492,10 @@ machine verify_fingerprint_and_copy(
             false -> false,
             true -> blocks? verify_file_sha256(destination_path, expected_sha256)
         };
-        let outcome: |arithmetic|::OptionalBuffer = match !verified_copy {
-            true -> |arithmetic|::optional_buffer_missing(),
+        let outcome: |shared_host_io|::BufferLookup = match !verified_copy {
+            true -> |shared_host_io|::buffer_lookup_missing(),
             false ->
-                |arithmetic|::optional_buffer_ok(build_artifact_receipt_json(
+                |shared_host_io|::buffer_lookup_found(build_artifact_receipt_json(
                     destination_path,
                     expected_sha256,
                     cargo_artifact_json,
@@ -2645,12 +2673,15 @@ public machine authenticate_fingerprint_contents(
             true -> true,
             false -> {
                 let element_span: |json_codec|::JsonSpan = |json_codec|::json_array_element_at(json_bytes, flags_span, item_index);
-                let decoded_flag: |arithmetic|::OptionalBuffer = decode_json_string_optional(json_bytes, element_span);
-                let entry_status: u8 = match !decoded_flag.valid {
-                    true -> 0u8,
-                    false -> classify_rustflag_entry(|byte_buffer|::buffer_as_bytes(@decoded_flag.value), previous_was_codegen_flag)
+                let decoded_flag: |shared_host_io|::BufferLookup = decode_json_string_optional(json_bytes, element_span);
+                let entry_status: u8 = match move decoded_flag {
+                    |shared_host_io|::BufferLookup::Missing -> 0u8,
+                    |shared_host_io|::BufferLookup::Found { value } -> {
+                        let status: u8 = classify_rustflag_entry(|byte_buffer|::buffer_as_bytes(@value), previous_was_codegen_flag);
+                        |byte_buffer|::buffer_release(move value);
+                        status
+                    }
                 };
-                |arithmetic|::optional_buffer_release(move decoded_flag);
                 match entry_status == 0u8 {
                     true -> false,
                     false -> check_rustflags_array(json_bytes, flags_span, item_index + 1u64, total_count, entry_status == 2u8)
@@ -2707,7 +2738,7 @@ machine discover_unique_fingerprint_path(
     normalized_target: @[u8],
     expected_sha256: @[u8],
     is_binary: bool8
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -2715,11 +2746,11 @@ machine discover_unique_fingerprint_path(
 {
     let parent_directory: @[u8] = path_parent_slice(file_path);
     let directory_name: @[u8] = path_basename_slice(parent_directory);
-    let outcome: |arithmetic|::OptionalBuffer = match |byte_buffer|::bytes_equal(directory_name, "out") {
+    let outcome: |shared_host_io|::BufferLookup = match |byte_buffer|::bytes_equal(directory_name, "out") {
         true -> {
             let unit_directory: @[u8] = path_parent_slice(parent_directory);
             let fingerprint_dir_buffer: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(unit_directory, "fingerprint");
-            let single_result: |arithmetic|::OptionalBuffer = blocks? single_unit_fingerprint(
+            let single_result: |shared_host_io|::BufferLookup = blocks? single_unit_fingerprint(
                 |byte_buffer|::buffer_as_bytes(@fingerprint_dir_buffer),
                 normalized_target
             );
@@ -2756,9 +2787,9 @@ machine discover_unique_fingerprint_path(
                     }
             };
             let FingerprintScanOutcome { valid as scan_ok, matches as collected } = move final_scan;
-            let unique_path: |arithmetic|::OptionalBuffer = match scan_ok && |text_list|::text_list_count(@collected) == 1u64 {
-                true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(@collected, 0u64))),
-                false -> |arithmetic|::optional_buffer_missing()
+            let unique_path: |shared_host_io|::BufferLookup = match scan_ok && |text_list|::text_list_count(@collected) == 1u64 {
+                true -> |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(@collected, 0u64))),
+                false -> |shared_host_io|::buffer_lookup_missing()
             };
             |text_list|::text_list_release(move collected);
             move unique_path
@@ -2770,7 +2801,7 @@ machine discover_unique_fingerprint_path(
 machine single_unit_fingerprint(
     fingerprint_directory: @[u8],
     normalized_target: @[u8]
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -2778,7 +2809,7 @@ machine single_unit_fingerprint(
 {
     let names: |text_list|::TextList = blocks? |shared_host_io|::list_directory_sorted(fingerprint_directory);
     let total_count: u64 = |text_list|::text_list_count(@names);
-    let found: |arithmetic|::OptionalBuffer = pick_single_fp_json(fingerprint_directory, normalized_target, @names, 0u64, total_count, 0u64, 0u64);
+    let found: |shared_host_io|::BufferLookup = pick_single_fp_json(fingerprint_directory, normalized_target, @names, 0u64, total_count, 0u64, 0u64);
     |text_list|::text_list_release(move names);
     move found
 
@@ -2790,17 +2821,18 @@ machine single_unit_fingerprint(
         total_count: u64,
         hit_count: u64,
         hit_index: u64
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         requires entry_index <= total_count, hit_count <= entry_index, hit_index <= total_count
         terminates by total_count - entry_index
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let outcome: |arithmetic|::OptionalBuffer = match entry_index >= total_count {
+        let outcome: |shared_host_io|::BufferLookup = match entry_index >= total_count {
             true ->
                 match hit_count == 1u64 && hit_index < total_count {
-                    true -> |arithmetic|::optional_buffer_ok(|shared_host_io|::path_join(fingerprint_directory, |text_list|::text_list_at(names, hit_index))),
-                    false -> |arithmetic|::optional_buffer_missing()
+                    true ->
+                        |shared_host_io|::buffer_lookup_found(|shared_host_io|::path_join(fingerprint_directory, |text_list|::text_list_at(names, hit_index))),
+                    false -> |shared_host_io|::buffer_lookup_missing()
                 },
             false -> {
                 let entry_name: @[u8] = |text_list|::text_list_at(names, entry_index);
@@ -3000,21 +3032,19 @@ machine scan_cargo_fingerprint_dir(
             true -> FingerprintScanOutcome { valid: true, matches: move matches },
             false -> {
                 let unit_fp_dir_buffer: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(fp_root, unit_name);
-                let single_result: |arithmetic|::OptionalBuffer = blocks? single_unit_fingerprint(
+                let single_result: |shared_host_io|::BufferLookup = blocks? single_unit_fingerprint(
                     |byte_buffer|::buffer_as_bytes(@unit_fp_dir_buffer),
                     normalized_target
                 );
                 |byte_buffer|::buffer_release(move unit_fp_dir_buffer);
-                let next_scan: FingerprintScanOutcome = match !single_result.valid {
-                    true -> FingerprintScanOutcome { valid: false, matches: move matches },
-                    false ->
-                        FingerprintScanOutcome {
-                            valid: true,
-                            matches: |text_list|::text_list_push(move matches, |byte_buffer|::buffer_as_bytes(@single_result.value))
-                        }
-                };
-                |arithmetic|::optional_buffer_release(move single_result);
-                move next_scan
+                match move single_result {
+                    |shared_host_io|::BufferLookup::Missing -> FingerprintScanOutcome { valid: false, matches: move matches },
+                    |shared_host_io|::BufferLookup::Found { value } -> {
+                        let updated: |text_list|::TextList = |text_list|::text_list_push(move matches, |byte_buffer|::buffer_as_bytes(@value));
+                        |byte_buffer|::buffer_release(move value);
+                        FingerprintScanOutcome { valid: true, matches: move updated }
+                    }
+                }
             }
         };
         move outcome
@@ -3180,21 +3210,19 @@ machine scan_build_out_fingerprints(
                     true -> FingerprintScanOutcome { valid: true, matches: move matches },
                     false -> {
                         let unit_fp_dir_buffer: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(unit_dir, "fingerprint");
-                        let single_result: |arithmetic|::OptionalBuffer = blocks? single_unit_fingerprint(
+                        let single_result: |shared_host_io|::BufferLookup = blocks? single_unit_fingerprint(
                             |byte_buffer|::buffer_as_bytes(@unit_fp_dir_buffer),
                             normalized_target
                         );
                         |byte_buffer|::buffer_release(move unit_fp_dir_buffer);
-                        let pushed: FingerprintScanOutcome = match !single_result.valid {
-                            true -> FingerprintScanOutcome { valid: false, matches: move matches },
-                            false ->
-                                FingerprintScanOutcome {
-                                    valid: true,
-                                    matches: |text_list|::text_list_push(move matches, |byte_buffer|::buffer_as_bytes(@single_result.value))
-                                }
-                        };
-                        |arithmetic|::optional_buffer_release(move single_result);
-                        move pushed
+                        match move single_result {
+                            |shared_host_io|::BufferLookup::Missing -> FingerprintScanOutcome { valid: false, matches: move matches },
+                            |shared_host_io|::BufferLookup::Found { value } -> {
+                                let updated: |text_list|::TextList = |text_list|::text_list_push(move matches, |byte_buffer|::buffer_as_bytes(@value));
+                                |byte_buffer|::buffer_release(move value);
+                                FingerprintScanOutcome { valid: true, matches: move updated }
+                            }
+                        }
                     }
                 };
                 |byte_buffer|::buffer_release(move unit_dir_buffer);

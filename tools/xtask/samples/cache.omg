@@ -25,23 +25,6 @@ public machine sample_gate_cache_close(
     |byte_buffer|::buffer_release(move base_digest_hex);
 }
 
-public machine sha256_bytes_streaming_32(
-    payload: @[u8]
-) -> [u8; 32]
-    reaches none
-{
-    |sha256|::sha256_digest(payload)
-}
-
-public machine sha256_bytes_streaming_hex(
-    payload: @[u8]
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    |sha256|::sha256_hex(payload)
-}
-
 public machine hash_directory_tree_sha256(
     directory_path: @[u8]
 ) -> |host_io|::BufferLookup

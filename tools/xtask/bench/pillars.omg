@@ -81,16 +81,6 @@ public machine is_registered_pillar(
     ) || |byte_buffer|::bytes_equal(pillar_id, "omega_tensor") || |byte_buffer|::bytes_equal(pillar_id, "omega_proofs")
 }
 
-public machine resolve_repo_or_abs_path(
-    repo_root: @[u8],
-    raw_path: @[u8]
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    |support|::resolve_repo_or_abs_path(repo_root, raw_path)
-}
-
 public machine measure_dir_omg_bytes(
     root_directory: @[u8]
 ) -> MeasureBytesOutcome

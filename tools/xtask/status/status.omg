@@ -123,15 +123,6 @@ public machine emit_status_pack_usage_stderr()
     |stderr|::ErrorConsole::write_line("  --repo-checks-passed         Mark RC-REPOSITORY pass when fmt, clippy, check, and boundary passed");
 }
 
-public machine parse_status_pack_options(
-    arguments: @|text_list|::TextList
-) -> StatusParseOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    parse_status_pack_options_from(arguments, 0u64)
-}
-
 public machine parse_status_pack_options_from(
     arguments: @|text_list|::TextList,
     start_position: u64

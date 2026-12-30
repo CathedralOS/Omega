@@ -1675,39 +1675,3 @@ public machine run_cli_from_list(
         exit_code
     }
 }
-
-public machine run_cli(
-    arguments: @[@[u8]]
-) -> i32
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    mutable entries: |text_list|::TextList = |text_list|::text_list_create();
-    copy_arguments(arguments, 0u64, @mutable entries);
-    let exit_code: i32 = blocks? run_cli_from_list(@entries, 0u64);
-    |text_list|::text_list_release(move entries);
-    exit_code
-
-    machine copy_arguments(
-        source: @[@[u8]],
-        entry_index: u64,
-        destination: @mutable |text_list|::TextList
-    )
-        requires entry_index <= source.length
-        terminates by source.length - entry_index
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        match entry_index >= source.length {
-            true -> {},
-            false -> |text_list|::text_list_append(destination, source[entry_index])
-        };
-        transition entry_index >= source.length {
-            true -> {},
-            false -> copy_arguments(source, entry_index + 1u64, destination)
-        }
-    }
-}

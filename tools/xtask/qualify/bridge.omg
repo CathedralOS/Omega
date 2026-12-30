@@ -9,6 +9,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg as shared_process;
 use {xtask_shared}/text_list.omg;
 
 // Bridge qualification suites (`tools/xtask/src/qualification/bridge.rs`):
@@ -829,17 +830,19 @@ public machine run_bridge_suites(
         let command_arguments: |text_list|::TextList = |text_list|::text_list_push(move with_build_dir, suite.build_path);
         let command_environment: |text_list|::TextList = |arithmetic|::make_lib_env(library_root);
 
-        let captured: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
+        let captured: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
             omega_executable,
             @command_arguments,
             repository_root,
             @command_environment,
-            600000u64
+            "",
+            600000u64,
+            0u32
         );
         |text_list|::text_list_release(move command_arguments);
         |text_list|::text_list_release(move command_environment);
-        let process_succeeded: bool8 = |arithmetic|::captured_process_succeeded(@captured);
-        |arithmetic|::captured_process_release(move captured);
+        let process_succeeded: bool8 = |shared_process|::process_capture_succeeded(@captured);
+        |shared_process|::process_capture_release(move captured);
 
         let outcome: bool8 = match !process_succeeded {
             true -> {

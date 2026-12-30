@@ -1172,113 +1172,10 @@ public machine collect_files_tree(
 
 // --- Workspace root discovery (reaches ONLY FilesystemMetadataQuery + OsPageMemory) ---
 
-public data CanonicalizeOutcome {
-    case Failed;
-    case Ok(path: |byte_buffer|::ByteBuffer);
-}
-
 public data WorkspaceDiscoveryOutcome {
     case NotFound;
     case GitCheckoutNotWorkspace(root_path: |byte_buffer|::ByteBuffer);
     case Found(root_path: |byte_buffer|::ByteBuffer);
-}
-
-machine is_canonicalize_fatal_error(
-    kind: |filesystem|::ErrorKind
-) -> bool8
-    reaches none
-{
-    transition kind {
-        |filesystem|::ErrorKind::InvalidInput -> true,
-        |filesystem|::ErrorKind::NotFound -> true,
-        |filesystem|::ErrorKind::PermissionDenied -> true,
-        |filesystem|::ErrorKind::Other -> false,
-        |filesystem|::ErrorKind::AlreadyExists -> false,
-        |filesystem|::ErrorKind::BadDescriptor -> false,
-        |filesystem|::ErrorKind::IsADirectory -> false,
-        |filesystem|::ErrorKind::WouldBlock -> false,
-        |filesystem|::ErrorKind::Unsupported -> false,
-        |filesystem|::ErrorKind::WriteZero -> false,
-        |filesystem|::ErrorKind::BrokenPipe -> false,
-        |filesystem|::ErrorKind::Interrupted -> false
-    }
-}
-
-public machine canonicalize_path(
-    target_path: @[u8]
-) -> CanonicalizeOutcome
-    blocks?
-    terminates?
-    crashes? Abort
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-{
-    let valid_path: bool8 = |byte_observation|::no_nul(target_path);
-    transition valid_path {
-        false -> CanonicalizeOutcome::Failed,
-        true -> blocks? try_canonicalize(target_path, 4096u64)
-    }
-
-    machine try_canonicalize(
-        valid_path: @[u8],
-        capacity: u64
-    ) -> CanonicalizeOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        crashes? Abort
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate_zeroed::<u8>(capacity) {
-            |dynamic_buffer|::CreateOutcome::Failed -> {
-                crash Abort;
-            },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
-        };
-        let status: |filesystem|::UnitResult = blocks? invoke_canonicalize(valid_path, |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch));
-        let outcome: CanonicalizeOutcome = match status {
-            |filesystem|::UnitResult::Ok -> {
-                let raw_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch);
-                let nul_offset: u64 = |byte_buffer|::find_byte(raw_slice, 0u8);
-                match nul_offset < raw_slice.length {
-                    true -> {
-                        let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@raw_slice[0..nul_offset]);
-                        |dynamic_buffer|::release::<u8>(move scratch);
-                        CanonicalizeOutcome::Ok { path: move copied }
-                    },
-                    false -> {
-                        |dynamic_buffer|::release::<u8>(move scratch);
-                        let doubled: u64 = capacity *| 2u64;
-                        match doubled > capacity && doubled <= 1048576u64 {
-                            true -> blocks? try_canonicalize(valid_path, doubled),
-                            false -> CanonicalizeOutcome::Failed
-                        }
-                    }
-                }
-            },
-            |filesystem|::UnitResult::Error { kind } -> {
-                |dynamic_buffer|::release::<u8>(move scratch);
-                match is_canonicalize_fatal_error(kind) || capacity >= 1048576u64 {
-                    true -> CanonicalizeOutcome::Failed,
-                    false -> blocks? try_canonicalize(valid_path, capacity *| 2u64)
-                }
-            }
-        };
-        move outcome
-    }
-
-    machine invoke_canonicalize(
-        valid_path: @[u8],
-        destination: @mutable [u8]
-    ) -> |filesystem|::UnitResult
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery
-    {
-        transition destination.length >= 1u64 {
-            false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-            true -> blocks? |filesystem|::Filesystem::canonicalize(valid_path as + |filesystem_paths|::Path, destination)
-        }
-    }
 }
 
 public machine discover_workspace_root(
@@ -1288,9 +1185,9 @@ public machine discover_workspace_root(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceDiscoveryOutcome = match blocks? canonicalize_path(".") {
-        CanonicalizeOutcome::Failed -> WorkspaceDiscoveryOutcome::NotFound,
-        CanonicalizeOutcome::Ok { path as working_directory } -> {
+    let outcome: WorkspaceDiscoveryOutcome = match blocks? |host_io|::canonicalize_path(".") {
+        |host_io|::BufferLookup::Missing -> WorkspaceDiscoveryOutcome::NotFound,
+        |host_io|::BufferLookup::Found { value as working_directory } -> {
             mutable candidate: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(|byte_buffer|::buffer_length(@working_directory) +| 16u64);
             buffer_append_stripped_windows_prefix(@mutable candidate, |byte_buffer|::buffer_as_bytes(@working_directory));
             |byte_buffer|::buffer_release(move working_directory);

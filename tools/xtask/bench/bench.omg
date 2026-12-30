@@ -869,7 +869,7 @@ public machine parse_bench_args(
             true -> 1000000u64,
             false -> 1000u64
         };
-        let parsed: |byte_buffer|::ParsedU64 = |gate|::parse_decimal_scaled_u64(value_slice, unit_scale);
+        let parsed: |byte_buffer|::ParsedU64 = |support|::parse_decimal_scaled_u64(value_slice, unit_scale);
         let parsed_value: u64 = match parsed {
             |byte_buffer|::ParsedU64::Ok { value } -> value,
             |byte_buffer|::ParsedU64::Invalid -> 0u64

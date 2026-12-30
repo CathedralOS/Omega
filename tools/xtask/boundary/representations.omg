@@ -8,34 +8,6 @@ use paths.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/text_list.omg;
 
-public machine earlier_program_forms(
-) -> @[u8]
-    reaches none
-{
-    |paths|::earlier_program_forms()
-}
-
-public machine stage_02_working_form(
-) -> @[u8]
-    reaches none
-{
-    |paths|::stage_02_working_form()
-}
-
-public machine sealed_terminal_module(
-) -> @[u8]
-    reaches none
-{
-    |paths|::sealed_terminal_module()
-}
-
-public machine prepared_execution_plan(
-) -> @[u8]
-    reaches none
-{
-    |paths|::prepared_execution_plan()
-}
-
 public const AFTER_PREPARATION_COUNT: u64 = 20u64;
 
 public machine after_preparation_at(
@@ -258,25 +230,25 @@ public machine violations(
     ) && |dependency_rules|::transitive_forbidden_violations(
         metadata,
         @selection_roots[..],
-        earlier_program_forms(),
+        |paths|::earlier_program_forms(),
         "a representation instruction selection reads or writes reaches an earlier program form; name the operand, operation evidence or storage contract from its owning representation",
         violations_out
     ) && |dependency_rules|::transitive_forbidden_violations(
         metadata,
         @entry_consumers[..],
-        earlier_program_forms(),
+        |paths|::earlier_program_forms(),
         "entry contracts, entry planning, and image emission reach an earlier program form; name shared records from target-vocabulary or program-entry-contracts",
         violations_out
     ) && |dependency_rules|::transitive_exact_violations(
         metadata,
         @after_preparation_roots[..],
-        stage_02_working_form(),
+        |paths|::stage_02_working_form(),
         "a stage or form after the prepared plan reaches stage 02's working program; name the record from target-vocabulary",
         violations_out
     ) && |dependency_rules|::transitive_exact_violations(
         metadata,
         @entry_consumers[..],
-        stage_02_working_form(),
+        |paths|::stage_02_working_form(),
         "entry contracts, entry planning, and image emission reach stage 02's working program; name the record from target-vocabulary",
         violations_out
     ) && |dependency_rules|::transitive_exact_violations(
@@ -294,13 +266,13 @@ public machine violations(
     ) && |dependency_rules|::transitive_exact_violations(
         metadata,
         @after_selection_roots[..],
-        prepared_execution_plan(),
+        |paths|::prepared_execution_plan(),
         "a selected or later form reaches the prepared instruction graph; name shared records from target-vocabulary",
         violations_out
     ) && |dependency_rules|::transitive_exact_violations(
         metadata,
         @selection_roots[..],
-        sealed_terminal_module(),
+        |paths|::sealed_terminal_module(),
         "a native form reaches the sealed Terminal Psi module; use the Psi encoder for the record it carries",
         violations_out
     ) && |dependency_rules|::transitive_exact_violations(
