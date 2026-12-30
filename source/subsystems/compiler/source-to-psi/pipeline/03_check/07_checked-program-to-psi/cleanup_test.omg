@@ -2262,7 +2262,7 @@ public machine test_nominal_cleanup_invoke_owned_retire_and_fail_closed_twins()
         |cleanup|::ParameterFlowCreateOutcome::Ok { flow as f } -> {
             mutable flow: |cleanup|::ParameterFlow = move f;
 
-            // Positive twin 1: unconsumed DroppedBy linear & affine params emit TAG_CLEANUP_INVOKE_OWNED (3u8).
+            // Positive twin 1: unconsumed DroppedBy linear & affine params emit TAG_CLEANUP_INVOKE_OWNED (6u8).
             check(|cleanup|::reset(@mutable flow, 1u64, 0u64));
             let roots1: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
                 true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 2u64, 0u64),
@@ -2271,9 +2271,9 @@ public machine test_nominal_cleanup_invoke_owned_retire_and_fail_closed_twins()
             check(|cleanup|::index_transfers(@ws.input, @mutable flow));
             check(|cleanup|::return_discards(@mutable ws.input, @roots1, @mutable flow, 0u64, 0u64, 0u64, false));
             check(ws.input.cleanup_action_count == 2u64);
-            check(ws.input.cleanup_actions[0].tag == 3u8 && ws.input.cleanup_actions[0].place_id == 2u64 && ws.input.cleanup_actions[0].structural_type == 2u64
+            check(ws.input.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_INVOKE_OWNED && ws.input.cleanup_actions[0].place_id == 2u64 && ws.input.cleanup_actions[0].structural_type == 2u64
                 && ws.input.cleanup_actions[0].cleanup_machine == 3u64);
-            check(ws.input.cleanup_actions[1].tag == 3u8 && ws.input.cleanup_actions[1].place_id == 1u64 && ws.input.cleanup_actions[1].structural_type == 1u64
+            check(ws.input.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_INVOKE_OWNED && ws.input.cleanup_actions[1].place_id == 1u64 && ws.input.cleanup_actions[1].structural_type == 1u64
                 && ws.input.cleanup_actions[1].cleanup_machine == 2u64);
 
             // Positive twin 2: DecomposeStructuralValue (tag 140) on places 1 & 2 marks both decomposed
