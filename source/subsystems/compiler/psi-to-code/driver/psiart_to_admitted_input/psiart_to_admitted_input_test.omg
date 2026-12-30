@@ -5008,6 +5008,148 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     );
     require_ok(!alpha_cpu_bad.ok);
 
+    // 1b. Positive & negative twins for WebAssembly: CpuPause, CpuNop, PrefetchRead, PrefetchReadStreaming,
+    //     and OP_CPU_SUPPORTS lower cleanly on PROFILE_WASM32_FREESTANDING while privileged register ops and
+    //     zero-place prefetch fail closed.
+    bufs.machines[0u64].body.operation_count = 6u64;
+    bufs.block_rows[0u64].op_count = 6u64;
+    bufs.block_rows[0u64].exit = |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 };
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 200u64,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
+        constant: 0x0506u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 201u64,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
+        constant: 0x0509u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 202u64,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
+        constant: 0x0507u64,
+        constant_high: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 203u64,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
+        constant: 0x0508u64,
+        constant_high: 2u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 204u64,
+        kind: |scalar_body|::OP_CPU_SUPPORTS,
+        constant: x86_sse2,
+        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: bool_ty },
+        ..
+    };
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 205u64,
+        kind: |scalar_body|::OP_CPU_SUPPORTS,
+        constant: arm_asimd,
+        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: bool_ty },
+        ..
+    };
+    let wasm_cpu_ok: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(wasm_cpu_ok.ok && wasm_cpu_ok.total_ops == 6u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP);
+    require_ok(bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL && bufs.ad_ops[4u64].has_immediate && bufs.ad_ops[4u64].immediate_magnitude == 0u64);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL && bufs.ad_ops[5u64].has_immediate && bufs.ad_ops[5u64].immediate_magnitude == 0u64);
+
+    // Negative twin: zero-place PrefetchRead on WebAssembly fails closed.
+    bufs.operations[2u64].constant_high = 0u64;
+    let wasm_prefetch_bad: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!wasm_prefetch_bad.ok);
+
+    // Negative twin: privileged ProcessorHalt (0x0400) on WebAssembly fails closed.
+    bufs.operations[2u64].constant = 0x0400u64;
+    bufs.operations[2u64].constant_high = 0u64;
+    let wasm_halt_bad: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!wasm_halt_bad.ok);
+
     // 2. Positive twin: OP_BORROW_AT (scalar + multi-field record), OP_BORROW_AT,
     //    OP_DECOMPOSE_STRUCTURAL_VALUE, and OP_RELEASE_REFERENCE on Alpha.
     mutable rl_places: [|retained|::Place; 16];

@@ -793,9 +793,161 @@ fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privilege
         .to_string();
     assert!(!err.is_empty());
 
-    // Hardware / privileged operations (port write, register access) pass on x86-64
-    // and are rejected on WebAssembly targets.
+    // Advisory CPU hints and CPU feature probes without a hardware service are
+    // admitted on WebAssembly targets (lowering to no-ops or constant `false`).
+    let bool_ty = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+    let bytes_ty_id = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+    let prefetch_place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let mut hint_identities = terminal_psi::TerminalIdentityTableBuilder::default();
+    let bytes_ty_name = hint_identities.intern("@[u8]");
+    let hint_identities = hint_identities.build();
+    for (op_result, kind, needs_byte_place) in [
+        (
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: None,
+                event: terminal_psi::RegisterAccessEvent::CpuPause,
+            },
+            false,
+        ),
+        (
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: None,
+                event: terminal_psi::RegisterAccessEvent::CpuNop,
+            },
+            false,
+        ),
+        (
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: None,
+                event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                    source: prefetch_place,
+                    streaming: false,
+                },
+            },
+            true,
+        ),
+        (
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: None,
+                event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                    source: prefetch_place,
+                    streaming: true,
+                },
+            },
+            true,
+        ),
+        (
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type: bool_ty,
+                qualifications: Default::default(),
+            }),
+            OperationKind::CpuSupports {
+                feature: target::CpuFeature::X86_64(target::X86TargetFeature::Avx2),
+            },
+            false,
+        ),
+        (
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type: bool_ty,
+                qualifications: Default::default(),
+            }),
+            OperationKind::CpuSupports {
+                feature: target::CpuFeature::Aarch64(target::Aarch64TargetFeature::Neon),
+            },
+            false,
+        ),
+    ] {
+        let mut module = TerminalModule::for_entry(machine_id(1));
+        let mut body = machine(
+            1,
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(0x10),
+            },
+        );
+        if needs_byte_place {
+            module.identities = hint_identities.clone();
+            module
+                .types
+                .structural_types
+                .push(terminal_psi::StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    requires: Vec::new(),
+                    id: bytes_ty_id,
+                    identity: bytes_ty_name,
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: false,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    scalar_restriction: None,
+                    shape: terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        },
+                    ),
+                });
+            body.contract.structural_parameters.push(
+                terminal_psi::StructuralParameterDeclaration {
+                    place: prefetch_place,
+                    position: 0,
+                    structural_type: bytes_ty_id,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                },
+            );
+            body.contract
+                .parameter_order
+                .push(terminal_psi::BoundaryParameterKind::Structural);
+            body.structural_places
+                .push(terminal_psi::StructuralPlaceDeclaration {
+                    id: prefetch_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+                });
+        }
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let OperationResult::Scalar(first) = &mut body.blocks[0].operations[0].result else {
+            unreachable!()
+        };
+        first.scalar_type = u32_ty;
+        body.contract.result = TerminalMachineResult::Scalar(*first);
+        body.blocks[0].operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            op_result,
+            kind,
+        ));
+        module.machines.push(body);
+        for target in ["wasm32_wasi", "wasm32_freestanding"] {
+            assert!(
+                scope(module.clone(), target).is_ok(),
+                "advisory hint / feature probe should be admitted on {target}"
+            );
+        }
+    }
+
+    // Defense-in-depth: any register access carrying a hardware service fails closed on Wasm.
     let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+    assert!(!wasm_allows_register_access(
+        Some(service),
+        &terminal_psi::RegisterAccessEvent::CpuPause,
+    ));
+    assert!(!wasm_allows_register_access(
+        None,
+        &terminal_psi::RegisterAccessEvent::ProcessorHalt,
+    ));
+
+    // Hardware / privileged operations (port write, MSR read, halt) pass on x86-64
+    // and are rejected on WebAssembly targets.
     let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
     let machine_control = identities.intern("MachineControl");
     let identities = identities.build();
@@ -819,6 +971,13 @@ fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privilege
                 event: terminal_psi::RegisterAccessEvent::ModelSpecificRead {
                     index: ValueId::new(1).unwrap(),
                 },
+            },
+        ),
+        (
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: Some(service),
+                event: terminal_psi::RegisterAccessEvent::ProcessorHalt,
             },
         ),
     ] {

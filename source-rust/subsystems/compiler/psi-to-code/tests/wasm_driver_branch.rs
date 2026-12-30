@@ -548,3 +548,403 @@ fn driver_produce_branches_to_wasm32_wasi_p2_component_and_wit() {
         "expected fact(6) == 720, got {stdout:?}"
     );
 }
+
+#[test]
+fn driver_produce_wasm_lowers_advisory_hints_and_folds_cpu_feature_probe() {
+    let entry_id = MachineId::new(1).unwrap();
+    let bool_ty = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+    let bytes_ty_id = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+    let place_id = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+    let probe_x86 = val_decl(1, bool_ty);
+    let probe_arm = val_decl(2, bool_ty);
+    let result_true_x86 = val_decl(3, i64_ty());
+    let result_true_arm = val_decl(4, i64_ty());
+    let result_none = val_decl(5, i64_ty());
+
+    let build_hint_module = |include_halt: bool| {
+        let mut module = TerminalModule::for_entry(entry_id);
+        let lit_op_id = OperationId::new(1).unwrap();
+        let mut operations = vec![
+            Operation::unsuspended(
+                lit_op_id,
+                OperationResult::Structural(
+                    terminal_psi::StructuralOperationResult {
+                        place: place_id,
+                        structural_type: bytes_ty_id,
+                        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    }
+                    .into(),
+                ),
+                OperationKind::EstablishByteSequenceLiteral {
+                    destination: place_id,
+                    bytes: b"omega".to_vec(),
+                    qualifications: Vec::new(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Unit,
+                OperationKind::RegisterAccess {
+                    service: None,
+                    event: terminal_psi::RegisterAccessEvent::CpuPause,
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Unit,
+                OperationKind::RegisterAccess {
+                    service: None,
+                    event: terminal_psi::RegisterAccessEvent::CpuNop,
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(4).unwrap(),
+                OperationResult::Unit,
+                OperationKind::RegisterAccess {
+                    service: None,
+                    event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                        source: place_id,
+                        streaming: false,
+                    },
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(5).unwrap(),
+                OperationResult::Unit,
+                OperationKind::RegisterAccess {
+                    service: None,
+                    event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                        source: place_id,
+                        streaming: true,
+                    },
+                },
+            ),
+            op(
+                6,
+                probe_x86,
+                OperationKind::CpuSupports {
+                    feature: target::CpuFeature::X86_64(target::X86TargetFeature::Avx2),
+                },
+            ),
+            op(
+                7,
+                probe_arm,
+                OperationKind::CpuSupports {
+                    feature: target::CpuFeature::Aarch64(target::Aarch64TargetFeature::Neon),
+                },
+            ),
+        ];
+        if include_halt {
+            operations.push(Operation::unsuspended(
+                OperationId::new(11).unwrap(),
+                OperationResult::Unit,
+                OperationKind::RegisterAccess {
+                    service: Some(service),
+                    event: terminal_psi::RegisterAccessEvent::ProcessorHalt,
+                },
+            ));
+        }
+
+        let probe_machine = TerminalMachine {
+            id: entry_id,
+            attachment: None,
+            structural_places: vec![terminal_psi::StructuralPlaceDeclaration {
+                id: place_id,
+                kind: semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+                    declaration_ordinal: 0,
+                    structural_type: bytes_ty_id,
+                },
+            }]
+            .into(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![
+                Block {
+                    assembly_exit: None,
+                    id: BlockId::new(1).unwrap(),
+                    parameters: Default::default(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
+                    structural_parameters: Default::default(),
+                    operations: operations.into(),
+                    terminator: Terminator::Conditional {
+                        condition: probe_x86.id,
+                        when_true: empty_successor(1, 2).into(),
+                        when_false: empty_successor(2, 3).into(),
+                    },
+                },
+                Block {
+                    assembly_exit: None,
+                    id: BlockId::new(2).unwrap(),
+                    parameters: Default::default(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
+                    structural_parameters: Default::default(),
+                    operations: vec![op(
+                        8,
+                        result_true_x86,
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Signed(1),
+                        },
+                    )]
+                    .into(),
+                    terminator: Terminator::Return {
+                        edge: EdgeId::new(3).unwrap(),
+                        value: result_true_x86.id,
+                        cleanup_actions: Vec::new().into(),
+                    },
+                },
+                Block {
+                    assembly_exit: None,
+                    id: BlockId::new(3).unwrap(),
+                    parameters: Default::default(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
+                    structural_parameters: Default::default(),
+                    operations: Default::default(),
+                    terminator: Terminator::Conditional {
+                        condition: probe_arm.id,
+                        when_true: empty_successor(4, 4).into(),
+                        when_false: empty_successor(5, 5).into(),
+                    },
+                },
+                Block {
+                    assembly_exit: None,
+                    id: BlockId::new(4).unwrap(),
+                    parameters: Default::default(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
+                    structural_parameters: Default::default(),
+                    operations: vec![op(
+                        9,
+                        result_true_arm,
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Signed(2),
+                        },
+                    )]
+                    .into(),
+                    terminator: Terminator::Return {
+                        edge: EdgeId::new(6).unwrap(),
+                        value: result_true_arm.id,
+                        cleanup_actions: Vec::new().into(),
+                    },
+                },
+                Block {
+                    assembly_exit: None,
+                    id: BlockId::new(5).unwrap(),
+                    parameters: Default::default(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
+                    structural_parameters: Default::default(),
+                    operations: vec![op(
+                        10,
+                        result_none,
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Signed(0),
+                        },
+                    )]
+                    .into(),
+                    terminator: Terminator::Return {
+                        edge: EdgeId::new(7).unwrap(),
+                        value: result_none.id,
+                        cleanup_actions: Vec::new().into(),
+                    },
+                },
+            ]
+            .into(),
+            ranked_scc: None,
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            contract: MachineContract {
+                selected_application: Default::default(),
+                declaration: None,
+                parameters: Vec::new(),
+                parameter_order: Vec::new(),
+                structural_parameters: Vec::new(),
+                entry_claims: Vec::new(),
+                content_entry_claims: Vec::new(),
+                result: TerminalMachineResult::Scalar(val_decl(0x100, i64_ty())),
+                declared_service_reach: None,
+                closed_reach_application: Default::default(),
+                published_synchronous_entries: Vec::new(),
+                published_service_ceiling: Vec::new(),
+                ..MachineContract::empty(ContractId::new(1).unwrap())
+            },
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+        };
+
+        let decl_id = ProofDeclarationId(0);
+        let mut id_builder = terminal_psi::TerminalIdentityTableBuilder::default();
+        let callable_text = id_builder.intern("cpu_hints_probe");
+        let bytes_ty_name = id_builder.intern("@[u8]");
+        let machine_control = id_builder.intern("MachineControl");
+        module.identities = id_builder.build();
+        module
+            .types
+            .structural_types
+            .push(terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: bytes_ty_id,
+                identity: bytes_ty_name,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: terminal_psi::StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                    },
+                ),
+            });
+        if include_halt {
+            module
+                .interfaces
+                .services
+                .push(terminal_psi::ServiceDeclaration {
+                    id: service,
+                    identity: machine_control,
+                    parents: Vec::new(),
+                });
+        }
+        let scope = &mut module.scalars.scalar_applications.proof_scope;
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: decl_id,
+            callable: TargetMachineCallable::Machine(entry_id),
+        });
+        scope.callable_headers.insert(ProofCallableHeader {
+            declaration: decl_id,
+            callable: Ok(callable_text),
+            package: None,
+            product_eligible: true,
+            supplies_checked_body: true,
+            type_parameter_count: 0,
+            compiler_evaluation: Ok(CompilerEvaluationDeclaration {
+                name: "cpu_hints_probe".into(),
+                custody: DeclarationCustody::Toolchain,
+                effects: CompilerEvaluationEffects::default(),
+                local_terminates: true,
+                entry_requires: false,
+                linear_carrier: None,
+                invocation_refusal: None,
+                selections: Ok(Vec::new()),
+            }),
+            synchronous_invocations: Ok(Vec::new()),
+        });
+        module.machines = vec![probe_machine];
+        module
+    };
+
+    let prepare = |module: TerminalModule, profile: TargetProfile| {
+        let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+        let mut provenance = TerminalMachineProvenance::default();
+        provenance.name(entry_id, "cpu_hints_probe".to_owned(), None);
+        let metadata =
+            PublishedEntryMetadata::new(provenance, false, Vec::new(), Ok(Vec::new()), Vec::new())
+                .with_exported_machines(vec![ExportedMachine {
+                    target: profile.target_name().into(),
+                    declaration_path: "cpu_hints_probe".into(),
+                    machine: entry_id,
+                }]);
+        let artifact = CanonicalTerminalArtifact::from_parts(module, record, None)
+            .unwrap()
+            .with_publication(Arc::new(metadata), None)
+            .unwrap();
+        let identity = artifact.manifest().identity();
+        let trust = HostProducerTrust::accept("wasm advisory hints integration test");
+        let program = authorize_terminal_artifact(Arc::new(artifact), Some(&trust)).unwrap();
+        let settings = Default::default();
+        let application = NativeApplicationMetadata {
+            name: Some("cpu_hints_module".to_owned()),
+            foreign_shared_library: Some(ForeignSharedLibraryRequest {
+                library_name: b"cpu_hints_module".to_vec(),
+                file_name: "cpu_hints_module.wasm".to_owned(),
+                exports: vec![ForeignSharedLibraryExportRequest {
+                    declaration_path: "cpu_hints_probe".to_owned(),
+                    target: ForeignSharedLibraryExportTarget::Function { machine_id: 1 },
+                    export_name: b"cpu_hints_probe".to_vec(),
+                    ordinal: None,
+                    section: Vec::new(),
+                }],
+            }),
+            ..Default::default()
+        };
+        let target = SavedProgramTarget {
+            profile,
+            installation: TargetProviderInstallation::new(identity, profile, Default::default()),
+            requested_boundaries: Vec::new(),
+            application,
+            optimizations: &settings,
+            behavior_exclusions: &[],
+            x86_features: target::X86FeatureSet::EMPTY,
+            x86_scalar_fma_provider: None,
+        };
+        native_compiler::prepare_saved_program(program, target)
+            .map_err(|err| format!("{err:?}"))
+            .and_then(|prepared| {
+                prepared
+                    .emit(&[], &Default::default())
+                    .map_err(|err| format!("{err:?}"))
+            })
+    };
+
+    // Positive twin: advisory hints + CPU feature probes emit valid zero-import Wasm
+    // where both host ISA probes evaluate to `false` (returning `0`).
+    let emission = prepare(build_hint_module(false), TargetProfile::Wasm32Freestanding)
+        .expect("advisory hints and CPU feature probes must lower cleanly on wasm32_freestanding");
+    let (requested, _) = emission.image.parts();
+    let RequestedNativeArtifact::Wasm(wasm_artifact) = requested else {
+        panic!("expected RequestedNativeArtifact::Wasm");
+    };
+    validate_wasm_binary(
+        wasm_artifact.wasm_bytes(),
+        &ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        },
+    )
+    .expect("in-process structural validator");
+
+    if let Some(wasmtime_path) = wasmtime::discover_wasmtime() {
+        let tmp = TempDirGuard::new("driver_cpu_hints");
+        let wasm_path = tmp.path().join("cpu_hints_module.wasm");
+        std::fs::write(&wasm_path, wasm_artifact.wasm_bytes()).unwrap();
+        let run_out = Command::new(&wasmtime_path)
+            .arg("run")
+            .arg("--invoke")
+            .arg("cpu_hints_probe")
+            .arg(&wasm_path)
+            .output()
+            .expect("run wasmtime cpu_hints_probe");
+        assert!(
+            run_out.status.success(),
+            "wasmtime run failed: {}",
+            String::from_utf8_lossy(&run_out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run_out.stdout).trim(),
+            "0",
+            "expected both x86/arm CPU feature probes to fold to false on Wasm"
+        );
+    }
+
+    // Negative twin: privileged ProcessorHalt fails closed on WebAssembly
+    // (run on Wasm32Wasi so parallel Wasm32Freestanding invocation-log assertions stay isolated).
+    assert!(
+        prepare(build_hint_module(true), TargetProfile::Wasm32Wasi).is_err(),
+        "privileged ProcessorHalt must be rejected on WebAssembly"
+    );
+}

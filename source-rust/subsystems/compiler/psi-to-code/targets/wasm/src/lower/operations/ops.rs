@@ -2491,6 +2491,57 @@ pub(in crate::wasm::lower) fn lower_operation(
         | AbstractOperation::ReleaseReference { .. }
         | AbstractOperation::EstablishTrivialAffineLocal { .. }
         | AbstractOperation::DecomposeStructuralValue { .. } => {}
+        AbstractOperation::RegisterAccess {
+            service,
+            event,
+            result,
+            ..
+        } => {
+            if service.is_some() {
+                return Err(vec![Diagnostic::error(
+                    "hardware privilege / port / register operations are unsupported on Wasm targets",
+                )]);
+            }
+            match event {
+                terminal_psi::RegisterAccessEvent::PrefetchRead { .. }
+                | terminal_psi::RegisterAccessEvent::CpuPause
+                | terminal_psi::RegisterAccessEvent::CpuNop => {}
+                terminal_psi::RegisterAccessEvent::CpuFeatureProbe(_) => {
+                    let Some(abstract_result) = result else {
+                        return Err(vec![Diagnostic::error(
+                            "Wasm CPU feature probe requires a scalar boolean result",
+                        )]);
+                    };
+                    let destination = context.bind_value(abstract_result.value, ValType::I32);
+                    context
+                        .value_scalars
+                        .insert(abstract_result.value, abstract_result.scalar_type);
+                    output_instructions.push(Instruction::I32Const(0));
+                    output_instructions.push(Instruction::LocalSet(destination));
+                }
+                terminal_psi::RegisterAccessEvent::ProcessorHalt
+                | terminal_psi::RegisterAccessEvent::SwapGsBase
+                | terminal_psi::RegisterAccessEvent::SoftwareInterrupt { .. }
+                | terminal_psi::RegisterAccessEvent::MemoryFence { .. }
+                | terminal_psi::RegisterAccessEvent::InterruptControl { .. }
+                | terminal_psi::RegisterAccessEvent::Read { .. }
+                | terminal_psi::RegisterAccessEvent::Write { .. }
+                | terminal_psi::RegisterAccessEvent::PortRead { .. }
+                | terminal_psi::RegisterAccessEvent::PortWrite { .. }
+                | terminal_psi::RegisterAccessEvent::PortRead16 { .. }
+                | terminal_psi::RegisterAccessEvent::PortWrite16 { .. }
+                | terminal_psi::RegisterAccessEvent::PortRead32 { .. }
+                | terminal_psi::RegisterAccessEvent::PortWrite32 { .. }
+                | terminal_psi::RegisterAccessEvent::ModelSpecificRead { .. }
+                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. }
+                | terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { .. }
+                | terminal_psi::RegisterAccessEvent::TimeStampCounterRead => {
+                    return Err(vec![Diagnostic::error(
+                        "hardware privilege / port / register operations are unsupported on Wasm targets",
+                    )]);
+                }
+            }
+        }
         AbstractOperation::PortWrite { .. }
         | AbstractOperation::ActivateTaskRegister { .. }
         | AbstractOperation::ReadTaskRegister { .. }
@@ -2498,7 +2549,6 @@ pub(in crate::wasm::lower) fn lower_operation(
         | AbstractOperation::ReadSegmentSelector { .. }
         | AbstractOperation::GlobalDescriptorTable { .. }
         | AbstractOperation::FxState { .. }
-        | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::PrivilegeExit { .. } => {
             return Err(vec![Diagnostic::error(
                 "hardware privilege / port / register operations are unsupported on Wasm targets",

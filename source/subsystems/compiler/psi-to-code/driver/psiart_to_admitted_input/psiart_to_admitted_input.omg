@@ -662,7 +662,7 @@ machine lower_one_scalar_op(
     let outcome: ScalarOpEmitOutcome = match {
         |scalar_body|::cpu_pause(@operation) ->
             match destination_cursor < admitted_operations.length && (output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
-                    || output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) {
+                    || output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || output_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) {
                 true -> {
                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
@@ -680,7 +680,24 @@ machine lower_one_scalar_op(
             },
         |scalar_body|::cpu_nop(@operation) ->
             match destination_cursor < admitted_operations.length && (output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
-                    || output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) {
+                    || output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || output_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) {
+                true -> {
+                    admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CPU_NOP,
+                        psi_operation: operation.id,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        error_code: 0u32,
+                        next_dest: destination_cursor + 1
+                    }
+                },
+                false -> failed_scalar_op(destination_cursor)
+            },
+        |scalar_body|::prefetch_read(@operation) ->
+            match destination_cursor < admitted_operations.length && output_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM {
                 true -> {
                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_CPU_NOP,
@@ -697,16 +714,16 @@ machine lower_one_scalar_op(
                 false -> failed_scalar_op(destination_cursor)
             },
         operation_kind == |scalar_body|::OP_CPU_SUPPORTS -> {
-            let alpha_target: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
+            let fold_false_target: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || output_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM;
             let native_probe_target: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
-            let op_ok: bool8 = destination_cursor < admitted_operations.length && (alpha_target || native_probe_target) && operation.id != 0u64
+            let op_ok: bool8 = destination_cursor < admitted_operations.length && (fold_false_target || native_probe_target) && operation.id != 0u64
                 && operation.obligation == 0u64 && operation.left == 0u64 && operation.right == 0u64 && operation.result.id != 0u64 && mapped_result_type == |abstract_ir|::SCALAR_TYPE_BOOL
                 && |machine_forms|::valid_cpu_supports_encoded(operation.constant);
             match op_ok {
                 true -> {
-                    admitted_operations[destination_cursor] = match alpha_target {
-                        // Alpha bootstrap has no SIMD/crypto ISA extensions (`TargetCpuFeaturePolicies::None`);
-                        // fold every valid feature probe to constant `false`.
+                    admitted_operations[destination_cursor] = match fold_false_target {
+                        // Alpha bootstrap and WebAssembly targets do not expose host x86_64/aarch64
+                        // CPUID/auxv extensions; fold every valid feature probe to constant `false`.
                         true ->
                             |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_CONST_BOOL,
