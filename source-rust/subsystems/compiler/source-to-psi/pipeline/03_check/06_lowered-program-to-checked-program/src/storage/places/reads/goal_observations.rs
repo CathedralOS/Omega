@@ -106,7 +106,7 @@ impl Held<'_, '_> {
         &mut self,
         leaf: &Lineage,
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         let saved = (self.up_to, self.point);
         let mut observed = leaf.clone();
         let mut alternatives = Vec::new();
@@ -119,7 +119,7 @@ impl Held<'_, '_> {
                         alternatives.push(value);
                         alternatives.sort();
                         alternatives.dedup();
-                        return Ok(alternatives);
+                        return Ok(GoalValues::choices(alternatives));
                     }
                     Err(crate::Unbound::Unproved(_)) => {}
                     Err(error) => return Err(error),
@@ -237,7 +237,7 @@ impl Held<'_, '_> {
                                 }
                                 alternatives.sort();
                                 alternatives.dedup();
-                                return Ok(alternatives);
+                                return Ok(GoalValues::choices(alternatives));
                             }
                         }
                         Stored::MayChange(_)
@@ -247,7 +247,7 @@ impl Held<'_, '_> {
                             alternatives.push(one_term);
                             alternatives.sort();
                             alternatives.dedup();
-                            return Ok(alternatives);
+                            return Ok(GoalValues::choices(alternatives));
                         }
                         Stored::Vacated
                         | Stored::ErasedScalar(_)
@@ -324,10 +324,13 @@ impl Held<'_, '_> {
                         continue;
                     }
                     if selector.is_none()
-                        && let (Segment::RuntimeIndex { selector: id }, Segment::FixedIndex(index)) =
-                            (written, observed)
+                        && let Segment::RuntimeIndex { selector: id } = written
+                        && matches!(
+                            observed,
+                            Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }
+                        )
                     {
-                        selector = Some((*id, *index));
+                        selector = Some((*id, *observed));
                     } else {
                         return Err(crate::Unbound::Unproved(
                             "the indexed store has no single-cell correspondence to the observation",
@@ -361,6 +364,43 @@ impl Held<'_, '_> {
                     .map_or(ProgramPoint::BlockEntry(self.block), |previous| {
                         ProgramPoint::AfterOperation(block.operations[previous].id)
                     });
+                // The last local store and this read use the same SSA
+                // evaluation. With one different final selector, the cell
+                // is either the stored value or its value before the store.
+                if let Segment::RuntimeIndex { selector: read } = observed_index
+                    && alternatives.is_empty()
+                    && written.segments.last() == Some(&Segment::RuntimeIndex { selector })
+                    && selected.segments.last() == Some(&observed_index)
+                {
+                    let index_type = |id| {
+                        self.tables
+                            .values
+                            .checked(id, storage.machine, self.concerns)
+                            .map(|row| row.scalar_type)
+                            .map_err(crate::Unbound::Refused)
+                    };
+                    let written_type = index_type(selector)?;
+                    let read_type = index_type(read)?;
+                    if written_type != read_type || !matches!(read_type, ScalarType::Integer(_)) {
+                        return Err(crate::Unbound::Unproved(
+                            "the indexed store selectors have incompatible types",
+                        ));
+                    }
+                    self.up_to = position;
+                    self.point = Some(before);
+                    let previous = self.observation(&backed.place, scalar_type)?;
+                    return Ok(GoalValues::after_store(
+                        ScalarTerm::value(selector, written_type),
+                        ScalarTerm::value(read, read_type),
+                        ScalarTerm::value(value, scalar_type),
+                        previous,
+                    ));
+                }
+                let Segment::FixedIndex(observed_index) = observed_index else {
+                    return Err(crate::Unbound::Unproved(
+                        "the indexed observation needs a single local scalar store",
+                    ));
+                };
                 if !written_index.is_some_and(|index| index != observed_index) {
                     alternatives.push(ScalarTerm::value(value, scalar_type));
                     if written_index.is_some()
@@ -370,7 +410,7 @@ impl Held<'_, '_> {
                     {
                         alternatives.sort();
                         alternatives.dedup();
-                        return Ok(alternatives);
+                        return Ok(GoalValues::choices(alternatives));
                     }
                 }
                 self.up_to = position;
@@ -381,7 +421,7 @@ impl Held<'_, '_> {
         (self.up_to, self.point) = saved;
         match result {
             Err(crate::Unbound::Unproved(_)) => match self.literal_view_byte(leaf, scalar_type)? {
-                Some(byte) => Ok(vec![byte]),
+                Some(byte) => Ok(GoalValues::single(byte)),
                 None => result,
             },
             result => result,

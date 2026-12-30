@@ -513,10 +513,10 @@ impl Unbound {
     }
 }
 
-use terminal_semantics::substitution::clauses::substitute_sufficient_clause;
 pub(crate) use terminal_semantics::substitution::clauses::{
     CaseAnswer, ClauseBindings as Bindings, substitute_clause as substitute,
 };
+use terminal_semantics::substitution::clauses::{GoalValues, substitute_sufficient_clause};
 
 /// A callee must prove every guarantee. A caller can use a guarantee as
 /// knowledge only when its post-call storage gives every term an identity.
@@ -1067,9 +1067,9 @@ impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
         &mut self,
         id: ValueId,
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Unbound> {
+    ) -> Result<GoalValues, Unbound> {
         if self.terms.iter().any(|(formal, _)| *formal == id) {
-            self.value(id, scalar_type).map(|value| vec![value])
+            self.value(id, scalar_type).map(GoalValues::single)
         } else {
             self.runtime.value_alternatives(id, scalar_type)
         }
@@ -1102,7 +1102,7 @@ impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Unbound> {
+    ) -> Result<GoalValues, Unbound> {
         self.runtime
             .structural_read_alternatives(version, root, path, scalar_type)
     }
@@ -1113,7 +1113,7 @@ impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Unbound> {
+    ) -> Result<GoalValues, Unbound> {
         self.runtime
             .field_alternatives(version, root, path, scalar_type)
     }

@@ -578,7 +578,7 @@ impl crate::Bindings for Held<'_, '_> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
             return Err(crate::Unbound::Refused(self.storage.foreign(
                 self.concerns,
@@ -594,7 +594,7 @@ impl crate::Bindings for Held<'_, '_> {
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
             return Err(crate::Unbound::Refused(self.storage.foreign(
                 self.concerns,
@@ -607,7 +607,7 @@ impl crate::Bindings for Held<'_, '_> {
         {
             return self
                 .alignment_of(&actual, location, value_type)
-                .map(|term| vec![term]);
+                .map(GoalValues::single);
         }
         let at = match self.point {
             Some(point) => point,

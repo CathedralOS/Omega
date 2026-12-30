@@ -46,6 +46,95 @@ machine main() {
     write_later(@mutable bytes, 5, 1, 7);
 }";
 
+const GUARDED: &str = r"
+machine touch(words: @mutable [u32; 16], selected [erased]: u64, index: u64, value: u32)
+    requires selected < 16 && index < 16
+    requires index == selected || words[selected] == value
+    ensures words[selected] == value
+{
+    words[index] = value;
+}
+
+machine main() {
+    mutable words: [u32; 16];
+    touch(@mutable words, 5, 5, 1234);
+}";
+
+#[test]
+fn only_the_matching_index_can_use_the_stored_value() {
+    program::assert_silent_return(GUARDED);
+    program::assert_silent_return(&GUARDED.replace("selected [erased]", "selected"));
+    let bad_store = GUARDED.replace("words[index] = value", "words[index] = 0");
+    let missing_prior =
+        GUARDED.replace("requires index == selected || words[selected] == value", "");
+    for source in [bad_store, missing_prior] {
+        let (output, report) = program::invoke(&source, &["--check", "--verify"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(report.contains("cannot prove ensures"), "{report}");
+    }
+}
+
+#[test]
+fn the_store_advances_a_prefix_for_any_selected_word() {
+    let source = GUARDED
+        .replace("index == selected ||", "index <= selected ||")
+        .replace(
+            "ensures words[selected]",
+            "ensures index + 1 <= selected || words[selected]",
+        );
+    program::assert_silent_return(&source);
+    let skipped = source.replace("ensures index + 1", "ensures index + 2");
+    let (output, report) = program::invoke(&skipped, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
+#[test]
+fn a_complete_prefix_supplies_the_invocation_selector_at_return() {
+    let source = r"
+machine fill(words: @mutable [u32; 16], selected [erased]: u64, index: u64, value: u32)
+    requires selected < 16 && index <= 16
+    requires index <= selected || words[selected] == value
+    ensures words[selected] == value
+    terminates by 16 - index
+{
+    transition {
+        index < 16 -> step(words, selected, index, value),
+        _ -> {}
+    }
+    machine step(words: @mutable [u32; 16], selected [erased]: u64, index: u64, value: u32)
+        requires selected < 16 && index < 16
+        requires index <= selected || words[selected] == value
+        ensures words[selected] == value
+        terminates by 16 - index
+    {
+        words[index] = value;
+        fill(words, selected, index + 1, value)
+    }
+}
+
+machine main() {
+    mutable words: [u32; 16];
+    fill(@mutable words, 5, 0, 1234);
+}";
+    program::assert_silent_return(source);
+    let early = source.replace("index < 16 -> step", "index < 15 -> step");
+    let (output, report) = program::invoke(&early, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
+#[test]
+fn a_later_store_cannot_hide_the_previous_value_of_a_distinct_cell() {
+    let source = GUARDED.replace(
+        "words[index] = value;",
+        "words[0] = 0;\n    words[index] = value;",
+    );
+    let (output, report) = program::invoke(&source, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
 #[test]
 fn a_write_above_the_selected_input_preserves_its_entry_byte() {
     program::assert_silent_return(PRESERVE);

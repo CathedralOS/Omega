@@ -816,7 +816,7 @@ impl crate::Bindings for AtCall<'_, '_> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         let actual = self.actual(root, path)?;
         self.held_at(&actual)
             .observation_alternatives(&actual, scalar_type)
@@ -828,10 +828,10 @@ impl crate::Bindings for AtCall<'_, '_> {
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         const MAX_FIXED_ARRAY_ALTERNATIVES: u64 = 64;
         match self.structural_read(version, root, path, value_type) {
-            Ok(value) => Ok(vec![value]),
+            Ok(value) => Ok(GoalValues::single(value)),
             Err(error @ crate::Unbound::Unproved(_)) => {
                 let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
                     self.callee_formals,
@@ -851,6 +851,14 @@ impl crate::Bindings for AtCall<'_, '_> {
                 else {
                     return Err(error);
                 };
+                match self
+                    .held_at(&leaf)
+                    .observation_alternatives(&leaf, value_type)
+                {
+                    Ok(values) => return Ok(values),
+                    Err(crate::Unbound::Unproved(_)) => {}
+                    Err(other) => return Err(other),
+                }
                 let mut runtime_positions =
                     leaf.segments
                         .iter()
@@ -900,7 +908,7 @@ impl crate::Bindings for AtCall<'_, '_> {
                         .held_at(&cell)
                         .observation_alternatives(&cell, value_type)
                     {
-                        Ok(values) => alternatives.extend(values),
+                        Ok(values) => alternatives.extend(values.into_values()),
                         Err(crate::Unbound::Unproved(_)) => return Err(error),
                         Err(other) => return Err(other),
                     }
@@ -910,7 +918,7 @@ impl crate::Bindings for AtCall<'_, '_> {
                 if alternatives.is_empty() {
                     return Err(error);
                 }
-                Ok(alternatives)
+                Ok(GoalValues::choices(alternatives))
             }
             Err(other) => Err(other),
         }

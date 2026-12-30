@@ -114,6 +114,7 @@ fn substitute_observed_goal<Error: From<&'static str>>(
     let mut alternatives = GoalAlternatives {
         bindings,
         observation: None,
+        selectors: None,
         selected: 0,
     };
     let first = substitute_clause(proposition, &mut alternatives)?;
@@ -129,6 +130,30 @@ fn substitute_observed_goal<Error: From<&'static str>>(
     for selected in 1..count {
         alternatives.selected = selected;
         goals.push(substitute_clause(proposition, &mut alternatives)?);
+    }
+    if let Some(pair) = alternatives.selectors {
+        // Integer trichotomy is exact in either polarity. Keep the two
+        // orders separate so prefix bounds need no disequality inference.
+        // Each comparison scopes only its goal and never enters knowledge.
+        let (written, selected) = *pair;
+        let [stored, previous]: [Proposition; 2] = goals
+            .try_into()
+            .map_err(|_| Error::from("an indexed store needs exactly two observations"))?;
+        let when = |premise, conclusion| Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(conclusion),
+        };
+        return Ok(Proposition::Conjunction(vec![
+            when(
+                Proposition::Equal(written.clone(), selected.clone()),
+                stored,
+            ),
+            when(
+                Proposition::LessThan(written.clone(), selected.clone()),
+                previous.clone(),
+            ),
+            when(Proposition::LessThan(selected, written), previous),
+        ]));
     }
     goals.sort();
     goals.dedup();
@@ -162,6 +187,7 @@ struct GoalAlternatives<'a, B: ?Sized> {
     bindings: &'a mut B,
     // At most one uncertain observation per atom so we never form a Cartesian product across two.
     observation: Option<(GoalObservation, Vec<ScalarTerm>)>,
+    selectors: Option<Box<(ScalarTerm, ScalarTerm)>>,
     selected: usize,
 }
 
@@ -170,8 +196,12 @@ impl<B: ClauseBindings + ?Sized> GoalAlternatives<'_, B> {
         &mut self,
         make_key: impl FnOnce() -> GoalObservation,
         scalar_type: ScalarType,
-        mut values: Vec<ScalarTerm>,
+        alternatives: GoalValues,
     ) -> Result<ScalarTerm, B::Error> {
+        let GoalValues {
+            mut values,
+            selectors,
+        } = alternatives;
         if values.is_empty()
             || values
                 .iter()
@@ -181,7 +211,7 @@ impl<B: ClauseBindings + ?Sized> GoalAlternatives<'_, B> {
                 "a scalar observation has no typed reaching alternatives",
             ));
         }
-        if values.len() > 1 {
+        if values.len() > 1 && selectors.is_none() {
             values.sort();
             values.dedup();
         }
@@ -192,6 +222,17 @@ impl<B: ClauseBindings + ?Sized> GoalAlternatives<'_, B> {
             return Err(B::Error::from(
                 "a goal relates multiple uncertain storage observations",
             ));
+        }
+        if let Some(pair) = selectors {
+            let (written, selected) = pair.as_ref();
+            if written.scalar_type() != selected.scalar_type()
+                || !matches!(written.scalar_type(), ScalarType::Integer(_))
+            {
+                return Err(B::Error::from(
+                    "indexed alternatives need matching integer selectors",
+                ));
+            }
+            self.selectors = Some(pair);
         }
         let result = values[self.selected].clone();
         self.observation = Some((make_key(), values));
