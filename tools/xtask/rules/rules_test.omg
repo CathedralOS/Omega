@@ -205,7 +205,7 @@ public machine test_retired_compat_paths_rejected_on_add()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let retired_paths: [@[u8]; 34] = [
+    let retired_paths: [@[u8]; 37] = [
         "tools/xtask/foundation/bytes.omg",
         "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/build_value.rs",
         "source/subsystems/compiler/build/inputs/build_execution/build-value/build.omg",
@@ -222,6 +222,9 @@ public machine test_retired_compat_paths_rejected_on_add()
         "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables_tests.rs",
         "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs",
         "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs",
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation.omg",
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_index.omg",
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_test.omg",
         "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build_execution_inputs.omg",
         "source/subsystems/compiler/build/settings/settings_extract.omg",
         "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/contracts/domain_contracts.omg",

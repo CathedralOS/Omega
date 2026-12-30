@@ -4306,7 +4306,14 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         ..
     };
     mutable arguments: [u64; 0];
-    locals.next_register = |dense|::compact(
+    mutable compaction: |dense|::CompactionScratch = match |dense|::create_scratch() {
+        |dense|::ScratchOutcome::Ready { scratch } -> move scratch,
+        |dense|::ScratchOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    locals.next_register = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4322,6 +4329,7 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         @mutable operations[..],
         @mutable arguments[..]
     );
+    |dense|::release_scratch(move compaction);
     require_ok(locals.next_register == 6 && |scalar_body|::get_runtime_index(
         @bufs.test_scalar_blocks.runtime_indices,
         @bufs.test_rt_rows[..],

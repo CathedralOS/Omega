@@ -4409,23 +4409,38 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     require_ok(arm_result.admitted && arm_result.failed_stage == |driver|::STAGE_NONE);
 }
 
+machine test_compaction_scratch(
+) -> |dense|::CompactionScratch
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let compaction: |dense|::CompactionScratch = match |dense|::create_scratch() {
+        |dense|::ScratchOutcome::Ready { scratch } -> move scratch,
+        |dense|::ScratchOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    move compaction
+}
+
 public machine test_repeated_integer_definitions_share_only_a_block_and_type(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap
 {
+    mutable compaction: |dense|::CompactionScratch = test_compaction_scratch();
     mutable parameters: [|scalar_body|::ScalarValue; 1];
     mutable arguments: [u64; 4] = [1, 1025, 1026, 1027];
-    let byte: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(16);
     seed(@mutable bufs.publish_input.ops[..1025], 0);
     bufs.publish_input.ops[1025] = |scalar_body|::integer_constant(
         1026,
-        |scalar_body|::ScalarValue { id: 1026, scalar_type: |scalar_body|::signed_type(8) },
+        |scalar_body|::ScalarValue { id: 1026, scalar_type: |scalar_body|::signed_type(16) },
         0,
         0
     );
-    bufs.publish_input.ops[1026] = |scalar_body|::integer_constant(1027, |scalar_body|::ScalarValue { id: 1027, scalar_type: byte }, 0, 0);
+    bufs.publish_input.ops[1026] = |scalar_body|::integer_constant(1027, |scalar_body|::ScalarValue { id: 1027, scalar_type: word }, 0, 0);
     bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
         op_count: 1026,
@@ -4439,7 +4454,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         exit: |scalar_body|::ScalarExit::Return { edge: 2, value: 1027 },
         ..
     };
-    let compacted: u64 = |dense|::compact(
+    let compacted: u64 = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4455,10 +4471,10 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.ops[..1027],
         @mutable arguments[..]
     );
-    require_ok(compacted == 5 && arguments[0] == 1 && arguments[1] == 1 && arguments[2] == 3 && arguments[3] == 4);
-    require_ok(bufs.publish_input.blocks.rows[0].op_count == 3 && bufs.publish_input.blocks.rows[1].op_count == 1);
-    require_ok(bufs.publish_input.ops[2].id == 1026 && bufs.publish_input.ops[2].result.id == 3 && bufs.publish_input.ops[1025].result.id == 0);
-    require_ok(bufs.publish_input.ops[1026].id == 1027 && bufs.publish_input.ops[1026].result.id == 4);
+    require_ok(compacted == 1027 && arguments[0] == 1 && arguments[1] == 1 && arguments[2] == 1025 && arguments[3] == 1026);
+    require_ok(bufs.publish_input.blocks.rows[0].op_count == 1025 && bufs.publish_input.blocks.rows[1].op_count == 1);
+    require_ok(bufs.publish_input.ops[1024].id == 1026 && bufs.publish_input.ops[1024].result.id == 1025 && bufs.publish_input.ops[1025].result.id == 0);
+    require_ok(bufs.publish_input.ops[1026].id == 1027 && bufs.publish_input.ops[1026].result.id == 1026);
     require_ok(
         match bufs.publish_input.blocks.rows[0].exit {
             |scalar_body|::ScalarExit::Return { edge, value } -> edge == 1 && value == 1,
@@ -4470,7 +4486,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
     bufs.publish_input.blocks.rows[0].op_count = 2;
     bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
     bufs.publish_input.ops[1].id = 2;
-    let duplicate: u64 = |dense|::compact(
+    let duplicate: u64 = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4486,6 +4503,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.ops[..2],
         @mutable arguments[..0]
     );
+    |dense|::release_scratch(move compaction);
     require_ok(duplicate == 0);
 
     machine seed(
@@ -4497,8 +4515,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
     {
         match index < operations.length {
             true -> {
-                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: index + 1, scalar_type: |scalar_body|::unsigned_type(8) };
-                operations[index] = |scalar_body|::integer_constant(index + 1, value, index % 2, 0);
+                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: index + 1, scalar_type: |scalar_body|::unsigned_type(16) };
+                operations[index] = |scalar_body|::integer_constant(index + 1, value, index % 1024, 0);
                 seed(operations, index + 1)
             },
             false -> {}
@@ -4512,13 +4530,15 @@ public machine test_dense_value_capacity_and_invalid_references(
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap
 {
+    mutable compaction: |dense|::CompactionScratch = test_compaction_scratch();
     mutable parameters: [|scalar_body|::ScalarValue; 2049];
     mutable operations: [|scalar_body|::ScalarOperation; 1];
     mutable arguments: [u64; 1];
     seed(@mutable parameters[..], 0);
     let last: u64 = parameters.length - 1;
     arguments[0] = 3146 + (last - 1) * 256;
-    let fit: u64 = |dense|::compact(
+    let fit: u64 = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4536,7 +4556,8 @@ public machine test_dense_value_capacity_and_invalid_references(
     );
     require_ok(fit == last + 1 && parameters[last - 1].id == last && arguments[0] == last);
     seed(@mutable parameters[..], 0);
-    let full: u64 = |dense|::compact(
+    let full: u64 = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4555,7 +4576,8 @@ public machine test_dense_value_capacity_and_invalid_references(
     require_ok(full == parameters.length + 1 && parameters[last].id == parameters.length);
     parameters[0].id = 3146;
     parameters[1].id = 3146;
-    let duplicate: u64 = |dense|::compact(
+    let duplicate: u64 = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4574,7 +4596,8 @@ public machine test_dense_value_capacity_and_invalid_references(
     require_ok(duplicate == 0);
     parameters[0].id = 3146;
     arguments[0] = 3402;
-    let missing: u64 = |dense|::compact(
+    let missing: u64 = |dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4590,6 +4613,7 @@ public machine test_dense_value_capacity_and_invalid_references(
         @mutable operations[..0],
         @mutable arguments[..]
     );
+    |dense|::release_scratch(move compaction);
     require_ok(missing == 0);
 
     machine seed(
@@ -4615,27 +4639,28 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap
 {
+    mutable compaction: |dense|::CompactionScratch = test_compaction_scratch();
     mutable parameters: [|scalar_body|::ScalarValue; 1];
     mutable arguments: [u64; 5] = [33, 44, 55, 66, 77];
     mutable operations: [|scalar_body|::ScalarOperation; 6];
     // The span starts after another machine's parameter. Place 1 is
-    // owned and place 2 occupies the remaining 8 shared-borrow scalar positions
+    // owned and place 257 occupies the remaining 8 shared-borrow scalar positions
     // (the by-value shared-borrow threshold; > 8 fields pass by address).
     bufs.test_scalar_blocks.records.count = 3;
     bufs.test_record_rows[1] = |inputs|::Input { place: 1, count: 1, access: |selectors|::ACCESS_OWNED, .. };
     bufs.test_record_rows[2] = |inputs|::Input {
-        place: 2,
+        place: 257,
         count: 8,
         access: |selectors|::ACCESS_SHARED_BORROW,
         ..
     };
     require_ok(!|dense|::by_address(bufs.test_record_rows[2]));
-    require_ok(|dense|::by_address(|inputs|::Input { place: 2, count: 9, access: |selectors|::ACCESS_SHARED_BORROW,.. }));
+    require_ok(|dense|::by_address(|inputs|::Input { place: 257, count: 9, access: |selectors|::ACCESS_SHARED_BORROW,.. }));
     let span: |inputs|::Span = |inputs|::Span { first: 1, count: 2, fields: 9, loans: 1 };
     operations[0] = |scalar_body|::ScalarOperation {
         kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         result: |scalar_body|::ScalarValue { id: 33, scalar_type: |scalar_body|::signed_type(64) },
-        left: 2,
+        left: 257,
         constant: 7,
         ..
     };
@@ -4666,7 +4691,8 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 33 },
         ..
     };
-    require_ok(|dense|::compact(
+    require_ok(|dense|::compact_with_scratch(
+        @mutable compaction,
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
         @mutable bufs.publish_input.blocks.params[..],
@@ -4682,6 +4708,7 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
         @mutable operations[..],
         @mutable arguments[..]
     ) != 0);
+    |dense|::release_scratch(move compaction);
     require_ok(bufs.publish_input.blocks.rows[0].op_count == 4);
     require_ok(arguments[0] == 9 && arguments[1] == 2 && arguments[2] == 10 && arguments[3] == 11 && arguments[4] == 12);
     require_ok(operations[0].result.scalar_type.width == 8 && operations[1].left == 1 && operations[2].obligation == 1);

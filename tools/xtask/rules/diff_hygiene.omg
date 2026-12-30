@@ -854,7 +854,7 @@ machine is_retired_compat_path(
 ) -> bool8
     reaches none
 {
-    let retired: [@[u8]; 34] = [
+    let retired: [@[u8]; 37] = [
         "tools/xtask/foundation/",
         "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/",
         "source/subsystems/compiler/build/inputs/build_execution/build-value/",
@@ -871,6 +871,9 @@ machine is_retired_compat_path(
         "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables_tests.rs",
         "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs",
         "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs",
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation.omg",
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_index.omg",
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_test.omg",
         "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build_execution_inputs.omg",
         "source/subsystems/compiler/build/settings/settings_extract.omg",
         "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/contracts/domain_contracts.omg",
