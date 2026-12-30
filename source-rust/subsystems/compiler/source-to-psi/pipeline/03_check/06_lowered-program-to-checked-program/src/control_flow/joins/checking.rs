@@ -1315,6 +1315,11 @@ pub(crate) fn check<'a>(
                 })?;
             let required = predicates.required(target);
             let fallback = tables.propositions.get(predicate).and_then(|current| {
+                // A failed order trial must not discard other inferred
+                // invariants. Recheck the original row in the next wave.
+                if let Some(previous) = predicates.before_recurrence_bounds(target, predicate) {
+                    return tables.propositions.get(previous);
+                }
                 let required = tables
                     .propositions
                     .get(required)
