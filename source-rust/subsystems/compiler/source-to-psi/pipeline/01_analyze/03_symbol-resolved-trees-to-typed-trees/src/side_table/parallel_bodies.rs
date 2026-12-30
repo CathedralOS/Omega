@@ -8,18 +8,6 @@ use typed_trees::side_table::{
 pub(super) enum BodyWrite {
     #[default]
     None,
-    ExpressionType {
-        slot: u32,
-        type_id: TypeId,
-    },
-    TypeReferenceType {
-        slot: u32,
-        type_id: TypeId,
-    },
-    LocalType {
-        slot: u32,
-        type_id: TypeId,
-    },
     CarrierDomain {
         slot: u32,
         symbol: u32,
@@ -71,7 +59,10 @@ pub(super) enum BodyWrite {
 }
 
 pub(super) struct BodyTyperScratch<'input> {
-    base_typed: &'input TypedSideTable,
+    pub(super) base_typed: &'input TypedSideTable,
+    pub(super) symbols: Arena<(u32, u32)>,
+    pub(super) items: Arena<(u32, u32)>,
+    pub(super) dense: [Arena<(u32, u32)>; 3],
     pub(super) writes: Arena<BodyWrite>,
     body_expr_types: FlatFnvMap<u32, TypeId>,
     body_type_ref_types: FlatFnvMap<u32, TypeId>,
@@ -88,7 +79,14 @@ impl<'input> BodyTyperScratch<'input> {
     fn new(base_typed: &'input TypedSideTable, estimated_writes: usize) -> Self {
         Self {
             base_typed,
-            writes: Arena::with_capacity(estimated_writes),
+            symbols: Arena::new(),
+            items: Arena::new(),
+            dense: [
+                Arena::with_capacity(estimated_writes),
+                Arena::new(),
+                Arena::new(),
+            ],
+            writes: Arena::with_capacity(estimated_writes / 4),
             body_expr_types: FlatFnvMap::with_capacity(64),
             body_type_ref_types: FlatFnvMap::with_capacity(32),
             body_call_targets: FlatFnvMap::with_capacity(16),
@@ -103,6 +101,8 @@ impl<'input> BodyTyperScratch<'input> {
 
     #[inline]
     fn begin_machine(&mut self) {
+        self.symbols.clear();
+        self.items.clear();
         self.body_expr_types.clear();
         self.body_type_ref_types.clear();
         self.body_call_targets.clear();
@@ -112,6 +112,8 @@ impl<'input> BodyTyperScratch<'input> {
 }
 
 struct WorkerChunkOutput {
+    dense: [Arena<(u32, u32)>; 3],
+    remap: Box<[u32]>,
     type_pool: TypePool,
     reused_parameters: Arena<(usize, u32)>,
     writes: Arena<BodyWrite>,
@@ -132,9 +134,7 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn write_expression_type(&mut self, slot: u32, type_id: TypeId) {
         if let Some(overlay) = &mut self.parallel_overlay {
             overlay.body_expr_types.insert(slot, type_id);
-            overlay
-                .writes
-                .insert(BodyWrite::ExpressionType { slot, type_id });
+            overlay.dense[0].append((slot, type_id.raw()));
             return;
         }
         let _ = self.typed.bind_expression_type(slot, type_id);
@@ -144,9 +144,7 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn write_type_reference_type(&mut self, slot: u32, type_id: TypeId) {
         if let Some(overlay) = &mut self.parallel_overlay {
             overlay.body_type_ref_types.insert(slot, type_id);
-            overlay
-                .writes
-                .insert(BodyWrite::TypeReferenceType { slot, type_id });
+            overlay.dense[1].append((slot, type_id.raw()));
             return;
         }
         let _ = self.typed.bind_type_reference_type(slot, type_id);
@@ -155,9 +153,7 @@ impl<'input> SideTableTyper<'input> {
     #[inline]
     pub(super) fn write_local_type(&mut self, slot: u32, type_id: TypeId) {
         if let Some(overlay) = &mut self.parallel_overlay {
-            overlay
-                .writes
-                .insert(BodyWrite::LocalType { slot, type_id });
+            overlay.dense[2].append((slot, type_id.raw()));
             return;
         }
         let _ = self.typed.bind_local_type(slot, type_id);
@@ -411,189 +407,256 @@ impl<'input> SideTableTyper<'input> {
         self.typed.trait_method(slot)
     }
 
-    fn worker_typer_from<'w>(
+    // Capture just the immutable declaration columns. The parent also
+    // owns non-shared scratch, so it cannot itself cross the scope boundary.
+    pub(super) fn worker_factory<'w>(
         base: &'w SideTableTyper<'input>,
         catalog: &'w type_pool_overlay::DeclarationCatalog<'w>,
-        estimated_writes: usize,
-    ) -> SideTableTyper<'w>
+    ) -> impl Fn(usize) -> SideTableTyper<'w> + Sync + 'w
     where
         'input: 'w,
     {
-        let mut worker_typed = TypedSideTable::default();
+        let SideTableTyper {
+            ast,
+            dense_index,
+            resolved,
+            typed,
+            deferred_body_symbol_set,
+            domains_by_source,
+            all_domain_items,
+            type_alias_items,
+            empty_data,
+            data_sources,
+            machine_satisfies,
+            callback_applications,
+            const_param_callable_requirements,
+            data_field_by_position,
+            data_variant_by_ordinal,
+            data_variant_counts,
+            generic_params,
+            type_aliases,
+            positive_widths,
+            conformance_owners,
+            attached_methods,
+            trait_schemas,
+            trait_schema_by_symbol,
+            conformance_keys,
+            conformance_member_types,
+            conformance_identities,
+            domain_carrier_types,
+            domain_index_param_symbols,
+            const_values_by_symbol,
+            callback_generic_owners,
+            root_by_symbol,
+            data_names,
+            data_symbols_by_name,
+            data_symbols_by_source_name,
+            data_fields,
+            data_field_by_name,
+            data_variants,
+            data_variant_by_name,
+            owner_lifetime_counts,
+            const_symbols,
+            top_level_machines,
+            top_level_machine_by_symbol,
+            operator_machines,
+            inferred_constants,
+            boolean_family,
+            ..
+        } = base;
+        move |estimated_writes| {
+            let mut worker = empty_typer(ast, dense_index, resolved, TypedSideTable::default());
+            worker.typed.type_pool = TypePoolOverlay::worker(catalog);
+            worker.parallel_overlay = Some(BodyTyperScratch::new(typed, estimated_writes));
+            worker.deferred_body_symbol_set =
+                DeclarationTable(std::borrow::Cow::Borrowed(deferred_body_symbol_set));
+            worker.domains_by_source =
+                DeclarationTable(std::borrow::Cow::Borrowed(domains_by_source));
+            worker.all_domain_items =
+                DeclarationSlice(std::borrow::Cow::Borrowed(all_domain_items));
+            worker.type_alias_items =
+                DeclarationSlice(std::borrow::Cow::Borrowed(type_alias_items));
+            worker.empty_data = DeclarationSlice(std::borrow::Cow::Borrowed(empty_data));
+            worker.data_sources = DeclarationTable(std::borrow::Cow::Borrowed(data_sources));
+            worker.machine_satisfies =
+                DeclarationSlice(std::borrow::Cow::Borrowed(machine_satisfies));
+            worker.callback_applications =
+                DeclarationSlice(std::borrow::Cow::Borrowed(callback_applications));
+            worker.const_param_callable_requirements = DeclarationSlice(
+                std::borrow::Cow::Borrowed(const_param_callable_requirements),
+            );
+            worker.data_field_by_position =
+                DeclarationTable(std::borrow::Cow::Borrowed(data_field_by_position));
+            worker.data_variant_by_ordinal =
+                DeclarationTable(std::borrow::Cow::Borrowed(data_variant_by_ordinal));
+            worker.data_variant_counts =
+                DeclarationTable(std::borrow::Cow::Borrowed(data_variant_counts));
+            worker.generic_params = DeclarationTable(std::borrow::Cow::Borrowed(generic_params));
+            worker.type_aliases = DeclarationTable(std::borrow::Cow::Borrowed(type_aliases));
+            worker.positive_widths = DeclarationTable(std::borrow::Cow::Borrowed(positive_widths));
+            worker.conformance_owners =
+                DeclarationSlice(std::borrow::Cow::Borrowed(conformance_owners));
+            worker.attached_methods =
+                DeclarationTable(std::borrow::Cow::Borrowed(attached_methods));
+            worker.trait_schemas = DeclarationSlice(std::borrow::Cow::Borrowed(trait_schemas));
+            worker.trait_schema_by_symbol =
+                DeclarationTable(std::borrow::Cow::Borrowed(trait_schema_by_symbol));
+            worker.conformance_keys =
+                DeclarationSlice(std::borrow::Cow::Borrowed(conformance_keys));
+            worker.conformance_member_types =
+                DeclarationSlice(std::borrow::Cow::Borrowed(conformance_member_types));
+            worker.conformance_identities =
+                DeclarationTable(std::borrow::Cow::Borrowed(conformance_identities));
+            worker.domain_carrier_types =
+                DeclarationTable(std::borrow::Cow::Borrowed(domain_carrier_types));
+            worker.domain_index_param_symbols =
+                DeclarationTable(std::borrow::Cow::Borrowed(domain_index_param_symbols));
+            worker.const_values_by_symbol =
+                DeclarationSlice(std::borrow::Cow::Borrowed(const_values_by_symbol));
+            worker.callback_generic_owners =
+                DeclarationTable(std::borrow::Cow::Borrowed(callback_generic_owners));
+            worker.root_by_symbol = DeclarationTable(std::borrow::Cow::Borrowed(root_by_symbol));
+            worker.data_names = DeclarationTable(std::borrow::Cow::Borrowed(data_names));
+            worker.data_symbols_by_name = data_symbols_by_name.borrow_names();
+            worker.data_symbols_by_source_name = data_symbols_by_source_name.borrow_names();
+            worker.data_fields = DeclarationTable(std::borrow::Cow::Borrowed(data_fields));
+            worker.data_field_by_name = data_field_by_name.borrow_names();
+            worker.data_variants = DeclarationTable(std::borrow::Cow::Borrowed(data_variants));
+            worker.data_variant_by_name = data_variant_by_name.borrow_names();
+            worker.owner_lifetime_counts =
+                DeclarationTable(std::borrow::Cow::Borrowed(owner_lifetime_counts));
+            worker.const_symbols = DeclarationTable(std::borrow::Cow::Borrowed(const_symbols));
+            worker.top_level_machines =
+                DeclarationTable(std::borrow::Cow::Borrowed(top_level_machines));
+            worker.top_level_machine_by_symbol =
+                DeclarationTable(std::borrow::Cow::Borrowed(top_level_machine_by_symbol));
+            worker.operator_machines =
+                DeclarationTable(std::borrow::Cow::Borrowed(operator_machines));
+            worker.inferred_constants =
+                DeclarationTable(std::borrow::Cow::Borrowed(inferred_constants));
 
-        worker_typed.symbol_types = base.typed.symbol_types.clone();
-        worker_typed.item_types = base.typed.item_types.clone();
-        worker_typed.qualifications = base.typed.qualifications.clone();
-
-        let mut worker = empty_typer(base.ast, base.dense_index, base.resolved, worker_typed);
-        worker.typed.type_pool = TypePoolOverlay::worker(catalog);
-        worker.parallel_overlay = Some(BodyTyperScratch::new(&base.typed, estimated_writes));
-        worker.deferred_body_symbol_set =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.deferred_body_symbol_set));
-        worker.domains_by_source =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.domains_by_source));
-        worker.all_domain_items =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.all_domain_items));
-        worker.type_alias_items =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.type_alias_items));
-        worker.empty_data = DeclarationSlice(std::borrow::Cow::Borrowed(&base.empty_data));
-        worker.data_sources = DeclarationTable(std::borrow::Cow::Borrowed(&base.data_sources));
-        worker.machine_satisfies =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.machine_satisfies));
-        worker.callback_applications =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.callback_applications));
-        worker.const_param_callable_requirements = DeclarationSlice(std::borrow::Cow::Borrowed(
-            &base.const_param_callable_requirements,
-        ));
-        worker.data_field_by_position =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.data_field_by_position));
-        worker.data_variant_by_ordinal =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.data_variant_by_ordinal));
-        worker.data_variant_counts =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.data_variant_counts));
-        worker.generic_params = DeclarationTable(std::borrow::Cow::Borrowed(&base.generic_params));
-        worker.type_aliases = DeclarationTable(std::borrow::Cow::Borrowed(&base.type_aliases));
-        worker.positive_widths =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.positive_widths));
-        worker.conformance_owners =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.conformance_owners));
-        worker.attached_methods =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.attached_methods));
-        worker.trait_schemas = DeclarationSlice(std::borrow::Cow::Borrowed(&base.trait_schemas));
-        worker.trait_schema_by_symbol =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.trait_schema_by_symbol));
-        worker.conformance_keys =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.conformance_keys));
-        worker.conformance_member_types =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.conformance_member_types));
-        worker.conformance_identities =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.conformance_identities));
-        worker.domain_carrier_types =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.domain_carrier_types));
-        worker.domain_index_param_symbols =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.domain_index_param_symbols));
-        worker.const_values_by_symbol =
-            DeclarationSlice(std::borrow::Cow::Borrowed(&base.const_values_by_symbol));
-        worker.callback_generic_owners =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.callback_generic_owners));
-        worker.root_by_symbol = DeclarationTable(std::borrow::Cow::Borrowed(&base.root_by_symbol));
-        worker.data_names = DeclarationTable(std::borrow::Cow::Borrowed(&base.data_names));
-        worker.data_symbols_by_name = base.data_symbols_by_name.borrow_names();
-        worker.data_symbols_by_source_name = base.data_symbols_by_source_name.borrow_names();
-        worker.data_fields = DeclarationTable(std::borrow::Cow::Borrowed(&base.data_fields));
-        worker.data_field_by_name = base.data_field_by_name.borrow_names();
-        worker.data_variants = DeclarationTable(std::borrow::Cow::Borrowed(&base.data_variants));
-        worker.data_variant_by_name = base.data_variant_by_name.borrow_names();
-        worker.owner_lifetime_counts =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.owner_lifetime_counts));
-        worker.const_symbols = DeclarationTable(std::borrow::Cow::Borrowed(&base.const_symbols));
-        worker.top_level_machines =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.top_level_machines));
-        worker.top_level_machine_by_symbol = DeclarationTable(std::borrow::Cow::Borrowed(
-            &base.top_level_machine_by_symbol,
-        ));
-        worker.operator_machines =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.operator_machines));
-        worker.inferred_constants =
-            DeclarationTable(std::borrow::Cow::Borrowed(&base.inferred_constants));
-        worker.unrestricted_boundary_parameters = base.unrestricted_boundary_parameters.clone();
-        worker.boolean_family = base.boolean_family;
-        worker
+            worker.boolean_family = *boolean_family;
+            worker
+        }
     }
     pub(super) fn type_body_chunks(&mut self, items: &[ItemHandle], symbols: &[u32]) {
         let catalog = type_pool_overlay::DeclarationCatalog::new(&self.typed.type_pool.local);
         let base_rows_len = self.typed.type_pool.local.len();
-        let width = items.len().div_ceil(worker_budget::current_workers());
+        let width = items
+            .len()
+            .div_ceil(worker_budget::current_workers() * 4)
+            .min(128);
         let mut outputs: Vec<Option<WorkerChunkResult>> =
             (0..items.len().div_ceil(width)).map(|_| None).collect();
-        let workers: Vec<_> = items
-            .chunks(width)
-            .map(|chunk| Self::worker_typer_from(self, &catalog, chunk.len() * 8))
-            .collect();
-        worker_budget::scope(|scope| {
-            for (((chunk, ids), slot), mut worker) in items
-                .chunks(width)
-                .zip(symbols.chunks(width))
-                .zip(&mut outputs)
-                .zip(workers)
-            {
-                scope.spawn(move |_| {
-                    for (&item, &symbol) in chunk.iter().zip(ids) {
-                        worker
-                            .parallel_overlay
-                            .as_mut()
-                            .expect("worker scratch")
-                            .begin_machine();
-                        worker.type_body_tile(
-                            std::slice::from_ref(&item),
-                            std::slice::from_ref(&symbol),
-                        );
-                    }
-                    let overlay = worker.parallel_overlay.expect("worker scratch");
-                    let refusals = std::mem::take(&mut worker.typed.type_refusals);
-                    *slot = Some((
-                        WorkerChunkOutput {
-                            type_pool: worker.typed.type_pool.local,
-                            reused_parameters: worker.typed.type_pool.reused_parameters,
-                            writes: overlay.writes,
-                            typed_expressions: overlay.typed_expressions,
-                            lowered_type_refs: overlay.lowered_type_refs,
-                            local_bindings_indexed: overlay.local_bindings_indexed,
-                            borrow_checks: overlay.borrow_checks,
-                        },
-                        refusals,
-                        worker.refusal_messages,
-                    ));
-                });
-            }
-        });
-        let mut remap = Vec::new();
+        {
+            let factory = Self::worker_factory(self, &catalog);
+            let create = &factory;
+            worker_budget::scope(|scope| {
+                for ((chunk, ids), slot) in items
+                    .chunks(width)
+                    .zip(symbols.chunks(width))
+                    .zip(&mut outputs)
+                {
+                    scope.spawn(move |_| {
+                        let mut worker = create(chunk.len() * 8);
+                        for (&item, &symbol) in chunk.iter().zip(ids) {
+                            worker
+                                .parallel_overlay
+                                .as_mut()
+                                .expect("worker scratch")
+                                .begin_machine();
+                            worker.type_body_tile(
+                                std::slice::from_ref(&item),
+                                std::slice::from_ref(&symbol),
+                            );
+                        }
+                        let overlay = worker.parallel_overlay.expect("worker scratch");
+                        let refusals = std::mem::take(&mut worker.typed.type_refusals);
+                        *slot = Some((
+                            WorkerChunkOutput {
+                                type_pool: worker.typed.type_pool.local,
+                                reused_parameters: worker.typed.type_pool.reused_parameters,
+                                dense: overlay.dense,
+                                remap: Box::default(),
+                                writes: overlay.writes,
+                                typed_expressions: overlay.typed_expressions,
+                                lowered_type_refs: overlay.lowered_type_refs,
+                                local_bindings_indexed: overlay.local_bindings_indexed,
+                                borrow_checks: overlay.borrow_checks,
+                            },
+                            refusals,
+                            worker.refusal_messages,
+                        ));
+                    });
+                }
+            });
+        }
+        // Scope completion order is arbitrary. Only the indexed chunk order
+        // determines global type IDs and the order of sparse events.
         let mut scratch_ids = Vec::new();
         let mut scratch_raws = Vec::new();
-        for (output, refusals, refusal_messages) in outputs
+        let mut outputs: Vec<_> = outputs
             .into_iter()
             .map(|chunk| chunk.expect("joined worker output"))
-        {
-            self.merge_worker_chunk(
+            .collect();
+        for (output, _, _) in &mut outputs {
+            let mut remap = Vec::new();
+            remap_worker_type_pool(
+                &mut self.typed.type_pool.local,
+                &output.type_pool,
+                output.reused_parameters.storage_slice(),
                 base_rows_len,
-                output,
-                refusals,
-                refusal_messages,
                 &mut remap,
                 &mut scratch_ids,
                 &mut scratch_raws,
             );
+            output.remap = remap.into_boxed_slice();
+        }
+
+        // Give each dense column a single writer. Repeated writes within a
+        // root (e.g. coercions) retain their original last-write semantics.
+        let tables: &mut TypedSideTable = &mut self.typed;
+        let chunks = &outputs;
+        worker_budget::scope(|scope| {
+            for (column, table) in [
+                &mut tables.expr_types,
+                &mut tables.type_ref_types,
+                &mut tables.local_types,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                scope.spawn(move |_| {
+                    for (output, _, _) in chunks {
+                        for &(slot, raw) in output.dense[column].storage_slice() {
+                            let mapped = if raw as usize <= base_rows_len {
+                                raw
+                            } else {
+                                output.remap[raw as usize - 1 - base_rows_len]
+                            };
+                            assert!(table.set_raw(slot, mapped));
+                        }
+                    }
+                });
+            }
+        });
+        for (output, refusals, messages) in outputs {
+            self.merge_worker_chunk(base_rows_len, output, refusals, messages);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn merge_worker_chunk(
         &mut self,
         base_rows_len: usize,
         output: WorkerChunkOutput,
         refusals: Vec<TypeRefusal>,
         refusal_messages: Vec<std::sync::Arc<str>>,
-        remap: &mut Vec<u32>,
-        scratch_ids: &mut Vec<TypeId>,
-        scratch_raws: &mut Vec<u32>,
     ) {
-        let has_new_types = !output.type_pool.rows.is_empty();
-        if has_new_types {
-            remap_worker_type_pool(
-                &mut self.typed.type_pool.local,
-                &output.type_pool,
-                output.reused_parameters.storage_slice(),
-                base_rows_len,
-                remap,
-                scratch_ids,
-                scratch_raws,
-            );
-        }
         let map_id = |type_id: TypeId| -> TypeId {
-            if !has_new_types || type_id.zero_based_index() < base_rows_len {
+            if type_id.zero_based_index() < base_rows_len {
                 type_id
             } else {
-                TypeId::new(remap[type_id.zero_based_index() - base_rows_len])
+                TypeId::new(output.remap[type_id.zero_based_index() - base_rows_len])
                     .expect("remapped type id is nonzero")
             }
         };
@@ -601,15 +664,6 @@ impl<'input> SideTableTyper<'input> {
         for &write in output.writes.storage_slice() {
             match write {
                 BodyWrite::None => {}
-                BodyWrite::ExpressionType { slot, type_id } => {
-                    let _ = self.typed.bind_expression_type(slot, map_id(type_id));
-                }
-                BodyWrite::TypeReferenceType { slot, type_id } => {
-                    let _ = self.typed.bind_type_reference_type(slot, map_id(type_id));
-                }
-                BodyWrite::LocalType { slot, type_id } => {
-                    let _ = self.typed.bind_local_type(slot, map_id(type_id));
-                }
                 BodyWrite::CarrierDomain { slot, symbol } => {
                     self.typed.bind_carrier_domain(slot, symbol);
                 }
@@ -698,6 +752,7 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
+        assert_eq!(refusals.len(), refusal_messages.len());
         for (refusal, message) in refusals.into_iter().zip(refusal_messages) {
             self.refusal_messages.push(message);
             self.typed.record_refusal(TypeRefusal {
@@ -738,9 +793,33 @@ fn remap_worker_type_pool(
     scratch_ids: &mut Vec<TypeId>,
     scratch_raws: &mut Vec<u32>,
 ) {
-    let new_count = source.rows.len();
     remap.clear();
-    remap.reserve(new_count);
+    extend_type_remap(
+        dest,
+        source,
+        reused_parameters,
+        base_rows_len,
+        source.rows.len(),
+        remap,
+        scratch_ids,
+        scratch_raws,
+    );
+}
+
+// A signature chunk can straddle dependent declarations. Publish only
+// the prefix reached by the current root, leaving later IDs unallocated.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn extend_type_remap(
+    dest: &mut TypePool,
+    source: &TypePool,
+    reused_parameters: &[(usize, u32)],
+    base_rows_len: usize,
+    end: usize,
+    remap: &mut Vec<u32>,
+    scratch_ids: &mut Vec<TypeId>,
+    scratch_raws: &mut Vec<u32>,
+) {
+    remap.reserve(end - remap.len());
     let map_raw = |raw: u32, remap: &[u32]| -> u32 {
         if raw == 0 || (raw as usize) <= base_rows_len {
             raw
@@ -752,8 +831,15 @@ fn remap_worker_type_pool(
         TypeId::new(map_raw(raw, remap)).expect("remapped child type id is nonzero")
     };
 
-    let mut reused = reused_parameters.iter().copied().peekable();
-    for (slot, &row) in source.rows.iter().enumerate() {
+    let mut reused = reused_parameters
+        .iter()
+        .copied()
+        .skip_while({
+            let start = remap.len();
+            move |&(position, _)| position < start
+        })
+        .peekable();
+    for (slot, &row) in source.rows.iter().enumerate().take(end).skip(remap.len()) {
         let mapped = match row {
             TypeRow {
                 kind:

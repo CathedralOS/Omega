@@ -340,7 +340,7 @@ impl<'input> SideTableTyper<'input> {
                 .map(|ident| ident.as_str(self.ast))
                 .unwrap_or("");
             let target = self
-                .typed
+                .declaration_tables()
                 .qualifications
                 .static_argument_target(implemented.raw(), required_trait_raw)
                 .and_then(SymbolId::new);

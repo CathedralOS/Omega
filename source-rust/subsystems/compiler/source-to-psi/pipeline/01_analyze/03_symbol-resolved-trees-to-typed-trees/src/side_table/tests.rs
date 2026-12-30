@@ -6383,7 +6383,29 @@ fn parallel_body_determinism_twins() {
                             "public machine identity<Value>(value: Value) -> Value { value }"
                                 .to_owned()
                         };
+                        if page == 0 {
+                            source.push_str("
+                                data Item { value: i32; }
+                                trait Get<Element> { machine read(value: @Element) -> i32; }
+                                machine invoke<Element, const Read: Get<Element>::read>(value: @Element) -> i32 {
+                                    nested(value)
+                                    machine nested(value: @Element) -> i32 { Read(value) }
+                                }
+                                machine get(value: @Item) -> i32 satisfies Get<Item>::read { value.value }
+                                machine run(value: @Item) -> i32 { invoke::<Item, get>(value) }
+                            ");
+                        }
                         for ordinal in 0..160 {
+                            if page == 0 && ordinal % 8 == 0 {
+                                write!(source, " data Record{ordinal} {{ field: @Item; }}
+                                trait Reader{ordinal} {{ machine read(value: @Record{ordinal}) -> i32; }}
+                                machine project{ordinal}(value: @Record{ordinal}) -> i32 {{ let local: i32 = value.field.value; local }}").unwrap();
+                                if invalid {
+                                    write!(source, " machine badField{ordinal}(value: @Item) -> i32 {{ value.missing }}
+                                    machine badMethod{ordinal}(value: @Item) -> i32 {{ value.missing() }}
+                                    machine badLocal{ordinal}() -> i32 {{ let local: i32 = true; local }}").unwrap();
+                                }
+                            }
                             let body = if invalid && ordinal % 5 == 0 {
                                 "true"
                             } else if page == 0 {
@@ -6434,10 +6456,19 @@ fn parallel_body_determinism_twins() {
                         program.typing_diagnostics()
                     );
                     assert!(!program.typed.coercions.is_empty());
+                    if invalid {
+                        let errors = &program.typed.type_refusals;
+                        // 96 wrong returns, 20 wrong initializers and 40 invalid accesses.
+                        assert!(errors.len() >= 156, "only {} refusals", errors.len());
+                        assert!(errors.iter().any(|error|error.kind == TypeRefusalKind::UnknownField));
+                        assert!(errors.iter().any(|error|error.kind == TypeRefusalKind::TypeMismatch));
+                        assert_eq!(errors.len(),program.refusal_messages.len());
+                    }
                     (program.typed, program.refusal_messages)
                 })
         };
         let single = run(1);
+        assert_eq!(single, run(4));
         let parallel = run(16);
         assert_eq!(single, parallel);
         assert_eq!(

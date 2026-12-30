@@ -380,7 +380,7 @@ impl<'input> SideTableTyper<'input> {
                     let expected_type = self
                         .dense_index
                         .item_slot(item_handle)
-                        .and_then(|slot| self.typed.item_type(slot));
+                        .and_then(|slot| self.read_item_type(slot));
                     let initializer = constant.value();
                     if initializer.is_valid() {
                         let _ = self.type_constant_initializer(constant, expected_type);

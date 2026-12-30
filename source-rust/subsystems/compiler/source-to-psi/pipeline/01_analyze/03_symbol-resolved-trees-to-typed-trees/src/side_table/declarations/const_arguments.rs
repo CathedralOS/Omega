@@ -859,7 +859,7 @@ impl<'input> SideTableTyper<'input> {
                 if resolved_sym.is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
                 {
                     if let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
-                        && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
+                        && let Some(actual) = self.symbol_type(sym)
                         && actual != expected
                     {
                         self.record_refusal(
@@ -921,7 +921,7 @@ impl<'input> SideTableTyper<'input> {
                     && self.const_value_for_symbol(sym).is_some()
                 {
                     if let Some(expected) = expected_type
-                        && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
+                        && let Some(actual) = self.symbol_type(sym)
                         && actual != expected
                     {
                         self.record_refusal(

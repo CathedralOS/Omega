@@ -284,6 +284,16 @@ impl<'input> SideTableTyper<'input> {
         symbol: Option<SymbolId>,
         item_slot: Option<u32>,
     ) {
+        self.publish_machine_declaration(machine, symbol, item_slot, None);
+    }
+
+    pub(super) fn publish_machine_declaration(
+        &mut self,
+        machine: &'input Machine,
+        symbol: Option<SymbolId>,
+        item_slot: Option<u32>,
+        signature: Option<TypeId>,
+    ) {
         if self.is_unscoped_build_plan_machine(machine) {
             if let Some(slot) = item_slot {
                 self.record_build_only_machine_recorded(slot);
@@ -300,7 +310,8 @@ impl<'input> SideTableTyper<'input> {
             .map(|owner| self.push_existing_owner_generic_params(owner))
             .unwrap_or(self.active_generic_params.len());
         let generic_owner = symbol.map_or(0, SymbolId::raw);
-        let machine_type = self.lower_machine_signature(machine, generic_owner);
+        let machine_type =
+            signature.unwrap_or_else(|| self.lower_machine_signature(machine, generic_owner));
         let saved_req_generics = self.push_existing_owner_generic_params(generic_owner);
         let saved_req_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
         for clause in self.ast.items.satisfies_clauses(machine.satisfies) {
