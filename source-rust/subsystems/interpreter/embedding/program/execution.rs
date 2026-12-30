@@ -13,6 +13,38 @@ fn require_produced(
     Ok(())
 }
 
+impl AdmittedTerminalProgram<'_> {
+    fn checked_execution_requirements(
+        &self,
+        request: crate::engine::capabilities::TerminalExecutionRequirementsRequest<'_, '_, '_>,
+    ) -> Result<crate::engine::capabilities::TerminalExecutionRequirements, TerminalInterpretError>
+    {
+        // Explicit projections have their own identity checks. RAM recipes
+        // and scalar scopes also carry obligations beyond the installation.
+        if self.is_fixture()
+            || request.callable_analysis.is_some()
+            || !request.private_entry_ram.is_empty()
+            || request.scalars.is_some()
+        {
+            return crate::engine::capabilities::check(self, request);
+        }
+        let installation = request.installation;
+        if let Some((checked, requirements)) = self.checked_requirements.get() {
+            // A caller requesting paths needs the walk to populate its output.
+            if request.import_paths.is_none() && checked.as_ref() == installation {
+                return Ok(requirements.clone());
+            }
+            return crate::engine::capabilities::check(self, request);
+        }
+        let requirements = crate::engine::capabilities::check(self, request)?;
+        // Concurrent first callers may check different supplies. Always
+        // return our own validated result regardless of which one publishes.
+        self.checked_requirements
+            .get_or_init(|| (installation.cloned(), requirements.clone()));
+        Ok(requirements)
+    }
+}
+
 impl<'artifact> TerminalProgram<'artifact> {
     pub fn module(&self) -> &TerminalModule {
         &self.program.catalogs
@@ -77,7 +109,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         self.program
             .validate_layout_selection(request.installation)?;
         if request.private_entry_ram.is_empty() && request.scalars.is_none() {
-            crate::engine::capabilities::check(&self.program, request)
+            self.program.checked_execution_requirements(request)
         } else {
             let bound = self.execution_program(request.installation, request.scalars);
             crate::engine::capabilities::check(&bound, request)
@@ -904,17 +936,17 @@ impl<'artifact> TerminalProgram<'artifact> {
             .validate_layout_selection(installation)
             .map_err(TerminalArtifactInterpretError::Execution)?;
         let program = self.execution_program(installation, scalar_admission);
-        let requirements = crate::engine::capabilities::check(
-            &program,
-            crate::engine::capabilities::TerminalExecutionRequirementsRequest {
-                installation,
-                private_entry_ram: structural_inputs.private_entry_ram,
-                scalars: scalar_admission,
-                callable_analysis: analysis,
-                import_paths: None,
-            },
-        )
-        .map_err(TerminalArtifactInterpretError::Execution)?;
+        let requirements = program
+            .checked_execution_requirements(
+                crate::engine::capabilities::TerminalExecutionRequirementsRequest {
+                    installation,
+                    private_entry_ram: structural_inputs.private_entry_ram,
+                    scalars: scalar_admission,
+                    callable_analysis: analysis,
+                    import_paths: None,
+                },
+            )
+            .map_err(TerminalArtifactInterpretError::Execution)?;
         for application in &requirements.scalar_applications {
             if scalar_values
                 .as_ref()
