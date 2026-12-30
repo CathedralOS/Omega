@@ -125,7 +125,8 @@ pub struct SparsePass0Prescan {
     direct_callee_items: Box<[usize]>,
     pub has_indirect_call: Box<[bool]>,
     non_tail: Box<[bool]>,
-    pub has_x86_probe_or_wide: Box<[bool]>,
+    pub has_x86_probe: Box<[bool]>,
+    pub has_wide_candidate: Box<[bool]>,
     pub may_emit_encoded_scalar: Box<[bool]>,
     pub takes_address: Box<[bool]>,
 }
@@ -523,7 +524,12 @@ impl PreparedSelectionSession {
         let caller_updates = if expected_caller_sites.is_empty() {
             CallerRangeUpdates::default()
         } else {
-            caller_ranges::from_legalized(&expected_caller_sites, &function_refs, &slabs, &bound)
+            caller_ranges::from_legalized::<Workers>(
+                &expected_caller_sites,
+                &function_refs,
+                &slabs,
+                &bound,
+            )
         };
         let defer_loops = streaming_facts.dispatch
             && bound.allow_auto_vectorize
@@ -680,6 +686,13 @@ impl PreparedSelectionSession {
         self.flags.x86_deployment_features
     }
 
+    pub fn dispatch_entry(&self, sorted_index: usize) -> target::X86FeatureSet {
+        self.dispatch_entries
+            .get(sorted_index)
+            .copied()
+            .unwrap_or(target::X86FeatureSet::EMPTY)
+    }
+
     pub fn call_summaries(&self, prescan: &SparsePass0Prescan) -> Vec<SelectedCallSummary> {
         self.ordered_machines
             .iter()
@@ -815,7 +828,7 @@ impl PreparedSelectionSession {
         let parts = map_selection_ranges::<Workers, _>(
             self.operation_counts.iter().map(|&count| count.max(1)),
             |range| {
-                let geometries = if check_encoded_scalar {
+                let geometries = if check_encoded_scalar || check_x86_probe_or_wide {
                     Some(build_geometries(&self.unique_catalogs, self.target())?)
                 } else {
                     None
@@ -827,6 +840,7 @@ impl PreparedSelectionSession {
                     let row = prescan_one_legalized_function(
                         self.slab(sorted_index),
                         self.flags.target_tail_call_optimization,
+                        self.flags.allow_auto_vectorize,
                         ordered_machines,
                         check_encoded_scalar,
                         check_x86_probe_or_wide,
@@ -845,11 +859,12 @@ impl PreparedSelectionSession {
         let mut direct_callee_items = Vec::new();
         let mut non_tail = Vec::new();
         let mut has_indirect_call = Vec::with_capacity(function_count);
-        let mut has_x86_probe_or_wide = Vec::with_capacity(function_count);
+        let mut has_x86_probe = Vec::with_capacity(function_count);
+        let mut has_wide_candidate = Vec::with_capacity(function_count);
         let mut may_emit_encoded_scalar = Vec::with_capacity(function_count);
         direct_callee_offsets.push(0u32);
         for part in parts {
-            for (callees, indirect, x86_wide, enc) in
+            for (callees, indirect, x86_probe, wide_candidate, enc) in
                 part.map_err(OptimizedSelectionPipelineError::Selection)?
             {
                 for (callee, returns) in callees {
@@ -864,7 +879,8 @@ impl PreparedSelectionSession {
                     },
                 )?);
                 has_indirect_call.push(indirect);
-                has_x86_probe_or_wide.push(x86_wide);
+                has_x86_probe.push(x86_probe);
+                has_wide_candidate.push(wide_candidate);
                 may_emit_encoded_scalar.push(enc);
             }
         }
@@ -873,7 +889,8 @@ impl PreparedSelectionSession {
             non_tail: non_tail.into_boxed_slice(),
             direct_callee_items: direct_callee_items.into_boxed_slice(),
             has_indirect_call: has_indirect_call.into_boxed_slice(),
-            has_x86_probe_or_wide: has_x86_probe_or_wide.into_boxed_slice(),
+            has_x86_probe: has_x86_probe.into_boxed_slice(),
+            has_wide_candidate: has_wide_candidate.into_boxed_slice(),
             may_emit_encoded_scalar: may_emit_encoded_scalar.into_boxed_slice(),
             takes_address: (0..function_count)
                 .map(|index| {
@@ -885,11 +902,10 @@ impl PreparedSelectionSession {
                                 | Kind::EstablishNativeCodeLayout { .. }
                                 | Kind::RegisterAccess { .. }
                                 | Kind::InstallStaticInterrupt { .. }
-                                | Kind::NormalizedForeignCall(_)
                         )
                     };
                     let body = self.slab(index);
-                    !body.cold_foreign_calls.is_empty() || body.cold_structural.iter().any(address)
+                    body.cold_structural.iter().any(address)
                 })
                 .collect(),
         })
@@ -911,6 +927,8 @@ impl PreparedSelectionSession {
             usize,
             SelectedFunction,
             Option<Arc<SelectedValueRanges>>,
+            bool,
+            target::X86FeatureSet,
         ) -> Result<Summary, E>
         + Sync,
     ) -> Result<Vec<(usize, Summary)>, Result<OptimizedSelectionPipelineError, E>>
@@ -935,6 +953,9 @@ impl PreparedSelectionSession {
         let proofs = &self.proofs;
         let dispatch = self.dispatch;
         let deployment_features = self.flags.x86_deployment_features;
+        let deployment_has_avx = deployment_features
+            .with_implied()
+            .contains(target::X86TargetFeature::Avx);
         let dispatch_analysis =
             dispatch.then(|| X86DispatchAnalysis::new(Some(base_contracts), None));
         type WideProofs<'a> = (
@@ -964,6 +985,13 @@ impl PreparedSelectionSession {
                             entry: entries[sorted_index],
                             blocks: local[sorted_index].as_deref().unwrap_or(&[]),
                         });
+                        let entry_features = proved
+                            .map_or(target::X86FeatureSet::EMPTY, |(entries, _)| {
+                                entries[sorted_index]
+                            });
+                        let is_wide_seed = proved.is_some()
+                            || prescan.has_x86_probe[sorted_index]
+                            || (deployment_has_avx && prescan.has_wide_candidate[sorted_index]);
                         let bundle = scalar_graph::build(
                             sorted_index,
                             source,
@@ -984,7 +1012,7 @@ impl PreparedSelectionSession {
                                 wide_features,
                                 normalize_entry_integers: base_contracts
                                     .requires_entry_integer_normalization(source.machine),
-                                defer_contracts: if prescan.has_x86_probe_or_wide[sorted_index] {
+                                defer_contracts: if is_wide_seed {
                                     ContractDeferral {
                                         provenance: false,
                                         structural: false,
@@ -1011,6 +1039,8 @@ impl PreparedSelectionSession {
                                 sorted_index,
                                 bundle.function,
                                 bundle.transport.selected_value_ranges,
+                                is_wide_seed,
+                                entry_features,
                             )
                         });
                         let observed = match observed {
@@ -1088,6 +1118,17 @@ impl PreparedSelectionSession {
                 };
                 let needed =
                     needs_wide_reselect_slab(self.slab(index), deployment_features, Some(&proof));
+                let proof_gains_avx = !deployment_has_avx
+                    && (entries[index]
+                        .with_implied()
+                        .contains(target::X86TargetFeature::Avx)
+                        || blocks_slice.iter().any(|features| {
+                            features
+                                .with_implied()
+                                .contains(target::X86TargetFeature::Avx)
+                        }));
+                let needs_pass0_wide_observe =
+                    run_observer && proof_gains_avx && prescan.has_wide_candidate[index];
                 if needed {
                     if local_features[index].is_none() {
                         local_features[index] = Some(Vec::new());
@@ -1095,6 +1136,9 @@ impl PreparedSelectionSession {
                     reselect_indices.push(index);
                 } else {
                     local_features[index] = None;
+                    if needs_pass0_wide_observe {
+                        reselect_indices.push(index);
+                    }
                 }
             }
             if run_observer
@@ -1103,7 +1147,8 @@ impl PreparedSelectionSession {
                         .iter()
                         .enumerate()
                         .position(|(index, obs)| {
-                            local_features[index].is_none() && matches!(obs, Some(Err(_)))
+                            reselect_indices.binary_search(&index).is_err()
+                                && matches!(obs, Some(Err(_)))
                         })
             {
                 reselect_indices.truncate(reselect_indices.partition_point(|&index| index < first));
@@ -1333,8 +1378,16 @@ impl PreparedSelectionSession {
             .map_err(OptimizedSelectionPipelineError::Selection)?;
         }
 
-        selected.fill(&bundle.function);
-        let selected_instruction_count = selected.instructions.len() as u64;
+        // Stage 05 consumes `&mut SelectedFunction` directly in `promote_selected_slab`
+        // and clears `selected` before Stage 06. Avoid copying 1.2M+ instructions and
+        // cloning their provenance `Arc`s into `selected` only to discard them immediately.
+        selected.clear_retain_capacity();
+        let selected_instruction_count = bundle
+            .function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum::<usize>() as u64;
         Ok(SelectedFunctionOutput {
             function: bundle.function,
             selected_value_ranges: bundle.transport.selected_value_ranges,
@@ -1535,6 +1588,7 @@ type PrescanEdges = Vec<(usize, bool)>;
 fn prescan_one_legalized_function(
     slab: &LegalizedSlab,
     tail_calls: bool,
+    allow_auto_vectorize: bool,
     ordered_machines: &[MachineId],
     check_encoded_scalar: bool,
     check_x86_probe_or_wide: bool,
@@ -1545,7 +1599,7 @@ fn prescan_one_legalized_function(
     catalog_has_noncanonical: &[bool],
     visited: &mut Vec<bool>,
     stack: &mut Vec<usize>,
-) -> Result<(PrescanEdges, bool, bool, bool), SelectedInstructionError> {
+) -> Result<(PrescanEdges, bool, bool, bool, bool), SelectedInstructionError> {
     use crate::instruction_selection::native_geometry::NativeFunction;
     use crate::instruction_selection::selection::primitive_local_input::{
         read_geometry_parts, read_storage_codec_parts,
@@ -1583,16 +1637,19 @@ fn prescan_one_legalized_function(
         }
         blocks.iter().position(|block| block.id == id)
     };
+    let mut cfg_has_cycle = false;
     if let Some(entry_idx) = find_block(source.entry_block) {
         visited[entry_idx] = true;
         stack.push(entry_idx);
         while let Some(block_idx) = stack.pop() {
             let mut visit_target = |target: semantic_vocabulary::BlockId| {
-                if let Some(target_idx) = find_block(target)
-                    && !visited[target_idx]
-                {
-                    visited[target_idx] = true;
-                    stack.push(target_idx);
+                if let Some(target_idx) = find_block(target) {
+                    if !visited[target_idx] {
+                        visited[target_idx] = true;
+                        stack.push(target_idx);
+                    } else if target_idx <= block_idx {
+                        cfg_has_cycle = true;
+                    }
                 }
             };
             match &blocks[block_idx].terminator {
@@ -1623,40 +1680,96 @@ fn prescan_one_legalized_function(
 
     let mut direct_callees = Vec::new();
     let mut has_indirect_call = false;
-    // Scalar copies between frame slots may become AVX-512 without any
-    // explicit packed source operation. Observe the structural homes too.
-    let mut has_x86_probe_or_wide = check_x86_probe_or_wide
-        && source
-            .structural
-            .as_ref()
-            .is_some_and(|signature| !signature.structural_places.is_empty());
+    let mut has_x86_probe = false;
+    let mut has_wide_candidate = false;
     let mut may_emit_encoded_scalar = false;
 
     let mut catalog_noncanonical = false;
     let mut native_fn_opt = None;
     let mut geometry_opt = None;
-    if check_encoded_scalar && source.structural.is_some() {
+    if (check_encoded_scalar || check_x86_probe_or_wide) && source.structural.is_some() {
         let (declarations, inputs) = source.native_layout_inputs();
         if let Some(geos) = geometries
             && let Some(geometry) = geos.get(declarations, inputs)
         {
             geometry_opt = Some(geometry);
-            native_fn_opt = Some(NativeFunction::new(source, geometry));
+            if check_encoded_scalar {
+                native_fn_opt = Some(NativeFunction::new(source, geometry));
+            }
         } else {
-            may_emit_encoded_scalar = true;
+            if check_encoded_scalar {
+                may_emit_encoded_scalar = true;
+            }
+            if check_x86_probe_or_wide {
+                has_wide_candidate = true;
+            }
         }
-        if let Some(cat_idx) = unique_catalogs.iter().position(|cat| {
-            let entry = cat.as_ref().map_or((&[][..], Default::default()), |c| {
-                (c.as_slice(), c.storage_inputs())
-            });
-            entry.0.as_ptr() == declarations.as_ptr()
-                && entry.0.len() == declarations.len()
-                && entry.1.disable_x86_64_internal_vector128
-                    == inputs.disable_x86_64_internal_vector128
-        }) {
-            catalog_noncanonical = catalog_has_noncanonical[cat_idx];
+        if check_encoded_scalar {
+            if let Some(cat_idx) = unique_catalogs.iter().position(|cat| {
+                let entry = cat.as_ref().map_or((&[][..], Default::default()), |c| {
+                    (c.as_slice(), c.storage_inputs())
+                });
+                entry.0.as_ptr() == declarations.as_ptr()
+                    && entry.0.len() == declarations.len()
+                    && entry.1.disable_x86_64_internal_vector128
+                        == inputs.disable_x86_64_internal_vector128
+            }) {
+                catalog_noncanonical = catalog_has_noncanonical[cat_idx];
+            } else {
+                catalog_noncanonical = true;
+            }
+        }
+    }
+    if check_x86_probe_or_wide
+        && !has_wide_candidate
+        && let Some(signature) = source.structural.as_ref()
+    {
+        // Only structural homes or parameters of `>= 32` bytes can emit 256/512-bit
+        // vector copies, zero-fills, or `halves::Copies` 64-byte ZMM promotions.
+        let type_is_wide = |ty: semantic_vocabulary::StructuralTypeId| -> bool {
+            geometry_opt.is_none_or(|geometry| match geometry.shape(ty) {
+                Ok(shape) => shape.byte_size >= 32,
+                Err(_) => true,
+            })
+        };
+        if signature
+            .parameters
+            .iter()
+            .any(|parameter| parameter.target.shape.byte_size >= 32)
+            || signature
+                .result
+                .as_ref()
+                .is_some_and(|result| type_is_wide(result.structural_type))
+            || source.blocks.iter().any(|block| {
+                block
+                    .structural_parameters
+                    .iter()
+                    .any(|param| type_is_wide(param.structural_type))
+            })
+        {
+            has_wide_candidate = true;
         } else {
-            catalog_noncanonical = true;
+            use semantic_vocabulary::StructuralPlaceKind;
+            has_wide_candidate = signature
+                .structural_places
+                .iter()
+                .any(|place| match place.kind {
+                    StructuralPlaceKind::OperationResult {
+                        structural_type, ..
+                    }
+                    | StructuralPlaceKind::ByteSequenceLiteral {
+                        structural_type, ..
+                    }
+                    | StructuralPlaceKind::TrivialAffineLocal {
+                        structural_type, ..
+                    } => type_is_wide(structural_type),
+                    StructuralPlaceKind::ProviderAttachment { attachment, .. } => {
+                        type_is_wide(attachment)
+                    }
+                    StructuralPlaceKind::Parameter { .. }
+                    | StructuralPlaceKind::BlockParameter { .. }
+                    | StructuralPlaceKind::Result => false,
+                });
         }
     }
 
@@ -1700,6 +1813,7 @@ fn prescan_one_legalized_function(
         };
         let rows = slab.block_ops(block_idx);
         let row_count = rows.len();
+        let mut block_scalar_stores = 0usize;
         for (index, row) in rows.iter().enumerate() {
             let last = index + 1 == row_count;
             let operation = if let Some(call) = slab.call(row) {
@@ -1718,10 +1832,10 @@ fn prescan_one_legalized_function(
                 }
             };
             if check_x86_probe_or_wide
-                && !has_x86_probe_or_wide
+                && !has_wide_candidate
                 && scalar_graph::wide_x86_feature(kind).is_some()
             {
-                has_x86_probe_or_wide = true;
+                has_wide_candidate = true;
             }
             match kind {
                 Kind::Call(call) => record_call(&call.target, !last || !returns_directly(result)),
@@ -1739,7 +1853,7 @@ fn prescan_one_legalized_function(
                             )
                         )
                     {
-                        has_x86_probe_or_wide = true;
+                        has_x86_probe = true;
                     }
                 }
                 Kind::PackedIntegerUnary { .. }
@@ -1747,9 +1861,28 @@ fn prescan_one_legalized_function(
                 | Kind::PackedIntegerTernary { .. }
                 | Kind::PackedFloatUnary { .. }
                 | Kind::PackedFloatBinary { .. }
-                | Kind::PackedFloatTernary { .. } => {
+                | Kind::PackedFloatTernary { .. }
+                | Kind::EstablishByteSequenceConcatenation { .. }
+                | Kind::ByteSequenceStore { .. }
+                | Kind::StructuralByteSequenceFieldStore { .. }
+                | Kind::StructuralByteViewFieldStore { .. } => {
                     if check_x86_probe_or_wide {
-                        has_x86_probe_or_wide = true;
+                        has_wide_candidate = true;
+                    }
+                }
+                Kind::ByteSequenceWrite { .. }
+                | Kind::ElementViewWrite { .. }
+                | Kind::StructuralByteSequenceFieldByteStore { .. } => {
+                    if check_x86_probe_or_wide && allow_auto_vectorize {
+                        block_scalar_stores += 1;
+                        if cfg_has_cycle || block_scalar_stores >= 4 {
+                            has_wide_candidate = true;
+                        }
+                    }
+                }
+                Kind::ByteSequenceRead { .. } | Kind::ElementViewRead { .. } => {
+                    if check_x86_probe_or_wide && allow_auto_vectorize && cfg_has_cycle {
+                        has_wide_candidate = true;
                     }
                 }
                 Kind::PrimitiveScalarRead { .. }
@@ -1799,6 +1932,12 @@ fn prescan_one_legalized_function(
                     byte_size,
                     ..
                 } => {
+                    if check_x86_probe_or_wide && allow_auto_vectorize {
+                        block_scalar_stores += 1;
+                        if cfg_has_cycle || block_scalar_stores >= 4 {
+                            has_wide_candidate = true;
+                        }
+                    }
                     if check_encoded_scalar
                         && !may_emit_encoded_scalar
                         && let (Some(native_fn), Some(geometry)) =
@@ -1853,6 +1992,12 @@ fn prescan_one_legalized_function(
                     byte_size,
                     ..
                 } => {
+                    if check_x86_probe_or_wide && allow_auto_vectorize {
+                        block_scalar_stores += 1;
+                        if cfg_has_cycle || block_scalar_stores >= 4 {
+                            has_wide_candidate = true;
+                        }
+                    }
                     if check_encoded_scalar
                         && !may_emit_encoded_scalar
                         && let (Some(native_fn), Some(geometry)) =
@@ -1935,7 +2080,6 @@ fn prescan_one_legalized_function(
                 | Kind::IeeeFloatCompare { .. }
                 | Kind::IeeeFloatClassify { .. }
                 | Kind::NearestIeeeFloatArithmetic { .. }
-                | Kind::EstablishByteSequenceConcatenation { .. }
                 | Kind::EstablishStructuralArray { .. }
                 | Kind::EstablishScalarArray { .. }
                 | Kind::EstablishZeroedStructural { .. }
@@ -1950,10 +2094,6 @@ fn prescan_one_legalized_function(
                 | Kind::EstablishPrimitiveLocal { .. }
                 | Kind::PrimitiveLocalStore { .. }
                 | Kind::StructuralByteSequenceFieldRead { .. }
-                | Kind::ByteSequenceStore { .. }
-                | Kind::StructuralByteSequenceFieldStore { .. }
-                | Kind::StructuralByteViewFieldStore { .. }
-                | Kind::StructuralByteSequenceFieldByteStore { .. }
                 | Kind::StructuralCaseMembership { .. }
                 | Kind::StructuralLeafCopy { .. }
                 | Kind::StoreStructuralField { .. }
@@ -1964,14 +2104,10 @@ fn prescan_one_legalized_function(
                 | Kind::AlphaConsoleWriteByte { .. }
                 | Kind::EstablishByteSequenceLiteral { .. }
                 | Kind::ByteSequenceSubslice { .. }
-                | Kind::ByteSequenceWrite { .. }
-                | Kind::ByteSequenceRead { .. }
                 | Kind::ByteSequencePredicate { .. }
                 | Kind::ByteSequenceEqual { .. }
                 | Kind::EstablishElementView { .. }
-                | Kind::ElementViewWrite { .. }
                 | Kind::ElementViewSubslice { .. }
-                | Kind::ElementViewRead { .. }
                 | Kind::Constant(_)
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
@@ -2020,7 +2156,175 @@ fn prescan_one_legalized_function(
     Ok((
         direct_callees,
         has_indirect_call,
-        has_x86_probe_or_wide,
+        has_x86_probe,
+        has_wide_candidate,
         may_emit_encoded_scalar,
     ))
+}
+
+#[cfg(test)]
+mod pass0_prescan_tests {
+    use super::*;
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedStructuralContract,
+    };
+    use operation_evidence::provenance::EffectLink;
+    use semantic_vocabulary::{
+        BlockId, EdgeId, MachineId, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId,
+    };
+    use terminal_psi::{
+        RegisterAccessEvent, StructuralAccess, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralPlaceDeclaration,
+    };
+
+    fn make_structural_function(
+        place_byte_size: u32,
+        instructions: Vec<LegalizedScalarInstruction>,
+    ) -> LegalizedScalarFunction {
+        let place = PlaceId::new(1).unwrap();
+        let ty_id = StructuralTypeId::new(1).unwrap();
+        let shape = ValueShape {
+            class: calling_conventions::ValueClass::BorrowedReference,
+            byte_size: place_byte_size,
+            alignment: 8,
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(target::NativeTarget::linux_x64()),
+            &CallSignature {
+                parameters: vec![shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let entry_block = BlockId::new(1).unwrap();
+        LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            parameters: Vec::new(),
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: Vec::new().into(),
+                parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
+                    semantic: StructuralParameterDeclaration {
+                        place,
+                        position: 0,
+                        structural_type: ty_id,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        access: StructuralAccess::SharedBorrow,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                    },
+                    target: target_vocabulary::TargetStructuralParameter {
+                        place,
+                        structural_type: ty_id,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        access: StructuralAccess::SharedBorrow,
+                        projected_qualifications: Vec::new().into(),
+                        shape,
+                        placement: call_plan.parameters[0].clone(),
+                    },
+                }]),
+                structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
+                    id: place,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                }]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
+            }),
+            entry_block,
+            blocks: vec![LegalizedScalarBlock {
+                id: entry_block,
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::from([]),
+                instructions,
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    value: LegalizedScalarReturnValue::Unit,
+                    edge: EdgeId::new(1).unwrap(),
+                    work: std::sync::Arc::from([]),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: std::sync::Arc::from([]),
+                }),
+            }],
+        }
+    }
+
+    #[test]
+    fn prescan_splits_x86_probe_from_wide_structural_candidates() {
+        let small_fn = make_structural_function(16, Vec::new());
+        let wide_fn = make_structural_function(64, Vec::new());
+        let probe_inst = LegalizedScalarInstruction {
+            operation: OperationId::new(1).unwrap(),
+            result: None,
+            kind: Kind::RegisterAccess {
+                service: None,
+                event: RegisterAccessEvent::CpuFeatureProbe(target::CpuFeature::X86_64(
+                    target::X86TargetFeature::Avx512f,
+                )),
+            },
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            work: std::sync::Arc::from([]),
+            ownership: std::sync::Arc::from([]),
+        };
+        let probe_fn = make_structural_function(16, vec![probe_inst]);
+        let ordered = [MachineId::new(1).unwrap()];
+        let run = |source: &LegalizedScalarFunction| {
+            let catalogs = vec![
+                source
+                    .structural
+                    .as_ref()
+                    .map(|c| c.structural_types.clone()),
+            ];
+            let geos = build_geometries(&catalogs, target::NativeTarget::linux_x64()).unwrap();
+            let mut visited = Vec::new();
+            let mut stack = Vec::new();
+            let slab = LegalizedSlab::from_function(source);
+            prescan_one_legalized_function(
+                &slab,
+                true,
+                true,
+                &ordered,
+                false,
+                true,
+                Some(&geos),
+                &catalogs,
+                &[],
+                &mut visited,
+                &mut stack,
+            )
+            .unwrap()
+        };
+
+        let (_, _, small_probe, small_wide, _) = run(&small_fn);
+        assert!(!small_probe, "small structural function has no x86 probe");
+        assert!(
+            !small_wide,
+            "16-byte structural place must not trigger wide candidate storm"
+        );
+
+        let (_, _, wide_probe, wide_candidate, _) = run(&wide_fn);
+        assert!(!wide_probe, "64-byte structural function has no x86 probe");
+        assert!(
+            wide_candidate,
+            "64-byte structural place must remain a wide candidate for AVX-512 Phase-2/AVX deployment"
+        );
+
+        let (_, _, has_probe, _, _) = run(&probe_fn);
+        assert!(
+            has_probe,
+            "CpuFeatureProbe(X86_64(Avx512f)) must set has_x86_probe for Phase-1 seeding"
+        );
+    }
 }

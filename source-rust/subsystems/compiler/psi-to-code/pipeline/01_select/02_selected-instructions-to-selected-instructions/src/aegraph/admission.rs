@@ -60,14 +60,9 @@ pub(super) fn features_allow(
     }
 }
 
-pub(super) fn is_pure_aegraph_inst(
+pub(super) fn is_syntactically_pure_aegraph_inst(
     instruction: &SelectedInstruction,
-    def_count: &[u32],
-    banks: &[Option<RegFileClass>],
     features: AvailableFeatures,
-    is_edge_transfer_argument: &[bool],
-    mem_inst_ids: &[SelectedInstructionId],
-    protected_foreign_ops: &[semantic_vocabulary::OperationId],
     emit_rows: &EmitRows<'_>,
 ) -> bool {
     let kind = instruction.kind;
@@ -75,12 +70,6 @@ pub(super) fn is_pure_aegraph_inst(
         || !features_allow(kind, emit_rows.arch, features)
         || !instruction.provenance.edges.is_empty()
         || !instruction.implicit_defs.is_empty()
-        || mem_inst_ids.binary_search(&instruction.id).is_ok()
-        || (!protected_foreign_ops.is_empty()
-            && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
-                instruction,
-                protected_foreign_ops,
-            ))
     {
         return false;
     }
@@ -98,6 +87,45 @@ pub(super) fn is_pure_aegraph_inst(
     {
         return false;
     }
+    instruction
+        .operands
+        .iter()
+        .zip(&row.operands)
+        .all(|(operand, expected)| {
+            operand.class == expected.class
+                && operand.operand == expected.operand
+                && operand.access == expected.access
+                && operand.fixed_view.is_none()
+                && operand.tied_to.is_none()
+                && operand.early_clobber == expected.early_clobber
+        })
+}
+
+pub(super) fn is_pure_aegraph_inst(
+    instruction: &SelectedInstruction,
+    def_count: &[u32],
+    banks: &[Option<RegFileClass>],
+    features: AvailableFeatures,
+    is_edge_transfer_argument: &[bool],
+    mem_inst_ids: &[SelectedInstructionId],
+    protected_foreign_ops: &[semantic_vocabulary::OperationId],
+    emit_rows: &EmitRows<'_>,
+) -> bool {
+    if !is_syntactically_pure_aegraph_inst(instruction, features, emit_rows)
+        || mem_inst_ids.binary_search(&instruction.id).is_ok()
+        || (!protected_foreign_ops.is_empty()
+            && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
+                instruction,
+                protected_foreign_ops,
+            ))
+    {
+        return false;
+    }
+
+    let Some((_, row)) = emit_rows.selected_row(instruction.kind) else {
+        return false;
+    };
+    let operand_count = instruction.operands.len();
 
     // A parallel edge copy must not be rescheduled ahead of a read of its
     // target parameter. Do not change the producer of an edge argument.
@@ -119,12 +147,6 @@ pub(super) fn is_pure_aegraph_inst(
                     Some(bank) => Some(bank) == emit_rows.bank(expected.class),
                     None => false,
                 }
-                && operand.class == expected.class
-                && operand.operand == expected.operand
-                && operand.access == expected.access
-                && operand.fixed_view.is_none()
-                && operand.tied_to.is_none()
-                && operand.early_clobber == expected.early_clobber
         })
 }
 

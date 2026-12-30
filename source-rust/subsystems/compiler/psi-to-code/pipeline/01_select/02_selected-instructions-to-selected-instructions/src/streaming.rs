@@ -594,6 +594,7 @@ impl PreparedSelectedOptimization {
         function: SelectedFunction,
         selected_value_ranges: Option<Arc<SelectedValueRanges>>,
         wide_seed: bool,
+        entry_features: X86FeatureSet,
     ) -> Result<Stage05Pass0Summary, SelectedInstructionOptimizationError> {
         let encoded_scalar = self.has_packed_vector.then(|| {
             observe_encoded_scalar_function(
@@ -612,8 +613,13 @@ impl PreparedSelectedOptimization {
         // Keep both dispatch summaries, consuming the same seed body once.
         // If dispatch grants new features the caller replaces this summary.
         if wide_seed && self.pass0_x86_promotion {
-            let update =
-                self.promote_pass0_function(worker, sorted_index, function, selected_value_ranges)?;
+            let update = self.promote_pass0_function(
+                worker,
+                sorted_index,
+                function,
+                selected_value_ranges,
+                entry_features,
+            )?;
             return Ok(Stage05Pass0Summary {
                 encoded_scalar,
                 x86_pre_dispatch,
@@ -723,6 +729,7 @@ impl PreparedSelectedOptimization {
         _sorted_index: usize,
         mut function: SelectedFunction,
         mut selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+        entry_features: X86FeatureSet,
     ) -> Result<Stage05DeferredPromotionUpdate, SelectedInstructionOptimizationError> {
         let Some(config) = &self.packed_config else {
             return Ok(Stage05DeferredPromotionUpdate {
@@ -733,13 +740,19 @@ impl PreparedSelectedOptimization {
         };
         worker.slab.clear_retain_capacity();
         let deployment = self.base_contracts.x86_deployment_features().with_implied();
+        let entry_implied = entry_features.with_implied();
+        let run_late_x86 = deployment.contains(X86TargetFeature::Avx512f)
+            || deployment.contains(X86TargetFeature::Avx2)
+            || deployment.contains(X86TargetFeature::Bmi2)
+            || entry_implied.contains(X86TargetFeature::Avx512f)
+            || entry_implied.contains(X86TargetFeature::Avx2)
+            || entry_implied.contains(X86TargetFeature::Bmi2)
+            || self.has_any_x86_probe;
         let outcome = promote_and_simplify_one_function(
             &mut function,
-            X86FeatureSet::EMPTY,
-            X86FeatureSet::EMPTY,
-            deployment.contains(X86TargetFeature::Avx512f)
-                || deployment.contains(X86TargetFeature::Avx2)
-                || deployment.contains(X86TargetFeature::Bmi2),
+            entry_features,
+            entry_features,
+            run_late_x86,
             &self.base_contracts,
             &mut selected_value_ranges,
             config,

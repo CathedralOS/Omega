@@ -279,6 +279,17 @@ impl<'a> ImmediateConstants<'a> {
         )
     }
 
+    pub(crate) fn empty_with_scoped_ranges(
+        scoped_ranges: super::scoped_ranges::ScopedValueRanges,
+        folding_policy: ImmediateFoldingPolicy,
+    ) -> Self {
+        Self {
+            folding_policy,
+            scoped_ranges,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn analyze_with_scoped_ranges(
         source: &'a legalized_operations::LegalizedScalarFunction,
         capabilities: ImmediateCapabilities,

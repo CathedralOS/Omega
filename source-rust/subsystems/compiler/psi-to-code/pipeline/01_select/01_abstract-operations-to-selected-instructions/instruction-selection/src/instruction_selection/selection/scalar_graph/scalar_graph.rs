@@ -48,12 +48,7 @@ pub(crate) use selected_instructions::{
 pub(crate) use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType, ValueId};
 
 pub(crate) fn value_provenance(value: ValueId) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance::from_data(
-        selected_instructions::SelectedInstructionProvenanceData {
-            values: vec![value],
-            ..Default::default()
-        },
-    )
+    SelectedInstructionProvenance::from_value(value)
 }
 
 // Emits a multi-instruction sequence that defines one source value. Every
@@ -284,6 +279,9 @@ struct BodyFacts {
     float: bool,
     call: bool,
     power_of_two: bool,
+    constants: bool,
+    conversion_candidate: bool,
+    packed_op: bool,
 }
 
 pub(crate) fn build_from_slab(
@@ -300,6 +298,9 @@ pub(crate) fn build_from_slab(
             || slab.has_interrupt_install,
         float: context.target_facts.float_reg_keys.is_some() && slab.has_float_result,
         power_of_two: context.input.remainder_mask && slab.has_unsigned_power_of_two,
+        constants: slab.has_constants,
+        conversion_candidate: slab.has_conversion_candidate,
+        packed_op: slab.has_packed_op,
     };
     // The native geometry and scoped range indexes borrow instruction rows.
     // Keep their owner local to this worker and move deferred contracts once.
@@ -591,6 +592,7 @@ fn select_function(
         pending_attributed_obligations: 0,
         current_invocation_provenance: None,
         current_value_provenance: None,
+        current_operation_provenance: None,
         current_source_block: None,
         current_operation_id: None,
         current_inlined_machine: None,
@@ -644,21 +646,30 @@ fn select_function(
     } else {
         ieee_float_arithmetic::ScalarFloatPlan::empty_with_keys(target_facts.float_reg_keys)
     };
-    builder.conversion_alias_plan = integer_conversion::ConversionAliasPlan::analyze(
-        source,
-        &assembly_values,
-        &builder.required_values,
-    );
+    builder.conversion_alias_plan = if facts
+        .as_ref()
+        .is_none_or(|facts| facts.conversion_candidate)
+    {
+        integer_conversion::ConversionAliasPlan::analyze(
+            source,
+            &assembly_values,
+            &builder.required_values,
+        )
+    } else {
+        integer_conversion::ConversionAliasPlan::default()
+    };
     let float_branch_target = builder
         .scalar_float_plan
         .keys
         .and_then(|keys| keys.compare_flags_key)
         .map(|_| environment.target());
-    let branch_uses = if has_conditional_terminator {
-        control::BranchUseSummary::analyze(source, |value| builder.required_values.contains(&value))
+    if has_conditional_terminator {
+        cleanup_scratch
+            .branch_uses
+            .analyze_into(source, |value| builder.required_values.contains(&value));
     } else {
-        control::BranchUseSummary::empty()
-    };
+        cleanup_scratch.branch_uses.clear();
+    }
     let mut absorbed_branch_constants = Vec::new();
     let branch_plans: Vec<_> = source
         .blocks
@@ -666,7 +677,7 @@ fn select_function(
         .map(|block| {
             control::plan_branch_with_uses(
                 &scoped_ranges.boolean_guards,
-                &branch_uses,
+                &cleanup_scratch.branch_uses,
                 block,
                 float_branch_target,
                 |value| builder.required_values.contains(&value),
@@ -680,22 +691,30 @@ fn select_function(
     absorbed_branch_constants.dedup();
     let branch_suffix_starts: Vec<_> = branch_plans.iter().map(|plan| plan.start).collect();
     let immediate_capabilities = target_facts.immediate_capabilities;
-    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
-        source,
-        immediate_capabilities,
-        &branch_suffix_starts,
-        &assembly_values,
-        &builder.required_values,
-        publication,
-        Some(&builder.transport.byte_slice_aliases),
-        &absorbed_branch_constants,
-        scoped_ranges,
-        integer_arithmetic::ImmediateFoldingPolicy {
-            signed_power_of_two_remainder: input.signed_power_of_two_remainder,
-            power_of_two_multiply_or_divide: input.target_instruction_fusion,
-            static_compare: input.target_scalar_cleanup,
-        },
-    );
+    let immediate_policy = integer_arithmetic::ImmediateFoldingPolicy {
+        signed_power_of_two_remainder: input.signed_power_of_two_remainder,
+        power_of_two_multiply_or_divide: input.target_instruction_fusion,
+        static_compare: input.target_scalar_cleanup,
+    };
+    let immediate_constants = if facts.as_ref().is_none_or(|facts| facts.constants) {
+        integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
+            source,
+            immediate_capabilities,
+            &branch_suffix_starts,
+            &assembly_values,
+            &builder.required_values,
+            publication,
+            Some(&builder.transport.byte_slice_aliases),
+            &absorbed_branch_constants,
+            scoped_ranges,
+            immediate_policy,
+        )
+    } else {
+        integer_arithmetic::ImmediateConstants::empty_with_scoped_ranges(
+            scoped_ranges,
+            immediate_policy,
+        )
+    };
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
         if environment.target().architecture != target::Architecture::X86_64 {
@@ -1108,6 +1127,7 @@ fn select_function(
                     return Err(invalid());
                 }
                 let key = builder.constraints.port_write.ok_or_else(invalid)?;
+                let provenance = builder.operation_value_provenance(operation, None);
                 builder.emit(
                     SelectedInstructionKind::PortWrite {
                         service,
@@ -1116,13 +1136,7 @@ fn select_function(
                     },
                     key,
                     &[],
-                    SelectedInstructionProvenance::from_data(
-                        selected_instructions::SelectedInstructionProvenanceData {
-                            operations: vec![operation.operation],
-                            work: operation.work.to_vec(),
-                            ..Default::default()
-                        },
-                    ),
+                    provenance,
                 )?;
                 continue;
             }
@@ -1131,18 +1145,8 @@ fn select_function(
                     return Err(invalid());
                 }
                 let key = builder.constraints.atomic_fence.ok_or_else(invalid)?;
-                builder.emit(
-                    SelectedInstructionKind::AtomicFence,
-                    key,
-                    &[],
-                    SelectedInstructionProvenance::from_data(
-                        selected_instructions::SelectedInstructionProvenanceData {
-                            operations: vec![operation.operation],
-                            work: operation.work.to_vec(),
-                            ..Default::default()
-                        },
-                    ),
-                )?;
+                let provenance = builder.operation_value_provenance(operation, None);
+                builder.emit(SelectedInstructionKind::AtomicFence, key, &[], provenance)?;
                 continue;
             }
             match &operation.kind {
@@ -1445,11 +1449,13 @@ fn select_function(
                             .constraints
                             .byte_literal_image_address
                             .ok_or_else(invalid)?;
+                        let provenance =
+                            builder.operation_value_provenance(operation, Some(result.value));
                         builder.emit(
                             SelectedInstructionKind::ImageAddress { reference },
                             key,
                             &[output],
-                            operation_provenance(operation, vec![result.value]),
+                            provenance,
                         )?;
                         output
                     }
@@ -1467,7 +1473,8 @@ fn select_function(
                             .byte_literal_image_address
                             .ok_or_else(invalid)?;
                         let load_key = builder.constraints.load64.ok_or_else(invalid)?;
-                        let provenance = operation_provenance(operation, vec![result.value]);
+                        let provenance =
+                            builder.operation_value_provenance(operation, Some(result.value));
                         builder.emit(
                             SelectedInstructionKind::ImageAddress {
                                 reference:
@@ -1890,6 +1897,7 @@ fn select_function(
     }
     let local_wide_features = if wide_features.is_none()
         && environment.target().architecture == target::Architecture::X86_64
+        && facts.as_ref().is_none_or(|facts| facts.packed_op)
         && source.blocks.iter().any(|block| {
             block
                 .instructions
@@ -2039,6 +2047,68 @@ fn select_function(
     })
 }
 
+/// O(blocks + edges) 3-color DFS detecting whether a selected CFG contains any
+/// cycle/backedge so acyclic multi-block functions skip loop vectorization in O(1).
+fn selected_cfg_has_cycle(selected: &SelectedFunction) -> bool {
+    let block_count = selected.blocks.len();
+    if block_count < 2 {
+        return false;
+    }
+    let ids_are_positions = selected
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(position, block)| block.id.0 as usize == position);
+    if !ids_are_positions {
+        return true;
+    }
+    let entry_index = selected.entry_block.0 as usize;
+    if entry_index >= block_count {
+        return true;
+    }
+    let mut succ_buf = Vec::with_capacity(block_count * 2);
+    let mut succ_ranges = Vec::with_capacity(block_count);
+    for block in &selected.blocks {
+        let start = succ_buf.len();
+        for successor in selected_instructions::terminator_successors(&block.terminator) {
+            let target = successor.block.0 as usize;
+            if target < block_count {
+                succ_buf.push(target);
+            }
+        }
+        succ_ranges.push((start, succ_buf.len()));
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum VisitColor {
+        Unvisited,
+        Active,
+        Finished,
+    }
+    let mut color = vec![VisitColor::Unvisited; block_count];
+    let mut stack = Vec::with_capacity(block_count.min(32));
+    color[entry_index] = VisitColor::Active;
+    stack.push((entry_index, succ_ranges[entry_index].0));
+    while let Some((node, next_edge)) = stack.last_mut() {
+        let end = succ_ranges[*node].1;
+        if *next_edge < end {
+            let target = succ_buf[*next_edge];
+            *next_edge += 1;
+            match color[target] {
+                VisitColor::Active => return true,
+                VisitColor::Unvisited => {
+                    color[target] = VisitColor::Active;
+                    stack.push((target, succ_ranges[target].0));
+                }
+                VisitColor::Finished => {}
+            }
+        } else {
+            color[*node] = VisitColor::Finished;
+            stack.pop();
+        }
+    }
+    false
+}
+
 pub(crate) fn vectorize_selected_loops(
     selected: &mut SelectedFunction,
     input: &crate::input::BoundExecutionPlan<'_>,
@@ -2046,7 +2116,7 @@ pub(crate) fn vectorize_selected_loops(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     deferred_structural: Option<&target_vocabulary::LegalizedStructuralContract>,
 ) -> Result<(), SelectedInstructionError> {
-    if selected.blocks.len() < 2 {
+    if !selected_cfg_has_cycle(selected) {
         return Ok(());
     }
     use selected_instruction_analyses::auto_vectorize::{
@@ -2317,6 +2387,11 @@ pub(crate) struct Builder<'a> {
         SelectedInstructionProvenance,
     )>, // Reuses one immutable Arc across all instructions emitted for the active invocation site.
     pub(crate) current_value_provenance: Option<(ValueId, SelectedInstructionProvenance)>, // Reuses one immutable Arc across all instructions emitted for the active scalar value.
+    pub(crate) current_operation_provenance: Option<(
+        semantic_vocabulary::OperationId,
+        Option<ValueId>,
+        SelectedInstructionProvenance,
+    )>, // Reuses one immutable Arc across multi-instruction lowerings of the same operation/result.
     pub(crate) current_source_block: Option<(
         semantic_vocabulary::OperationId,
         semantic_vocabulary::BlockId,
@@ -2403,26 +2478,49 @@ impl Builder<'_> {
         }
         let provenance = match site {
             semantic_vocabulary::InvocationSite::Operation(operation) => {
-                SelectedInstructionProvenance::from_data(
-                    selected_instructions::SelectedInstructionProvenanceData {
-                        operations: vec![operation],
-                        ..Default::default()
-                    },
-                )
+                SelectedInstructionProvenance::from_operation(operation)
             }
             semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
             | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
             | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
-                SelectedInstructionProvenance::from_data(
-                    selected_instructions::SelectedInstructionProvenanceData {
-                        edges: vec![edge],
-                        ..Default::default()
-                    },
-                )
+                SelectedInstructionProvenance::from_edge(edge)
             }
         };
         self.current_invocation_provenance = Some((site, provenance.clone()));
         provenance
+    }
+
+    #[inline]
+    pub(crate) fn operation_value_provenance(
+        &mut self,
+        row: &legalized_operations::LegalizedScalarInstruction,
+        value: Option<ValueId>,
+    ) -> SelectedInstructionProvenance {
+        if row.work.is_empty() {
+            if let Some((active_op, active_value, active_provenance)) =
+                &self.current_operation_provenance
+                && *active_op == row.operation
+                && *active_value == value
+            {
+                return active_provenance.clone();
+            }
+            let provenance = match value {
+                Some(result_value) => {
+                    SelectedInstructionProvenance::from_operation_value(row.operation, result_value)
+                }
+                None => SelectedInstructionProvenance::from_operation(row.operation),
+            };
+            self.current_operation_provenance = Some((row.operation, value, provenance.clone()));
+            return provenance;
+        }
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                values: value.into_iter().collect(),
+                work: row.work.to_vec(),
+                ..Default::default()
+            },
+        )
     }
 
     #[inline]
@@ -2519,7 +2617,8 @@ impl Builder<'_> {
         let (kind, key) = incoming_float_transfer(scalar_type.as_checking(), self.constraints)
             .ok_or_else(SelectedInstructionError::custody)?;
         let gpr = self.register(value, site, scalar_type)?;
-        self.emit(kind, key, &[f64_reg, gpr], value_provenance(value))?;
+        let provenance = self.value_provenance(value);
+        self.emit(kind, key, &[f64_reg, gpr], provenance)?;
         Ok(Some((value, gpr, site, scalar_type)))
     }
 
@@ -2646,11 +2745,12 @@ impl Builder<'_> {
             provenance,
         )?;
         let output = self.register(result.value, result.definition_site, result.scalar_type)?;
+        let provenance = self.value_provenance(result.value);
         self.emit(
             SelectedInstructionKind::MaterializeBooleanNotEqual,
             self.constraints.materialize_boolean,
             &[output],
-            value_provenance(result.value),
+            provenance,
         )?;
         Ok(output)
     }
@@ -3306,11 +3406,12 @@ impl Builder<'_> {
         scalar_type: semantic_vocabulary::ClosedScalarType,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let output = self.register(value, site, scalar_type)?;
+        let provenance = self.value_provenance(value);
         self.emit(
             SelectedInstructionKind::CopyI64,
             self.constraints.copy_i64,
             &[input, output],
-            value_provenance(value),
+            provenance,
         )?;
         Ok(output)
     }
@@ -3321,6 +3422,10 @@ fn merge_selected_provenance(
     source: SelectedInstructionProvenance,
 ) {
     if source.is_empty() {
+        return;
+    }
+    if destination.is_empty() {
+        *destination = source;
         return;
     }
     if destination.inlined_machine().is_none()

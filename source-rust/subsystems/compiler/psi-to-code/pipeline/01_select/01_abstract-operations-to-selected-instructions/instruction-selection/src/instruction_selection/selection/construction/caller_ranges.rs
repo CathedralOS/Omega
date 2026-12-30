@@ -311,7 +311,7 @@ pub(crate) fn expected_sites(
 /// Build incoming bounds before selection. Only authored, resolved operation
 /// sites with the exact checked ABI can contribute. Missing arguments, duplicate
 /// sites and unrepresented edges veto a parameter through the same join as ISel.
-pub(crate) fn from_legalized(
+pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::FunctionRanges>(
     expected: &[MachineId],
     functions: &[&legalized_operations::LegalizedScalarFunction],
     slabs: &[&legalized_operations::LegalizedSlab],
@@ -320,115 +320,133 @@ pub(crate) fn from_legalized(
     use legalized_operations::LegalizedScalarInstructionKind as Kind;
     use semantic_vocabulary::IntegerValue;
     let plan = legalized.plan();
-    let mut incoming = Vec::new();
-    for (index, &caller) in functions.iter().enumerate() {
-        let slab = slabs.get(index).copied();
-        if slab.is_some_and(|body| body.cold_calls.is_empty()) {
-            continue;
-        }
-        let machine = caller.machine;
-        let origins = plan.inlined_origins_for(machine);
-        let mut constants = Vec::new();
-        let compact = slab
-            .into_iter()
-            .flat_map(|body| body.ops.iter().map(move |row| (body, row)));
-        let literals = compact.clone().filter_map(|(body, row)| {
-            Some((
-                body.constant(row)?,
-                body.op_meta[row.cold_meta_idx as usize].definition_site?,
-            ))
-        });
-        for (number, result) in literals.chain(caller.instructions().filter_map(|row| {
-            let Kind::Constant(number) = row.kind else {
-                return None;
-            };
-            Some((number, row.result?))
-        })) {
-            let value = match number {
-                IntegerValue::Signed(value) => Some(value),
-                IntegerValue::Unsigned(value) => i128::try_from(value).ok(),
-            };
-            if let Some(value) = value {
-                constants.push((result.value, result.scalar_type.as_checking(), value));
-            }
-        }
-        constants.sort_unstable_by_key(|row| row.0);
-        let calls = compact.filter_map(|(body, row)| {
-            Some((
-                body.op_meta[row.cold_meta_idx as usize].operation,
-                body.call(row)?,
-            ))
-        });
-        for (operation, call) in calls.chain(caller.instructions().filter_map(|row| {
-            let Kind::Call(call) = &row.kind else {
-                return None;
-            };
-            Some((row.operation, call.as_ref()))
-        })) {
-            let NativeCallTarget::Machine(callee) = call.target else {
-                continue;
-            };
-            if expected.binary_search(&callee).is_err() {
-                continue;
-            }
-            let checked = || {
-                if call.source != NativeCallOrigin::Authored
-                    || origins.is_some_and(|table| {
-                        table.resolve_operation(machine, operation) != (machine, operation)
-                    })
-                {
-                    return None;
+    let parts =
+        legalized_operations::function_ranges::map_ranges::<Workers, _>(functions.len(), |range| {
+            let mut local_incoming = Vec::new();
+            let mut constants = Vec::new();
+            for index in range {
+                let caller = functions[index];
+                let slab = slabs.get(index).copied();
+                if slab.is_some_and(|body| body.cold_calls.is_empty()) {
+                    continue;
                 }
-                let site = CallableInvocationSite::Invocation(InvocationSite::Operation(operation));
-                let reached = legalized.callable_invocations().site(machine, site)?;
-                if reached.target != ReachedCallableTarget::Declaration(callee)
-                    || reached.selected_machines != [callee]
-                    || reached.invocation.target != CallableInvocationTarget::Machine(callee)
-                {
-                    return None;
+                let machine = caller.machine;
+                let origins = plan.inlined_origins_for(machine);
+                constants.clear();
+                let compact = slab
+                    .into_iter()
+                    .flat_map(|body| body.ops.iter().map(move |row| (body, row)));
+                let literals = compact.clone().filter_map(|(body, row)| {
+                    Some((
+                        body.constant(row)?,
+                        body.op_meta[row.cold_meta_idx as usize].definition_site?,
+                    ))
+                });
+                for (number, result) in literals.chain(caller.instructions().filter_map(|row| {
+                    let Kind::Constant(number) = row.kind else {
+                        return None;
+                    };
+                    Some((number, row.result?))
+                })) {
+                    let value = match number {
+                        IntegerValue::Signed(value) => Some(value),
+                        IntegerValue::Unsigned(value) => i128::try_from(value).ok(),
+                    };
+                    if let Some(value) = value {
+                        constants.push((result.value, result.scalar_type.as_checking(), value));
+                    }
                 }
-                let abi = plan.function_abi(callee)?;
-                scalar_arguments(call, &reached.invocation, abi, plan, machine)
-            };
-            let inputs = checked().map(|arguments| {
-                arguments
-                    .iter()
-                    .map(|argument| {
-                        let LegalizedScalarArgument::Scalar { source, .. } = argument else {
-                            return None;
-                        };
-                        let carrier = ValueRange::from_scalar_type(source.scalar_type)?;
-                        if let Some(parameter) = caller.parameters.iter().find(|parameter| {
-                            parameter.value == source.value
-                                && parameter.scalar_type.as_checking() == source.scalar_type
-                        }) {
-                            let range = plan
-                                .proved_value_ranges
-                                .machine(machine)
-                                .and_then(|ranges| ranges.parameter(source.value))
-                                .unwrap_or(carrier);
-                            return Some(Argument {
-                                range,
-                                parameter: Some(Parameter::entry(machine, parameter)),
-                            });
-                        }
-                        let position = constants
-                            .binary_search_by_key(&source.value, |row| row.0)
-                            .ok()?;
-                        let (_, scalar, number) = constants[position];
-                        if scalar != source.scalar_type {
+                constants.sort_unstable_by_key(|row| row.0);
+                let calls = compact.filter_map(|(body, row)| {
+                    Some((
+                        body.op_meta[row.cold_meta_idx as usize].operation,
+                        body.call(row)?,
+                    ))
+                });
+                for (operation, call) in calls.chain(caller.instructions().filter_map(|row| {
+                    let Kind::Call(call) = &row.kind else {
+                        return None;
+                    };
+                    Some((row.operation, call.as_ref()))
+                })) {
+                    let NativeCallTarget::Machine(callee) = call.target else {
+                        continue;
+                    };
+                    if expected.binary_search(&callee).is_err() {
+                        continue;
+                    }
+                    let checked = || {
+                        if call.source != NativeCallOrigin::Authored
+                            || origins.is_some_and(|table| {
+                                table.resolve_operation(machine, operation) != (machine, operation)
+                            })
+                        {
                             return None;
                         }
-                        let range = carrier.intersect(ValueRange::new(number, number)?)?;
-                        Some(Argument {
-                            range,
-                            parameter: None,
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            });
-            incoming.push((callee, (machine, operation), inputs));
-        }
+                        let site = CallableInvocationSite::Invocation(InvocationSite::Operation(
+                            operation,
+                        ));
+                        let reached = legalized.callable_invocations().site(machine, site)?;
+                        if reached.target != ReachedCallableTarget::Declaration(callee)
+                            || reached.selected_machines != [callee]
+                            || reached.invocation.target
+                                != CallableInvocationTarget::Machine(callee)
+                        {
+                            return None;
+                        }
+                        let abi = plan.function_abi(callee)?;
+                        scalar_arguments(call, &reached.invocation, abi, plan, machine)
+                    };
+                    let inputs = checked().map(|arguments| {
+                        arguments
+                            .iter()
+                            .map(|argument| {
+                                let LegalizedScalarArgument::Scalar { source, .. } = argument
+                                else {
+                                    return None;
+                                };
+                                let carrier = ValueRange::from_scalar_type(source.scalar_type)?;
+                                if let Some(parameter) =
+                                    caller.parameters.iter().find(|parameter| {
+                                        parameter.value == source.value
+                                            && parameter.scalar_type.as_checking()
+                                                == source.scalar_type
+                                    })
+                                {
+                                    let range = plan
+                                        .proved_value_ranges
+                                        .machine(machine)
+                                        .and_then(|ranges| ranges.parameter(source.value))
+                                        .unwrap_or(carrier);
+                                    return Some(Argument {
+                                        range,
+                                        parameter: Some(Parameter::entry(machine, parameter)),
+                                    });
+                                }
+                                let position = constants
+                                    .binary_search_by_key(&source.value, |row| row.0)
+                                    .ok()?;
+                                let (_, scalar, number) = constants[position];
+                                if scalar != source.scalar_type {
+                                    return None;
+                                }
+                                let range = carrier.intersect(ValueRange::new(number, number)?)?;
+                                Some(Argument {
+                                    range,
+                                    parameter: None,
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    local_incoming.push((callee, (machine, operation), inputs));
+                }
+            }
+            local_incoming
+        });
+    let total_incoming: usize = parts.iter().map(Vec::len).sum();
+    let mut incoming = Vec::with_capacity(total_incoming);
+    for part in parts {
+        incoming.extend(part);
     }
     incoming.sort_unstable_by_key(|row| (row.0, row.1));
     let mut forwarding = Forwarding::default();
