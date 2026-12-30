@@ -4538,7 +4538,8 @@ public machine record_boundary_call_static_args(
         requires offset <= tp_count
         terminates by tp_count - offset
     {
-        match offset >= tp_count || !|lowered_program|::is_ok(program) {
+        let finished: bool8 = offset >= tp_count || !|lowered_program|::is_ok(program);
+        match finished {
             true -> {},
             false -> {
                 let decl_idx: u64 = tp_base +| offset;
@@ -4673,6 +4674,11 @@ public machine record_boundary_call_static_args(
                         };
                     }
                 };
+            }
+        };
+        transition finished {
+            true -> {},
+            false ->
                 scan_binders(
                     tables,
                     resolved,
@@ -4689,9 +4695,8 @@ public machine record_boundary_call_static_args(
                     inst_id,
                     program,
                     offset + 1u64
-                );
-            }
-        };
+                )
+        }
     }
 }
 
