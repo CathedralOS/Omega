@@ -44,7 +44,7 @@ machine at_most(
                     let previous: u64 = tag -| 1;
                     match {
                         tag == 0 || tag > row.block_count as u64 || tag >= offsets.length || previous >= offsets.length -> false,
-                        join == 0 || join > program.blocks.length || join == row.entry_block as u64 || |lowered_program|::blocks_at(program, join - 1).inst_start as u64 != left - 1 ->
+                        join < 1u64 || join > program.blocks.length || join == row.entry_block as u64 || |lowered_program|::blocks_at(program, join - 1).inst_start as u64 != left - 1 ->
                             false,
                         _ -> {
                             let start: u64 = offsets[previous];
