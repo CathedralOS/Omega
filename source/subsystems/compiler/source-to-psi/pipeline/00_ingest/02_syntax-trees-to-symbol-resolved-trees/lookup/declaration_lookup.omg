@@ -19,21 +19,19 @@ public machine imported_scope(
 ) -> |resolved_syntax_side_table|::FileAlias
     requires index <= resolved.file_aliases.length
 {
-    // The symbol pass indexes a complete batch. Synthetic bindings and
-    // edits to the registered count can still require the original scan.
+    // Require the synchronized file-alias hash index; fail closed when unindexed.
     let indexed: bool8 = index == 0 && resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length
-        && resolved.first_file_alias.length > 0;
-    let first: u64 = match indexed && resolved.first_file_alias.length > 0 && resolved.file_alias_count != 0 {
-        true -> |resolved_syntax_side_table|::first_file_alias_get(resolved, source_id % resolved.first_file_alias.length) as u64,
-        false ->
-            match index < 18446744073709551615u64 {
-                true -> index + 1,
-                false -> 0
-            }
+        && resolved.first_file_alias.length > 0 && resolved.file_alias_count != 0;
+    let outcome: |resolved_syntax_side_table|::FileAlias = match indexed {
+        false -> |resolved_syntax_side_table|::FileAlias { .. },
+        true -> {
+            let first: u64 = |resolved_syntax_side_table|::first_file_alias_get(resolved, source_id % resolved.first_file_alias.length) as u64;
+            let aliases: @[|resolved_syntax_side_table|::FileAlias] = |resolved_syntax_side_table|::file_aliases_slice(resolved);
+            let next_aliases: @[u32] = |resolved_syntax_side_table|::next_file_alias_slice(resolved);
+            walk(aliases, next_aliases, resolved.file_alias_count, source_id, alias, first, aliases.length)
+        }
     };
-    let aliases: @[|resolved_syntax_side_table|::FileAlias] = |resolved_syntax_side_table|::file_aliases_slice(resolved);
-    let next_aliases: @[u32] = |resolved_syntax_side_table|::next_file_alias_slice(resolved);
-    walk(aliases, next_aliases, resolved.file_alias_count, source_id, alias, first, indexed, aliases.length)
+    outcome
 
     machine walk(
         aliases: @[|resolved_syntax_side_table|::FileAlias],
@@ -42,7 +40,6 @@ public machine imported_scope(
         source_id: u64,
         alias: u32,
         cursor: u64,
-        indexed: bool8,
         remaining: u64
     ) -> |resolved_syntax_side_table|::FileAlias
         terminates by remaining
@@ -55,19 +52,11 @@ public machine imported_scope(
                 match entry.importer == source_id && entry.name == alias {
                     true -> entry,
                     false -> {
-                        let next: u64 = match indexed {
-                            true ->
-                                match slot < next_aliases.length {
-                                    true -> next_aliases[slot] as u64,
-                                    false -> 0u64
-                                },
-                            false ->
-                                match cursor < 18446744073709551615u64 {
-                                    true -> cursor + 1,
-                                    false -> 0
-                                }
+                        let next: u64 = match slot < next_aliases.length {
+                            true -> next_aliases[slot] as u64,
+                            false -> 0u64
                         };
-                        walk(aliases, next_aliases, alias_count, source_id, alias, next, indexed, remaining - 1)
+                        walk(aliases, next_aliases, alias_count, source_id, alias, next, remaining - 1)
                     }
                 }
             }
@@ -514,6 +503,7 @@ machine lexical(
 
 // Signature-free lookup counts every visible overload and measure.
 // Filter visibility before counting, including mixed-visibility groups.
+// Requires the synchronized parent/name index; fails closed when unindexed.
 machine candidates(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parent: u32,
@@ -542,11 +532,7 @@ machine candidates(
                 |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             )
         },
-        _ -> {
-            let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
-            let names: @[u32] = |resolved_syntax_side_table|::symbol_name_slice(resolved);
-            scan(kinds, publics, parents, names, resolved.symbol_count, parent, name, public_only, start_slot, limit, found)
-        }
+        _ -> found
     };
     outcome
 
@@ -598,52 +584,6 @@ machine candidates(
                         walk_indexed(kinds, publics, next_links, symbol_count, next_cursor, public_only, start_slot, limit, next_found, fuel - 1u64)
                     }
                 }
-            }
-        };
-        outcome
-    }
-
-    machine scan(
-        kinds: @[u8],
-        publics: @[bool8],
-        parents: @[u32],
-        names: @[u32],
-        symbol_count: u32,
-        parent: u32,
-        name: u32,
-        public_only: bool8,
-        slot: u32,
-        limit: u32,
-        found: |lookup|::SymbolLookup
-    ) -> |lookup|::SymbolLookup
-        terminates by 4294967295u32 - slot
-    {
-        let outcome: |lookup|::SymbolLookup = match {
-            slot >= limit || slot >= symbol_count || (slot as u64) >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || found.tag == |lookup|::LOOKUP_AMBIGUOUS ->
-                found,
-            _ -> {
-                let entry_position: u64 = slot as u64;
-                let matches_owner_and_name: bool8 = entry_position < parents.length && parents[entry_position] == parent && entry_position < names.length
-                    && names[entry_position] == name;
-                let selected: bool8 = match matches_owner_and_name {
-                    false -> false,
-                    true -> {
-                        let kind: u8 = match entry_position < kinds.length {
-                            true -> kinds[entry_position],
-                            false -> 0u8
-                        };
-                        let is_pub: bool8 = match entry_position < publics.length {
-                            true -> publics[entry_position],
-                            false -> false
-                        };
-                        (kind == |resolved_syntax_side_table|::KIND_MACHINE || kind == |resolved_syntax_side_table|::KIND_MEASURE) && (!public_only || is_pub)
-                    }
-                };
-                let next: |lookup|::SymbolLookup = match selected {
-                    true -> |lookup|::lookup_push_candidate(found, slot + 1),
-                    false -> found
-                };
-                scan(kinds, publics, parents, names, symbol_count, parent, name, public_only, slot + 1, limit, next)
             }
         };
         outcome

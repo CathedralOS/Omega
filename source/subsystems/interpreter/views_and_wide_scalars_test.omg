@@ -227,7 +227,7 @@ machine write_seed_bytes_loop(
     outcome
 }
 
-// Write payload for opcode 111 (EstablishReference with scalar storage view).
+// Write payload for opcode 69 (EstablishReference with scalar storage view).
 // Returns the offset immediately AFTER the opcode byte (ready for `establish_stored_reference`).
 machine encode_scalar_storage_ref_op(
     writer: @mutable |wire|::WireWriter,
@@ -239,12 +239,14 @@ machine encode_scalar_storage_ref_op(
 ) -> u64
     crashes? Trap
 {
-    require_ok(|wire|::write_u8(writer, semantic, 111u8) == 0u8);
+    require_ok(|wire|::write_u8(writer, semantic, 69u8) == 0u8);
     let payload_start: u64 = writer.offset;
     // StructuralArgument: place_id, access, path_len=0
     require_ok(|wire|::write_id(writer, semantic, source_place) == 0u8);
     require_ok(|wire|::write_u8(writer, semantic, source_access) == 0u8);
     require_ok(|wire|::write_u32(writer, semantic, 0u32) == 0u8);
+    // Format 332 EstablishReference: has_storage=true, then ReferenceStorageView
+    require_ok(|wire|::write_bool(writer, semantic, true) == 0u8);
     // ReferenceStorageView: byte_offset_id, form=STORAGE_VIEW_SCALAR(1), stored_scalar
     require_ok(|wire|::write_id(writer, semantic, offset_scalar_id) == 0u8);
     require_ok(|wire|::write_u8(writer, semantic, 1u8) == 0u8);
@@ -812,6 +814,19 @@ machine run_test_reinterpreted_element_views_non_home_and_composite_twins(
     let u16_layout: |storage|::ScalarViewLayout = |storage|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 2u8);
     require_ok(|storage|::register_field_map(vm, 14u64, 1u64, 1u32, 12u64, u16_layout));
     require_ok(|storage|::register_field_map(vm, 14u64, 2u64, 2u32, 12u64, u16_layout));
+    require_ok(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::ZeroShape>(@mutable vm.zero_shapes, 1u64));
+    require_ok(|storage|::opt_set_at::<|storage|::ZeroShape>(
+        @mutable vm.zero_shapes,
+        0u64,
+        |storage|::ZeroShape {
+            type_id: 14u64,
+            fields_start: 0u64,
+            fields_end: 2u64,
+            all_fields_end: 2u64,
+            ..
+        }
+    ));
+    vm.structural_type_count = 1u64;
 
     // Seed 10 bytes: [0xaa, 0xbb, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
     let lit_start: u64 = writer.offset;

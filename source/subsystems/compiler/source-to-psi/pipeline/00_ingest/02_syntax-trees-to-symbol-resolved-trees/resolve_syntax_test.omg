@@ -553,7 +553,8 @@ public machine test_import_aliases_keep_the_importer_and_registration_order()
     |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 2, |resolved_syntax_side_table|::FileAlias { importer: 3, name: 1, scope: 8,.. });
     |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 3, |resolved_syntax_side_table|::FileAlias { importer: 7, name: 1, scope: 4,.. });
     resolved.file_alias_count = 4;
-    require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 4);
+    // Unindexed file aliases fail closed until `sync_symbol_index` / declaration insertion synchronizes the index.
+    require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 0);
     // Declaration insertion synchronizes the index after import registration.
     require_ok(add_module_symbol(@mutable resolved) != 0);
     require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 4);
@@ -585,6 +586,7 @@ public machine test_imported_constant_value_pattern()
     resolved.has_file_selection = true;
     resolved.file_alias_count = 1;
     |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 0, |resolved_syntax_side_table|::FileAlias { importer: 0, name: alias, scope: module,.. });
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
@@ -621,6 +623,7 @@ public machine test_imported_constant_value_pattern()
     resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
     |exprs|::expr_patterns_set(@mutable tables.expressions, 0, |exprs|::MatchPattern::Value { value: make_handle(0) });
     resolved.file_alias_count = 0;
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
     _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
     release_resolve_pages(move tables, move signatures, move parameters, move resolved);
@@ -651,6 +654,7 @@ public machine test_qualified_types_and_applied_cases_use_the_importers_file()
     resolved.file_alias_count = 2;
     |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 0, |resolved_syntax_side_table|::FileAlias { importer: 7, name: alias, scope: other,.. });
     |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 1, |resolved_syntax_side_table|::FileAlias { importer: 0, name: alias, scope: module,.. });
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
@@ -1374,6 +1378,7 @@ machine reflection(
         true -> 2,
         false -> 1
     };
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     mutable signatures: |machines|::MachinePage = create_test_machines();
     signatures.used = 0;
@@ -3157,6 +3162,7 @@ public machine test_imported_constructor_accepts_type_aliases()
     resolved.file_alias_count = 1;
     |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 0, |resolved_syntax_side_table|::FileAlias { importer: 0, name: alias, scope: module,.. });
     |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     // Positive twin: a public imported type alias resolves as a constructor target.
     require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_alias, 0, |declarations|::PathRole::Constructor) == exported_alias);
@@ -3426,6 +3432,7 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
             ..
         }
     );
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(32u64, 44u64));
     |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(45u64, 54u64));
@@ -5200,6 +5207,7 @@ public machine test_enum_case_const_generic_arg_resolution_twins()
             ..
         }
     );
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     tables.text.sources[0].generation = 1u32;
@@ -5323,6 +5331,7 @@ public machine test_file_qualified_generic_domain_carrier_twins()
             ..
         }
     );
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
     require_ok(|resolved_syntax_side_table|::domain_push(
         @mutable resolved,
         |resolved_syntax_side_table|::MembershipDomain {
@@ -5646,6 +5655,7 @@ public machine test_b4_imported_domain_proposition_and_generic_overload_twins()
             same_instance: false
         }
     );
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     require_ok(|resolved_syntax_side_table|::domain_push(
         @mutable resolved,
@@ -6379,6 +6389,7 @@ public machine test_nested_domain_constraint_and_imported_domain_twins()
         }
     );
     resolved.file_alias_count = 1u64;
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     tables.text.sources[0].generation = 1u32;

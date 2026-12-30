@@ -1735,46 +1735,6 @@ public machine callable_envelope_refines(
         outcome
     }
 
-    machine contains_invocation(
-        required: @[TerminalCallableInvocation],
-        required_paths: @[PathStep],
-        target: TerminalCallableInvocation,
-        selected_paths: @[PathStep],
-        index: u64
-    ) -> bool8
-        requires index <= required.length
-        terminates by required.length - index
-    {
-        let outcome: bool8 = match index < required.length {
-            true ->
-                match invocation_cmp(required[index], target, required_paths, selected_paths) {
-                    PathOrder::Equal -> true,
-                    _ -> contains_invocation(required, required_paths, target, selected_paths, index + 1u64)
-                },
-            false -> false
-        };
-        outcome
-    }
-
-    machine invocations_subset_fallback(
-        required: @[TerminalCallableInvocation],
-        required_paths: @[PathStep],
-        selected: @[TerminalCallableInvocation],
-        selected_paths: @[PathStep],
-        index: u64
-    ) -> bool8
-        requires index <= selected.length
-        terminates by selected.length - index
-    {
-        let outcome: bool8 = match {
-            index == selected.length -> true,
-            !valid_invocation_target(selected[index]) -> false,
-            !contains_invocation(required, required_paths, selected[index], selected_paths, 0u64) -> false,
-            _ -> invocations_subset_fallback(required, required_paths, selected, selected_paths, index + 1u64)
-        };
-        outcome
-    }
-
     machine invocations_subset(
         required: @[TerminalCallableInvocation],
         required_paths: @[PathStep],
@@ -1786,7 +1746,7 @@ public machine callable_envelope_refines(
             required.length == 0u64 -> false,
             invocations_are_sorted(required, required_paths) && invocations_are_sorted(selected, selected_paths) ->
                 invocations_subset_sorted(required, required_paths, 0u64, selected, selected_paths, 0u64),
-            _ -> invocations_subset_fallback(required, required_paths, selected, selected_paths, 0u64)
+            _ -> false
         };
         outcome
     }

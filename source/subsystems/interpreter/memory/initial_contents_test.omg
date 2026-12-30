@@ -39,6 +39,18 @@ machine prepare(
     let root: u64 = |storage|::fresh_root_id(@mutable buffers.vm);
     |engine|::set_vm_tmp_place(@mutable buffers.vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: root, type_id: 5,.. });
     check(|storage|::register_field_map(@mutable buffers.vm, 5, 4, 8, 4, |storage|::plain_layout()));
+    buffers.vm.structural_type_count = 1u64;
+    |engine|::set_vm_zero_shape(
+        @mutable buffers.vm,
+        0u64,
+        |storage|::ZeroShape {
+            type_id: 5u64,
+            fields_start: 0u64,
+            fields_end: 1u64,
+            all_fields_end: 1u64,
+            ..
+        }
+    );
     let type_rows_for_type_id_at_0: @mutable [|storage|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable buffers.catalog_bufs);
     type_rows_for_type_id_at_0[0].header.type_id = 2;
     let type_rows_for_shape_tag_at_0: @mutable [|storage|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable buffers.catalog_bufs);

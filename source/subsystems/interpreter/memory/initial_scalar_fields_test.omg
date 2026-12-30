@@ -88,11 +88,14 @@ public machine test_nested_policy_uses_field_id_only_on_its_parent(
     let root: u64 = stage(@mutable bufs.vm, 3);
     let zeroed: [bool8; 1] = [true];
     let layout: |storage|::ScalarViewLayout = |storage|::plain_layout();
-    check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, layout));
-    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::bool_val(false));
-    check(|storage|::register_field_map(@mutable bufs.vm, 3, 6, 8, 2, layout));
     check(|storage|::register_field_map(@mutable bufs.vm, 2, 4, 5, 0, layout));
-    |engine|::set_vm_field_zero(@mutable bufs.vm, 2, |scalar_values|::u64_val(0));
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::u64_val(0));
+    check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, layout));
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 1, |scalar_values|::bool_val(false));
+    check(|storage|::register_field_map(@mutable bufs.vm, 3, 6, 8, 2, layout));
+    bufs.vm.structural_type_count = 2u64;
+    |engine|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 2u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
+    |engine|::set_vm_zero_shape(@mutable bufs.vm, 1u64, |storage|::ZeroShape { type_id: 3u64, fields_start: 1u64, fields_end: 3u64, all_fields_end: 3u64,.. });
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let leaf: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride {
@@ -128,6 +131,8 @@ public machine test_only_zeroed_staged_arguments_accept_scalar_contents(
     let root: u64 = stage(@mutable bufs.vm, 3);
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 2, 9, 0, |storage|::plain_layout()));
     |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::u64_val(0));
+    bufs.vm.structural_type_count = 1u64;
+    |engine|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 3u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
     let zeroed: [bool8; 2] = [false, true];
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 2, value: |scalar_values|::u64_val(1), .. };
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
@@ -167,6 +172,8 @@ public machine test_indexed_parent_must_fit_the_declared_array_and_path(
     check(|storage|::register_array_shape(@mutable bufs.vm, 11, 12, 2));
     check(|storage|::register_field_map(@mutable bufs.vm, 12, 9, 3, 0, |storage|::plain_layout()));
     |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::u64_val(0));
+    bufs.vm.structural_type_count = 1u64;
+    |engine|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 12u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
     let zeroed: [bool8; 1] = [true];
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 9, value: |scalar_values|::u64_val(23), .. };
     input.parent.len = 8;

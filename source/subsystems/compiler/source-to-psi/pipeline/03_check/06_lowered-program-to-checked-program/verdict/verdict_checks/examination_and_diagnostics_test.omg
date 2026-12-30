@@ -400,7 +400,7 @@ public machine test_diagnostics_refusal_classification_and_roster()
         |examination_and_diagnostics|::CONSTRUCT_MACHINE,
         0u8
     ));
-    assert_true(program_unsupported.summary.outcome == |verdict|::VERDICT_FALLBACK);
+    assert_true(program_unsupported.summary.outcome == |verdict|::VERDICT_UNSUPPORTED);
 
     // Non-locatable construct never guesses a position.
     let invalid_lookup: |examination_and_diagnostics|::SourceLookupResult = |examination_and_diagnostics|::source_of_checked(
@@ -565,7 +565,7 @@ public machine test_affine_reference_end_location_and_machine_plans()
             detail_code: 33u64
         }
     );
-    assert_true(reference_end_cyclic.summary.outcome == |verdict|::VERDICT_FALLBACK);
+    assert_true(reference_end_cyclic.summary.outcome == |verdict|::VERDICT_UNSUPPORTED);
     assert_true(reference_end_cyclic.span.has_span && reference_end_cyclic.span.start_offset == 80u64);
 
     // Missing declaration ref-end error is an IR defect.
@@ -1174,7 +1174,7 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
     assert_true(!full_judgment.short_circuited);
     assert_true(full_judgment.witness_start == 2u64 && full_judgment.witness_count == 2u64);
     assert_true(full_judgment.total_verdicts == 6u64);
-    assert_true(verdicts_out[4u64].kind == |examination_and_diagnostics|::COMP_VERDICT_FALLBACK && verdicts_out[4u64].detail_code == 88u64);
+    assert_true(verdicts_out[4u64].kind == |examination_and_diagnostics|::COMP_VERDICT_UNSUPPORTED && verdicts_out[4u64].detail_code == 88u64);
     assert_true(verdicts_out[5u64].kind == |examination_and_diagnostics|::COMP_VERDICT_LAWS);
 
     // Negative twin: root importing its own witness helpers short-circuits to a single ForeignIdentity refusal.

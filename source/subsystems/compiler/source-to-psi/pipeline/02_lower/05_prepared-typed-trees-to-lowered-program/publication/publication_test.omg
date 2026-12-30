@@ -80,12 +80,47 @@ public machine test_service_map_lookup_and_sorted_union()
         |reach|::ServiceBinding { source_reach: 20u64, service_id: 2u64 }
     ];
 
+    mutable applied_slots: [u64; 4];
+    mutable binding_slots: [u64; 4];
+    let service_index: |reach|::ServiceLookupIndex = |reach|::build_service_lookup_index(
+        @applied[..],
+        1u64,
+        @bindings[..],
+        2u64,
+        @mutable applied_slots[..],
+        @mutable binding_slots[..]
+    );
+
     // Machine 2 sees its applied override for source_reach 10; machine 1 sees general binding.
-    let hit_override: |reach|::ServiceLookupOut = |reach|::lookup_service(@applied[..], 1u64, @bindings[..], 2u64, 2u64, 10u64);
+    let hit_override: |reach|::ServiceLookupOut = |reach|::lookup_service_indexed(
+        service_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        2u64,
+        10u64
+    );
     fail_if(!hit_override.found || hit_override.service_id != 99u64);
-    let hit_general: |reach|::ServiceLookupOut = |reach|::lookup_service(@applied[..], 1u64, @bindings[..], 2u64, 1u64, 10u64);
+    let hit_general: |reach|::ServiceLookupOut = |reach|::lookup_service_indexed(
+        service_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        1u64,
+        10u64
+    );
     fail_if(!hit_general.found || hit_general.service_id != 1u64);
-    let service_lookup_output: |reach|::ServiceLookupOut = |reach|::lookup_service(@applied[..], 1u64, @bindings[..], 2u64, 1u64, 30u64);
+    let service_lookup_output: |reach|::ServiceLookupOut = |reach|::lookup_service_indexed(
+        service_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        1u64,
+        30u64
+    );
     fail_if(service_lookup_output.found);
 
     // Sorted union fast paths: empty, single insert, dedup, out-of-order merge.

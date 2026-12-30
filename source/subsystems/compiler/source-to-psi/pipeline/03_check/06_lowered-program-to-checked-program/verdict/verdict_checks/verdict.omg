@@ -16,8 +16,6 @@ public const VERDICT_ACCEPTED: u8 = 0u8;
 public const VERDICT_REJECTED: u8 = 1u8;
 public const VERDICT_INCOMPLETE: u8 = 2u8;
 public const VERDICT_UNSUPPORTED: u8 = 3u8;
-// Legacy alias retained until Wave 3A removes legacy callers.
-public const VERDICT_FALLBACK: u8 = VERDICT_UNSUPPORTED;
 public const VERDICT_DEFECT: u8 = 4u8;
 
 public const OBL_OTHER: u8 = 0u8;
@@ -659,7 +657,7 @@ public machine each_custody_refusal(
 // Folds `each_custody_refusal_count` into `unestablished_count` before calling
 // `conclude_verdict` (`examination.rs` lines 647-717): any `each_custody`
 // refusal forces `VERDICT_REJECTED` over `Accepted`/`Incomplete`, while
-// `has_unsupported` still wins as `VERDICT_FALLBACK`.
+// `has_unsupported` still wins as `VERDICT_UNSUPPORTED`.
 public machine conclude_verdict_with_each_custody(
     has_unsupported: bool8,
     unsupported_machine: u64,

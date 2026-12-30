@@ -51,8 +51,31 @@ machine records(
     |fixtures|::require_ok(|storage|::register_field_map(@mutable right.vm, 21, 68, 7, 15, |storage|::plain_layout()));
     |fixtures|::set_vm_field_zero(@mutable right.vm, 0, |scalar_values|::bool_val(false));
     |fixtures|::set_vm_field_zero(@mutable right.vm, 1, |scalar_values|::bool_val(false));
-    |fixtures|::set_vm_zero_shape(@mutable right.vm, 0, |storage|::ZeroShape { fields_start: 0, fields_end: 1, payload_start: 1,.. });
-    |fixtures|::set_vm_zero_shape(@mutable right.vm, 1, |storage|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3,.. });
+    right.vm.structural_type_count = 2u64;
+    |fixtures|::set_vm_zero_shape(
+        @mutable right.vm,
+        0,
+        |storage|::ZeroShape {
+            type_id: 15,
+            fields_start: 0,
+            fields_end: 1,
+            all_fields_end: 1,
+            payload_start: 1,
+            ..
+        }
+    );
+    |fixtures|::set_vm_zero_shape(
+        @mutable right.vm,
+        1,
+        |storage|::ZeroShape {
+            type_id: 21,
+            fields_start: 1,
+            fields_end: 3,
+            all_fields_end: 3,
+            payload_start: 3,
+            ..
+        }
+    );
 }
 
 machine release_prefix(

@@ -958,9 +958,14 @@ public machine test_refinement_requires_exact_invocation_paths()
     // Advance over the smaller index, then match the full-width index.
     let sorted: [|callable_envelopes|::TerminalCallableInvocation; 2] = [make_projected_invocation(0u32, 2u64, 2u64), projected];
     require_true(refine_paths(@steps[..], @steps[..], @sorted[..], @required[..1u64], @empty[..], @empty[..]) == |callable_envelopes|::ENV_OK);
-    // An unsorted ceiling uses the linear membership search.
-    require_true(refine_paths(@steps[..], @steps[..], @required[..], @required[..1u64], @empty[..], @empty[..]) == |callable_envelopes|::ENV_OK);
-    require_true(refine_paths(@steps[..], @steps[..], @required[..], @overflow[..], @empty[..], @empty[..]) == failure);
+    // Canonically sorted ceiling (`Parameter` before `ProjectedParameter`) succeeds; unsorted fails closed.
+    let sorted_with_param: [|callable_envelopes|::TerminalCallableInvocation; 2] = [
+        |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 1u32 },
+        projected
+    ];
+    require_true(refine_paths(@steps[..], @steps[..], @sorted_with_param[..], @required[..1u64], @empty[..], @empty[..]) == |callable_envelopes|::ENV_OK);
+    require_true(refine_paths(@steps[..], @steps[..], @required[..], @required[..1u64], @empty[..], @empty[..]) == failure);
+    require_true(refine_paths(@steps[..], @steps[..], @sorted_with_param[..], @overflow[..], @empty[..], @empty[..]) == failure);
 }
 
 public machine test_refinement_requires_exact_progress_paths()
@@ -1021,12 +1026,13 @@ public machine test_sorted_and_unsorted_subset_refinement()
     require_true(refine_services_and_invocations(@required_services[..], @selected_services_ok[..], @required_invocations[..], @selected_invocations_ok[..]) == |callable_envelopes|::ENV_OK);
     require_true(refine_services_and_invocations(@required_services[..], @selected_services_bad[..], @required_invocations[..], @selected_invocations_ok[..]) == |callable_envelopes|::REFINE_ERR_SERVICE_CEILING);
     require_true(refine_services_and_invocations(@required_services[..], @selected_services_ok[..], @required_invocations[..], @selected_invocations_bad[..]) == |callable_envelopes|::REFINE_ERR_INVOCATION_CEILING);
+    // Unsorted invocation lists fail closed rather than falling back to quadratic search.
     require_true(refine_services_and_invocations(
         @required_services[..],
         @selected_services_unsorted[..],
         @required_invocations[..],
         @selected_invocations_unsorted[..]
-    ) == |callable_envelopes|::ENV_OK);
+    ) == |callable_envelopes|::REFINE_ERR_INVOCATION_CEILING);
 }
 
 public machine test_verify_termination_premises_subjects()

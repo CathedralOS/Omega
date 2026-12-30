@@ -1909,7 +1909,7 @@ machine write_atomic_op(
     op_id: u64,
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire,
-    op_tag: u8,
+    has_contract: bool8,
     contract_id: u64,
     place_id: u64,
     action_tag: u8,
@@ -1926,7 +1926,7 @@ machine write_atomic_op(
     write_opt_id(writer, buffer, action_tag == 5u8, second_id);
     _ = |wire|::write_u8(writer, buffer, order_a);
     write_opt_u8(writer, buffer, action_tag == 5u8, order_b);
-    _ = |wire|::write_optional_id(writer, buffer, op_tag == 131u8, contract_id);
+    _ = |wire|::write_optional_id(writer, buffer, has_contract, contract_id);
     write_op_trailer(writer, buffer);
 }
 
@@ -2647,7 +2647,8 @@ public machine test_dispatch_rechecks_actual_site(
     require_refused(exec_term_once(bufs, length, @summary));
     require_ok(bufs.vm.work.usage.total_units == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == term_offset && bufs.vm.frame_depth == 1u64);
     require_ok(!|indexing|::local_operation(35u8) && |indexing|::local_operation(93u8) && |indexing|::local_operation(119u8));
-    require_ok(!|indexing|::local_operation(131u8) && |indexing|::local_operation(132u8) && !|indexing|::local_operation(139u8) && !|indexing|::local_operation(255u8));
+    require_ok(!|indexing|::local_operation(131u8) && |indexing|::local_operation(132u8) && !|indexing|::local_operation(139u8) && !|indexing|::local_operation(158u8)
+        && !|indexing|::local_operation(255u8));
 }
 
 machine check_exhaustion(
@@ -3073,12 +3074,12 @@ machine write_byte_field_types(
     write_byte_view_type(writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
     let first_start: u64 = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1);
-    write_byte_slot(writer, @mutable bufs.semantic[..], 77, 8, 20, shared);
-    register_record_row(bufs, 1, 22, first_start, 1, writer.offset);
+    write_byte_slot(writer, @mutable bufs.semantic[..], 77, 7, 20, shared);
+    register_record_row(bufs, 1, 21, first_start, 1, writer.offset);
     let second_start: u64 = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1);
-    write_byte_slot(writer, @mutable bufs.semantic[..], 77, 7, 20, shared);
-    register_record_row(bufs, 2, 21, second_start, 1, writer.offset);
+    write_byte_slot(writer, @mutable bufs.semantic[..], 77, 8, 20, shared);
+    register_record_row(bufs, 2, 22, second_start, 1, writer.offset);
 }
 
 machine run_byte_field_length(
@@ -3444,10 +3445,10 @@ public machine test_atomics_element_views_and_f16_simd(
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 502u64, 3u64, scalar_u64_type(), 20u64);
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 503u64, 4u64, scalar_u64_type(), 42u64);
     write_establish_primitive_local_op(@mutable fixture.writer, @mutable bufs.semantic[..], 504u64, 1u64, 30u64, 1u64);
-    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 505u64, 5u64, scalar_u64_type(), 93u8, 0u64, 1u64, 3u8, 1u8, 2u64, 0u64, 5u8, 0u8);
-    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 506u64, 6u64, scalar_u64_type(), 93u8, 0u64, 1u64, 4u8, 0u8, 3u64, 0u64, 5u8, 0u8);
-    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 507u64, 7u64, scalar_u64_type(), 93u8, 0u64, 1u64, 5u8, 0u8, 3u64, 4u64, 5u8, 2u8);
-    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 508u64, 8u64, scalar_u64_type(), 93u8, 0u64, 1u64, 1u8, 0u8, 0u64, 0u64, 2u8, 0u8);
+    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 505u64, 5u64, scalar_u64_type(), false, 0u64, 1u64, 3u8, 1u8, 2u64, 0u64, 5u8, 0u8);
+    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 506u64, 6u64, scalar_u64_type(), false, 0u64, 1u64, 4u8, 0u8, 3u64, 0u64, 5u8, 0u8);
+    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 507u64, 7u64, scalar_u64_type(), false, 0u64, 1u64, 5u8, 0u8, 3u64, 4u64, 5u8, 2u8);
+    write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 508u64, 8u64, scalar_u64_type(), false, 0u64, 1u64, 1u8, 0u8, 0u64, 0u64, 2u8, 0u8);
     let f16_vals: [u64; 4] = [0x3c00u64, 0x4000u64, 0xc000u64, 0x0000u64];
     write_simd_const_seq(@mutable fixture.writer, @mutable bufs.semantic[..], 509u64, 10u64, scalar_u16_type(), @f16_vals[..]);
     let f16_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
@@ -3527,7 +3528,7 @@ public machine test_atomics_element_views_and_f16_simd(
     mutable bad_order: EntryFixture = begin_entry_fixture(bufs, 3u32);
     write_const_u64(@mutable bad_order.writer, @mutable bufs.semantic[..], 550u64, 1u64, scalar_u64_type(), 1u64);
     write_establish_primitive_local_op(@mutable bad_order.writer, @mutable bufs.semantic[..], 551u64, 1u64, 30u64, 1u64);
-    write_atomic_op(@mutable bad_order.writer, @mutable bufs.semantic[..], 552u64, 2u64, scalar_u64_type(), 93u8, 0u64, 1u64, 1u8, 0u8, 0u64, 0u64, 3u8, 0u8);
+    write_atomic_op(@mutable bad_order.writer, @mutable bufs.semantic[..], 552u64, 2u64, scalar_u64_type(), false, 0u64, 1u64, 1u8, 0u8, 0u64, 0u64, 3u8, 0u8);
     require_ok(is_malformed(finish_and_run_entry(bufs, @mutable bad_order, 931u64, 0u64)));
     require_ok(is_malformed(run_element_access(bufs, false, 2u64, scalar_u64_type(), scalar_u64_type())));
 }
@@ -3715,8 +3716,9 @@ machine write_scalar_types(
 )
     crashes? Trap
 {
-    write_scalar_pair(bufs, writer, source, target);
-    register_simd_plain_array(bufs, writer, 2u64, 31u64, 34u64, length);
+    register_simd_plain_array(bufs, writer, 0u64, 31u64, 34u64, length);
+    register_primitive_scalar_type(bufs, writer, 1u64, 34u64, source);
+    register_primitive_scalar_type(bufs, writer, 2u64, 35u64, target);
 }
 
 machine write_reference_types(
@@ -3820,6 +3822,8 @@ public machine test_record_lends_the_original_mutable_home(
     types[0].target_type = 34;
     types[0].target_access = |tags|::ACCESS_MUTABLE_BORROW;
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
+    bufs.vm.structural_type_count = 1u64;
+    set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 31u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
     let parameter: |storage|::PlaceBinding = make_home_path_place(backing, 34, home, |tags|::ACCESS_MUTABLE_BORROW);
     require_ok(|storage|::frame_set_place(@mutable bufs.vm, 9, parameter));
     mutable writer: |wire|::WireWriter = closed_writer();
@@ -3965,6 +3969,9 @@ public machine test_scalar_stores_through_captured_reference(
     let layout: |storage|::ScalarViewLayout = |storage|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 8);
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 34, 82, 2, 0, layout));
+    bufs.vm.structural_type_count = 2u64;
+    set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 31u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
+    set_vm_zero_shape(@mutable bufs.vm, 1u64, |storage|::ZeroShape { type_id: 34u64, fields_start: 1u64, fields_end: 2u64, all_fields_end: 2u64,.. });
     set_vm_field_zero(@mutable bufs.vm, 1, |scalar_values|::u64_val(0));
     require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, make_home_place(carrier, 31, |tags|::ACCESS_MUTABLE_BORROW)));
     mutable loan: |storage|::PlaceBinding = make_home_path_place(backing, 34, home, |tags|::ACCESS_MUTABLE_BORROW);
@@ -4030,6 +4037,9 @@ public machine test_indexed_view_respects_intermediate_shared_loan(
     types[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 33, 82, 9, 34, |storage|::plain_layout()));
+    bufs.vm.structural_type_count = 2u64;
+    set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 31u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
+    set_vm_zero_shape(@mutable bufs.vm, 1u64, |storage|::ZeroShape { type_id: 33u64, fields_start: 1u64, fields_end: 2u64, all_fields_end: 2u64,.. });
     require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, make_home_place(owner, 31, |tags|::ACCESS_MUTABLE_BORROW)));
     let loan: |storage|::PlaceBinding = make_home_place(record, 33, |tags|::ACCESS_SHARED_BORROW);
     require_ok(|storage|::byte_field_set(@mutable bufs.vm, owner, path_field(8), loan));
@@ -4098,6 +4108,8 @@ public machine test_mutable_view_moves_into_one_member(
     require_ok(!|structural_operations|::construct_member(@mutable reader, bytes, @types[..], @mutable bufs.vm, owner, path, 32));
 
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
+    bufs.vm.structural_type_count = 1u64;
+    set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 31u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
     mutable record: |storage|::PlaceBinding = make_home_place(owner, 31, |tags|::ACCESS_MUTABLE_BORROW);
     require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, record));
     require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::u64_val(3)));
@@ -4176,7 +4188,7 @@ public machine test_stored_scalar_reference_preserves_the_original_signed_cell(
     require_ok(is_malformed(run_stored_reference(bufs, signed, scalar_u32_type(), scalar_u32_type(), 0, referent)));
     require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, signed, 0, referent)));
     require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, unsigned, 0, |places|::SEG_FIELD)));
-    require_ok(is_unavailable(run_stored_reference(bufs, signed, unsigned, unsigned, 1, referent)));
+    require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, unsigned, 1, referent)));
 }
 
 machine run_byte_record_loan(
@@ -4444,20 +4456,36 @@ machine run_scalar_representation(
     let projected: bool8 = source in WordSource::Projected;
     let nested: bool8 = wrapped || projected || source in WordSource::Records || source in WordSource::Nested;
     let suffix: bool8 = source in WordSource::Suffix;
-    write_scalar_types(bufs, @mutable writer, scalar_u32_type(), target, 2u64);
+    let row_type: u64 = match wrapped {
+        true -> 37u64,
+        false -> 31u64
+    };
+    match records {
+        true -> write_word_pair_record_row(bufs, @mutable writer, 0u64, 31u64),
+        false -> register_simd_plain_array(bufs, @mutable writer, 0u64, 31u64, 34u64, 2u64)
+    };
+    match nested {
+        true -> register_simd_plain_array(bufs, @mutable writer, 1u64, 32u64, row_type, 2u64),
+        false -> {}
+    };
+    let scalar_base_slot: u64 = match nested {
+        true -> 2u64,
+        false -> 1u64
+    };
+    let scalar_next_slot: u64 = match nested {
+        true -> 3u64,
+        false -> 2u64
+    };
+    register_primitive_scalar_type(bufs, @mutable writer, scalar_base_slot, 34u64, scalar_u32_type());
     match source {
         WordSource::Projected { array,.. } ->
             match array {
-                true -> register_simd_plain_array(bufs, @mutable writer, 1u64, 35u64, 34u64, 2u64),
-                false -> write_word_pair_record_row(bufs, @mutable writer, 1u64, 35u64)
+                true -> register_simd_plain_array(bufs, @mutable writer, scalar_next_slot, 35u64, 34u64, 2u64),
+                false -> write_word_pair_record_row(bufs, @mutable writer, scalar_next_slot, 35u64)
             },
-        _ -> {}
+        _ -> register_primitive_scalar_type(bufs, @mutable writer, scalar_next_slot, 35u64, target)
     };
-    match records {
-        true -> write_word_pair_record_row(bufs, @mutable writer, 2u64, 31u64),
-        false -> {}
-    };
-    let row_type: u64 = match wrapped {
+    match wrapped {
         true -> {
             let wrap_start: u64 = writer.offset;
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
@@ -4472,12 +4500,7 @@ machine run_scalar_representation(
                 }
             );
             register_record_row(bufs, 4u64, 37u64, wrap_start, 1u64, writer.offset);
-            37u64
         },
-        false -> 31u64
-    };
-    match nested {
-        true -> register_simd_plain_array(bufs, @mutable writer, 3u64, 32u64, row_type, 2u64),
         false -> {}
     };
     let op_count: u32 = match {
@@ -4628,7 +4651,7 @@ public machine test_nested_field_representation(
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::RecordField, scalar_u8_type(), 9u64, scalar_u8_type())));
     require_ok(vm_scalar(@bufs.vm, 5u64).lo == 16u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x45u64);
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::RecordField, scalar_u64_type(), 0u64, scalar_u64_type())));
-    require_ok(is_unavailable(run_scalar_representation(bufs, WordSource::CyclicField, scalar_u8_type(), 0u64, scalar_u8_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, WordSource::CyclicField, scalar_u8_type(), 0u64, scalar_u8_type())));
 }
 
 public machine test_packed_record_layout(
@@ -4645,6 +4668,8 @@ public machine test_packed_record_layout(
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31u64, 91u64, 9u32, 0u64, u8_layout));
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31u64, 77u64, 2u32, 0u64, u8_layout));
     require_ok(|storage|::register_field_map(@mutable bufs.vm, 31u64, 65u64, 5u32, 0u64, u16_layout));
+    bufs.vm.structural_type_count = 1u64;
+    set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 31u64, fields_start: 0u64, fields_end: 3u64, all_fields_end: 3u64,.. });
     mutable view: |storage|::PlaceBinding = make_elem_view_place(1u64, 0u64, 0u8, 0u64, 2u64);
     view.cap = 2u64;
     view.layout = |storage|::packed_record_layout(@bufs.vm, 31u64);
@@ -5129,8 +5154,10 @@ machine check_byte_view_parameter(
 {
     mutable writer: |wire|::WireWriter = closed_writer();
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    write_scalar_types(bufs, @mutable writer, element, scalar_u8_type(), 2);
-    write_byte_view_type(@mutable writer, bufs, access, 3, 33);
+    register_simd_plain_array(bufs, @mutable writer, 0u64, 31u64, 34u64, 2u64);
+    write_byte_view_type(@mutable writer, bufs, access, 1u64, 33u64);
+    register_primitive_scalar_type(bufs, @mutable writer, 2u64, 34u64, element);
+    register_primitive_scalar_type(bufs, @mutable writer, 3u64, 35u64, scalar_u8_type());
     check_view_call(bufs, writer.offset, 4, element, 33, actual, actual, |places|::StructuralPathSeg { .. }, accepted);
 }
 
@@ -5251,8 +5278,8 @@ machine check_record_call(
 {
     mutable writer: |wire|::WireWriter = closed_writer();
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    register_primitive_scalar_type(bufs, @mutable writer, 0, 34, scalar_u32_type());
-    write_word_pair_record_row(bufs, @mutable writer, 1, 31);
+    write_word_pair_record_row(bufs, @mutable writer, 0, 31);
+    register_primitive_scalar_type(bufs, @mutable writer, 1, 34, scalar_u32_type());
     let blocks: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
     write_const_u64(@mutable writer, @mutable bufs.semantic[..], 101, 1, scalar_u32_type(), 7);
@@ -6333,7 +6360,7 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
 
 machine product_assignment(
     bufs: @mutable EngineTestBufs,
-    tag: u8,
+    store_mode: u8,
     result: u8,
     projected: bool8,
     selection: u8
@@ -6370,11 +6397,6 @@ machine product_assignment(
         _ -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 104)
     };
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 78u8);
-    let store_mode: u8 = match tag {
-        78u8 -> 0u8,
-        157u8 -> 2u8,
-        _ -> 1u8
-    };
     write_u8_id(@mutable writer, @mutable bufs.semantic[..], store_mode, 1);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
@@ -6414,7 +6436,7 @@ machine product_assignment(
 
 machine run_reference_store(
     bufs: @mutable EngineTestBufs,
-    operation: u8,
+    store_mode: u8,
     through_local: bool8,
     requested: u8
 ) -> |engine|::RunEvent
@@ -6446,7 +6468,7 @@ machine run_reference_store(
             _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0);
             write_whole_struct_arg_trailer(@mutable writer, @mutable bufs.semantic[..], 6, |tags|::ACCESS_OWNED);
             write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 11, 78);
-            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], pick_u8(operation == 78, 0u8, 1u8));
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], store_mode);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7);
             let deref_segs: [|places|::StructuralPathSeg; 2] = [
                 |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. },
@@ -6457,7 +6479,7 @@ machine run_reference_store(
         },
         false -> {
             write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 8, 78);
-            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], pick_u8(operation == 78, 0u8, 1u8));
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], store_mode);
             write_id_u32(@mutable writer, @mutable bufs.semantic[..], 5, 0);
             _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
         }
@@ -6474,30 +6496,30 @@ public machine test_structural_store_requires_a_unit_result_and_whole_value(
     terminates?
     crashes? Trap
 {
-    require_ok(is_complete_unit(run_reference_store(bufs, 118, false, |tags|::ACCESS_OWNED)));
-    require_ok(is_complete_unit(run_reference_store(bufs, 118, true, |tags|::ACCESS_OWNED)));
+    require_ok(is_complete_unit(run_reference_store(bufs, 1u8, false, |tags|::ACCESS_OWNED)));
+    require_ok(is_complete_unit(run_reference_store(bufs, 1u8, true, |tags|::ACCESS_OWNED)));
     let first: u64 = vm_place(@bufs.vm, 0).root_id;
     let second: u64 = vm_place(@bufs.vm, 2).root_id;
     let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(@bufs.vm, vm_place(@bufs.vm, 4).root_id, path_field(9));
     require_ok(stored.found && first != second && stored.binding.root_id == second && stored.binding.type_id == 34);
     require_ok(stored.binding.access == |tags|::ACCESS_SHARED_BORROW && !stored.binding.layout.writable);
     require_ok(|storage|::cell_get(@bufs.vm, first, |storage|::empty_path()).val.lo == 11 && |storage|::cell_get(@bufs.vm, second, |storage|::empty_path()).val.lo == 85);
-    require_ok(is_malformed(run_reference_store(bufs, 78, true, |tags|::ACCESS_OWNED)));
-    require_ok(is_malformed(run_reference_store(bufs, 118, false, |tags|::ACCESS_SHARED_BORROW)));
-    reject(bufs, 118, |tags|::CALL_RESULT_SCALAR, false);
-    reject(bufs, 157, |tags|::CALL_RESULT_STRUCTURAL, false);
-    reject(bufs, 118, |tags|::CALL_RESULT_UNIT, true);
+    require_ok(is_malformed(run_reference_store(bufs, 0u8, true, |tags|::ACCESS_OWNED)));
+    require_ok(is_malformed(run_reference_store(bufs, 1u8, false, |tags|::ACCESS_SHARED_BORROW)));
+    reject(bufs, 1u8, |tags|::CALL_RESULT_SCALAR, false);
+    reject(bufs, 2u8, |tags|::CALL_RESULT_STRUCTURAL, false);
+    reject(bufs, 1u8, |tags|::CALL_RESULT_UNIT, true);
 
     machine reject(
         workspace: @mutable EngineTestBufs,
-        tag: u8,
+        store_mode: u8,
         result: u8,
         projected: bool8
     )
         terminates?
         crashes? Trap
     {
-        let length: u64 = product_assignment(workspace, tag, result, projected, 84);
+        let length: u64 = product_assignment(workspace, store_mode, result, projected, 84);
         require_ok(is_malformed(run_module_with_types(workspace, length, 0, 0, 3)) && |storage|::case_get(@workspace.vm, 1, path_field(9)).case_id == 5001);
     }
 }
@@ -6509,7 +6531,7 @@ public machine test_product_assignment_and_copy_preserve_the_name(
     terminates?
     crashes? Trap
 {
-    let length: u64 = product_assignment(bufs, 118, |tags|::CALL_RESULT_UNIT, false, 84);
+    let length: u64 = product_assignment(bufs, 1u8, |tags|::CALL_RESULT_UNIT, false, 84);
     require_ok(is_complete_unit(run_module_with_types(bufs, length, 0, 0, 3)));
     let field: |storage|::PathKey = path_field(9);
     let other: |storage|::PathKey = path_field(10);
@@ -6536,7 +6558,7 @@ public machine test_product_assignment_and_copy_preserve_the_name(
         terminates?
         crashes? Trap
     {
-        let size: u64 = product_assignment(workspace, 118, |tags|::CALL_RESULT_UNIT, false, selection);
+        let size: u64 = product_assignment(workspace, 1u8, |tags|::CALL_RESULT_UNIT, false, selection);
         require_ok(is_complete_unit(run_module_with_types(workspace, size, 0, 0, 3)));
         require_ok(!|storage|::case_get(@workspace.vm, 1, taken).found && !|storage|::byte_field_get(@workspace.vm, 1, name(taken, 5017)).found);
         require_ok(|storage|::store_payload(@mutable workspace.vm, 1, sibling, 1, taken, false));
@@ -7555,9 +7577,11 @@ machine run_atomic_refusal_case(
     };
     write_establish_primitive_local_op(@mutable fixture.writer, @mutable bufs.semantic[..], 721u64, 1u64, 30u64, 1u64);
     match action_tag {
-        1u8 -> write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 722u64, 2u64, result_type, 93u8, 0u64, 1u64, 1u8, 0u8, 0u64, 0u64, 2u8, 0u8),
-        3u8 -> write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 722u64, 2u64, result_type, 93u8, 0u64, 1u64, 3u8, 1u8, 1u64, 0u64, 5u8, 0u8),
-        _ -> write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 722u64, 2u64, result_type, 93u8, 0u64, 1u64, 5u8, 0u8, 1u64, 1u64, 5u8, 2u8)
+        1u8 ->
+            write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 722u64, 2u64, result_type, false, 0u64, 1u64, 1u8, 0u8, 0u64, 0u64, 2u8, 0u8),
+        3u8 ->
+            write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 722u64, 2u64, result_type, false, 0u64, 1u64, 3u8, 1u8, 1u64, 0u64, 5u8, 0u8),
+        _ -> write_atomic_op(@mutable fixture.writer, @mutable bufs.semantic[..], 722u64, 2u64, result_type, false, 0u64, 1u64, 5u8, 0u8, 1u64, 1u64, 5u8, 2u8)
     };
     require_ok(is_malformed(finish_and_run_entry(bufs, @mutable fixture, edge_id, 0u64)));
 }
@@ -7573,12 +7597,12 @@ public machine test_atomic_access_direct_restricted_and_u128(
     write_const_u64(@mutable direct.writer, @mutable bufs.semantic[..], 700u64, 1u64, scalar_u8_type(), 250u64);
     write_const_u64(@mutable direct.writer, @mutable bufs.semantic[..], 701u64, 2u64, scalar_u8_type(), 10u64);
     write_establish_primitive_local_op(@mutable direct.writer, @mutable bufs.semantic[..], 702u64, 1u64, 30u64, 1u64);
-    write_atomic_op(@mutable direct.writer, @mutable bufs.semantic[..], 703u64, 3u64, scalar_u8_type(), 93u8, 0u64, 1u64, 3u8, 1u8, 2u64, 0u64, 5u8, 0u8);
-    write_atomic_op(@mutable direct.writer, @mutable bufs.semantic[..], 704u64, 4u64, scalar_u8_type(), 131u8, 55u64, 1u64, 1u8, 0u8, 0u64, 0u64, 2u8, 0u8);
+    write_atomic_op(@mutable direct.writer, @mutable bufs.semantic[..], 703u64, 3u64, scalar_u8_type(), false, 0u64, 1u64, 3u8, 1u8, 2u64, 0u64, 5u8, 0u8);
+    write_atomic_op(@mutable direct.writer, @mutable bufs.semantic[..], 704u64, 4u64, scalar_u8_type(), true, 55u64, 1u64, 1u8, 0u8, 0u64, 0u64, 2u8, 0u8);
     write_const_u64(@mutable direct.writer, @mutable bufs.semantic[..], 705u64, 5u64, scalar_u64_type(), 0u64);
     write_const_u64(@mutable direct.writer, @mutable bufs.semantic[..], 706u64, 6u64, scalar_u64_type(), 1u64);
     write_establish_primitive_local_op(@mutable direct.writer, @mutable bufs.semantic[..], 707u64, 2u64, 31u64, 5u64);
-    write_atomic_op(@mutable direct.writer, @mutable bufs.semantic[..], 708u64, 7u64, scalar_u64_type(), 93u8, 0u64, 2u64, 3u8, 2u8, 6u64, 0u64, 5u8, 0u8);
+    write_atomic_op(@mutable direct.writer, @mutable bufs.semantic[..], 708u64, 7u64, scalar_u64_type(), false, 0u64, 2u64, 3u8, 2u8, 6u64, 0u64, 5u8, 0u8);
     require_ok(is_complete_unit(finish_and_run_entry(bufs, @mutable direct, 911u64, 0u64)));
     require_ok(vm_scalar(@bufs.vm, 2u64).lo == 250u64 && vm_scalar(@bufs.vm, 3u64).lo == 4u64);
     require_ok(|storage|::cell_get(@bufs.vm, vm_place(@bufs.vm, 1u64).root_id, |storage|::empty_path()).val.lo == 18446744073709551615u64);
@@ -7588,10 +7612,10 @@ public machine test_atomic_access_direct_restricted_and_u128(
     write_u64_const_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 711u64, 2u64, scalar_u128_type(), 11u64, 99u64);
     write_u64_const_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 712u64, 3u64, scalar_u128_type(), 33u64, 44u64);
     write_establish_primitive_local_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 713u64, 1u64, 30u64, 1u64);
-    write_atomic_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 714u64, 4u64, scalar_u128_type(), 93u8, 0u64, 1u64, 5u8, 0u8, 2u64, 3u64, 5u8, 2u8);
+    write_atomic_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 714u64, 4u64, scalar_u128_type(), false, 0u64, 1u64, 5u8, 0u8, 2u64, 3u64, 5u8, 2u8);
     write_u64_const_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 715u64, 5u64, scalar_u128_type(), 11u64, 22u64);
-    write_atomic_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 716u64, 6u64, scalar_u128_type(), 93u8, 0u64, 1u64, 5u8, 0u8, 5u64, 3u64, 5u8, 2u8);
-    write_atomic_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 717u64, 7u64, scalar_u128_type(), 131u8, 77u64, 1u64, 5u8, 0u8, 3u64, 5u64, 5u8, 2u8);
+    write_atomic_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 716u64, 6u64, scalar_u128_type(), false, 0u64, 1u64, 5u8, 0u8, 5u64, 3u64, 5u8, 2u8);
+    write_atomic_op(@mutable u128_cas.writer, @mutable bufs.semantic[..], 717u64, 7u64, scalar_u128_type(), true, 77u64, 1u64, 5u8, 0u8, 3u64, 5u64, 5u8, 2u8);
     require_ok(is_complete_unit(finish_and_run_entry(bufs, @mutable u128_cas, 912u64, 0u64)));
     require_ok(vm_scalar(@bufs.vm, 3u64).lo == 11u64 && vm_scalar(@bufs.vm, 3u64).hi == 22u64);
     require_ok(vm_scalar(@bufs.vm, 5u64).lo == 11u64 && vm_scalar(@bufs.vm, 5u64).hi == 22u64);
@@ -9659,36 +9683,37 @@ public machine test_processor_state_and_register_ops(
     crashes? Trap
 {
     let rflags: u16 = |call_wire|::system_read_tag(|call_wire|::SYSREG_RFLAGS);
-    require_ok(is_complete_unit(run_sys_tag_op(bufs, 126u8, |call_wire|::TAG_CPU_PAUSE, 0u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 126u8, |call_wire|::TAG_CPU_PAUSE, 1u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 126u8, |call_wire|::TAG_CPU_PAUSE, 0u8, true, true)));
+    require_ok(is_complete_unit(run_sys_tag_op(bufs, 121u8, false, |call_wire|::TAG_CPU_PAUSE, 0u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, false, |call_wire|::TAG_CPU_PAUSE, 1u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, false, |call_wire|::TAG_CPU_PAUSE, 0u8, true, true)));
     require_ok(is_complete_unit(run_prefetch_op(bufs, true)));
     require_ok(is_malformed(run_prefetch_op(bufs, false)));
-    require_ok(is_unavailable(run_sys_tag_op(bufs, 126u8, |call_wire|::TAG_FENCE_FULL, 0u8, false, false)));
-    require_ok(is_unavailable(run_sys_tag_op(bufs, 126u8, rflags, 1u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 126u8, rflags, 2u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, |call_wire|::TAG_CPU_PAUSE, 0u8, false, true)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, |call_wire|::TAG_GDT_STORE, 0u8, false, true)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 126u8, 0x0999u16, 0u8, false, true)));
+    require_ok(is_unavailable(run_sys_tag_op(bufs, 121u8, false, |call_wire|::TAG_FENCE_FULL, 0u8, false, false)));
+    require_ok(is_unavailable(run_sys_tag_op(bufs, 121u8, false, rflags, 1u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, false, rflags, 2u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, true, |call_wire|::TAG_CPU_PAUSE, 0u8, false, true)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, true, |call_wire|::TAG_GDT_STORE, 0u8, false, true)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 121u8, false, 0x0999u16, 0u8, false, true)));
     require_ok(is_unavailable(run_port_or_msr_op(bufs, true, true)));
     require_ok(is_malformed(run_port_or_msr_op(bufs, true, false)));
     require_ok(is_unavailable(run_port_or_msr_op(bufs, false, true)));
-    require_ok(is_unavailable(run_sys_tag_op(bufs, 36u8, 0x3f8u16, 0u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 36u8, 0x3f8u16, 0u8, true, true)));
+    require_ok(is_unavailable(run_sys_tag_op(bufs, 36u8, true, 0x3f8u16, 0u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 36u8, true, 0x3f8u16, 0u8, true, true)));
     require_ok(is_unavailable(run_priv_struct_op(bufs, 133u8, |tags|::ACCESS_MUTABLE_BORROW, 0u8, false)));
     require_ok(is_malformed(run_priv_struct_op(bufs, 133u8, |tags|::ACCESS_SHARED_BORROW, 0u8, false)));
     require_ok(is_unavailable(run_priv_struct_op(bufs, 134u8, |tags|::ACCESS_MUTABLE_BORROW, 0u8, false)));
     require_ok(is_malformed(run_priv_struct_op(bufs, 134u8, |tags|::ACCESS_SHARED_BORROW, 0u8, false)));
-    require_ok(is_unavailable(run_sys_tag_op(bufs, 135u8, 0u16, 3u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 135u8, 0u16, 1u8, false, false)));
+    require_ok(is_unavailable(run_sys_tag_op(bufs, 135u8, true, 0u16, 3u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 135u8, true, 0u16, 1u8, false, false)));
     require_ok(is_unavailable(run_priv_struct_op(bufs, 136u8, |tags|::ACCESS_MUTABLE_BORROW, 0u8, false)));
     require_ok(is_malformed(run_priv_struct_op(bufs, 136u8, |tags|::ACCESS_MUTABLE_BORROW, 2u8, true)));
-    require_ok(is_unavailable(run_sys_tag_op(bufs, 137u8, 5u16, 3u8, false, false)));
-    require_ok(is_malformed(run_sys_tag_op(bufs, 137u8, 6u16, 3u8, false, true)));
+    require_ok(is_unavailable(run_sys_tag_op(bufs, 137u8, true, 5u16, 3u8, false, false)));
+    require_ok(is_malformed(run_sys_tag_op(bufs, 137u8, true, 6u16, 3u8, false, true)));
 
     machine run_sys_tag_op(
         case_bufs: @mutable EngineTestBufs,
         op_tag: u8,
+        has_service: bool8,
         sub_tag: u16,
         result_kind: u8,
         trailing_byte: bool8,
@@ -9704,13 +9729,12 @@ public machine test_processor_state_and_register_ops(
             3u8 -> write_op_header_scalar(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type()),
             _ -> write_op_header_unit(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64)
         };
-        match op_tag == 121u8 || op_tag == 126u8 {
+        _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag);
+        match op_tag == 121u8 {
             true -> {
-                _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u8);
-                _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag == 121u8, 1u64);
+                _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], has_service, 1u64);
             },
             false -> {
-                _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag);
                 _ = |wire|::write_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], 1u64);
             }
         };

@@ -565,6 +565,7 @@ public machine test_type_alias_unfolding_paths_and_domains_twins()
             );
             resolved.file_alias_count = 1u64;
             resolved.has_file_selection = true;
+            |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
 
             // Shadowing scope: local `ChoiceAlias` shadows the value namespace so local_case runs.
             let shadow_fn_sym: u32 = add_symbol(

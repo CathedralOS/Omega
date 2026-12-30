@@ -94,29 +94,51 @@ machine is_strictly_increasing_loop(
     outcome
 }
 
-machine find_service_decl_scan_loop(
+machine find_service_decl_bsearch_loop(
     services: @[ServiceDeclRow],
     service_count: u64,
     target_id: u64,
-    index: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
     requires service_count <= services.length
-    requires index <= service_count
-    terminates by service_count - index
+    requires low_index <= service_count
+    requires remaining_span <= service_count - low_index
+    terminates by remaining_span
     reaches none
 {
-    let outcome: u64 = match index < service_count {
+    let outcome: u64 = match remaining_span > 0u64 {
         false -> service_count,
-        true ->
-            match services[index].id == target_id {
-                true -> index,
-                false -> find_service_decl_scan_loop(services, service_count, target_id, index + 1u64)
+        true -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < service_count - low_index {
+                false -> service_count,
+                true -> {
+                    let midpoint: u64 = low_index + half_span;
+                    let mid_id: u64 = services[midpoint].id;
+                    match mid_id == target_id {
+                        true -> midpoint,
+                        false ->
+                            match mid_id < target_id {
+                                true -> {
+                                    let next_low: u64 = midpoint + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= service_count && next_span <= service_count - next_low && next_span < remaining_span {
+                                        true -> find_service_decl_bsearch_loop(services, service_count, target_id, next_low, next_span),
+                                        false -> service_count
+                                    }
+                                },
+                                false -> find_service_decl_bsearch_loop(services, service_count, target_id, low_index, half_span)
+                            }
+                    }
+                }
             }
+        }
     };
     outcome
 }
 
-// O(1) dense probe at `target_id - 1` before fallback scan.
+// O(1) dense probe at `target_id - 1` with binary search over canonically sorted service declarations.
 public machine find_service_decl(
     services: @[ServiceDeclRow],
     service_count: u64,
@@ -131,7 +153,7 @@ public machine find_service_decl(
     };
     transition dense_hit {
         true -> target_id - 1u64,
-        false -> find_service_decl_scan_loop(services, service_count, target_id, 0u64)
+        false -> find_service_decl_bsearch_loop(services, service_count, target_id, 0u64, service_count)
     }
 }
 

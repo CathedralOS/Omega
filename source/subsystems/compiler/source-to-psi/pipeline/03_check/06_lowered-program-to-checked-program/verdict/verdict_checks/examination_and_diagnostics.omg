@@ -598,7 +598,7 @@ public machine classify_refusal_full(
         true ->
             RefusalClassification {
                 summary: |verdict|::VerdictSummary {
-                    outcome: |verdict|::VERDICT_FALLBACK,
+                    outcome: |verdict|::VERDICT_UNSUPPORTED,
                     primary_reason: refused.reason,
                     primary_machine: refused.machine,
                     formations_count: 0u64,
@@ -1797,7 +1797,7 @@ machine finish_affine_plans(
             AffineCheckResult {
                 ok: false,
                 verdict: |verdict|::VerdictSummary {
-                    outcome: |verdict|::VERDICT_FALLBACK,
+                    outcome: |verdict|::VERDICT_UNSUPPORTED,
                     primary_reason: |verdict|::REASON_UNSUPPORTED,
                     primary_machine: unsupported_result.first.machine,
                     formations_count: 0u64,
@@ -2304,7 +2304,7 @@ machine fold_extra_refusals_step(
                     fold_extra_refusals_step(roster, origins, extras, extra_index + 1u64, merged, primary_refusal_kind, further_out, further_count)
                 },
                 false ->
-                    match classified.summary.outcome == |verdict|::VERDICT_FALLBACK && further_count < further_out.length {
+                    match classified.summary.outcome == |verdict|::VERDICT_UNSUPPORTED && further_count < further_out.length {
                         true -> {
                             further_out[further_count] = extra_refusal.refusal;
                             fold_extra_refusals_step(
@@ -3532,7 +3532,7 @@ public machine conclude_examination(
                 true ->
                     ConcludeResult {
                         summary: |verdict|::VerdictSummary {
-                            outcome: |verdict|::VERDICT_FALLBACK,
+                            outcome: |verdict|::VERDICT_UNSUPPORTED,
                             primary_reason: |verdict|::REASON_UNSUPPORTED,
                             primary_machine: unsupported_result.first.machine,
                             formations_count: 0u64,
@@ -4809,8 +4809,6 @@ public const COMP_VERDICT_ACCEPTED: u8 = 0u8;
 public const COMP_VERDICT_REJECTED: u8 = 1u8;
 public const COMP_VERDICT_INCOMPLETE: u8 = 2u8;
 public const COMP_VERDICT_UNSUPPORTED: u8 = 3u8;
-// Legacy alias retained until Wave 3A removes legacy callers.
-public const COMP_VERDICT_FALLBACK: u8 = COMP_VERDICT_UNSUPPORTED;
 public const COMP_VERDICT_LAWS: u8 = 4u8;
 public const COMP_VERDICT_UNPROVED_LAWS: u8 = 5u8;
 public const COMP_VERDICT_REFUSAL: u8 = 6u8;
@@ -4901,10 +4899,10 @@ machine verdict_row_from_classification(
     classified: RefusalClassification,
     detail_code: u64
 ) -> CompilationVerdictRow {
-    let selected_outcome: CompilationVerdictRow = match classified.summary.outcome == |verdict|::VERDICT_FALLBACK {
+    let selected_outcome: CompilationVerdictRow = match classified.summary.outcome == |verdict|::VERDICT_UNSUPPORTED {
         true ->
             CompilationVerdictRow {
-                kind: COMP_VERDICT_FALLBACK,
+                kind: COMP_VERDICT_UNSUPPORTED,
                 refusal_kind: COMP_REFUSAL_NONE,
                 refusal_reason: |verdict|::REASON_UNSUPPORTED,
                 detail_code: detail_code,
@@ -5258,7 +5256,7 @@ machine append_exam_further_step(
                 verdicts_out,
                 written_count,
                 CompilationVerdictRow {
-                    kind: COMP_VERDICT_FALLBACK,
+                    kind: COMP_VERDICT_UNSUPPORTED,
                     refusal_kind: COMP_REFUSAL_NONE,
                     refusal_reason: item.reason,
                     detail_code: item.detail_code,

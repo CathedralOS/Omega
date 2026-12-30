@@ -1626,6 +1626,7 @@ machine run_scalar_formal_case(
     write_int_const(@mutable writer, @mutable buffers.semantic[..], 700u64, 1u64, argument_type, argument_qualification, 55u64, 0u64);
     write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 701u64, 2u64, formal_type, formal_qualification);
     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 33u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
@@ -1904,6 +1905,7 @@ machine run_reference_field_rebind_case(
     write_op_struct(@mutable writer, @mutable buffers.semantic[..], 6u64, 3u64, field_ref_type, initial_ref_mult);
     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 69u8);
     write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, initial_ref_access);
+    _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
     write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     // 7: p4 = Carrier { cell: p3 }
@@ -1921,11 +1923,12 @@ machine run_reference_field_rebind_case(
             write_op_struct(@mutable writer, @mutable buffers.semantic[..], 8u64, 5u64, 15u64, |tags|::MULTIPLICITY_AFFINE);
             _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 69u8);
             write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 4u64, |tags|::ACCESS_SHARED_BORROW);
+            _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
             write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-            // 9: v4 = Read(p5, [SEG_FIELD(200), SEG_REFERENT], leaf=100) -> must fail closed on @write inside @Carrier!
+            // 9: v4 = ScalarStructuralField(p5, [SEG_FIELD(200), SEG_REFERENT], leaf=100) -> must fail closed on @write inside @Carrier!
             write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 9u64, 4u64, u64_type(), 0u64);
-            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 38u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 47u8);
             _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 5u64);
             _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
             _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |sfields|::SEG_FIELD);
@@ -1939,11 +1942,13 @@ machine run_reference_field_rebind_case(
             write_op_struct(@mutable writer, @mutable buffers.semantic[..], 8u64, 5u64, rebind_ref_type, rebind_ref_mult);
             _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 69u8);
             write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, rebind_ref_access);
+            _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
             write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-            // 9: StoreStructuralFieldReplace(p4, path=[SEG_FIELD(200)], fid=0, val=p5)
+            // 9: StoreStructuralField(mode=1 replace, p4, path=[SEG_FIELD(200)], fid=0, val=p5)
             write_op_unit(@mutable writer, @mutable buffers.semantic[..], 9u64);
-            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 118u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 78u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
             _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
             _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
             _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
@@ -1964,20 +1969,21 @@ machine run_reference_field_rebind_case(
                     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_REFERENT);
                     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
                     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+                    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], false, 0u64);
                     write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-                    // 11: v4 = Read(p2, [], leaf=100) -> observe 99 written through @write loan to cell_b!
+                    // 11: v4 = ScalarStructuralField(p2, [], leaf=100) -> observe 99 written through @write loan to cell_b!
                     write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 11u64, 4u64, u64_type(), 0u64);
-                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 38u8);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 47u8);
                     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
                     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
                     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
                     write_trailer(@mutable writer, @mutable buffers.semantic[..]);
                 },
                 _ -> {
-                    // 10: v4 = Read(p4, [SEG_FIELD(200), SEG_REFERENT], leaf=100) -> observe 22 from cell_b!
+                    // 10: v4 = ScalarStructuralField(p4, [SEG_FIELD(200), SEG_REFERENT], leaf=100) -> observe 22 from cell_b!
                     write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 10u64, 4u64, u64_type(), 0u64);
-                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 38u8);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 47u8);
                     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
                     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
                     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |sfields|::SEG_FIELD);
@@ -2008,7 +2014,7 @@ public machine test_reference_field_store_and_write_only_loan_traversal(
     terminates?
     crashes? Trap
 {
-    // Positive 1: @shared reference field rebind via OP_STORE_STRUCTURAL_FIELD (118u8) reads cell_b (22).
+    // Positive 1: @shared reference field rebind via OP_STORE_STRUCTURAL_FIELD (78u8, replace mode 1u8) reads cell_b (22).
     expect_true(run_reference_field_rebind_case(
         bufs,
         11u64,
@@ -2027,7 +2033,7 @@ public machine test_reference_field_store_and_write_only_loan_traversal(
     );
     expect_true(!|storage|::frame_get_place(@bufs.vm, 5u64).found);
 
-    // Positive 2: @mutable reference field rebind via 118u8 consumes affine temp p5 and reads cell_b (22).
+    // Positive 2: @mutable reference field rebind via 78u8 (replace mode 1u8) consumes affine temp p5 and reads cell_b (22).
     expect_true(run_reference_field_rebind_case(
         bufs,
         12u64,
@@ -2115,7 +2121,8 @@ public machine test_reference_field_store_and_write_only_loan_traversal(
 }
 
 // ============================================================================
-// 9. WC-I1: Active wire op 158 (`BorrowAt` bounded slice) strict validation
+// 9. WC-I1: Canonical Format 332 op 145 (`BorrowAt` bounded slice) validation
+//    and fail-closed rejection of retired op 158
 // ============================================================================
 
 machine i64_type(
@@ -2252,10 +2259,10 @@ machine run_borrow_at_bounded_slice_case(
     //  11: ElementView(MutableBorrow)
     //  12: ByteSequence(BorrowedView, SharedBorrow)
     //  13: ByteSequence(BorrowedView, MutableBorrow)
-    //  14: Reference(SharedBorrow)  [invalid for op 158]
-    //  15: ElementView(Owned)       [invalid for op 158]
-    //  16: ElementView(WriteOnly)   [invalid for op 158]
-    //  17: ByteSequence(BoundedOwned) [invalid for op 158]
+    //  14: Reference(SharedBorrow)  [invalid for bounded-slice op 145]
+    //  15: ElementView(Owned)       [invalid for bounded-slice op 145]
+    //  16: ElementView(WriteOnly)   [invalid for bounded-slice op 145]
+    //  17: ByteSequence(BoundedOwned) [invalid for bounded-slice op 145]
     write_element_view_type(buffers, 0u64, 10u64, 1u64, |tags|::ACCESS_SHARED_BORROW);
     write_element_view_type(buffers, 1u64, 11u64, 1u64, |tags|::ACCESS_MUTABLE_BORROW);
     write_borrowed_bytes_type(@mutable writer, buffers, 2u64, 12u64, |sfield|::TAG_ACCESS_SHARED_BORROW);
@@ -2271,20 +2278,33 @@ machine run_borrow_at_bounded_slice_case(
     write_int_const(@mutable writer, @mutable buffers.semantic[..], 101u64, 1u64, base_type, 0u64, 4096u64, 0u64);
     write_int_const(@mutable writer, @mutable buffers.semantic[..], 102u64, 2u64, count_type, 0u64, 16u64, 0u64);
     write_op_struct(@mutable writer, @mutable buffers.semantic[..], 103u64, 1u64, result_type_id, multiplicity);
-    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 158u8);
-    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
     match payload_mode {
-        // 0 = valid (base_address + element_count), 1 = truncated (missing element_count), 2 = trailing extra byte
+        // 0 = valid op 145 (address + OptionalId::Some(element_count)),
+        // 1 = truncated op 145 (missing element_count OptionalId),
+        // 2 = op 145 with trailing extra byte,
+        // 3 = retired Format 331 opcode 158 (must fail closed at admission)
         0u8 -> {
-            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 145u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 2u64);
             write_trailer(@mutable writer, @mutable buffers.semantic[..]);
         },
         1u8 -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 145u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        },
+        2u8 -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 145u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 2u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 99u8);
             write_trailer(@mutable writer, @mutable buffers.semantic[..]);
         },
         _ -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 158u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
             _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
-            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 99u8);
             write_trailer(@mutable writer, @mutable buffers.semantic[..]);
         }
     };
@@ -2294,35 +2314,37 @@ machine run_borrow_at_bounded_slice_case(
     run_program(buffers, writer.offset, 1u64, 0u64, 8u64)
 }
 
-public machine test_op_158_borrow_at_bounded_slice_validation(
+public machine test_op_145_borrow_at_bounded_slice_validation(
     bufs: @mutable |fixtures|::EngineTestBufs
 )
     satisfies SpecComplianceTests::run
     terminates?
     crashes? Trap
 {
-    // Positive twins: valid op 158 bounded-slice shapes return Unavailable (matching op 145 & Rust UnsupportedCapability).
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 11u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 12u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 13u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    // Positive twins: valid Format 332 op 145 bounded-slice shapes return Unavailable (matching Rust UnsupportedCapability).
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 11u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 12u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 13u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
 
-    // Negative twins: malformed shapes, multiplicity, operand types, truncation, or trailing bytes fail closed as Malformed(158).
-    let bad_ref: |engine|::RunEvent = run_borrow_at_bounded_slice_case(bufs, 14u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8);
+    // Negative twins: malformed shapes, multiplicity, operand types, truncation, or trailing bytes fail closed as Malformed(145).
+    let bad_ref: |engine|::RunEvent = run_borrow_at_bounded_slice_case(bufs, 14u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8);
     expect_true(
         match bad_ref {
-            |engine|::RunEvent::Malformed { code } -> code == 158u8,
+            |engine|::RunEvent::Malformed { code } -> code == 145u8,
             _ -> false
         }
     );
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 15u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 16u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 17u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_UNRESTRICTED, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), i64_type(), 0u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 1u8) in |engine|::RunEvent::Malformed);
-    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 2u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 15u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 16u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 17u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_UNRESTRICTED, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), i64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 1u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 2u8) in |engine|::RunEvent::Malformed);
+    // Negative twin: retired Format 331 opcode 158 fails closed.
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 3u8) in |engine|::RunEvent::Malformed);
 }
 
 // ============================================================================
@@ -4108,7 +4130,7 @@ machine run_wide_record_u256_case(
     match store_nonzero {
         false -> {
             write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 2u64, 1u64, u256_type(), 0u64);
-            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 38u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 47u8);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 300u64);
@@ -4125,9 +4147,10 @@ machine run_wide_record_u256_case(
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 300u64);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
+            _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0u64);
             write_trailer(@mutable writer, @mutable bufs.semantic[..]);
             write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 6u64, 4u64, u256_type(), 0u64);
-            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 38u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 47u8);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 300u64);
@@ -4229,6 +4252,7 @@ machine run_wide_unbounded_jump_and_call_case(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 10u64, 22u64, unb_s, 0u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 33u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);

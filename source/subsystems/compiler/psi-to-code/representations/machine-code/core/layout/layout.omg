@@ -181,48 +181,68 @@ public machine resolved_layout_roots_eq(
 }
 
 // Mirrors `ResolvedMachineLayout::function` with O(1) dense 1-based MachineId
-// probe before linear fallback.
+// probe and binary search over strictly increasing functions.
 public machine resolved_layout_function(
     functions: @[ResolvedSelectedFunctionLayout],
     machine: u64
 ) -> OptIndex {
     let outcome: OptIndex = match
 
-    machine > 0u64 &&(
-        machine -1u64
-    )
-        < functions.length
-    {
-        true -> {
+    machine > 0u64 {
+        false -> OptIndex { found: false, index: 0u64 }, true -> {
             let entry_index: u64 =
 
             machine -1u64;
 
-            match functions[entry_index].machine == machine {
+            match entry_index < functions.length && functions[entry_index].machine == machine {
                 true -> OptIndex { found: true, index: entry_index },
-                false -> walk(functions, machine, 0u64)
+                false -> bsearch(functions, machine, 0u64, functions.length)
             }
-        }, false -> walk(functions, machine, 0u64)
+        }
     }
 
     ;
     outcome
 
-    machine walk(
+    machine bsearch(
         functions: @[ResolvedSelectedFunctionLayout],
-        machine: u64,
-        entry_index: u64
+        target_machine: u64,
+        low_index: u64,
+        remaining_span: u64
     ) -> OptIndex
-        requires entry_index <= functions.length
-        terminates by functions.length - entry_index
+        requires low_index <= functions.length && remaining_span <= functions.length - low_index
+        terminates by remaining_span
     {
-        let outcome: OptIndex = match entry_index < functions.length {
-            true ->
-                match functions[entry_index].machine == machine {
-                    true -> OptIndex { found: true, index: entry_index },
-                    false -> walk(functions, machine, entry_index + 1u64)
-                },
-            false -> OptIndex { found: false, index: 0u64 }
+        let outcome: OptIndex = match remaining_span > 0u64 {
+            false -> OptIndex { found: false, index: 0u64 },
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < functions.length - low_index {
+                    false -> OptIndex { found: false, index: 0u64 },
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
+                        let mid_machine: u64 = functions[midpoint].
+
+                        machine;
+
+                        match mid_machine == target_machine {
+                            true -> OptIndex { found: true, index: midpoint },
+                            false ->
+                                match mid_machine < target_machine {
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= functions.length && next_span <= functions.length - next_low && next_span < remaining_span {
+                                            true -> bsearch(functions, target_machine, next_low, next_span),
+                                            false -> OptIndex { found: false, index: 0u64 }
+                                        }
+                                    },
+                                    false -> bsearch(functions, target_machine, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
         };
         outcome
     }

@@ -2292,6 +2292,10 @@ public data FieldRange [copy] {
     end: u64;
 }
 
+// Indexed field-map range lookup for `owner_type`: O(1) dense 1-based probe,
+// O(1) hash probe via `struct_row_slots` when indexed, or binary search over
+// sorted `zero_shapes[..shape_count]`. Fails closed with an empty range on
+// unindexed or missing types (no full-table scan).
 public machine field_scan_range(
     vm: @InterpreterState,
     owner_type: u64
@@ -2300,17 +2304,83 @@ public machine field_scan_range(
 {
     let shapes: @[ZeroShape] = opt_as_slice::<ZeroShape>(@vm.zero_shapes);
     let limit: u64 = vm.field_map_count;
-    let outcome: FieldRange = match owner_type > 0u64 && owner_type <= vm.structural_type_count && owner_type <= shapes.length {
-        false -> FieldRange { start: 0u64, end: limit },
-        true -> {
-            let shape: ZeroShape = shapes[owner_type - 1u64];
-            match shape.type_id == owner_type && shape.fields_start <= shape.all_fields_end && shape.all_fields_end <= limit {
-                true -> FieldRange { start: shape.fields_start, end: shape.all_fields_end },
-                false -> FieldRange { start: 0u64, end: limit }
+    let shape_count: u64 = match vm.structural_type_count <= shapes.length {
+        true -> vm.structural_type_count,
+        false -> shapes.length
+    };
+    let empty: FieldRange = FieldRange { start: 0u64, end: 0u64 };
+    let outcome: FieldRange = match owner_type == 0u64 || shape_count == 0u64 {
+        true -> empty,
+        false -> {
+            let dense_match: bool8 = owner_type <= shape_count && shapes[owner_type - 1u64].type_id == owner_type;
+            match dense_match {
+                true -> valid_shape_range(shapes[owner_type - 1u64], limit),
+                false -> {
+                    let indexed: IndexLookupResult = lookup_struct_row_indexed(vm, owner_type, shape_count);
+                    match indexed.found && indexed.index < shape_count {
+                        true -> valid_shape_range(shapes[indexed.index], limit),
+                        false -> bsearch_shape_range(shapes, shape_count, owner_type, limit, 0u64, shape_count)
+                    }
+                }
             }
         }
     };
     outcome
+
+    machine valid_shape_range(
+        shape: ZeroShape,
+        limit: u64
+    ) -> FieldRange
+        ensures result.start <= result.end
+    {
+        transition shape.fields_start <= shape.all_fields_end && shape.all_fields_end <= limit {
+            true -> FieldRange { start: shape.fields_start, end: shape.all_fields_end },
+            false -> FieldRange { start: 0u64, end: 0u64 }
+        }
+    }
+
+    machine bsearch_shape_range(
+        shapes: @[ZeroShape],
+        shape_count: u64,
+        target_type: u64,
+        limit: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> FieldRange
+        requires shape_count <= shapes.length && low_index <= shape_count && remaining_span <= shape_count - low_index
+        ensures result.start <= result.end
+        terminates by remaining_span
+    {
+        let outcome: FieldRange = match remaining_span > 0u64 {
+            false -> FieldRange { start: 0u64, end: 0u64 },
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < shape_count - low_index {
+                    false -> FieldRange { start: 0u64, end: 0u64 },
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
+                        let shape: ZeroShape = shapes[midpoint];
+                        match shape.type_id == target_type {
+                            true -> valid_shape_range(shape, limit),
+                            false ->
+                                match shape.type_id < target_type {
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= shape_count && next_span <= shape_count - next_low && next_span < remaining_span {
+                                            true -> bsearch_shape_range(shapes, shape_count, target_type, limit, next_low, next_span),
+                                            false -> FieldRange { start: 0u64, end: 0u64 }
+                                        }
+                                    },
+                                    false -> bsearch_shape_range(shapes, shape_count, target_type, limit, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // ============================================================================

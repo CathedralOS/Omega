@@ -116,24 +116,6 @@ machine find_general_binding_loop(
     outcome
 }
 
-public machine lookup_service(
-    applied: @[AppliedServiceBinding],
-    applied_count: u64,
-    bindings: @[ServiceBinding],
-    binding_count: u64,
-    context: u64,
-    source_reach: u64
-) -> ServiceLookupOut
-    requires applied_count <= applied.length
-    requires binding_count <= bindings.length
-{
-    let service_lookup_output: ServiceLookupOut = find_applied_binding_loop(applied, applied_count, context, source_reach, 0u64);
-    transition service_lookup_output.found {
-        true -> service_lookup_output,
-        false -> find_general_binding_loop(bindings, binding_count, source_reach, 0u64)
-    }
-}
-
 machine lower_bound_u64_loop(
     sorted: @[u64],
     lo: u64,
