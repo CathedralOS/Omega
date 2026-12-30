@@ -17,7 +17,7 @@ use diagnostics::Diagnostic;
 
 use super::{HostedEntryPartitions, invalid, recipe_index_for_runtime_position};
 
-fn resolve_import_thunk_addresses<R, const N: usize>(
+pub(in crate::entries) fn resolve_import_thunk_addresses<R, const N: usize>(
     regions: &[R],
     text_address: u64,
     names: &[String; N],

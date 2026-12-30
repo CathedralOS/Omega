@@ -13,10 +13,14 @@ pub(crate) fn validate(
     bss: u64,
     partitions: HostedEntryPartitions,
     recipes: &[target_vocabulary::program_entry::EntryRamFacts],
+    exit_address: Option<u64>,
 ) -> Result<(), Diagnostic> {
     let fail = || invalid(target);
     // Receiver output writes are Darwin and Linux system calls. A
-    // Windows ARM64 entry only switches stacks and returns.
+    // Windows Unit entry switches stacks and exits through its import.
+    if (target == target::NativeTarget::windows_arm64()) != exit_address.is_some() {
+        return Err(fail());
+    }
     let writes_by_system_call = [
         target::NativeTarget::macos_arm64(),
         target::NativeTarget::linux_arm64(),
@@ -107,15 +111,23 @@ pub(crate) fn validate(
         }
     }
     reader.address(9, continuation)?;
-    for word in [0xa940_792a, 0x9100_015f, 0x5280_0000] {
-        reader.exact(word)?;
-    }
-    if target.object_format != target::ObjectFormat::Elf {
-        // LC_MAIN and the PE loader take the returned status.
-        reader.exact(0xd65f_03c0)?;
+    if let Some(exit) = exit_address {
+        // Recover SP from scratch and reserve the Windows call area.
+        for word in [0xf940_012a, 0xd101_015f, 0x5280_0000] {
+            reader.exact(word)?;
+        }
+        reader.call(exit)?;
     } else {
-        for word in [0xd280_0bc8, 0xd400_0001, 0xd420_0000] {
-            reader.exact(word)?; // ELF entry completes through exit_group(94).
+        for word in [0xa940_792a, 0x9100_015f, 0x5280_0000] {
+            reader.exact(word)?;
+        }
+        if target.object_format != target::ObjectFormat::Elf {
+            // LC_MAIN takes the returned status.
+            reader.exact(0xd65f_03c0)?;
+        } else {
+            for word in [0xd280_0bc8, 0xd400_0001, 0xd420_0000] {
+                reader.exact(word)?; // ELF entry completes through exit_group(94).
+            }
         }
     }
     if reader.position != chunks.len() {

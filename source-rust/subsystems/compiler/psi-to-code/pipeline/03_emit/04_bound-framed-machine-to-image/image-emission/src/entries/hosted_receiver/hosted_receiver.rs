@@ -194,6 +194,7 @@ pub(crate) fn validate_image(
             output.final_image_layout.bss_address,
             partitions,
             binding.private_entry_ram(),
+            None,
         )
     } else {
         instructions::validate_x86_64(

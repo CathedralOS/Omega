@@ -1,20 +1,12 @@
 // Unit tests for `owned_stack`: verifies x86-64 owned-stack switch validation and single-bit
 // mutation rejection across Windows, Linux, and macOS.
 
+use super::super::tests::{EXIT_THUNK, placed_hosted_code};
 use super::*;
-use crate::entries::hosted_entry_storage::HostedEntryStorage;
+use machine_code::hosted_entry::HostedEntryMode;
 
 #[test]
 fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
-    let mut symbols = arena::Arena::new();
-    let scratch = symbols.insert(native_object::SymbolPlan::default());
-    let stack_top = symbols.insert(native_object::SymbolPlan::default());
-    let storage = HostedEntryStorage {
-        scratch,
-        stack_top,
-        private_ram: Vec::new(),
-        observation_headers: Vec::new(),
-    };
     let address = 0x10000u64;
     let entry = 0x8000u64;
     let bss = 0x30000u64;
@@ -30,55 +22,55 @@ fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
         target::NativeTarget::linux_x64(),
         target::NativeTarget::macos_x64(),
     ] {
-        use entry_planning::test_support::hosted_entry::plan_hosted_entry;
-        use machine_code::hosted_entry::{EntrySymbol, HostedEntryMode};
-        use placement::encoding::test_support::encode_hosted_entry;
-        let plan = plan_hosted_entry(target, HostedEntryMode::OwnedStack, &[]).unwrap();
-        let encoded = encode_hosted_entry(plan).unwrap();
-        let mut bytes = encoded.bytes;
-        let mut pointers = Vec::new();
-        for fixup in encoded.fixups {
-            match fixup.destination {
-                EntrySymbol::Body => {
-                    let delta =
-                        i32::try_from(entry as i128 - address as i128 - fixup.offset as i128 - 4)
-                            .unwrap();
-                    bytes[fixup.offset..fixup.offset + 4].copy_from_slice(&delta.to_le_bytes());
-                }
-                EntrySymbol::Scratch => pointers.push((fixup.offset, storage.scratch)),
-                EntrySymbol::StackTop => pointers.push((fixup.offset, storage.stack_top)),
-                EntrySymbol::PrivateRam(_)
-                | EntrySymbol::ObservationHeader(_)
-                | EntrySymbol::Import(_) => panic!("unexpected unit entry relocation"),
-            }
+        let bytes = placed_hosted_code(
+            target,
+            HostedEntryMode::OwnedStack,
+            address,
+            entry,
+            bss,
+            bss + partitions.allocation_offset,
+        );
+        let exit = (target == target::NativeTarget::windows_x64()).then_some(EXIT_THUNK);
+        validate_x86_64(target, &bytes, address, entry, bss, partitions, exit).unwrap();
+        if exit.is_some() {
+            assert!(
+                validate_x86_64(target, &bytes, address, entry, bss, partitions, None).is_err()
+            );
+            assert!(
+                validate_x86_64(
+                    target,
+                    &bytes,
+                    address,
+                    entry,
+                    bss,
+                    partitions,
+                    Some(EXIT_THUNK + 4)
+                )
+                .is_err()
+            );
         }
-        for (field, symbol) in pointers {
-            let destination = if symbol == scratch {
-                bss
-            } else {
-                bss + partitions.allocation_offset
-            };
-            let displacement =
-                i32::try_from(destination as i128 - (address + field as u64 + 4) as i128).unwrap();
-            bytes[field..field + 4].copy_from_slice(&displacement.to_le_bytes());
-        }
-        validate_x86_64(target, &bytes, address, entry, bss, partitions).unwrap();
         if target == target::NativeTarget::linux_x64() {
             assert_eq!(&bytes[26..28], &[0x31, 0xff]);
             let mut overlong = bytes.clone();
             overlong.splice(26..28, [0xbf, 0, 0, 0, 0]);
-            assert!(validate_x86_64(target, &overlong, address, entry, bss, partitions).is_err());
+            assert!(
+                validate_x86_64(target, &overlong, address, entry, bss, partitions, exit).is_err()
+            );
         }
         for bit in 0..bytes.len() * 8 {
             let mut changed = bytes.clone();
             changed[bit / 8] ^= 1 << (bit % 8);
             assert!(
-                validate_x86_64(target, &changed, address, entry, bss, partitions).is_err(),
+                validate_x86_64(target, &changed, address, entry, bss, partitions, exit).is_err(),
                 "{target:?} bit {bit}"
             );
         }
-        assert!(validate_x86_64(target, &bytes, address, entry, bss + 16, partitions).is_err());
-        assert!(validate_x86_64(target, &bytes, address, entry + 4, bss, partitions).is_err());
+        assert!(
+            validate_x86_64(target, &bytes, address, entry, bss + 16, partitions, exit).is_err()
+        );
+        assert!(
+            validate_x86_64(target, &bytes, address, entry + 4, bss, partitions, exit).is_err()
+        );
         assert!(
             validate_x86_64(
                 target,
@@ -86,7 +78,8 @@ fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
                 address,
                 entry,
                 bss,
-                partitions
+                partitions,
+                exit
             )
             .is_err()
         );
