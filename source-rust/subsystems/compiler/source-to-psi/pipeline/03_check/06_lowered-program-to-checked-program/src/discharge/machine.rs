@@ -50,6 +50,14 @@ struct DeferredObligation {
     mode: EvidenceMode,
 }
 
+fn can_defer_obligations(
+    tables: &MachineTables,
+    activity: &ProofSearchActivity,
+    has_carrier: bool,
+) -> bool {
+    tables.obligations.len() >= 2 && activity.has_constant_search_budget() && !has_carrier
+}
+
 /// Select outstanding obligations for the indexed dominator walk.
 #[allow(clippy::too_many_arguments)]
 fn dispatch_trail(
@@ -195,6 +203,9 @@ impl super::knowledge_index::SharedKnowledgeIndex {
                 stack.push((child as usize, None));
             }
             for &row in shared.edge_target_rows_of(block) {
+                ingest(trail, row);
+            }
+            for row in shared.block_entry_extra_rows_of(block) {
                 ingest(trail, row);
             }
             let mut rows = shared.block_rows_of(block).iter().peekable();
@@ -857,11 +868,146 @@ fn check_prepared_machine(
     // Keep the established deferral order even for machines that will run
     // serially so independent obligations can be batch-verified by tier.
     // Dependent goals must still be decided as they are formed.
-    let can_defer = tables.obligations.len() >= 2
-        && activity.has_constant_search_budget()
-        && carrier.is_none()
-        && !has_call_congruence
-        && !identity_known;
+    let can_defer = can_defer_obligations(tables, activity, carrier.is_some());
+    let identity_comparisons = |goal: &Proposition| {
+        // Map boolean results of user comparisons back to equality over the call
+        // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
+        // `!v` is `v == false`.
+        let boolean = |term: ScalarTerm| ClauseValue {
+            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            operand: ClauseOperand::Scalar(term),
+        };
+        // Built-in integer and `bool` equalities follow from operand identity
+        // (`contracts.md`); synthesized record comparisons check each field in turn.
+        let comparison = |left, right| ClauseIdentity {
+            values: vec![boolean(left), boolean(right)],
+            left: 0,
+            right: 1,
+        };
+        let identical_truth = |part: &Proposition| {
+            let Proposition::Equal(left, right) = part else {
+                return None;
+            };
+            if left.scalar_type() != right.scalar_type() {
+                return None;
+            }
+            if left.scalar_type() == ScalarType::Boolean {
+                return Some(comparison(left.clone(), right.clone()));
+            }
+            let ScalarType::Integer(scalar_type) = left.scalar_type() else {
+                return None;
+            };
+            if scalar_type.is_address() {
+                return None;
+            }
+            Some(comparison(
+                ScalarTerm::IntegerEqual {
+                    scalar_type,
+                    left: Box::new(left.clone()),
+                    right: Box::new(right.clone()),
+                },
+                ScalarTerm::Boolean(true),
+            ))
+        };
+        if has_call_congruence
+            && let Proposition::Implication {
+                premise,
+                conclusion,
+            } = goal
+            && **conclusion == Proposition::Falsehood
+            && let Proposition::Equal(left, ScalarTerm::Boolean(true)) = &**premise
+            && left.scalar_type() == ScalarType::Boolean
+        {
+            return vec![comparison(left.clone(), ScalarTerm::Boolean(false))];
+        }
+        if !identity_known && !has_call_congruence {
+            return Vec::new();
+        }
+        if let Proposition::Conjunction(parts) = goal {
+            return parts
+                .iter()
+                .map(identical_truth)
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default();
+        }
+        identical_truth(goal).into_iter().collect()
+    };
+    let discharge_identities = |references: &mut _,
+                                obligation: ObligationId,
+                                comparisons: Vec<ClauseIdentity>,
+                                unproved: Refusal|
+     -> Checked<Discharged> {
+        let row = tables
+            .obligations
+            .get(obligation)
+            .expect("indexed obligation");
+        let mut identities = Vec::with_capacity(comparisons.len());
+        for clause in &comparisons {
+            let identity = match row.kind {
+                ObligationKind::NormalGuarantee { exit, .. } => {
+                    let mut at_exit = storage.at_return(
+                        references,
+                        tables,
+                        exit,
+                        Construct::Obligation(obligation),
+                    )?;
+                    equality::discharge(
+                        module,
+                        lowered,
+                        tables,
+                        graph,
+                        storage,
+                        row.created_at,
+                        obligation,
+                        clause,
+                        law_instances.instances,
+                        law_instances.identities,
+                        None,
+                        &mut at_exit,
+                    )
+                }
+                ObligationKind::Claim { .. }
+                | ObligationKind::Loan { .. }
+                | ObligationKind::RestorationWindow { .. }
+                | ObligationKind::DomainDebt { .. }
+                | ObligationKind::EstablishmentDebt { .. }
+                | ObligationKind::ExecutableMembership { .. }
+                | ObligationKind::IrrefutableCase { .. }
+                | ObligationKind::IntegerWidthPositive { .. }
+                | ObligationKind::RecordIndexCompatibility { .. }
+                | ObligationKind::TheoremRequirement { .. }
+                | ObligationKind::CallRequirement { .. }
+                | ObligationKind::CollectionRequirement { .. }
+                | ObligationKind::OperationSafety { .. }
+                | ObligationKind::AssemblyInstructionContract { .. }
+                | ObligationKind::DataDomain { .. }
+                | ObligationKind::ArrivalInvariant { .. }
+                | ObligationKind::PublishedGuarantee { .. }
+                | ObligationKind::CrashCoverage { .. }
+                | ObligationKind::WellFoundedness { .. }
+                | ObligationKind::RankComparison { .. } => equality::discharge(
+                    module,
+                    lowered,
+                    tables,
+                    graph,
+                    storage,
+                    row.created_at,
+                    obligation,
+                    clause,
+                    law_instances.instances,
+                    law_instances.identities,
+                    None,
+                    &mut storage.at_entry(references, tables),
+                ),
+            };
+            identities.push(identity.map_err(|_| unproved.clone())?);
+        }
+        Ok(match <[_; 1]>::try_from(identities) {
+            Ok([identity]) => Discharged::Identity(std::sync::Arc::new(identity)),
+            Err(identities) => Discharged::Identities(std::sync::Arc::from(identities)),
+        })
+    };
+    let mut deferred_identity_fallbacks = Vec::new();
     let mut deferred = Vec::new();
     let mut deferred_target_ranges: Vec<(
         usize,
@@ -1165,9 +1311,15 @@ fn check_prepared_machine(
         let formed_goal = match formed_goal {
             Ok(goal)
                 if can_defer
-                    && !matches!(&goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
+                    && !matches!(&goal, Proposition::DeclarationIdentity(_))
                     && !super::contains_non_integer_declaration_identity(&goal) =>
             {
+                if has_call_congruence || identity_known {
+                    let comparisons = identity_comparisons(&goal);
+                    if !comparisons.is_empty() {
+                        deferred_identity_fallbacks.push((index, obligation, comparisons));
+                    }
+                }
                 deferred.push(DeferredObligation {
                     index,
                     obligation,
@@ -1396,260 +1548,15 @@ fn check_prepared_machine(
             {
                 return Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)));
             }
-            // Map boolean results of user comparisons back to equality over the call
-            // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
-            // `!v` is `v == false`.
-            let truth = match &goal {
-                Proposition::Equal(left, right) => Some((left.clone(), right.clone())),
-                Proposition::Implication {
-                    premise,
-                    conclusion,
-                } if **conclusion == Proposition::Falsehood => match &**premise {
-                    Proposition::Equal(left, ScalarTerm::Boolean(true)) => {
-                        Some((left.clone(), ScalarTerm::Boolean(false)))
-                    }
-                    Proposition::Truth
-                    | Proposition::Falsehood
-                    | Proposition::Atom(_)
-                    | Proposition::CpuSupports(_)
-                    | Proposition::Equal(..)
-                    | Proposition::LessThan(..)
-                    | Proposition::LessOrEqual(..)
-                    | Proposition::IntegerMathEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-                    | Proposition::IeeeFloatComparison { .. }
-                    | Proposition::ScalarIeeeFloatComparison { .. }
-                    | Proposition::StructuralCaseMembership { .. }
-                    | Proposition::Conjunction(_)
-                    | Proposition::Disjunction(_)
-                    | Proposition::Implication { .. }
-                    | Proposition::ContentConservation(_)
-                    | Proposition::FloatIntegerConversion(_)
-                    | Proposition::IeeeFloatIntegerExact { .. }
-                    | Proposition::IntegerIeeeFloatExact { .. }
-                    | Proposition::DeclarationIdentity(_)
-                    | Proposition::IsMere(_)
-                    | Proposition::Squash(_)
-                    | Proposition::Boxed(_)
-                    | Proposition::Universal { .. }
-                    | Proposition::PortWritten { .. }
-                    | Proposition::ModelSpecificWritten { .. } => None,
-                },
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => None,
-            };
-            let boolean = |term: ScalarTerm| ClauseValue {
-                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
-                operand: ClauseOperand::Scalar(term),
-            };
-            // Built-in integer and `bool` equalities follow from operand identity
-            // (`contracts.md`); synthesized record comparisons check each field in turn.
-            let identical_truth = |part: &Proposition| match part {
-                Proposition::Equal(left, right)
-                    if let (ScalarType::Integer(scalar_type), ScalarType::Integer(other)) =
-                        (left.scalar_type(), right.scalar_type())
-                        && scalar_type == other
-                        && !scalar_type.is_address() =>
-                {
-                    Some(ClauseIdentity {
-                        values: vec![
-                            boolean(ScalarTerm::IntegerEqual {
-                                scalar_type,
-                                left: Box::new(left.clone()),
-                                right: Box::new(right.clone()),
-                            }),
-                            boolean(ScalarTerm::Boolean(true)),
-                        ],
-                        left: 0,
-                        right: 1,
-                    })
-                }
-                // Two Booleans are equal iff they are identical.
-                Proposition::Equal(left, right)
-                    if left.scalar_type() == ScalarType::Boolean
-                        && right.scalar_type() == ScalarType::Boolean =>
-                {
-                    Some(ClauseIdentity {
-                        values: vec![boolean(left.clone()), boolean(right.clone())],
-                        left: 0,
-                        right: 1,
-                    })
-                }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::Equal(..)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => None,
-            };
-            let comparisons = match truth {
-                Some((left, right))
-                    if left.scalar_type() == ScalarType::Boolean
-                        && right.scalar_type() == ScalarType::Boolean
-                        && has_call_congruence =>
-                {
-                    vec![ClauseIdentity {
-                        values: vec![boolean(left), boolean(right)],
-                        left: 0,
-                        right: 1,
-                    }]
-                }
-                _ if identity_known => match &goal {
-                    Proposition::Conjunction(parts) => parts
-                        .iter()
-                        .map(identical_truth)
-                        .collect::<Option<Vec<_>>>()
-                        .unwrap_or_default(),
-                    part @ Proposition::Truth
-                    | part @ Proposition::Falsehood
-                    | part @ Proposition::Atom(_)
-                    | part @ Proposition::CpuSupports(_)
-                    | part @ Proposition::Equal(..)
-                    | part @ Proposition::LessThan(..)
-                    | part @ Proposition::LessOrEqual(..)
-                    | part @ Proposition::IntegerMathEqual(..)
-                    | part @ Proposition::IntegerMathLessThan(..)
-                    | part @ Proposition::IntegerMathLessOrEqual(..)
-                    | part @ Proposition::IeeeFloatComparison { .. }
-                    | part @ Proposition::ScalarIeeeFloatComparison { .. }
-                    | part @ Proposition::StructuralCaseMembership { .. }
-                    | part @ Proposition::Disjunction(_)
-                    | part @ Proposition::Implication { .. }
-                    | part @ Proposition::ContentConservation(_)
-                    | part @ Proposition::FloatIntegerConversion(_)
-                    | part @ Proposition::IeeeFloatIntegerExact { .. }
-                    | part @ Proposition::IntegerIeeeFloatExact { .. }
-                    | part @ Proposition::DeclarationIdentity(_)
-                    | part @ Proposition::IsMere(_)
-                    | part @ Proposition::Squash(_)
-                    | part @ Proposition::Boxed(_)
-                    | part @ Proposition::Universal { .. }
-                    | part @ Proposition::PortWritten { .. }
-                    | part @ Proposition::ModelSpecificWritten { .. } => {
-                        identical_truth(part).into_iter().collect()
-                    }
-                },
-                _ => Vec::new(),
-            };
-            let decided = certify(goal);
-            match decided {
+            let comparisons = identity_comparisons(&goal);
+            match certify(goal) {
                 Err(unproved)
                     if matches!(unproved.reason, RefusalReason::Unproved(_))
                         && !comparisons.is_empty() =>
                 {
-                    let mut identities = Vec::with_capacity(comparisons.len());
-                    for clause in &comparisons {
-                        let identity = match row.kind {
-                            ObligationKind::NormalGuarantee { exit, .. } => {
-                                let mut at_exit = storage.at_return(
-                                    references,
-                                    tables,
-                                    exit,
-                                    Construct::Obligation(obligation),
-                                )?;
-                                equality::discharge(
-                                    module,
-                                    lowered,
-                                    tables,
-                                    graph,
-                                    storage,
-                                    row.created_at,
-                                    obligation,
-                                    clause,
-                                    law_instances.instances,
-                                    law_instances.identities,
-                                    None,
-                                    &mut at_exit,
-                                )
-                            }
-                            ObligationKind::Claim { .. }
-                            | ObligationKind::Loan { .. }
-                            | ObligationKind::RestorationWindow { .. }
-                            | ObligationKind::DomainDebt { .. }
-                            | ObligationKind::EstablishmentDebt { .. }
-                            | ObligationKind::ExecutableMembership { .. }
-                            | ObligationKind::IrrefutableCase { .. }
-                            | ObligationKind::IntegerWidthPositive { .. }
-                            | ObligationKind::RecordIndexCompatibility { .. }
-                            | ObligationKind::TheoremRequirement { .. }
-                            | ObligationKind::CallRequirement { .. }
-                            | ObligationKind::CollectionRequirement { .. }
-                            | ObligationKind::OperationSafety { .. }
-                            | ObligationKind::AssemblyInstructionContract { .. }
-                            | ObligationKind::DataDomain { .. }
-                            | ObligationKind::ArrivalInvariant { .. }
-                            | ObligationKind::PublishedGuarantee { .. }
-                            | ObligationKind::CrashCoverage { .. }
-                            | ObligationKind::WellFoundedness { .. }
-                            | ObligationKind::RankComparison { .. } => equality::discharge(
-                                module,
-                                lowered,
-                                tables,
-                                graph,
-                                storage,
-                                row.created_at,
-                                obligation,
-                                clause,
-                                law_instances.instances,
-                                law_instances.identities,
-                                None,
-                                &mut storage.at_entry(references, tables),
-                            ),
-                        };
-                        identities.push(identity.map_err(|_| unproved.clone())?);
-                    }
-                    Ok(match <[_; 1]>::try_from(identities) {
-                        Ok([identity]) => Discharged::Identity(std::sync::Arc::new(identity)),
-                        Err(identities) => Discharged::Identities(std::sync::Arc::from(identities)),
-                    })
+                    discharge_identities(references, obligation, comparisons, unproved)
                 }
-                decided => decided,
+                verdict => verdict,
             }
         });
         decided[index] = Some(verdict);
@@ -1878,29 +1785,8 @@ fn check_prepared_machine(
                         }
                     }
                 }
-                Err(index) => {
-                    let item = &deferred_unique[index];
-                    decided[item.index] = Some(decide_indexed_discharged(
-                        &mut super::goals::DecisionContext {
-                            context,
-                            graph,
-                            tables,
-                            knowledge: &mut knowledge,
-                            id,
-                            activity,
-                            verified_goals: Some(&verified_goals),
-                        },
-                        super::goals::ObligationTarget {
-                            obligation: item.obligation,
-                            point: item.point,
-                            goal: item.goal.clone(),
-                            unreached,
-                        },
-                        call_witnesses,
-                        Some(&mut counterexamples),
-                        item.mode,
-                    ));
-                }
+                // Leave misses undecided for the general prover batch.
+                Err(index) => debug_assert!(decided[deferred_unique[index].index].is_none()),
             }
         }
         deferred_unique.retain(|item| decided[item.index].is_none());
@@ -2396,6 +2282,19 @@ fn check_prepared_machine(
                 dup_item.mode,
             );
             decided[dup_item.index] = Some(verdict);
+        }
+    }
+    // Resolve duplicates first so every identity proof belongs to its own obligation.
+    for (index, obligation, comparisons) in deferred_identity_fallbacks {
+        if let Some(Err(unproved)) = &decided[index]
+            && matches!(unproved.reason, RefusalReason::Unproved(_))
+        {
+            let verdict =
+                discharge_identities(references, obligation, comparisons, unproved.clone());
+            if verdict.is_ok() {
+                counterexamples.retain(|(entry, _)| *entry != obligation);
+            }
+            decided[index] = Some(verdict);
         }
     }
     for (index, obligation, range) in deferred_target_ranges {
@@ -4683,5 +4582,186 @@ mod storage_use_index_tests {
         for count in [5_000, 10_000] {
             compare_failures(count, 8);
         }
+    }
+}
+
+#[test]
+fn pure_calls_defer_arithmetic_and_require_identity_for_equal_results() {
+    let source = r#"
+machine opaque(value: u64) -> u64 reaches none { value }
+machine same(left: u64, right: u64) -> u64 requires left == right { left }
+machine entry(value: u64) -> u64 requires value < 100u64 {
+    let next: u64 = value + 1u64;
+    let after: u64 = next + 1u64;
+    let left: u64 = opaque(next);
+    let right: u64 = opaque(next);
+    same(left, right)
+}
+"#;
+    for valid in [true, false] {
+        let source = if valid {
+            source.to_owned()
+        } else {
+            source.replace("right: u64 = opaque(next)", "right: u64 = opaque(after)")
+        };
+        let lower = || {
+            let mut input = crate::test_pipeline::lower_entry_with_core(&source);
+            // Supply the selected pure operation equation at the Stage 06 boundary.
+            let callee = input
+                .module
+                .machines
+                .iter()
+                .find(|body| body.parameters.len() == 1 && body.requires.is_empty())
+                .unwrap();
+            let caller = input
+                .module
+                .machines
+                .iter()
+                .find(|body| body.parameters.len() == 1 && !body.requires.is_empty())
+                .unwrap();
+            let argument = callee.parameters[0];
+            let result = callee.result.scalar().unwrap();
+            let carrier = ClauseCarrier::Scalar(argument.scalar_type);
+            let statement = Proposition::DeclarationIdentity(ClauseIdentity {
+                values: vec![
+                    ClauseValue {
+                        carrier,
+                        operand: ClauseOperand::Scalar(ScalarTerm::value(
+                            argument.id,
+                            argument.scalar_type,
+                        )),
+                    },
+                    ClauseValue {
+                        carrier,
+                        operand: ClauseOperand::Application {
+                            declaration: semantic_vocabulary::ClauseDeclaration::Source {
+                                supplier: None,
+                                member: (1, 1),
+                            },
+                            arguments: vec![0],
+                        },
+                    },
+                    ClauseValue {
+                        carrier,
+                        operand: ClauseOperand::Scalar(ScalarTerm::value(
+                            result.id,
+                            result.scalar_type,
+                        )),
+                    },
+                ],
+                left: 1,
+                right: 2,
+            });
+            input
+                .tables
+                .machines
+                .get_mut(caller.id)
+                .unwrap()
+                .applied_operations
+                .push(terminal_check_tables::AppliedOperation {
+                    callee: callee.id,
+                    site: None,
+                    statement,
+                });
+            input
+        };
+        let mut input = lower();
+        let mut activity = ProofSearchActivity::default();
+        let result = crate::discharge(&mut input, &mut activity).unwrap();
+        let (id, tables) = input
+            .tables
+            .machines
+            .iter()
+            .find(|(_, tables)| {
+                tables.knowledge.iter().any(|(_, row)| {
+                    matches!(row.justification, Justification::CallCongruence { .. })
+                })
+            })
+            .expect("pure calls");
+        assert!(can_defer_obligations(tables, &activity, false));
+        let verdicts = &result.machines.get(id).unwrap().verdicts;
+        let mut arithmetic = Vec::new();
+        let mut comparisons = 0;
+        for (obligation, row) in tables.obligations.iter() {
+            let verdict = verdicts.get(obligation).unwrap();
+            if matches!(row.kind, ObligationKind::CallRequirement { .. }) {
+                comparisons += 1;
+                if valid {
+                    assert!(
+                        matches!(verdict, Ok(Discharged::Identity(_))),
+                        "{verdict:?}"
+                    );
+                } else {
+                    let refusal = verdict.as_ref().unwrap_err();
+                    assert!(matches!(refusal.reason, RefusalReason::Unproved(_)));
+                    assert_eq!(
+                        refusal.site.in_machine(),
+                        Some((id, Construct::Obligation(obligation)))
+                    );
+                }
+            } else {
+                assert!(verdict.is_ok(), "{verdict:?}");
+                if matches!(row.kind, ObligationKind::OperationSafety { .. }) {
+                    let Ok(Discharged::ProofEvidence(evidence)) = verdict else {
+                        panic!("missing arithmetic evidence")
+                    };
+                    arithmetic.push(DeferredObligation {
+                        index: arithmetic.len(),
+                        obligation,
+                        point: row.created_at,
+                        goal: evidence.goal.clone(),
+                        mode: EvidenceMode::OperationSafety,
+                    });
+                }
+            }
+        }
+        assert!(arithmetic.len() >= 2);
+        let graph = crate::Graph::new(id, input.module.machine(id).unwrap(), tables).unwrap();
+        let mut knowledge = KnowledgeIndex::new(&graph, tables).unwrap();
+        let context = semantic_vocabulary::PropositionContext::from_value_types(
+            tables.values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        // These wide overflow checks need the general prover. Exercise the
+        // same release-mode batch as publication with the retained goals.
+        let mut pending = Vec::new();
+        for item in arithmetic {
+            let outcome = decide_indexed_discharged_batched(
+                &mut super::goals::DecisionContext {
+                    context: &context,
+                    graph: &graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity: &mut activity,
+                    verified_goals: None,
+                },
+                super::goals::ObligationTarget {
+                    obligation: item.obligation,
+                    point: item.point,
+                    goal: item.goal,
+                    unreached: &[],
+                },
+                &[],
+                None,
+                item.mode,
+            )
+            .unwrap();
+            let BatchedObligationOutcome::Deferred { pending: proof, .. } = outcome else {
+                panic!("overflow proof must enter the verification batch")
+            };
+            pending.push(*proof);
+        }
+        let verified = super::verify_pending_batch(&context, id, &pending, &mut Default::default());
+        assert_eq!(verified.len(), pending.len());
+        assert!(verified.iter().all(Result::is_ok));
+        assert_eq!(comparisons, 1);
+        assert_eq!(
+            matches!(
+                crate::judge(Ok(lower())).unwrap(),
+                crate::RouteVerdict::Accepted(_)
+            ),
+            valid
+        );
     }
 }

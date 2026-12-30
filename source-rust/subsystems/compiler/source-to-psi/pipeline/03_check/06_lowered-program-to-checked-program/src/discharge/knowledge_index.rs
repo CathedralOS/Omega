@@ -131,6 +131,46 @@ pub(super) fn definition(
     }
 }
 
+/// Only an unconditional choice of assignments defines a join parameter.
+/// Guards, mixed targets and recurrences remain ordinary constraints.
+fn join_definition(
+    graph: &Graph,
+    tables: &MachineTables,
+    row: &terminal_check_tables::values::KnowledgeRow,
+) -> Option<ValueId> {
+    let Justification::BlockInvariant { block } = row.justification else {
+        return None;
+    };
+    if row.available_from != ProgramPoint::BlockEntry(block) || graph.in_cycle(block).ok()? {
+        return None;
+    }
+    let facts = &tables.propositions;
+    let terminal_check_tables::FactView::Disjunction(arms) = facts.view(row.proposition)? else {
+        return None;
+    };
+    let (first, rest) = arms.split_first()?;
+    let parameter = facts.equal_lhs_value_not_in_rhs(*first)?;
+    let owns_parameter = |value| {
+        matches!(
+            tables.values.get(value).map(|entry| entry.origin),
+            Some(terminal_check_tables::values::ValueOrigin::BlockParameter { block: owner, .. }) if owner == block
+        )
+    };
+    let (inputs, complete) = facts.value_inputs(row.proposition)?;
+    if !complete
+        || !owns_parameter(parameter)
+        || inputs
+            .iter()
+            .any(|&value| value != parameter && owns_parameter(value))
+        || !rest
+            .iter()
+            .all(|&arm| facts.equal_lhs_value_not_in_rhs(arm) == Some(parameter))
+    {
+        return None;
+    }
+    Some(parameter)
+}
+
 pub(crate) enum NarrowedKnowledge<Assumption = Proposition, Axiom = Proposition> {
     Narrowed(Hypotheses<Assumption, Axiom>),
     All(Hypotheses<Assumption, Axiom>),
@@ -166,7 +206,15 @@ const ROW_FLAG_CPU_SUPPORTS: u8 = 1 << 0;
 const ROW_FLAG_IS_AXIOM: u8 = 1 << 1;
 const ROW_FLAG_IS_INCOMPLETE: u8 = 1 << 2;
 
+#[derive(Default)]
+struct RowLink {
+    row: u32,
+    next: arena::Handle<RowLink>,
+}
+
 struct IndexedRow {
+    defined: u32,
+    next_in_block: u32,
     id: KnowledgeId,
     fact: terminal_check_tables::PropId,
     available_from: ProgramPoint,
@@ -192,6 +240,8 @@ impl IndexedRow {
 
 #[derive(Clone, Copy)]
 struct IndexedBlock {
+    first_extra: u32,
+    last_extra: u32,
     block_rows: (u32, u32),
     edge_target_rows: (u32, u32),
     strict_dom_block_count: usize,
@@ -200,6 +250,8 @@ struct IndexedBlock {
 
 #[derive(Clone, Copy)]
 struct IndexedValue {
+    constrained: bool,
+    extra: arena::Handle<RowLink>,
     id: ValueId,
     direct_rows: (u32, u32),
     cone_rows: (u32, u32),
@@ -207,6 +259,7 @@ struct IndexedValue {
 
 #[derive(Clone, Copy)]
 struct IndexedCaseSubject {
+    extra: arena::Handle<RowLink>,
     subject_row: u32,
     direct_rows: (u32, u32),
 }
@@ -285,6 +338,7 @@ pub(crate) struct SharedKnowledgeIndex {
     row_cases: Vec<u32>,
     always_kept: Vec<u32>,
     extra_rows: Vec<u32>,
+    links: arena::Arena<RowLink>,
     has_incomplete_rows: bool,
 }
 
@@ -423,7 +477,6 @@ impl NarrowingWalk<'_> {
     }
 
     /// Follows pending values and case subjects until no reachable row is left.
-    /// Appended rows are missing from the adjacency, so they are scanned between rounds.
     fn follow(&self, scratch: &mut NarrowingScratch) -> Checked<()> {
         let use_order = (
             self.use_point.dominance.traversal_start(),
@@ -440,13 +493,19 @@ impl NarrowingWalk<'_> {
                 let entries = &self.value_rows[start as usize..end as usize];
                 let limit = entries
                     .partition_point(|entry| (entry.traversal_start, entry.position) <= use_order);
-                for entry in &entries[..limit] {
-                    if scratch.considered_rows.mark(entry.row_idx)
-                        && self.dominates(entry.row_idx)?
-                    {
-                        scratch.keep(entry.row_idx);
-                        scratch.reach_values(self.shared.row_values(entry.row_idx));
-                        scratch.reach_cases(self.shared.row_cases(entry.row_idx));
+                for row in entries[..limit].iter().map(|entry| entry.row_idx).chain(
+                    self.shared.linked_rows(indexed.extra).filter(|&row| {
+                        let defined = self.shared.rows[row as usize].defined;
+                        !self.use_cone
+                            || defined == u32::MAX
+                            || defined == value
+                            || self.shared.values[defined as usize].constrained
+                    }),
+                ) {
+                    if scratch.considered_rows.mark(row) && self.dominates(row)? {
+                        scratch.keep(row);
+                        scratch.reach_values(self.shared.row_values(row));
+                        scratch.reach_cases(self.shared.row_cases(row));
                     }
                 }
             }
@@ -456,32 +515,19 @@ impl NarrowingWalk<'_> {
                 let entries = &self.shared.case_rows[start as usize..end as usize];
                 let limit = entries
                     .partition_point(|entry| (entry.traversal_start, entry.position) <= use_order);
-                for entry in &entries[..limit] {
-                    if scratch.considered_rows.mark(entry.row_idx)
-                        && self.dominates(entry.row_idx)?
-                    {
-                        scratch.keep(entry.row_idx);
-                        scratch.reach_values(self.shared.row_values(entry.row_idx));
-                        scratch.reach_cases(self.shared.row_cases(entry.row_idx));
+                for row in entries[..limit].iter().map(|entry| entry.row_idx).chain(
+                    self.shared.linked_rows(indexed.extra).filter(|&row| {
+                        let defined = self.shared.rows[row as usize].defined;
+                        !self.use_cone
+                            || defined == u32::MAX
+                            || self.shared.values[defined as usize].constrained
+                    }),
+                ) {
+                    if scratch.considered_rows.mark(row) && self.dominates(row)? {
+                        scratch.keep(row);
+                        scratch.reach_values(self.shared.row_values(row));
+                        scratch.reach_cases(self.shared.row_cases(row));
                     }
-                }
-            }
-            for &row_idx in &self.shared.extra_rows {
-                if self.shared.rows[row_idx as usize].is_incomplete()
-                    || scratch.considered_rows.is_marked(row_idx)
-                {
-                    continue;
-                }
-                let values = self.shared.row_values(row_idx);
-                let cases = self.shared.row_cases(row_idx);
-                if !scratch.reaches_any(values) && !scratch.reaches_any_case(cases) {
-                    continue;
-                }
-                scratch.considered_rows.mark(row_idx);
-                if self.dominates(row_idx)? {
-                    scratch.keep(row_idx);
-                    scratch.reach_values(values);
-                    scratch.reach_cases(cases);
                 }
             }
         }
@@ -1020,4 +1066,126 @@ machine entry(flag: bool8) -> u64 {
     assert!(hypotheses_case.assumption_rows.contains(&row_case_a1));
     assert!(hypotheses_case.assumption_rows.contains(&row_case_a2));
     assert!(!hypotheses_case.assumption_rows.contains(&row_case_b1));
+}
+
+#[test]
+fn appended_join_choices_stay_directed_until_constrained_and_reach_the_trail() {
+    use terminal_check_tables::values::{KnowledgeRow, ValueOrigin};
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        r#"
+machine entry(first: u64, second: u64, flag: bool8) -> u64 {
+    transition flag { true -> choose(first), false -> choose(second) }
+    machine choose(chosen: u64) -> u64 { chosen }
+}
+"#,
+    );
+    crate::discharge(&mut input, &mut ProofSearchActivity::default()).unwrap();
+    let machine = input
+        .module
+        .machines
+        .iter()
+        .max_by_key(|body| body.blocks.len())
+        .unwrap();
+    let tables = input.tables.machines.get_mut(machine.id).unwrap();
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    // Trivial source joins can be folded away. Model the two incoming
+    // scalar choices explicitly in the same table the index consumes.
+    let block = machine.blocks.last().unwrap().id;
+    let scalar_type = machine.parameters[0].scalar_type;
+    let mut add_parameter = |position| {
+        let id = tables.values.push(terminal_check_tables::values::ValueRow {
+            scalar_type,
+            origin: ValueOrigin::BlockParameter { block, position },
+            rigid: None,
+        });
+        ScalarTerm::value(id, scalar_type)
+    };
+    let parameter = add_parameter(0);
+    let sibling = add_parameter(1);
+    let formal = |position: usize| {
+        let argument = machine.parameters[position];
+        ScalarTerm::value(argument.id, argument.scalar_type)
+    };
+    let first = formal(0);
+    let second = formal(1);
+    let point = ProgramPoint::BlockEntry(block);
+    let choice = Proposition::Disjunction(vec![
+        Proposition::Equal(parameter.clone(), first.clone()),
+        Proposition::Equal(parameter.clone(), second.clone()),
+    ]);
+    let sibling_choice = Proposition::Disjunction(vec![
+        Proposition::Equal(sibling.clone(), first.clone()),
+        Proposition::Equal(sibling, second.clone()),
+    ]);
+    let bound = Proposition::LessThan(parameter.clone(), second.clone());
+    let reverse = Proposition::LessThan(second.clone(), parameter.clone());
+    let context = PropositionContext::from_value_types(
+        tables.values.iter().map(|(id, row)| (id, row.scalar_type)),
+    )
+    .unwrap();
+    // Isolate the join from other facts inferred during discharge.
+    tables.knowledge = Default::default();
+    let seed = Proposition::Equal(first.clone(), first.clone());
+    let append = |tables: &mut MachineTables, goal: &Proposition| {
+        tables.knowledge.push(KnowledgeRow {
+            proposition: tables.propositions.intern_ref(goal),
+            available_from: point,
+            justification: Justification::BlockInvariant { block },
+            premises: Vec::new(),
+        })
+    };
+    append(tables, &seed);
+    let mut index = KnowledgeIndex::new(&graph, tables).unwrap();
+    let choice_id = append(tables, &choice);
+    assert!(
+        index
+            .try_push_block_entry_row(&graph, tables, block, choice_id)
+            .unwrap()
+    );
+    let sibling_id = append(tables, &sibling_choice);
+    assert!(
+        index
+            .try_push_block_entry_row(&graph, tables, block, sibling_id)
+            .unwrap()
+    );
+    let cone = |index: &mut KnowledgeIndex, tables: &MachineTables, goal: &Proposition| match index
+        .narrowed_cone(&graph, tables, machine.id, Construct::Machine, point, goal)
+        .unwrap()
+    {
+        NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows.assumption_rows,
+    };
+    let mut rebuilt = KnowledgeIndex::new(&graph, tables).unwrap();
+    for current in [&mut index, &mut rebuilt] {
+        assert!(!cone(current, tables, &seed).contains(&choice_id));
+        let relevant = cone(current, tables, &choice);
+        assert!(relevant.contains(&choice_id));
+        assert!(!relevant.contains(&sibling_id));
+    }
+    let bound_id = append(tables, &bound);
+    for current in [&mut index, &mut rebuilt] {
+        assert!(
+            current
+                .try_push_block_entry_row(&graph, tables, block, bound_id)
+                .unwrap()
+        );
+        let rows = cone(current, tables, &seed);
+        assert!(rows.contains(&choice_id) && rows.contains(&bound_id));
+    }
+    let hits = index
+        .shared
+        .verify_trail(
+            &mut Default::default(),
+            &context,
+            &graph,
+            tables,
+            vec![
+                (point, &choice, None),
+                (point, &bound, None),
+                (point, &reverse, None),
+            ],
+        )
+        .unwrap();
+    let verified = |index| hits.iter().flatten().any(|hit| hit.index == index);
+    assert!(verified(0) && verified(1));
+    assert!(!verified(2));
 }
