@@ -104,6 +104,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use read_file.omg as input;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use project_build/inputs/profiles.omg;
+use project_build/inputs/stdlib_bundle.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use {compiler_facade}/source/parse_diagnostics.omg;
@@ -10167,7 +10168,7 @@ machine emit_source(
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -10224,7 +10225,7 @@ machine emit_source_with_emission(
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -10271,11 +10272,24 @@ machine emit_source_with_emission(
                             let ok: bool8 = match portable {
                                 true -> {
                                     mutable no_image: [u8; 0] = [];
+                                    emission.certificates = match omit_proof_certificates {
+                                        true -> |executable|::ProofCertificates::Omit,
+                                        false ->
+                                            match blocks? |stdlib_bundle|::compute_compiler_identity() {
+                                                |stdlib_bundle|::RawCompilerIdentity::Known { digest } ->
+                                                    |executable|::ProofCertificates::Include { compiler_identity: digest },
+                                                |stdlib_bundle|::RawCompilerIdentity::Unavailable -> |executable|::ProofCertificates::MissingIdentity
+                                            }
+                                    };
+                                    let checked: @|frontend|::Stage06Workspace = match project.bound.machine_id != 0 {
+                                        true -> bound_checked,
+                                        false -> workspace
+                                    };
                                     let product: |executable|::Outcome = |executable|::finish_staged_application(
                                         staged,
                                         slot,
                                         true,
-                                        omit_proof_certificates,
+                                        checked,
                                         @mutable policy_storage,
                                         emission,
                                         artifact_buffer,
@@ -10414,7 +10428,7 @@ machine emit_native_source(
                 staged,
                 slot,
                 false,
-                false,
+                workspace,
                 installed_policy,
                 emission,
                 artifact_buffer,

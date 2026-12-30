@@ -1,0 +1,142 @@
+use {psi_artifact_codec}/envelope.omg;
+use {psi_artifact_codec}/proof_ledger.omg as ledger;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// The catalog reader has no unpack buffers. Authenticate the complete modular
+// ledger first, then give the catalog reader the prefix and remaining budget.
+public data CatalogInput [copy] {
+    length: u64;
+    machine_count: u64;
+    limits: |closed|::PsiLoadLimits;
+}
+
+public machine catalog_input(
+    artifact: @[u8],
+    limits: |closed|::PsiLoadLimits
+) -> CatalogInput
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inspected: |envelope|::EnvelopeLedgerInspect = |envelope|::envelope_inspect_ledger(artifact, limits);
+    let sizes: |ledger|::LedgerVerifySizes = inspected.ledger_sizes;
+    let start: u64 = inspected.semantic_start;
+    let size: u64 = inspected.semantic_len;
+    let outcome: CatalogInput = match {
+        // Let the normal reader report framing errors on the original bytes.
+        !inspected.has_ledger || sizes.is_stdlib -> CatalogInput { length: artifact.length, limits: limits, .. },
+        inspected.status != |envelope|::ENV_OK || sizes.status != |ledger|::LEDGER_INSPECT_OK || sizes.machine_count == 0 -> CatalogInput { .. },
+        inspected.prefix_offset >= artifact.length || start > artifact.length || size > artifact.length - start || sizes.rows_needed > limits.work_units ->
+            CatalogInput { .. },
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(sizes.rows_needed) {
+                |dynamic_buffer|::CreateOutcome::Failed -> CatalogInput { .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                    mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move owned;
+                    let input: CatalogInput = unpack(
+                        artifact,
+                        inspected.prefix_offset,
+                        @artifact[start..start + size],
+                        sizes,
+                        limits,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows)
+                    );
+                    |dynamic_buffer|::release::<u8>(move rows);
+                    input
+                }
+            }
+    };
+    outcome
+}
+
+machine unpack(
+    artifact: @[u8],
+    prefix_length: u64,
+    semantic: @[u8],
+    sizes: |ledger|::LedgerVerifySizes,
+    limits: |closed|::PsiLoadLimits,
+    rows: @mutable [u8]
+) -> CatalogInput
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable account: |closed|::LoadAccount = |closed|::LoadAccount { limit: limits.work_units, .. };
+    let info: |ledger|::UnpackedModularLedger = match |dynamic_buffer|::allocate_zeroed::<u32>(sizes.dictionary_slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |ledger|::UnpackedModularLedger { status: |ledger|::LEDGER_INSPECT_RESOURCE_LIMIT, .. },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_dictionary } -> {
+            mutable dictionary: |dynamic_buffer|::DynamicBuffer<u32> = move owned_dictionary;
+            let result: |ledger|::UnpackedModularLedger = match |dynamic_buffer|::allocate_zeroed::<u32>(sizes.model_slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |ledger|::UnpackedModularLedger { status: |ledger|::LEDGER_INSPECT_RESOURCE_LIMIT, .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_model } -> {
+                    mutable model: |dynamic_buffer|::DynamicBuffer<u32> = move owned_model;
+                    let header: |ledger|::UnpackedModularLedger = |ledger|::unpack_modular_ledger(
+                        artifact,
+                        prefix_length,
+                        semantic,
+                        @mutable account,
+                        rows,
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable dictionary),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable model)
+                    );
+                    |dynamic_buffer|::release::<u32>(move model);
+                    header
+                }
+            };
+            |dynamic_buffer|::release::<u32>(move dictionary);
+            result
+        }
+    };
+    let used: u64 = account.used;
+    let budget: u64 = limits.work_units;
+    let outcome: CatalogInput = match {
+        used > budget -> CatalogInput { .. },
+        info.status != |ledger|::LEDGER_INSPECT_OK || info.unpacked_len > rows.length -> CatalogInput { .. },
+        !verify_seals(@rows[..info.unpacked_len], @info) -> CatalogInput { .. },
+        _ -> {
+            mutable remaining: |closed|::PsiLoadLimits = limits;
+            remaining.work_units = budget -| used;
+            CatalogInput {
+                length: prefix_length,
+                machine_count: info.machine_count,
+                limits: remaining
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_seals(
+    rows: @[u8],
+    info: @|ledger|::UnpackedModularLedger
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> false,
+        |pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move owned;
+            let core: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable storage);
+            let valid: bool8 = match |dynamic_buffer|::allocate_zeroed::<|oracle|::ByteSpan>(info.pool_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_spans } -> {
+                    mutable spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move owned_spans;
+                    mutable handles: [u32; 0] = [];
+                    let verified: bool8 = core.length == 1 && |ledger|::verify_unpacked_modular_ledger(
+                        rows,
+                        info,
+                        @mutable core[0],
+                        @mutable handles[..],
+                        |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable spans)
+                    ) in |ledger|::Status::Valid;
+                    |dynamic_buffer|::release::<|oracle|::ByteSpan>(move spans);
+                    verified
+                }
+            };
+            |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move storage);
+            valid
+        }
+    };
+    outcome
+}
