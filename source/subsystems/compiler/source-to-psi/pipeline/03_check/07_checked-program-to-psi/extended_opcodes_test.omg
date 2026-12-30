@@ -4282,9 +4282,10 @@ public machine test_closed_callback_direct_alias_and_forwarding_twins()
     // Negative twin 3: a second target that can crash violates the closed formal.
     check(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredCrashRoute>(
         @mutable program.crash_routes,
-        |lowered_program|::LoweredCrashRoute { machine_id: 2u32, .. }
+        |lowered_program|::LoweredCrashRoute { machine_id: 2u32, cause: |lowered_program|::CRASH_TRAP, unconditional: true, .. }
     ));
     program.crash_route_count = 1u64;
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |callbacks|::reset(@mutable arenas.callbacks, 5u64);
     check(!|callbacks|::collect(@types, @program, @mutable arenas.callbacks, 0u64));
 
@@ -7083,6 +7084,7 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
                 ..
             };
             program.crash_route_count = 1u64;
+            |lowered_program|::rebuild_crash_route_index(@mutable program);
         },
         false -> {
             crash Trap;
@@ -11156,6 +11158,7 @@ public machine test_untyped_float_and_unknown_crash_route_twins()
     check(!|scalar_operations|::proved_arithmetic(@program, @verdict, 0u64));
 
     // 2. CrashCondition::Unknown on non-guaranteed guarded routes.
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredMachine>(@mutable program.machines, 2u64));
     program.machine_count = 2u32;
     _ = |lowered_program|::set_crash_routes_at(
         @mutable program,
@@ -11169,11 +11172,14 @@ public machine test_untyped_float_and_unknown_crash_route_twins()
     );
     _ = |lowered_program|::set_crash_conditions_at(@mutable program, 0u64, |lowered_program|::CrashCondition::Unknown);
     program.crash_route_count = 1u64;
+    let unindexed: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 1u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
+    check(unindexed.invalid);
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     let unknown_ok: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 1u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
     check(!unknown_ok.invalid && unknown_ok.mask == |scalar_body|::CRASH_MASK_TRAP && !unknown_ok.guaranteed);
 
     // Negative twin: guaranteed non-unconditional route still fails closed on its owning machine,
-    // while another machine (id=2) does not spuriously fail on machine 1's route during scan_linear.
+    // while another machine (id=2) does not spuriously fail on machine 1's route.
     _ = |lowered_program|::set_crash_routes_at(
         @mutable program,
         0u64,
@@ -11184,6 +11190,7 @@ public machine test_untyped_float_and_unknown_crash_route_twins()
             guaranteed: true
         }
     );
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     let guaranteed_bad: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 1u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
     check(guaranteed_bad.invalid);
     let sibling_clean: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 2u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
@@ -13674,9 +13681,10 @@ public machine test_s07_tail_t4d_dynamic_callback_targets_twins()
             // into a plain_closed dynamic callback formal fails closed.
             check(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredCrashRoute>(
                 @mutable program.crash_routes,
-                |lowered_program|::LoweredCrashRoute { machine_id: 4u32, .. }
+                |lowered_program|::LoweredCrashRoute { machine_id: 4u32, cause: |lowered_program|::CRASH_TRAP, unconditional: true, .. }
             ));
             program.crash_route_count = 1u64;
+            |lowered_program|::rebuild_crash_route_index(@mutable program);
             check(|dynamic_buffer|::push_in_place::<|lowered_program|::CallbackEdge>(
                 @mutable program.callback_edges,
                 |lowered_program|::CallbackEdge { target: 10u32, formal: 1u32, selected: 40u32 }

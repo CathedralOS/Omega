@@ -804,11 +804,11 @@ public machine narrow_boundary_result(
             let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
             let width: u64 = integer_bit_width(typed, type_id);
             let scalar_ok: bool8 = (kind == |typed_syntax_side_table|::TY_KIND_INT && width > 0u64 && width <= 64u64) || (!is_ne && kind == |typed_syntax_side_table|::TY_KIND_BOOL);
-            match scalar_ok && program.boundary_result_range_count <= program.boundary_result_ranges.length {
+            match scalar_ok && |lowered_program|::boundary_result_range_index_ready(program) {
                 false -> false,
                 true -> {
                     let count: u64 = program.boundary_result_range_count;
-                    let found_slot: u64 = find_slot(program, member, 0u64, count);
+                    let found_slot: u64 = find_indexed(program, member, |lowered_program|::first_boundary_result_range_for_member(program, member), count, count);
                     let brs: @[|lowered_program|::BoundaryResultRange] = |lowered_program|::boundary_result_ranges_slice(program);
                     let prior: |lowered_program|::EntryRange = match found_slot < count && found_slot < brs.length {
                         true -> brs[found_slot].range,
@@ -841,63 +841,29 @@ public machine narrow_boundary_result(
     };
     outcome
 
-    machine find_slot(
+    machine find_indexed(
         program: @|lowered_program|::LoweredProgram,
         member: u32,
-        index: u64,
-        limit: u64
+        slot_one_based: u64,
+        best: u64,
+        budget: u64
     ) -> u64
-        requires index <= limit && limit <= program.boundary_result_ranges.length
+        terminates by budget
     {
-        let outcome: u64 = match index == 0u64 && limit == program.boundary_result_range_count && |lowered_program|::boundary_result_range_index_ready(program) {
-            true -> find_indexed(program, member, |lowered_program|::first_boundary_result_range_for_member(program, member), limit, limit),
-            false -> find_linear(program, member, index, limit)
+        let outcome: u64 = match {
+            slot_one_based == 0u64 -> best,
+            budget == 0u64 || slot_one_based > program.boundary_result_range_count || slot_one_based > program.boundary_result_ranges.length ->
+                program.boundary_result_range_count +| 1u64,
+            _ -> {
+                let slot: u64 = slot_one_based - 1u64;
+                let next_best: u64 = match |lowered_program|::boundary_result_ranges_at(program, slot).member == member && slot < best {
+                    true -> slot,
+                    false -> best
+                };
+                find_indexed(program, member, |lowered_program|::next_boundary_result_range_for_member(program, slot_one_based), next_best, budget - 1u64)
+            }
         };
         outcome
-
-        machine find_indexed(
-            program: @|lowered_program|::LoweredProgram,
-            member: u32,
-            slot_one_based: u64,
-            best: u64,
-            budget: u64
-        ) -> u64
-            terminates by budget
-        {
-            let outcome: u64 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_result_range_count || slot_one_based > program.boundary_result_ranges.length {
-                true -> best,
-                false -> {
-                    let slot: u64 = slot_one_based - 1u64;
-                    let next_best: u64 = match |lowered_program|::boundary_result_ranges_at(program, slot).member == member && slot < best {
-                        true -> slot,
-                        false -> best
-                    };
-                    find_indexed(program, member, |lowered_program|::next_boundary_result_range_for_member(program, slot_one_based), next_best, budget - 1u64)
-                }
-            };
-            outcome
-        }
-
-        machine find_linear(
-            program: @|lowered_program|::LoweredProgram,
-            member: u32,
-            index: u64,
-            limit: u64
-        ) -> u64
-            requires index <= limit && limit <= program.boundary_result_ranges.length
-            terminates by limit - index
-        {
-            let outcome: u64 = match index >= limit {
-                true -> limit,
-                false -> {
-                    match |lowered_program|::boundary_result_ranges_at(program, index).member == member {
-                        true -> index,
-                        false -> find_linear(program, member, index + 1u64, limit)
-                    }
-                }
-            };
-            outcome
-        }
     }
 }
 

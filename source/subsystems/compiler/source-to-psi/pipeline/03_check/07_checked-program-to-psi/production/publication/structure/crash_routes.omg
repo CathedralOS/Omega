@@ -80,19 +80,11 @@ machine declared_crashes(
     index: u64,
     routes: DeclaredCrashes
 ) -> DeclaredCrashes {
-    let route_limit: u64 = match program.crash_route_count <= program.crash_routes.length {
-        true -> program.crash_route_count,
-        false -> program.crash_routes.length
-    };
+    let route_limit: u64 = program.crash_route_count;
     let outcome: DeclaredCrashes = match index == 0u64 && machine_id > 0u64 && machine_id <= program.machines.length && machine_id <= 4294967295u64
             && |lowered_ir|::crash_route_index_ready(program, false) {
-        true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, route_limit, route_limit),
-        false -> {
-            match index > route_limit {
-                true -> DeclaredCrashes { invalid: true, .. },
-                false -> scan_linear(program, machine_id, index, route_limit, routes)
-            }
-        }
+        true -> walk_chain(program, machine_id, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, route_limit, route_limit),
+        false -> DeclaredCrashes { invalid: true, .. }
     };
     outcome
 
@@ -132,6 +124,7 @@ machine declared_crashes(
 
     machine walk_chain(
         program: @|lowered_ir|::LoweredProgram,
+        machine_id: u64,
         slot_one_based: u64,
         routes: DeclaredCrashes,
         route_limit: u64,
@@ -146,39 +139,12 @@ machine declared_crashes(
                 let slot: u64 = slot_one_based - 1u64;
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
                 let updated: DeclaredCrashes = include_route(routes, route);
-                match !route_permitted(program, slot, route) || updated.invalid {
+                match (route.machine_id as u64) != machine_id || !route_permitted(program, slot, route) || updated.invalid {
                     true -> DeclaredCrashes { invalid: true, .. },
                     false -> {
                         let next_slot: u64 = |lowered_ir|::next_crash_route_for_machine(program, slot_one_based);
-                        walk_chain(program, next_slot, updated, route_limit, fuel - 1u64)
+                        walk_chain(program, machine_id, next_slot, updated, route_limit, fuel - 1u64)
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        program: @|lowered_ir|::LoweredProgram,
-        machine_id: u64,
-        index: u64,
-        route_limit: u64,
-        routes: DeclaredCrashes
-    ) -> DeclaredCrashes
-        requires index <= route_limit
-        terminates by route_limit - index
-    {
-        let outcome: DeclaredCrashes = match {
-            index == program.crash_route_count || routes.invalid -> routes,
-            index >= route_limit -> DeclaredCrashes { invalid: true, .. },
-            _ -> {
-                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
-                let updated: DeclaredCrashes = include_route(routes, route);
-                match {
-                    route.machine_id == 0 || route.machine_id > program.machine_count -> DeclaredCrashes { invalid: true, .. },
-                    route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, route_limit, routes),
-                    !route_permitted(program, index, route) || updated.invalid -> DeclaredCrashes { invalid: true, .. },
-                    _ -> scan_linear(program, machine_id, index + 1, route_limit, updated)
                 }
             }
         };
@@ -526,44 +492,26 @@ public machine resolve_crash_guards(
 ) -> ResolvedCrashGuards {
     let empty: ResolvedCrashGuards = ResolvedCrashGuards { .. };
     let machine_id: u64 = machine_slot +| 1u64;
-    let route_limit: u64 = match program.crash_route_count <= program.crash_routes.length {
-        true -> program.crash_route_count,
-        false -> program.crash_routes.length
-    };
+    let route_limit: u64 = program.crash_route_count;
     let outcome: ResolvedCrashGuards = match {
-        machine_slot >= program.machines.length || machine_id > 4294967295u64 || route_limit == 0u64 || forwarded_callback_target(program, machine_slot) != 0u32 ->
+        machine_slot >= program.machines.length || machine_id > 4294967295u64 || route_limit == 0u64
+            || !|lowered_ir|::crash_route_index_ready(program, false) || forwarded_callback_target(program, machine_slot) != 0u32 ->
             empty,
         _ -> {
-            let acc: GuardAccumulator = match |lowered_ir|::crash_route_index_ready(program, false) {
-                true ->
-                    walk_guard_chain(
-                        program,
-                        |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32),
-                        param_start,
-                        param_count,
-                        first_scalar,
-                        scalar_count,
-                        arenas,
-                        input,
-                        route_limit,
-                        route_limit,
-                        GuardAccumulator { .. }
-                    ),
-                false ->
-                    scan_guards_linear(
-                        program,
-                        machine_id,
-                        0u64,
-                        route_limit,
-                        param_start,
-                        param_count,
-                        first_scalar,
-                        scalar_count,
-                        arenas,
-                        input,
-                        GuardAccumulator { .. }
-                    )
-            };
+            let acc: GuardAccumulator = walk_guard_chain(
+                program,
+                machine_id,
+                |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32),
+                param_start,
+                param_count,
+                first_scalar,
+                scalar_count,
+                arenas,
+                input,
+                route_limit,
+                route_limit,
+                GuardAccumulator { .. }
+            );
             ResolvedCrashGuards {
                 trap: match !acc.trap_unconditional && acc.trap_count == 1u64 {
                     true -> acc.trap,
@@ -580,6 +528,7 @@ public machine resolve_crash_guards(
 
     machine walk_guard_chain(
         program: @|lowered_ir|::LoweredProgram,
+        machine_id: u64,
         slot_one_based: u64,
         param_start: u64,
         param_count: u64,
@@ -594,77 +543,42 @@ public machine resolve_crash_guards(
         terminates by fuel
     {
         let outcome: GuardAccumulator = match {
-            slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > route_limit -> acc,
+            slot_one_based == 0u64 -> acc,
+            fuel == 0u64 || slot_one_based > route_limit -> GuardAccumulator { .. },
             _ -> {
                 let slot: u64 = slot_one_based - 1u64;
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
-                let next_acc: GuardAccumulator = accumulate_guard_route(
-                    program,
-                    slot,
-                    route,
-                    param_start,
-                    param_count,
-                    first_scalar,
-                    scalar_count,
-                    arenas,
-                    input,
-                    acc
-                );
-                walk_guard_chain(
-                    program,
-                    |lowered_ir|::next_crash_route_for_machine(program, slot_one_based),
-                    param_start,
-                    param_count,
-                    first_scalar,
-                    scalar_count,
-                    arenas,
-                    input,
-                    route_limit,
-                    fuel - 1u64,
-                    next_acc
-                )
-            }
-        };
-        outcome
-    }
-
-    machine scan_guards_linear(
-        program: @|lowered_ir|::LoweredProgram,
-        machine_id: u64,
-        index: u64,
-        route_limit: u64,
-        param_start: u64,
-        param_count: u64,
-        first_scalar: u64,
-        scalar_count: u64,
-        arenas: @|arenas_mod|::Stage07TranslationArenas,
-        input: @|canonical_publish|::CanonicalPublishInput,
-        acc: GuardAccumulator
-    ) -> GuardAccumulator
-        requires index <= route_limit
-        terminates by route_limit - index
-    {
-        let outcome: GuardAccumulator = match index == route_limit {
-            true -> acc,
-            false -> {
-                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
-                let next_acc: GuardAccumulator = match route.machine_id as u64 == machine_id {
-                    true -> accumulate_guard_route(program, index, route, param_start, param_count, first_scalar, scalar_count, arenas, input, acc),
-                    false -> acc
-                };
-                scan_guards_linear(
-                    program,
-                    machine_id,
-                    index + 1u64,
-                    route_limit,
-                    param_start,
-                    param_count,
-                    first_scalar,
-                    scalar_count,
-                    arenas,
-                    input,
-                    next_acc
-                )
+                match (route.machine_id as u64) == machine_id {
+                    false -> GuardAccumulator { .. },
+                    true -> {
+                        let next_acc: GuardAccumulator = accumulate_guard_route(
+                            program,
+                            slot,
+                            route,
+                            param_start,
+                            param_count,
+                            first_scalar,
+                            scalar_count,
+                            arenas,
+                            input,
+                            acc
+                        );
+                        walk_guard_chain(
+                            program,
+                            machine_id,
+                            |lowered_ir|::next_crash_route_for_machine(program, slot_one_based),
+                            param_start,
+                            param_count,
+                            first_scalar,
+                            scalar_count,
+                            arenas,
+                            input,
+                            route_limit,
+                            fuel - 1u64,
+                            next_acc
+                        )
+                    }
+                }
             }
         };
         outcome
