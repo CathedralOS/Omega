@@ -3,6 +3,12 @@
 
 use candidate_driver.omg;
 use inspect_driver.omg;
+use lock_audit_bridge.omg;
+use {package_manager_lockfile_primitives}/lockfile.omg;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg;
+use {package_manager_subject_text_framing}/source_closure_wire.omg;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
+use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg;
 use {package_manager_review_candidate}/bundled_review_store.omg;
 use {package_manager_review_candidate}/candidate.omg;
 use {package_manager_review_candidate}/records/review_set.omg;
@@ -1417,6 +1423,468 @@ public machine test_inspect_driver_sole_review_document_recovery_and_refusals()
 
             |inspect_driver|::inspect_scratch_release(move scratch);
             require_true(pos_ok && tampered_refused && comp_refused && unres_refused && token_refused && crlf_refused && limit_refused);
+        }
+    };
+}
+
+// =========================================================================
+// 7. Lockfile v4 -> inspect_driver audit bridge (`lock_audit_bridge.omg`)
+//    Positive multi-target / filtered / missing-lock + 5 fail-closed negative twins
+// =========================================================================
+
+machine make_test_wire_span(
+    offset: u64,
+    length: u64
+) -> |source_closure_wire|::WireSpan
+    reaches none
+{
+    |source_closure_wire|::WireSpan { offset: offset, length: length }
+}
+
+machine encode_test_source_closure(
+    target_id: u64,
+    content_seed: u8,
+    include_edge: bool8,
+    output: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output.length
+{
+    let text_pool: @[u8] = "apphelperdep";
+    let app_name: |source_closure_wire|::WireSpan = make_test_wire_span(0u64, 3u64);
+    let helper_name: |source_closure_wire|::WireSpan = make_test_wire_span(3u64, 6u64);
+    let dep_alias: |source_closure_wire|::WireSpan = make_test_wire_span(9u64, 3u64);
+
+    let ws_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
+        kind: |source_closure_wire|::LINEAGE_WORKSPACE,
+        digest: make_digest32(0x11u8),
+        ..
+    };
+    let bundled_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
+        kind: |source_closure_wire|::LINEAGE_BUNDLED,
+        digest: make_digest32(0x22u8),
+        field_a: helper_name,
+        ..
+    };
+    let app_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
+        key: |source_closure_wire|::WirePackageKey { name: app_name, lineage: ws_lineage },
+        resolution: |source_closure_wire|::WireResolution {
+            kind: |source_closure_wire|::RES_WORKSPACE,
+            content: make_digest32(content_seed),
+            ..
+        }
+    };
+    let helper_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
+        key: |source_closure_wire|::WirePackageKey { name: helper_name, lineage: bundled_lineage },
+        resolution: |source_closure_wire|::WireResolution {
+            kind: |source_closure_wire|::RES_BUNDLED,
+            content: make_digest32(0x44u8),
+            ..
+        }
+    };
+    let dep_req: |source_closure_wire|::WireDepRequest = |source_closure_wire|::WireDepRequest {
+        kind: |source_closure_wire|::DEP_REQ_BUNDLED,
+        field_a: helper_name,
+        selection_kind: |source_closure_wire|::SEL_ROOT,
+        has_alias: true,
+        alias: dep_alias,
+        ..
+    };
+    let authored_one: [|source_closure_wire|::WireAuthoredUse; 1] = [|source_closure_wire|::WireAuthoredUse { request: dep_req, service_offset: 0u64, service_count: 0u64, deferred_service_count: 0u64 }];
+    let empty_authored: [|source_closure_wire|::WireAuthoredUse; 0] = [];
+    let empty_services: [|source_closure_wire|::WireSpan; 0] = [];
+    let edges_one: [|source_closure_wire|::WireEdgeEntry; 1] = [|source_closure_wire|::WireEdgeEntry { requester: app_source.key, purpose: |source_closure_wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: dep_req, resolved_alias: dep_alias, selected: helper_source }];
+    let empty_edges: [|source_closure_wire|::WireEdgeEntry; 0] = [];
+    let pkgs_two: [|source_closure_wire|::WirePackageEntry; 2] = [
+        |source_closure_wire|::WirePackageEntry {
+            source: app_source,
+            nav_kind: |source_closure_wire|::NAV_ROOT,
+            product_offset: 0u64,
+            product_count: 1u64,
+            ..
+        },
+        |source_closure_wire|::WirePackageEntry {
+            source: helper_source,
+            nav_kind: |source_closure_wire|::NAV_ROOT,
+            ..
+        }
+    ];
+    let pkgs_one: [|source_closure_wire|::WirePackageEntry; 1] = [|source_closure_wire|::WirePackageEntry { source: app_source, nav_kind: |source_closure_wire|::NAV_ROOT,.. }];
+    let root_sel: |source_closure_wire|::WireRootSelection = |source_closure_wire|::WireRootSelection {
+        role: |source_closure_wire|::ROLE_APPLICATION,
+        request_kind: |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER,
+        selection_kind: |source_closure_wire|::SEL_ROOT,
+        workspace_lineage: ws_lineage,
+        source_context: make_digest32(0x33u8),
+        selected: app_source,
+        ..
+    };
+    let encoded: |source_closure_wire|::SourceClosureEncodeResult = match include_edge {
+        true -> {
+            let header_two: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
+                target_id: target_id,
+                root: root_sel,
+                package_count: 2u64,
+                authored_count: 1u64,
+                service_count: 0u64,
+                edge_count: 1u64
+            };
+            |lockfile|::lockfile_encode_source_closure_v8(
+                @header_two,
+                @pkgs_two[..],
+                @authored_one[..],
+                @empty_services[..],
+                @edges_one[..],
+                text_pool,
+                output.length,
+                output
+            )
+        },
+        false -> {
+            let header_one: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
+                target_id: target_id,
+                root: root_sel,
+                package_count: 1u64,
+                authored_count: 0u64,
+                service_count: 0u64,
+                edge_count: 0u64
+            };
+            |lockfile|::lockfile_encode_source_closure_v8(
+                @header_one,
+                @pkgs_one[..],
+                @empty_authored[..],
+                @empty_services[..],
+                @empty_edges[..],
+                text_pool,
+                output.length,
+                output
+            )
+        }
+    };
+    require_true(encoded.status == |source_closure_wire|::SCW_OK && encoded.written > 0u64 && encoded.written <= output.length);
+    encoded.written
+}
+
+machine encode_test_acceptance_rows(
+    output: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output.length
+{
+    let meanings: @[u8] = "callable app::main\ndanger FileWrite\nnative libdemo.so.1::demo_run\n";
+    let rows: [|acceptance_wire|::CanonicalAcceptanceRow; 3] = [
+        |acceptance_wire|::CanonicalAcceptanceRow {
+            kind: |acceptance_wire|::ROW_KIND_CALLABLE,
+            key: make_digest32(0x01u8),
+            meaning_offset: 0u64,
+            meaning_length: 19u64
+        },
+        |acceptance_wire|::CanonicalAcceptanceRow {
+            kind: |acceptance_wire|::ROW_KIND_DANGEROUS_CAPABILITY,
+            key: make_digest32(0x02u8),
+            meaning_offset: 19u64,
+            meaning_length: 17u64
+        },
+        |acceptance_wire|::CanonicalAcceptanceRow {
+            kind: |acceptance_wire|::ROW_KIND_NATIVE_BINDING,
+            key: make_digest32(0x03u8),
+            meaning_offset: 36u64,
+            meaning_length: 30u64
+        }
+    ];
+    let encoded: |acceptance_wire|::AcceptanceEncodeResult = |lockfile|::lockfile_encode_acceptance_section(
+        @rows[..],
+        3u64,
+        meanings,
+        |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        output
+    );
+    require_true(encoded.status == |lock_acceptance_and_budget|::TEXT_OK && encoded.written > 0u64 && encoded.written <= output.length);
+    encoded.written
+}
+
+machine copy_test_slice(
+    destination: @mutable [u8],
+    start: u64,
+    source: @[u8],
+    index: u64
+)
+    requires start <= destination.length
+    requires source.length <= destination.length - start
+    requires index <= source.length
+    terminates by source.length - index
+    reaches none
+{
+    match index < source.length {
+        true -> {
+            destination[start + index] = source[index];
+            copy_test_slice(destination, start, source, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine append_test_pool(
+    pool: @mutable [u8],
+    cursor: @mutable u64,
+    bytes: @[u8]
+) -> u64
+    crashes? Trap
+{
+    let start: u64 = $cursor;
+    let outcome: u64 = match start <= pool.length && bytes.length <= pool.length - start {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_test_slice(pool, start, bytes, 0u64);
+            $cursor = start + bytes.length;
+            start
+        }
+    };
+    outcome
+}
+
+machine test_lock_audit_bridge_positive_and_negative_twins()
+    satisfies ReviewDriverTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable src_linux: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let src_linux_len: u64 = encode_test_source_closure(|source_closure_wire|::TARGET_LINUX_X86_64, 0x55u8, true, @mutable src_linux[..]);
+    mutable src_macos: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let src_macos_len: u64 = encode_test_source_closure(|source_closure_wire|::TARGET_MACOS_ARM64, 0x55u8, true, @mutable src_macos[..]);
+    mutable src_macos_mismatch: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let src_macos_mismatch_len: u64 = encode_test_source_closure(|source_closure_wire|::TARGET_MACOS_ARM64, 0x99u8, false, @mutable src_macos_mismatch[..]);
+    mutable acc_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let acc_len: u64 = encode_test_acceptance_rows(@mutable acc_buf[..]);
+
+    mutable payload_pool: [u8; 16384] = zero_value::<[u8; 16384]>();
+    mutable pool_cursor: u64 = 0u64;
+    let src_linux_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, @src_linux[0u64..src_linux_len]);
+    let src_macos_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, @src_macos[0u64..src_macos_len]);
+    let src_mismatch_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, @src_macos_mismatch[0u64..src_macos_mismatch_len]);
+    let acc_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, @acc_buf[0u64..acc_len]);
+    let bad_acc_payload: @[u8] = "acceptance_schema 999\nrows 0\nend_acceptance\n";
+    let bad_acc_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, bad_acc_payload);
+    let comp_payload: @[u8] = "comp\n";
+    let comp_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, comp_payload);
+    let dec_payload: @[u8] = "dec\n";
+    let dec_off: u64 = append_test_pool(@mutable payload_pool[..], @mutable pool_cursor, dec_payload);
+
+    let occs_valid: [|lockfile_wire|::LockOccurrenceWireRecord; 2] = [
+        |lockfile_wire|::LockOccurrenceWireRecord {
+            package_index: 0u64,
+            purpose: |lockfile_wire|::PURPOSE_PRODUCT,
+            execution_target_id: |lockfile_wire|::TARGET_NONE,
+            checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
+            acceptance_offset: acc_off,
+            acceptance_length: acc_len,
+            compilation_offset: comp_off,
+            compilation_length: comp_payload.length
+        },
+        |lockfile_wire|::LockOccurrenceWireRecord {
+            package_index: 0u64,
+            purpose: |lockfile_wire|::PURPOSE_PRODUCT,
+            execution_target_id: |lockfile_wire|::TARGET_NONE,
+            checked_target_id: |lockfile_wire|::TARGET_MACOS_ARM64,
+            acceptance_offset: acc_off,
+            acceptance_length: acc_len,
+            compilation_offset: comp_off,
+            compilation_length: comp_payload.length
+        }
+    ];
+    let targets_valid: [|lockfile_wire|::LockTargetWireRecord; 2] = [
+        |lockfile_wire|::LockTargetWireRecord {
+            target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
+            source_offset: src_linux_off,
+            source_length: src_linux_len,
+            occurrence_offset: 0u64,
+            occurrence_count: 1u64,
+            decisions_offset: dec_off,
+            decisions_length: dec_payload.length
+        },
+        |lockfile_wire|::LockTargetWireRecord {
+            target_id: |lockfile_wire|::TARGET_MACOS_ARM64,
+            source_offset: src_macos_off,
+            source_length: src_macos_len,
+            occurrence_offset: 1u64,
+            occurrence_count: 1u64,
+            decisions_offset: dec_off,
+            decisions_length: dec_payload.length
+        }
+    ];
+    let limits: |lockfile_wire|::LockWireLimits = |lockfile_wire|::LockWireLimits {
+        maximum_bytes: 16384u64,
+        maximum_targets: 16u64,
+        maximum_occurrences_per_target: 16u64
+    };
+    mutable lock_valid_buf: [u8; 16384] = zero_value::<[u8; 16384]>();
+    let lock_valid_enc: |lockfile_wire|::LockWireEncodeResult = |lockfile|::lockfile_encode_omega_lock_v4(
+        @targets_valid[..],
+        2u64,
+        @occs_valid[..],
+        @payload_pool[..],
+        limits,
+        @mutable lock_valid_buf[..]
+    );
+    require_true(lock_valid_enc.status == |lockfile_wire|::LOCK_WIRE_OK && lock_valid_enc.written > 0u64);
+    let lock_valid_bytes: @[u8] = @lock_valid_buf[0u64..lock_valid_enc.written];
+
+    // Mismatched source graph lockfile (target 2 has a different source graph).
+    let targets_mismatch: [|lockfile_wire|::LockTargetWireRecord; 2] = [
+        targets_valid[0u64],
+        |lockfile_wire|::LockTargetWireRecord {
+            target_id: |lockfile_wire|::TARGET_MACOS_ARM64,
+            source_offset: src_mismatch_off,
+            source_length: src_macos_mismatch_len,
+            occurrence_offset: 1u64,
+            occurrence_count: 1u64,
+            decisions_offset: dec_off,
+            decisions_length: dec_payload.length
+        }
+    ];
+    mutable lock_mismatch_buf: [u8; 16384] = zero_value::<[u8; 16384]>();
+    let lock_mismatch_enc: |lockfile_wire|::LockWireEncodeResult = |lockfile|::lockfile_encode_omega_lock_v4(
+        @targets_mismatch[..],
+        2u64,
+        @occs_valid[..],
+        @payload_pool[..],
+        limits,
+        @mutable lock_mismatch_buf[..]
+    );
+    require_true(lock_mismatch_enc.status == |lockfile_wire|::LOCK_WIRE_OK && lock_mismatch_enc.written > 0u64);
+
+    // Corrupted acceptance section lockfile.
+    let occs_bad_acc: [|lockfile_wire|::LockOccurrenceWireRecord; 1] = [|lockfile_wire|::LockOccurrenceWireRecord { package_index: 0u64, purpose: |lockfile_wire|::PURPOSE_PRODUCT, execution_target_id: |lockfile_wire|::TARGET_NONE, checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64, acceptance_offset: bad_acc_off, acceptance_length: bad_acc_payload.length, compilation_offset: comp_off, compilation_length: comp_payload.length }];
+    let targets_bad_acc: [|lockfile_wire|::LockTargetWireRecord; 1] = [|lockfile_wire|::LockTargetWireRecord { target_id: |lockfile_wire|::TARGET_LINUX_X86_64, source_offset: src_linux_off, source_length: src_linux_len, occurrence_offset: 0u64, occurrence_count: 1u64, decisions_offset: dec_off, decisions_length: dec_payload.length }];
+    mutable lock_bad_acc_buf: [u8; 16384] = zero_value::<[u8; 16384]>();
+    let lock_bad_acc_enc: |lockfile_wire|::LockWireEncodeResult = |lockfile|::lockfile_encode_omega_lock_v4(
+        @targets_bad_acc[..],
+        1u64,
+        @occs_bad_acc[..],
+        @payload_pool[..],
+        limits,
+        @mutable lock_bad_acc_buf[..]
+    );
+    require_true(lock_bad_acc_enc.status == |lockfile_wire|::LOCK_WIRE_OK && lock_bad_acc_enc.written > 0u64);
+
+    match |inspect_driver|::inspect_scratch_create() {
+        |inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> {
+            crash Trap;
+        },
+        |inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: |inspect_driver|::InspectDriverScratch = move raw_scratch;
+
+            // Positive 1: full multi-target audit (no target filter, summary mode).
+            let empty_req: [u64; 0] = [];
+            let all_res: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                lock_valid_bytes,
+                @empty_req[..],
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let all_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let pos_all_ok: bool8 = all_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && all_res.targets_rendered == 2u64 && all_res.packages_seen == 4u64
+                && all_res.occurrences_seen == 2u64 && all_res.report_len == all_bytes.length && contains_bytes(
+                all_bytes,
+                "target omega.target-profile.v1:linux_x86_64\n"
+            ) && contains_bytes(all_bytes, "target omega.target-profile.v1:macos_arm64\n") && contains_bytes(all_bytes, "policy-summary:") && contains_bytes(
+                all_bytes,
+                "accepted graph (2 packages)\n"
+            ) && contains_bytes(all_bytes, "\"app\"") && contains_bytes(all_bytes, "\"helper\"") && contains_bytes(all_bytes, "callable (historical meaning)\n")
+                && contains_bytes(all_bytes, "dangerous_capability (historical meaning)\n") && contains_bytes(
+                all_bytes,
+                "native_binding (historical meaning)\n"
+            ) && contains_bytes(all_bytes, "libdemo.so.1::demo_run");
+
+            // Positive 2: filtered single-target audit with `include_details = true`.
+            let only_macos: [u64; 1] = [|lockfile_wire|::TARGET_MACOS_ARM64];
+            let filt_res: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                lock_valid_bytes,
+                @only_macos[..],
+                true,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let filt_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let pos_filt_ok: bool8 = filt_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && filt_res.targets_rendered == 1u64 && filt_res.packages_seen == 2u64
+                && filt_res.occurrences_seen == 1u64 && contains_bytes(filt_bytes, "target omega.target-profile.v1:macos_arm64\n") && !contains_bytes(
+                filt_bytes,
+                "target omega.target-profile.v1:linux_x86_64\n"
+            ) && !contains_bytes(filt_bytes, "policy-summary:");
+
+            // Positive 3: missing-lock canonical report via package_report_render.
+            let missing_res: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+                @mutable scratch,
+                "omega.target-profile.v1:linux_x86_64",
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let missing_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            let pos_missing_ok: bool8 = missing_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && missing_res.targets_rendered == 1u64 && contains_bytes(
+                missing_bytes,
+                "target omega.target-profile.v1:linux_x86_64\n"
+            ) && contains_bytes(missing_bytes, "fresh-analysis unavailable:") && contains_bytes(missing_bytes, "accepted none\naccepted-policy none\n");
+
+            // Negative twin 1: malformed/truncated omega.lock -> LOCK_AUDIT_ERR_INVALID_LOCK.
+            let neg_invalid: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                "omega_lock 4\ntargets 1\n",
+                @empty_req[..],
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let neg_invalid_ok: bool8 = neg_invalid.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_INVALID_LOCK;
+
+            // Negative twin 2: absent requested targets -> LOCK_AUDIT_ERR_MISSING_TARGET with lowest missing ID.
+            let absent_targets: [u64; 2] = [
+                |lockfile_wire|::TARGET_WINDOWS_X86_64,
+                |lockfile_wire|::TARGET_LINUX_ARM64
+            ];
+            let neg_missing_target: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                lock_valid_bytes,
+                @absent_targets[..],
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let neg_missing_target_ok: bool8 = neg_missing_target.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_MISSING_TARGET && neg_missing_target.missing_target_id == |lockfile_wire|::TARGET_LINUX_ARM64;
+
+            // Negative twin 3: cross-target source-graph mismatch -> LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH.
+            let neg_mismatch: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                @lock_mismatch_buf[0u64..lock_mismatch_enc.written],
+                @empty_req[..],
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let neg_mismatch_ok: bool8 = neg_mismatch.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH;
+
+            // Negative twin 4: corrupted acceptance section -> LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION.
+            let neg_bad_acc: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                @lock_bad_acc_buf[0u64..lock_bad_acc_enc.written],
+                @empty_req[..],
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let neg_bad_acc_ok: bool8 = neg_bad_acc.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION;
+
+            // Negative twin 5: tight byte ceiling -> LOCK_AUDIT_ERR_RENDER.
+            let neg_limit: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+                @mutable scratch,
+                lock_valid_bytes,
+                @only_macos[..],
+                false,
+                32u64
+            );
+            let neg_limit_ok: bool8 = neg_limit.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_RENDER;
+
+            |inspect_driver|::inspect_scratch_release(move scratch);
+            require_true(pos_all_ok && pos_filt_ok && pos_missing_ok && neg_invalid_ok && neg_missing_target_ok && neg_mismatch_ok && neg_bad_acc_ok
+                && neg_limit_ok);
         }
     };
 }

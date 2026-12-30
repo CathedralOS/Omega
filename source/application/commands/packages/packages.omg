@@ -1,8 +1,9 @@
 // Hosted console adapter for `omega packages audit`, `omega packages install`,
 // and `omega packages update`.
-// Routes directly into the canonical `{omega_package_manager}/driver/driver.omg`
-// for v4 LF-only `omega.lock` verification, project file state gating, local
-// capture exclusion policy, and canonical audit report rendering.
+// Routes project lockfile audit and review inspection directly through the
+// live `{omega_package_manager}` -> `{pm_review_driver}` facade (`inspect_driver`
+// + `lock_audit_bridge` -> `inspect_packages` + `package_report_render`), with
+// project file state gating and local capture exclusion policy.
 // All large buffers live off-stack in OS virtual memory (`VirtualMemoryHost`)
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
@@ -27,7 +28,8 @@ use {omega}/language/core/process/program_launch.omg;
 use {omega_package_manager}/package_manager.omg;
 use {omega_package_manager}/driver/driver.omg as package_driver;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
-use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lock_wire;
+use {pm_review_driver}/inspect_driver.omg as pm_inspect_driver;
+use {pm_review_driver}/lock_audit_bridge.omg as pm_lock_audit;
 use {system}/time/time_host.omg;
 use {omega_package_manager}/driver/planning/source_policy.omg;
 use {omega_package_manager}/driver/review/review_admission.omg as admission;
@@ -329,30 +331,45 @@ machine report_invalid_target(
     };
 }
 
-// The target catalog and the lockfile use different orders. Inspect by
-// canonical identity and report the first missing identity in lock order.
-machine first_missing_target(
-    summary: @|package_driver|::LockfileInspectionSummary,
+machine find_profile_for_target_id(
     profiles: @[u8],
-    index: u64,
-    missing: u8,
-    first_id: u64
+    target_id: u64,
+    index: u64
 ) -> u8
     requires index <= profiles.length
     terminates by profiles.length - index
+    reaches none
 {
     let outcome: u8 = match index < profiles.length {
-        false -> missing,
+        false -> |profile|::PROFILE_NONE,
         true -> {
             let target: u8 = profiles[index];
-            let id: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(target));
-            match !|package_driver|::lock_accepts_target(summary, id) && (missing == |profile|::PROFILE_NONE || id < first_id) {
-                true -> first_missing_target(summary, profiles, index + 1, target, id),
-                false -> first_missing_target(summary, profiles, index + 1, missing, first_id)
+            match |package_driver|::parse_target_profile_id(|profile|::profile_identity(target)) == target_id {
+                true -> target,
+                false -> find_profile_for_target_id(profiles, target_id, index + 1u64)
             }
         }
     };
     outcome
+}
+
+machine fill_requested_target_ids(
+    profiles: @[u8],
+    target_ids: @mutable [u64],
+    index: u64
+)
+    requires profiles.length <= target_ids.length
+    requires index <= profiles.length
+    terminates by profiles.length - index
+    reaches none
+{
+    match index < profiles.length {
+        true -> {
+            target_ids[index] = |package_driver|::parse_target_profile_id(|profile|::profile_identity(profiles[index]));
+            fill_requested_target_ids(profiles, target_ids, index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 machine missing_target_error(
@@ -369,81 +386,6 @@ machine missing_target_error(
     |command_policies|::package_audit_exit_status(false, false)
 }
 
-machine verify_lockfile_graph_v4_with_buffers(
-    lock_text: @[u8],
-    owned_targets: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockTargetWireRecord>,
-    owned_occurrences: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockOccurrenceWireRecord>
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-{
-    mutable targets_buf: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockTargetWireRecord> = move owned_targets;
-    mutable occs_buf: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockOccurrenceWireRecord> = move owned_occurrences;
-    let target_cap: u64 = |dynamic_buffer|::len::<|lock_wire|::LockTargetWireRecord>(@targets_buf);
-    let occ_cap: u64 = |dynamic_buffer|::len::<|lock_wire|::LockOccurrenceWireRecord>(@occs_buf);
-    let wire_limits: |lock_wire|::LockWireLimits = |lock_wire|::LockWireLimits {
-        maximum_bytes: lock_text.length,
-        maximum_targets: target_cap,
-        maximum_occurrences_per_target: occ_cap
-    };
-    let targets_slice: @mutable [|lock_wire|::LockTargetWireRecord] = |dynamic_buffer|::as_mut_slice::<|lock_wire|::LockTargetWireRecord>(@mutable targets_buf);
-    let occs_slice: @mutable [|lock_wire|::LockOccurrenceWireRecord] = |dynamic_buffer|::as_mut_slice::<|lock_wire|::LockOccurrenceWireRecord>(@mutable occs_buf);
-    let recovered: |lock_wire|::LockWireRecoveryResult = |package_manager|::pm_recover_omega_lock_v4(lock_text, wire_limits, targets_slice, occs_slice);
-    let can_grow: bool8 = recovered.status == |lock_wire|::LOCK_WIRE_ERR_COUNT_LIMIT && target_cap > 0u64 && occ_cap > 0u64 && target_cap <= 9223372036854775807u64
-        && occ_cap <= 9223372036854775807u64;
-    let outcome: bool8 = match can_grow {
-        true ->
-            match |dynamic_buffer|::resize_zeroed::<|lock_wire|::LockTargetWireRecord>(move targets_buf, target_cap * 2u64) {
-                |dynamic_buffer|::GrowOutcome::Failed { buffer as failed_targets } -> {
-                    |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move failed_targets);
-                    |dynamic_buffer|::release::<|lock_wire|::LockOccurrenceWireRecord>(move occs_buf);
-                    false
-                },
-                |dynamic_buffer|::GrowOutcome::Ok { buffer as grown_targets } ->
-                    match |dynamic_buffer|::resize_zeroed::<|lock_wire|::LockOccurrenceWireRecord>(move occs_buf, occ_cap * 2u64) {
-                        |dynamic_buffer|::GrowOutcome::Failed { buffer as failed_occs } -> {
-                            |dynamic_buffer|::release::<|lock_wire|::LockOccurrenceWireRecord>(move failed_occs);
-                            |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move grown_targets);
-                            false
-                        },
-                        |dynamic_buffer|::GrowOutcome::Ok { buffer as grown_occs } ->
-                            verify_lockfile_graph_v4_with_buffers(lock_text, move grown_targets, move grown_occs)
-                    }
-            },
-        false -> {
-            let valid: bool8 = match recovered.status != |lock_wire|::LOCK_WIRE_OK || recovered.target_count == 0u64 || recovered.target_count > targets_slice.length {
-                true -> false,
-                false ->
-                    |package_manager|::pm_verify_lock_targets_same_source_graph(lock_text, @targets_slice[0u64..recovered.target_count], recovered.target_count) == |lock_wire|::LOCK_WIRE_OK
-            };
-            |dynamic_buffer|::release::<|lock_wire|::LockOccurrenceWireRecord>(move occs_buf);
-            |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move targets_buf);
-            valid
-        }
-    };
-    outcome
-}
-
-machine verify_lockfile_graph_v4(
-    lock_text: @[u8]
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-{
-    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lock_wire|::LockTargetWireRecord>(32u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as targets_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<|lock_wire|::LockOccurrenceWireRecord>(256u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move targets_buf);
-                    false
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as occs_buf } -> verify_lockfile_graph_v4_with_buffers(lock_text, move targets_buf, move occs_buf)
-            }
-    };
-    outcome
-}
-
 machine audit_error(
     reason: @[u8]
 ) -> i32
@@ -454,12 +396,145 @@ machine audit_error(
     |command_policies|::package_audit_exit_status(false, false)
 }
 
-machine audit_project_with_report(
+machine report_lock_audit_failure(
+    outcome: |pm_lock_audit|::LockAuditReportOutcome,
+    profiles: @[u8],
+    lock_bytes: @[u8]
+) -> i32
+    reaches |process|::StandardError
+{
+    let code: i32 = match {
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_MISSING_TARGET -> {
+            let missing_profile: u8 = find_profile_for_target_id(profiles, outcome.missing_target_id, 0u64);
+            match missing_profile != |profile|::PROFILE_NONE {
+                true -> missing_target_error(missing_profile),
+                false -> audit_error("omega.lock has no accepted entry for requested target")
+            }
+        },
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_LOCK -> {
+            let summary: |package_driver|::LockfileInspectionSummary = |package_driver|::inspect_lockfile_v4(
+                lock_bytes,
+                |package_driver|::default_lockfile_limits()
+            );
+            match !|package_driver|::is_lockfile_valid(summary.status) {
+                true -> audit_error(|package_driver|::lockfile_status_message(summary.status)),
+                false -> audit_error("omega.lock failed canonical lockfile recovery")
+            }
+        },
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH -> audit_error("omega.lock failed canonical target source-graph verification"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION -> audit_error("omega.lock contains an invalid source closure section"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION -> audit_error("omega.lock contains an invalid acceptance section"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY -> audit_error("omega.lock contains an invalid package key identity"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_RESOLUTION -> audit_error("omega.lock contains an invalid source resolution"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_ALLOCATION -> audit_error("virtual memory allocation failed during package inspection"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_BEGIN_INSPECTION -> audit_error("cannot start canonical package inspection session"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_RENDER -> audit_error("package inspection report exceeded output limit"),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_FINISH_INSPECTION -> audit_error("cannot finalize canonical package inspection session"),
+        _ -> audit_error("canonical package inspection failed")
+    };
+    code
+}
+
+machine audit_missing_lock_via_review_driver(
+    profiles: @[u8],
+    include_details: bool8
+) -> i32
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError
+{
+    let code: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
+        |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed"),
+        |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
+            let target_identity: @[u8] = match profiles.length == 1u64 {
+                true -> |profile|::profile_identity(profiles[0u64]),
+                false -> "all"
+            };
+            let rendered: |pm_lock_audit|::LockAuditReportOutcome = |package_manager|::pm_review_audit_missing_lock(
+                @mutable scratch,
+                target_identity,
+                include_details,
+                |package_manager|::pm_review_maximum_report_bytes()
+            );
+            let status: i32 = match rendered.status == |pm_lock_audit|::LOCK_AUDIT_OK {
+                false -> audit_error("cannot render missing-lock inspection report"),
+                true -> {
+                    let report_bytes: @[u8] = |package_manager|::pm_review_inspect_report_bytes(@scratch);
+                    write_stdout_chunks(report_bytes, 0u64);
+                    |command_policies|::package_audit_exit_status(true, true)
+                }
+            };
+            |package_manager|::pm_review_inspect_scratch_release(move scratch);
+            status
+        }
+    };
+    code
+}
+
+machine populate_requested_target_ids_buf(
+    profiles: @[u8],
+    target_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+)
+    reaches none
+{
+    let ids_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(target_ids);
+    match profiles.length <= ids_mut.length {
+        true -> fill_requested_target_ids(profiles, ids_mut, 0u64),
+        false -> {}
+    };
+}
+
+machine audit_ready_lock_via_review_driver(
+    profiles: @[u8],
+    lock_bytes: @[u8],
+    include_details: bool8
+) -> i32
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError
+{
+    let req_alloc_len: u64 = match profiles.length > 0u64 {
+        true -> profiles.length,
+        false -> 1u64
+    };
+    let code: i32 = match |dynamic_buffer|::allocate_zeroed::<u64>(req_alloc_len) {
+        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_ids } -> {
+            mutable target_ids: |dynamic_buffer|::DynamicBuffer<u64> = move raw_ids;
+            populate_requested_target_ids_buf(profiles, @mutable target_ids);
+            let status: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
+                |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed"),
+                |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
+                    mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
+                    let ids_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@target_ids);
+                    let result: |pm_lock_audit|::LockAuditReportOutcome = |package_manager|::pm_review_audit_omega_lock_v4(
+                        @mutable scratch,
+                        lock_bytes,
+                        @ids_view[0u64..profiles.length],
+                        include_details,
+                        |package_manager|::pm_review_maximum_report_bytes()
+                    );
+                    let audit_status: i32 = match result.status == |pm_lock_audit|::LOCK_AUDIT_OK {
+                        false -> report_lock_audit_failure(result, profiles, lock_bytes),
+                        true -> {
+                            let report_bytes: @[u8] = |package_manager|::pm_review_inspect_report_bytes(@scratch);
+                            write_stdout_chunks(report_bytes, 0u64);
+                            |command_policies|::package_audit_exit_status(true, false)
+                        }
+                    };
+                    |package_manager|::pm_review_inspect_scratch_release(move scratch);
+                    audit_status
+                }
+            };
+            |dynamic_buffer|::release::<u64>(move target_ids);
+            status
+        }
+    };
+    code
+}
+
+machine audit_project_with_storage(
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
-    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    report_buffer: @mutable [u8]
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
@@ -486,81 +561,20 @@ machine audit_project_with_report(
                 true -> audit_error("omega.lock is present without build.omg"),
                 false -> audit_error("missing build.omg in project directory")
             },
-        |publication|::AuditSnapshot::MissingLock -> {
-            |console|::Console::write("package audit\nproject: ");
-            |console|::Console::write(project_path);
-            |console|::Console::write_line("\nlockfile: none (fresh unaccepted inspection; policy requires review)");
-            |command_policies|::package_audit_exit_status(true, true)
-        },
+        |publication|::AuditSnapshot::MissingLock -> audit_missing_lock_via_review_driver(profiles, include_details),
         |publication|::AuditSnapshot::NeedsStorage { required } -> {
             let current: u64 = |dynamic_buffer|::len::<u8>(storage);
             match required > current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(storage, required) {
                 false -> audit_error("cannot allocate audit snapshot"),
-                true -> blocks? audit_project_with_report(profiles, project_path, include_details, storage, report_buffer)
+                true -> blocks? audit_project_with_storage(profiles, project_path, include_details, storage)
             }
         },
         |publication|::AuditSnapshot::Ready { length } -> {
             let lockfile_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
             match length <= lockfile_bytes.length {
                 false -> audit_error("omega.lock exceeds buffer capacity"),
-                true -> {
-                    let summary: |package_driver|::LockfileInspectionSummary = |package_driver|::inspect_lockfile_v4(
-                        @lockfile_bytes[0u64..length],
-                        |package_driver|::default_lockfile_limits()
-                    );
-                    let missing: u8 = first_missing_target(@summary, profiles, 0, |profile|::PROFILE_NONE, 0);
-                    match {
-                        !|package_driver|::is_lockfile_valid(summary.status) -> {
-                            |stderr|::ErrorConsole::write("cannot inspect packages: ");
-                            |stderr|::ErrorConsole::write_line(|package_driver|::lockfile_status_message(summary.status));
-                            |command_policies|::package_audit_exit_status(false, false)
-                        },
-                        !verify_lockfile_graph_v4(@lockfile_bytes[0u64..length]) -> audit_error("omega.lock failed canonical target source-graph verification"),
-                        missing != |profile|::PROFILE_NONE -> missing_target_error(missing),
-                        _ -> {
-                            let report_length: u64 = |package_driver|::render_project_lock_audit_report(project_path, @summary, include_details, report_buffer);
-                            match report_length > 0u64 && report_length <= REPORT_BUFFER_BYTES && report_length <= report_buffer.length {
-                                false -> {
-                                    |stderr|::ErrorConsole::write_line("cannot inspect packages: report formatting exceeded buffer");
-                                    |command_policies|::package_audit_exit_status(false, false)
-                                },
-                                true -> {
-                                    write_stdout_chunks(@report_buffer[0u64..report_length], 0u64);
-                                    |command_policies|::package_audit_exit_status(true, false)
-                                }
-                            }
-                        }
-                    }
-                }
+                true -> audit_ready_lock_via_review_driver(profiles, @lockfile_bytes[0u64..length], include_details)
             }
-        }
-    };
-    outcome
-}
-
-machine audit_project_with_lock(
-    profiles: @[u8],
-    project_path: @[u8],
-    include_details: bool8,
-    lockfile_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
-) -> i32
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-{
-    let outcome: i32 = match allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
-        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? audit_project_with_report(
-                profiles,
-                project_path,
-                include_details,
-                lockfile_bytes,
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable active)
-            );
-            |dynamic_buffer|::release::<u8>(move active);
-            code
         }
     };
     outcome
@@ -579,7 +593,7 @@ machine audit_project_in_scratch(
         |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? audit_project_with_lock(profiles, project_path, include_details, @mutable active);
+            let code: i32 = blocks? audit_project_with_storage(profiles, project_path, include_details, @mutable active);
             |dynamic_buffer|::release::<u8>(move active);
             code
         }

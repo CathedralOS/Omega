@@ -44,6 +44,27 @@ use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {source_acquisition_selection}/selection.omg as acq_selection;
+use {pm_review_driver}/candidate_driver.omg as pm_cand_drv;
+use {pm_review_driver}/inspect_driver.omg as pm_insp_drv;
+use {pm_review_driver}/lock_audit_bridge.omg as pm_lock_audit;
+use {package_manager_review_candidate}/bundled_review_store.omg as pm_cand_bstore;
+use {package_manager_review_candidate}/candidate.omg as pm_cand_core;
+use {package_manager_review_candidate}/records/review_set.omg as pm_cand_rset;
+use {package_manager_review_candidate}/records/semantic_bindings.omg as pm_cand_sem;
+use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as pm_cand_ros;
+use {package_manager_review_inspect}/inspect_packages.omg as pm_insp_pkgs;
+use {package_manager_review_inspect}/policy/policy_authority_render.omg as pm_pol_auth;
+use {package_manager_review_inspect}/policy/policy_baseline_render.omg as pm_pol_base;
+use {package_manager_review_inspect}/policy/policy_sections_render.omg as pm_pol_sec;
+use {package_manager_review_inspect}/reports/package_report.omg as pm_pkg_rep;
+use {package_manager_review_inspect}/reports/package_report_render.omg as pm_pkg_rep_ren;
+use {package_manager_review_inspect}/reports/rendering.omg as pm_ren;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg as pm_chg_ren;
+use {package_manager_transaction_review_and_state}/source_review_render.omg as pm_src_ren;
+use {package_review_decision}/document/document.omg as pm_rev_doc;
+use {package_review_decision}/model/decision_model.omg as pm_dec_model;
+use {pm_review_document_and_report}/review_document_and_report.omg as pm_doc_rep;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine pm_is_lockfile_valid(
     status: |driver|::LockfileStatus
@@ -959,4 +980,710 @@ public machine pm_git_host_finalize_authenticated_snapshot(
         report_pool_scratch,
         report_out
     )
+}
+
+// =========================================================================
+// Live `pm_review_driver` facade (`candidate_driver` + `inspect_driver` +
+// `lock_audit_bridge`): growable DynamicBuffer-backed candidate review,
+// package/lockfile audit inspection, policy/change/source rendering, and
+// sole tamper-proof `review/decision/document` recovery.
+// =========================================================================
+
+public machine pm_review_maximum_report_bytes(
+) -> u64
+    reaches none
+{
+    |pm_insp_pkgs|::INSPECT_MAXIMUM_REPORT_BYTES
+}
+
+public machine pm_review_candidate_scratch_create(
+) -> |pm_cand_drv|::CandidateScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::candidate_scratch_create()
+}
+
+public machine pm_review_candidate_scratch_clear(
+    scratch: @mutable |pm_cand_drv|::CandidateDriverScratch
+)
+    reaches none
+{
+    |pm_cand_drv|::candidate_scratch_clear(scratch)
+}
+
+public machine pm_review_candidate_scratch_release(
+    scratch: |pm_cand_drv|::CandidateDriverScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::candidate_scratch_release(move scratch)
+}
+
+public machine pm_review_candidate_final_reviews<'view>(
+    scratch: @'view |pm_cand_drv|::CandidateDriverScratch
+) -> @'view [|pm_cand_rset|::CompilerIssuedPackageReview]
+    reaches none
+{
+    |pm_cand_drv|::candidate_scratch_final_reviews(scratch)
+}
+
+public machine pm_review_candidate_plan_occurrences<'view>(
+    scratch: @'view |pm_cand_drv|::CandidateDriverScratch
+) -> @'view [|pm_cand_core|::AdmittedOccurrencePlan]
+    reaches none
+{
+    |pm_cand_drv|::candidate_scratch_plan_occurrences(scratch)
+}
+
+public machine pm_review_candidate_binding_groups<'view>(
+    scratch: @'view |pm_cand_drv|::CandidateDriverScratch
+) -> @'view [|pm_cand_sem|::ConsumerBindingGroup]
+    reaches none
+{
+    |pm_cand_drv|::candidate_scratch_binding_groups(scratch)
+}
+
+public machine pm_review_bundled_store_create(
+) -> |pm_cand_drv|::BundledStoreCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::bundled_store_create()
+}
+
+public machine pm_review_bundled_store_clear(
+    store: @mutable |pm_cand_drv|::BundledReviewStoreDriver
+)
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_clear(store)
+}
+
+public machine pm_review_bundled_store_release(
+    store: |pm_cand_drv|::BundledReviewStoreDriver
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::bundled_store_release(move store)
+}
+
+public machine pm_review_bundled_store_count(
+    store: @|pm_cand_drv|::BundledReviewStoreDriver
+) -> u64
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_count(store)
+}
+
+public machine pm_review_bundled_store_slots<'view>(
+    store: @'view |pm_cand_drv|::BundledReviewStoreDriver
+) -> @'view [|pm_cand_bstore|::RetainedReviewSlot]
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_slots(store)
+}
+
+public machine pm_review_bundled_store_compute_inputs_digest(
+    encoded_inputs: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_compute_inputs_digest(encoded_inputs)
+}
+
+public machine pm_review_bundled_store_compute_evaluated_digest(
+    encoded_evaluated: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_compute_evaluated_digest(encoded_evaluated)
+}
+
+public machine pm_review_bundled_store_compute_key(
+    inputs: @|pm_cand_bstore|::ReviewKeyInputs,
+    toolchain_root: @[u8],
+    package_name: @[u8],
+    directory: @[u8],
+    checked_target_name: @[u8],
+    execution_profile_name: @[u8]
+) -> |pm_cand_bstore|::ReviewKeyResult
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_compute_key(inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
+}
+
+public machine pm_review_bundled_store_verify_native_operation(
+    operation_name: @[u8],
+    atom_mask: u8
+) -> u8
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_verify_native_operation(operation_name, atom_mask)
+}
+
+public machine pm_review_bundled_store_is_eligible_context(
+    restricted_build_requests_empty: bool8,
+    preparations_empty: bool8,
+    snapshot_is_activation: bool8,
+    is_bundled_lineage: bool8,
+    is_bundled_resolution: bool8
+) -> bool8
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_is_eligible_context(
+        restricted_build_requests_empty,
+        preparations_empty,
+        snapshot_is_activation,
+        is_bundled_lineage,
+        is_bundled_resolution
+    )
+}
+
+public machine pm_review_bundled_store_matches_occurrence(
+    input: @|pm_cand_bstore|::BundledReviewOccurrenceMatchInput,
+    record_package_name: @[u8],
+    occurrence_package_name: @[u8]
+) -> bool8
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_matches_occurrence(input, record_package_name, occurrence_package_name)
+}
+
+public machine pm_review_bundled_store_lookup(
+    store: @|pm_cand_drv|::BundledReviewStoreDriver,
+    key: @[u8; 32]
+) -> |pm_cand_bstore|::RetainedLookupResult
+    reaches none
+{
+    |pm_cand_drv|::bundled_store_lookup(store, key)
+}
+
+public machine pm_review_bundled_store_insert(
+    store: @mutable |pm_cand_drv|::BundledReviewStoreDriver,
+    slot: |pm_cand_bstore|::RetainedReviewSlot
+) -> |pm_cand_bstore|::RetainedInsertResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::bundled_store_insert(store, slot)
+}
+
+public machine pm_review_bundled_store_merge_sorted(
+    store: @mutable |pm_cand_drv|::BundledReviewStoreDriver,
+    additions: @[|pm_cand_bstore|::RetainedReviewSlot]
+) -> |pm_cand_bstore|::RetainedInsertResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::bundled_store_merge_sorted(store, additions)
+}
+
+public machine pm_review_run_candidate_two_pass(
+    scratch: @mutable |pm_cand_drv|::CandidateDriverScratch,
+    session_open: bool8,
+    packages: @[|pm_cand_core|::CandidatePackageDescriptor],
+    root_index: u64,
+    edges: @[|pm_cand_ros|::DependencyEdge],
+    dep_first_order: @[u64],
+    custody_entries: @[|pm_cand_rset|::SourceCustodyEntry],
+    target_profile_id: u32,
+    has_execution_profile: bool8,
+    execution_profile_id: u32,
+    discovery_observations: @[|pm_cand_core|::OccurrenceCompileObservation],
+    bound_observations: @[|pm_cand_core|::OccurrenceCompileObservation],
+    dependencies: @[|pm_cand_core|::RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|pm_cand_rset|::SemanticBindingReviewCandidate],
+    bundled_store: @|pm_cand_drv|::BundledReviewStoreDriver
+) -> |pm_cand_core|::TwoPassReviewOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_cand_drv|::run_candidate_two_pass_review(
+        scratch,
+        session_open,
+        packages,
+        root_index,
+        edges,
+        dep_first_order,
+        custody_entries,
+        target_profile_id,
+        has_execution_profile,
+        execution_profile_id,
+        discovery_observations,
+        bound_observations,
+        dependencies,
+        scope_packages,
+        candidates,
+        bundled_store
+    )
+}
+
+public machine pm_review_inspect_scratch_create(
+) -> |pm_insp_drv|::InspectScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::inspect_scratch_create()
+}
+
+public machine pm_review_inspect_scratch_clear(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch
+)
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_clear(scratch)
+}
+
+public machine pm_review_inspect_scratch_release(
+    scratch: |pm_insp_drv|::InspectDriverScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::inspect_scratch_release(move scratch)
+}
+
+public machine pm_review_inspect_report_bytes<'view>(
+    scratch: @'view |pm_insp_drv|::InspectDriverScratch
+) -> @'view [u8]
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_report_bytes(scratch)
+}
+
+public machine pm_review_inspect_document_bytes<'view>(
+    scratch: @'view |pm_insp_drv|::InspectDriverScratch
+) -> @'view [u8]
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_document_bytes(scratch)
+}
+
+public machine pm_review_inspect_error_bytes<'view>(
+    scratch: @'view |pm_insp_drv|::InspectDriverScratch
+) -> @'view [u8]
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_error_bytes(scratch)
+}
+
+public machine pm_review_inspect_targets<'view>(
+    scratch: @'view |pm_insp_drv|::InspectDriverScratch
+) -> @'view [|pm_insp_pkgs|::TargetIdentityEntry]
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_targets(scratch)
+}
+
+public machine pm_review_inspect_display_entries<'view>(
+    scratch: @'view |pm_insp_drv|::InspectDriverScratch
+) -> @'view [|pm_pkg_rep|::PackageDisplayEntry]
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_display_entries(scratch)
+}
+
+public machine pm_review_inspect_resolved_decisions<'view>(
+    scratch: @'view |pm_insp_drv|::InspectDriverScratch
+) -> @'view [|pm_dec_model|::PackagePolicyDecision]
+    reaches none
+{
+    |pm_insp_drv|::inspect_scratch_resolved_decisions(scratch)
+}
+
+public machine pm_review_validate_report_inputs(
+    input: |pm_doc_rep|::ReportCheckInput
+) -> u8
+    reaches none
+{
+    |pm_insp_drv|::driver_validate_report_inputs(input)
+}
+
+public machine pm_review_package_name_needs_disambiguation(
+    packages: @[|pm_doc_rep|::PackageSummary],
+    name_id: u64,
+    owner_identity: u64
+) -> bool8
+    reaches none
+{
+    |pm_insp_drv|::driver_package_name_needs_disambiguation(packages, name_id, owner_identity)
+}
+
+public machine pm_review_reviews_sorted_by_key(
+    review_keys: @[u64]
+) -> bool8
+    reaches none
+{
+    |pm_insp_drv|::driver_reviews_sorted_by_key(review_keys)
+}
+
+public machine pm_review_find_review_range_direct_sorted(
+    review_keys: @[u64],
+    target_key: u64
+) -> |pm_doc_rep|::ReviewKeyRange
+    reaches none
+{
+    |pm_insp_drv|::driver_find_review_range_direct_sorted(review_keys, target_key)
+}
+
+public machine pm_review_build_display_index(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    packages: @[|pm_pkg_rep|::InspectionPackageRecord],
+    pool: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_build_display_index(scratch, packages, pool)
+}
+
+public machine pm_review_render_package_report(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    input: |pm_pkg_rep_ren|::PackageInspectionReportInput,
+    packages: @[|pm_pkg_rep_ren|::GraphPackageNode],
+    edges: @[|pm_pkg_rep_ren|::GraphEdgeRow],
+    path_steps: @[|pm_pkg_rep_ren|::InspectionPathStep],
+    accepted_occurrences: @[|pm_pkg_rep_ren|::AcceptedOccurrenceRow],
+    historical_rows: @[|pm_pkg_rep_ren|::AcceptedHistoricalRow],
+    fresh_reviews: @[|pm_pkg_rep_ren|::FreshReviewOccurrenceRow],
+    stages: @[|pm_pkg_rep_ren|::PreparationStageRow],
+    reach_entries: @[|pm_pkg_rep_ren|::PreparationReachEntry],
+    settled_paths: @[|pm_ren|::TextSpan],
+    sealed_entries: @[|pm_pkg_rep|::SealedOutputEntry],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> |pm_pkg_rep_ren|::PackageInspectionReportResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_render_package_report(
+        scratch,
+        input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool,
+        maximum_bytes
+    )
+}
+
+public machine pm_review_begin_package_inspection(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    inspection_identity_token: u64,
+    details: bool8,
+    offline: bool8,
+    before_build_digest: @[u8; 32],
+    has_before_lock: bool8,
+    before_lock_digest: @[u8; 32],
+    requested: @[|pm_insp_pkgs|::TargetIdentityEntry],
+    has_accepted_lock: bool8,
+    accepted_targets: @[|pm_insp_pkgs|::TargetIdentityEntry],
+    has_accepted_root_source: bool8,
+    accepted_root_request: @|pm_insp_pkgs|::RootSourceRequestSummary,
+    project_root: |pm_ren|::TextSpan,
+    expected_context: @[u8; 32],
+    has_host_target: bool8,
+    host_target: |pm_insp_pkgs|::TargetIdentityEntry,
+    max_report_bytes: u64,
+    pool: @[u8]
+) -> |pm_insp_pkgs|::BeginInspectionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_begin_package_inspection(
+        scratch,
+        inspection_identity_token,
+        details,
+        offline,
+        before_build_digest,
+        has_before_lock,
+        before_lock_digest,
+        requested,
+        has_accepted_lock,
+        accepted_targets,
+        has_accepted_root_source,
+        accepted_root_request,
+        project_root,
+        expected_context,
+        has_host_target,
+        host_target,
+        max_report_bytes,
+        pool
+    )
+}
+
+public machine pm_review_target_package_inspection(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    review_in: @|pm_insp_pkgs|::TargetSourcesReviewInput,
+    report_input: |pm_pkg_rep_ren|::PackageInspectionReportInput,
+    packages: @[|pm_pkg_rep_ren|::GraphPackageNode],
+    edges: @[|pm_pkg_rep_ren|::GraphEdgeRow],
+    path_steps: @[|pm_pkg_rep_ren|::InspectionPathStep],
+    accepted_occurrences: @[|pm_pkg_rep_ren|::AcceptedOccurrenceRow],
+    historical_rows: @[|pm_pkg_rep_ren|::AcceptedHistoricalRow],
+    fresh_reviews: @[|pm_pkg_rep_ren|::FreshReviewOccurrenceRow],
+    stages: @[|pm_pkg_rep_ren|::PreparationStageRow],
+    reach_entries: @[|pm_pkg_rep_ren|::PreparationReachEntry],
+    settled_paths: @[|pm_ren|::TextSpan],
+    sealed_entries: @[|pm_pkg_rep|::SealedOutputEntry],
+    pool: @[u8]
+) -> |pm_insp_pkgs|::ReviewTargetResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_review_package_inspection_target(
+        scratch,
+        review_in,
+        report_input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool
+    )
+}
+
+public machine pm_review_finish_package_inspection(
+    scratch: @|pm_insp_drv|::InspectDriverScratch,
+    after_build_digest: @[u8; 32],
+    has_after_lock: bool8,
+    after_lock_digest: @[u8; 32]
+) -> |pm_insp_pkgs|::PackageInspectionOutcome
+    reaches none
+{
+    |pm_insp_drv|::driver_finish_package_inspection(scratch, after_build_digest, has_after_lock, after_lock_digest)
+}
+
+public machine pm_review_render_critical_authority(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    dangers: @[|pm_pol_auth|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|pm_pol_auth|::NominalIdentityRef],
+    slacks: @[|pm_pol_auth|::SlackUseEntry],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> |pm_insp_drv|::PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_render_critical_authority(scratch, dangers, exposed_by_owners, slacks, pool, maximum_bytes)
+}
+
+public machine pm_review_render_native_execution(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    operations: @[|pm_pol_auth|::NativeExecutionOperationRow],
+    providers: @[|pm_pol_auth|::SelectedProviderBindingRow],
+    native_bindings: @[|pm_pol_auth|::NativeBindingRow],
+    call_paths: @[|pm_pol_auth|::CallPathSlice],
+    call_steps: @[|pm_pol_auth|::NominalIdentityRef],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> |pm_insp_drv|::PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_render_native_execution(scratch, operations, providers, native_bindings, call_paths, call_steps, pool, maximum_bytes)
+}
+
+public machine pm_review_render_unsafe_authority(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    enabled_atoms: @[|pm_ren|::TextSpan],
+    dependency_edges: @[|pm_pol_auth|::UnsafeDependencyEdgeRow],
+    atom_spans: @[|pm_ren|::TextSpan],
+    findings: @[|pm_pol_auth|::UnsafeFindingRow],
+    origins: @[|pm_pol_auth|::UnsafeOriginRow],
+    admission_paths: @[|pm_pol_auth|::UnsafeAdmissionPathRow],
+    call_steps: @[|pm_pol_auth|::NominalIdentityRef],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> |pm_insp_drv|::PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_render_unsafe_authority(
+        scratch,
+        enabled_atoms,
+        dependency_edges,
+        atom_spans,
+        findings,
+        origins,
+        admission_paths,
+        call_steps,
+        pool,
+        maximum_bytes
+    )
+}
+
+public machine pm_review_render_policy_baseline(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    header: @|pm_pol_base|::PolicyBaselineHeader,
+    type_aliases: @[|pm_pol_base|::PublicTypeAliasRow],
+    math_defs: @[|pm_pol_base|::MathematicalDefinitionRow],
+    domains: @[|pm_pol_sec|::DomainShapeRow],
+    domain_digests: @[|pm_pol_base|::DomainRestrictedDigestRef],
+    accepted_restricted_domains: @[[u8; 32]],
+    domain_routes: @[|pm_pol_sec|::DomainEstablishmentRouteRow],
+    domain_plans: @[|pm_pol_sec|::DomainAccessPlanRow],
+    domain_rules: @[|pm_pol_sec|::DomainAccessCallerRuleRow],
+    domain_callers: @[|pm_pol_sec|::DomainAccessCallerEntry],
+    domain_observations: @[|pm_pol_sec|::DomainObservationRow],
+    domain_atoms: @[|pm_pol_sec|::DomainRequirementAtomRow],
+    domain_atom_arguments: @[|pm_ren|::TextSpan],
+    domain_uses: @[|pm_pol_sec|::DomainUseSiteIdentityRow],
+    constants: @[|pm_pol_auth|::NominalIdentityRef],
+    callables: @[|pm_pol_sec|::PolicyCallableRow],
+    traits: @[|pm_pol_base|::PublicTraitRow],
+    trait_requirements: @[|pm_pol_base|::TraitRequirementRow],
+    operators: @[|pm_pol_base|::PublicOperatorRow],
+    dangers: @[|pm_pol_auth|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|pm_pol_auth|::NominalIdentityRef],
+    slacks: @[|pm_pol_auth|::SlackUseEntry],
+    external_supplies: @[|pm_pol_base|::ExternalSupplyRow],
+    native_bindings: @[|pm_pol_base|::PolicyNativeBindingRow],
+    native_angle_items: @[|pm_ren|::TextSpan],
+    provider_plans: @[|pm_pol_sec|::ProviderPlanRow],
+    provider_bindings: @[|pm_pol_sec|::ProviderPlanBindingRow],
+    provider_families: @[|pm_pol_sec|::ProviderFamilyRow],
+    provider_coordinates: @[|pm_pol_sec|::ProviderFamilyCoordinateRow],
+    terminal_services: @[|pm_pol_base|::TerminalPermissionServiceRow],
+    terminal_permissions: @[|pm_pol_base|::TerminalPermissionEntryRow],
+    all_methods: @[|pm_pol_sec|::ServiceMethodRow],
+    all_services: @[|pm_pol_auth|::ServiceIdentityRef],
+    all_invocations: @[|pm_pol_sec|::SynchronousInvocationRef],
+    all_flows: @[|pm_pol_sec|::CapabilityFlowRow],
+    all_installations: @[|pm_pol_sec|::UnresolvedInstallationRow],
+    all_contracts: @[|pm_ren|::TextSpan],
+    opaque_declarations: @[|pm_pol_auth|::NominalIdentityRef],
+    opaque_candidates: @[|pm_pol_sec|::OpaqueCandidateRow],
+    opaque_selections: @[|pm_pol_sec|::OpaqueSelectionRow],
+    opaque_demands: @[|pm_pol_sec|::OpaqueDemandRow],
+    carried_types: @[|pm_pol_base|::CarriedTypeDependencyRow],
+    boundary_demands: @[|pm_pol_base|::BoundaryDemandRow],
+    boundary_realizations: @[|pm_pol_base|::BoundaryRealizationRow],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> |pm_insp_drv|::PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_render_policy_baseline(
+        scratch,
+        header,
+        type_aliases,
+        math_defs,
+        domains,
+        domain_digests,
+        accepted_restricted_domains,
+        domain_routes,
+        domain_plans,
+        domain_rules,
+        domain_callers,
+        domain_observations,
+        domain_atoms,
+        domain_atom_arguments,
+        domain_uses,
+        constants,
+        callables,
+        traits,
+        trait_requirements,
+        operators,
+        dangers,
+        exposed_by_owners,
+        slacks,
+        external_supplies,
+        native_bindings,
+        native_angle_items,
+        provider_plans,
+        provider_bindings,
+        provider_families,
+        provider_coordinates,
+        terminal_services,
+        terminal_permissions,
+        all_methods,
+        all_services,
+        all_invocations,
+        all_flows,
+        all_installations,
+        all_contracts,
+        opaque_declarations,
+        opaque_candidates,
+        opaque_selections,
+        opaque_demands,
+        carried_types,
+        boundary_demands,
+        boundary_realizations,
+        pool,
+        maximum_bytes
+    )
+}
+
+public machine pm_review_assemble_change_decisions_report(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    targets: @[|pm_chg_ren|::ChangeDecisionTargetRow],
+    audits: @[|pm_chg_ren|::AuditPackageEntry],
+    text_pool: @[u8],
+    resume: bool8,
+    missing_baseline: bool8,
+    byte_limit: u64
+) -> |pm_chg_ren|::ChangeDecisionsReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_assemble_change_decisions_report(scratch, targets, audits, text_pool, resume, missing_baseline, byte_limit)
+}
+
+public machine pm_review_assemble_source_review(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    rows: @[|pm_src_ren|::SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool8,
+    output_path: @[u8],
+    document_byte_limit: u64
+) -> |pm_src_ren|::SourceReviewAssemblyOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_assemble_source_review(scratch, rows, text_pool, has_accepted_lock, output_path, document_byte_limit)
+}
+
+public machine pm_review_recover_policy_review_document(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|pm_dec_model|::PackagePolicyChangeSubjectSpec],
+    template_text: @[u8],
+    template_subjects: @[|pm_dec_model|::PackagePolicyDecisionSubject],
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> |pm_rev_doc|::DocumentRecoverySliceResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_insp_drv|::driver_recover_policy_review_document(
+        scratch,
+        changes_fingerprint,
+        subjects_in,
+        template_text,
+        template_subjects,
+        actual_text,
+        maximum_bytes
+    )
+}
+
+public machine pm_review_audit_omega_lock_v4(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    lock_text: @[u8],
+    requested_target_ids: @[u64],
+    include_details: bool8,
+    max_report_bytes: u64
+) -> |pm_lock_audit|::LockAuditReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_lock_audit|::audit_omega_lock_v4(scratch, lock_text, requested_target_ids, include_details, max_report_bytes)
+}
+
+public machine pm_review_audit_missing_lock(
+    scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
+    target_identity: @[u8],
+    include_details: bool8,
+    max_report_bytes: u64
+) -> |pm_lock_audit|::LockAuditReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pm_lock_audit|::audit_missing_lock_report(scratch, target_identity, include_details, max_report_bytes)
 }

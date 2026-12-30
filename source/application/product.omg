@@ -125,9 +125,15 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }),
         @interpreter_reach[..]
     );
-    let package_manager: DependencyRegistration = Build::dependency(
+    let package_manager: DependencyRegistration = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" })
+        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/driver/review/pm-review-driver" }),
+        @vm_reach[..]
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/review/build_session" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/lockfile" }));
