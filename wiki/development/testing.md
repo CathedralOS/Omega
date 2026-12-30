@@ -451,6 +451,11 @@ Each test gets the full allowance even when several share a loaded program.
 A test that runs out of work leaves the comparison incomplete. Native
 execution keeps its own limits.
 
+Set `OMEGA_TEST_TIMINGS=1` to see the Psi work used and allowed per test
+(`psi_work`) and the reason for each unsuccessful test (`test_error`) before
+the final report. An exhausted run gives a lower bound on the work needed,
+not a prediction of the total. Compare work counts under the same schedule.
+
 ```sh
 omega build --compare-tests --target linux_x86_64 --psi-work-budget 400000000 source/application/project_build/source_to_native/build.omg
 ```

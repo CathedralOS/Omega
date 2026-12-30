@@ -199,6 +199,13 @@ pub(super) fn execute(
         )
     }
     .map_err(map_runtime_error)?;
+    if std::env::var_os("OMEGA_TEST_TIMINGS").is_some() {
+        eprintln!(
+            "OMEGA_TEST_TIMINGS psi_work target={target} entry={cohort_entry:?} used={} budget={work_budget} schedule={}",
+            observation.work_usage.total_units(),
+            observation.work_usage.schedule().marker(),
+        );
+    }
     let termination = match observation.status {
         TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => {
             PsiTermination::Returned
@@ -208,7 +215,13 @@ pub(super) fn execute(
             PsiTermination::Exited(completion.return_code)
         }
         TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
-            return Err(EngineError::Incomplete(exhaustion.to_string().into()));
+            return Err(EngineError::Incomplete(
+                format!(
+                    "{exhaustion} at {:?}; use --psi-work-budget to set a larger per-test limit",
+                    exhaustion.site
+                )
+                .into(),
+            ));
         }
         status @ TerminalExecutionStatus::Complete(_)
         | status @ TerminalExecutionStatus::AwaitingEffect(_)
