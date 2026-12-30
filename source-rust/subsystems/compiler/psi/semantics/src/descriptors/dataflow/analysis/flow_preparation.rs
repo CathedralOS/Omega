@@ -167,17 +167,12 @@ impl<'a> DescriptorAnalysis<'a> {
                     .dataflow
                     .machine(identity)
                     .ok_or_else(|| incomplete(None))?;
-                let (states, pruned_states) = self
+                let states = self
                     .dataflow
                     .snapshots
                     .get(&identity)
                     .and_then(|entry| entry.ready())
-                    .map(|prepared| {
-                        (
-                            std::sync::Arc::clone(&prepared.before),
-                            std::sync::Arc::clone(&prepared.pruned_before),
-                        )
-                    })
+                    .map(|prepared| std::sync::Arc::clone(&prepared.before))
                     .ok_or_else(|| incomplete(None))?;
                 for (position, step) in flow.iter() {
                     let has_loc_binding = step.successors.iter().any(|edge| {
@@ -191,8 +186,7 @@ impl<'a> DescriptorAnalysis<'a> {
                     if !has_loc_binding {
                         continue;
                     }
-                    let Some(before) = states.get(position).or_else(|| pruned_states.get(position))
-                    else {
+                    let Some(before) = states.get(position) else {
                         continue;
                     };
                     let call = machine.direct_call(*position);
@@ -480,24 +474,19 @@ impl<'a> DescriptorAnalysis<'a> {
             .dataflow
             .machine(identity)
             .ok_or_else(|| incomplete(None))?;
-        let (states, pruned_states) = self
+        let states = self
             .dataflow
             .snapshots
             .get(&identity)
             .and_then(|entry| entry.ready())
-            .map(|prepared| {
-                (
-                    std::sync::Arc::clone(&prepared.before),
-                    std::sync::Arc::clone(&prepared.pruned_before),
-                )
-            })
+            .map(|prepared| std::sync::Arc::clone(&prepared.before))
             .ok_or_else(|| incomplete(None))?;
         let mut flow = PreparedFlow::new(&machine.flow);
         let mut cached_indirect_key = None;
         let mut cached_indirect: Vec<(&DescriptorLocation, DescriptorLocation)> = Vec::new();
         let mut alias_scratch: Vec<DescriptorLocation> = Vec::new();
         for (index, (position, raw)) in machine.flow.iter().enumerate() {
-            let Some(before) = states.get(position).or_else(|| pruned_states.get(position)) else {
+            let Some(before) = states.get(position) else {
                 continue;
             };
             // Keep the raw step until the first actual edit. Unreachable

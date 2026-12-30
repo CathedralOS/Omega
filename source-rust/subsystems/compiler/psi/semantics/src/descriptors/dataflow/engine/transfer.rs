@@ -543,27 +543,21 @@ impl<'a> DescriptorDataflow<'a> {
         source: &NativeAddressObservation,
         reads: &DescriptorReadDepth<'_>,
     ) -> Value {
-        let (state, history, fallback) = if let Some((owner, primary)) =
+        let (state, history) = if let Some((owner, primary)) =
             reads.history.filter(|(owner, _)| owner.id == machine.id)
         {
-            let state = primary.get(&source.at).or_else(|| {
-                reads
-                    .history_fallback
-                    .and_then(|extra| extra.get(&source.at))
-            })?;
-            (state, Some((owner, primary)), reads.history_fallback)
+            let state = primary.get(&source.at)?;
+            (state, Some((owner, primary)))
         } else {
             let prepared = self.snapshots.get(&machine.id)?.ready()?;
             let state = prepared.state_at(&source.at)?;
             (
                 state,
                 Some((machine, HistoryStates::Map(prepared.before.as_ref()))),
-                Some(prepared.pruned_before.as_ref()),
             )
         };
         let observed = DescriptorReadDepth {
             history,
-            history_fallback: fallback,
             live: Some((machine, state)),
             ..Default::default()
         };
@@ -1941,6 +1935,7 @@ impl<'a> DescriptorDataflow<'a> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_cleanup_calls(
         &mut self,
         machine: &DescriptorMachine,
@@ -1948,7 +1943,6 @@ impl<'a> DescriptorDataflow<'a> {
         cleanups: states::CleanupCalls<'_>,
         mut current: State,
         history: HistoryStates<'_>,
-        history_fallback: Option<&MutableStates>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
         snapshots: &mut InvocationStates,
@@ -1971,12 +1965,7 @@ impl<'a> DescriptorDataflow<'a> {
                 return None;
             }
             previous_ordinal = Some(action_ordinal);
-            let reads = match history_fallback {
-                Some(fallback) => DescriptorReadDepth::at_history_with_fallback(
-                    machine, &current, history, fallback,
-                ),
-                None => DescriptorReadDepth::at_history(machine, &current, Some(history)),
-            };
+            let reads = DescriptorReadDepth::at(machine, &current, Some(history));
             let mut after = current.clone();
             let applied = self.apply_invocation(
                 machine,

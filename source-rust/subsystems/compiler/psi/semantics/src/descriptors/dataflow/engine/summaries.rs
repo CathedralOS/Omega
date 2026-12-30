@@ -266,7 +266,7 @@ impl<'a> DescriptorDataflow<'a> {
         if let Some((position, origins)) = self.returned_roster_origins(machine, backing, None) {
             let call = machine.direct_call(position)?;
             let before = states.get(&position)?;
-            let reads = DescriptorReadDepth::at_history(machine, before, Some(states));
+            let reads = DescriptorReadDepth::at(machine, before, Some(states));
             destination.reserve(origins.len());
             for origin in origins {
                 self.append_reexported_origin(
@@ -289,7 +289,7 @@ impl<'a> DescriptorDataflow<'a> {
             return None;
         }
         let state = states.get(&producer)?;
-        let reads = DescriptorReadDepth::at_history(machine, state, Some(states));
+        let reads = DescriptorReadDepth::at(machine, state, Some(states));
         let paths = if step.inputs.is_empty() {
             &[][..]
         } else {
@@ -864,7 +864,7 @@ impl<'a> DescriptorDataflow<'a> {
                     observed: Vec::new(),
                     unobserved: writable,
                 },
-                invalidates_contents: states.unique.iter().any(|state| state.contents_invalidated),
+                invalidates_contents: states.any_reachable_invalidates_contents(),
                 storage_frame: StorageFrame::default(),
             };
             let summary = Arc::new(summary);

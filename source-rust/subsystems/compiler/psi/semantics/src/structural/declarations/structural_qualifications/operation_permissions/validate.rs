@@ -105,7 +105,7 @@ pub(super) fn collect_governed_scalar_requirements(
 // has its installed entry points; a source conformance witness has its one
 // authenticated forwarding entry. Open declarations keep every caller.
 pub(super) fn closed_callers(
-    rows: &DescriptorRowSource<'_, '_>,
+    rows: &BorrowedStorageWaveCursor<'_, '_>,
     has_routed_providers: bool,
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
 ) -> Option<Vec<MachineId>> {
@@ -278,7 +278,7 @@ pub(super) fn closed_callers(
 
 pub(in crate::structural::structural_qualifications) fn validate<'m>(
     permissions: PermissionRoots<'m>,
-    rows: &mut DescriptorRowSource<'_, 'm>,
+    rows: &mut BorrowedStorageWaveCursor<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -296,7 +296,7 @@ pub(in crate::structural::structural_qualifications) fn validate<'m>(
 
 pub(in crate::structural::structural_qualifications) fn validate_all<'m>(
     permissions: PermissionRoots<'m>,
-    rows: &mut DescriptorRowSource<'_, 'm>,
+    rows: &mut BorrowedStorageWaveCursor<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -323,7 +323,7 @@ pub(in crate::structural::structural_qualifications) fn validate_all<'m>(
 
 pub(super) fn validate_collecting<'m>(
     permissions: PermissionRoots<'m>,
-    rows: &mut DescriptorRowSource<'_, 'm>,
+    rows: &mut BorrowedStorageWaveCursor<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -667,86 +667,25 @@ pub(super) fn validate_collecting<'m>(
     };
 
     const PERMISSION_WAVE_MACHINES: usize = 256;
-    let streamed_members: Option<Vec<usize>> = {
-        let maybe_mut = rows
-            .analyses_mut()
-            .map_err(|error| StructuralQualificationError {
-                violation: None,
-                machine: Some(error.machine()),
-                detail: error
-                    .detail()
-                    .unwrap_or("memory access storage history cannot be reconstructed"),
-            })?;
-        if let Some(analyses_mut) = maybe_mut {
-            #[cfg(feature = "publication-profile")]
-            let closure = crate::publication_profile::CLOSURE.start(roots.len());
-            let streamed = analyses_mut.stream_borrowed_storage_closure(
-                roots.iter().copied(),
-                PERMISSION_WAVE_MACHINES,
-                |caller| extract_caller(&mut extraction, caller),
-            )?;
-            #[cfg(feature = "publication-profile")]
-            drop(closure);
-            streamed.map_err(|error| StructuralQualificationError {
-                violation: None,
-                machine: Some(error.machine()),
-                detail: error
-                    .detail()
-                    .unwrap_or("memory access storage history cannot be reconstructed"),
-            })?
-        } else {
-            None
-        }
-    };
-
-    // Warm modules use the same permission context and worker states across all roots.
-    let (streamed_members, warm_members) =
-        if module.machines.len() > crate::module_analyses::KEEP_WARM_WRITE_FRAME_MACHINES {
-            (streamed_members, None)
-        } else {
-            (None, streamed_members)
-        };
-    let resident_graph = if let Some(members) = warm_members {
-        Some(
-            rows.analyses()
-                .expect("streamed rows have analyses")
-                .shared_rows_from_members(DescriptorSlotKind::BorrowedStorage, members),
-        )
-    } else if streamed_members.is_none() {
-        extraction.clear();
-        let analyses = rows
-            .analyses()
-            .map_err(|error| StructuralQualificationError {
-                violation: None,
-                machine: Some(error.machine()),
-                detail: error
-                    .detail()
-                    .unwrap_or("memory access storage history cannot be reconstructed"),
-            })?;
-        #[cfg(feature = "publication-profile")]
-        let closure = crate::publication_profile::CLOSURE.start(roots.len());
-        let graph = analyses
-            .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
-            .map_err(|error| StructuralQualificationError {
-                violation: None,
-                machine: Some(error.machine()),
-                detail: error
-                    .detail()
-                    .unwrap_or("memory access storage history cannot be reconstructed"),
-            })?;
-        #[cfg(feature = "publication-profile")]
-        drop(closure);
-        let mut by_id = graph.iter().collect::<Vec<_>>();
-        if !by_id.is_sorted_by_key(|row| row.id) {
-            by_id.sort_unstable_by_key(|row| row.id);
-        }
-        for caller in by_id {
-            extract_caller(&mut extraction, caller)?;
-        }
-        Some(graph)
-    } else {
-        None
-    };
+    #[cfg(feature = "publication-profile")]
+    let closure_profile = crate::publication_profile::CLOSURE.start(roots.len());
+    let closure = rows
+        .extract_borrowed_storage_closure(
+            &roots,
+            PERMISSION_WAVE_MACHINES,
+            &mut extraction,
+            CallerExtraction::clear,
+            extract_caller,
+        )?
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: error
+                .detail()
+                .unwrap_or("memory access storage history cannot be reconstructed"),
+        })?;
+    #[cfg(feature = "publication-profile")]
+    drop(closure_profile);
 
     let CallerExtraction {
         mut declarations,
@@ -889,78 +828,41 @@ pub(super) fn validate_collecting<'m>(
     #[cfg(feature = "publication-profile")]
     drop(setup);
 
-    if let Some(members) = streamed_members {
-        let analyses_mut = rows
-            .analyses_mut()
-            .expect("mutable analyses already checked")
-            .expect("mutable analyses present");
-        let mut routed_providers = routed_providers;
-        let mut review_members = review_members;
-        let mut private_helpers = private_helpers;
-        let mut declarations = declarations;
-        let mut incoming = incoming;
-        let mut governed_scalars = governed_scalars;
-        for (wave_index, wave) in work.chunks(PERMISSION_WAVE_MACHINES).enumerate() {
-            let graph = analyses_mut
-                .shared_rows_from_members(DescriptorSlotKind::BorrowedStorage, members.clone());
-            let wave_context = PermissionsContext {
-                bare_inputs: std::sync::Arc::clone(&bare_inputs),
-                module,
-                checked_boundaries: std::sync::OnceLock::new(),
-                any_scalar_rules,
-                governed_scalars,
-                routed_providers,
-                review_members,
-                private_helpers,
-                graph: graph.view(),
-                declarations,
-                incoming,
-            };
-            let new_analysis =
-                || analyses_mut.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-            let states =
-                crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
-            let checked = crate::ordered_work::map_in_order(
-                wave.to_vec(),
-                || {
-                    Permissions::new(
-                        &wave_context,
-                        new_analysis().with_permission_states(&states),
-                    )
-                },
-                |permissions, entry: Judged<MachineId>| {
-                    let checked = permissions.check_machine(
-                        entry?,
-                        check_reads,
-                        only_memory_rules,
-                        static_parameters,
-                    );
-                    permissions.analysis.release_storage_snapshots();
-                    checked
-                },
-            );
-            errors.extend(checked.into_iter().filter_map(Result::err));
-            drop(states);
-            governed_scalars = wave_context.governed_scalars;
-            routed_providers = wave_context.routed_providers;
-            review_members = wave_context.review_members;
-            private_helpers = wave_context.private_helpers;
-            declarations = wave_context.declarations;
-            incoming = wave_context.incoming;
-            drop(graph);
-            analyses_mut.evict_descriptor_rows();
-            if (wave_index + 1).is_multiple_of(2) {
-                worker_budget::purge_phase_memory();
-            }
-        }
-        worker_budget::purge_phase_memory();
+    let (members, owned_graph) = match closure {
+        BorrowedStorageClosure::Members(members) => (Some(members), None),
+        BorrowedStorageClosure::Owned(owned) => (
+            None,
+            Some(crate::module_analyses::DescriptorRows::Owned(
+                owned.into_vec(),
+            )),
+        ),
+    };
+    let evict_between_waves = members.is_some()
+        && module.machines.len() > crate::module_analyses::KEEP_WARM_WRITE_FRAME_MACHINES;
+    let wave_size = if evict_between_waves {
+        PERMISSION_WAVE_MACHINES
     } else {
-        let graph = resident_graph.expect("resident graph present when not streamed");
+        work.len().max(1)
+    };
+    let mut routed_providers = routed_providers;
+    let mut review_members = review_members;
+    let mut governed_scalars = governed_scalars;
+    for (wave_index, wave) in work.chunks(wave_size).enumerate() {
         let analyses = rows
             .analyses()
-            .expect("analyses present for resident graph");
-        let context = PermissionsContext {
-            bare_inputs,
+            .expect("analyses present for borrowed-storage wave");
+        let shared_graph = members.as_ref().map(|member_slots| {
+            analyses.shared_rows_from_members(
+                DescriptorSlotKind::BorrowedStorage,
+                member_slots.to_vec(),
+            )
+        });
+        let graph = shared_graph
+            .as_ref()
+            .or(owned_graph.as_ref())
+            .expect("borrowed-storage closure graph present");
+        let wave_context = PermissionsContext {
+            bare_inputs: std::sync::Arc::clone(&bare_inputs),
             module,
             checked_boundaries: std::sync::OnceLock::new(),
             any_scalar_rules,
@@ -972,11 +874,16 @@ pub(super) fn validate_collecting<'m>(
             declarations,
             incoming,
         };
-        let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+        let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, graph);
         let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
         let checked = crate::ordered_work::map_in_order(
-            work,
-            || Permissions::new(&context, new_analysis().with_permission_states(&states)),
+            wave.to_vec(),
+            || {
+                Permissions::new(
+                    &wave_context,
+                    new_analysis().with_permission_states(&states),
+                )
+            },
             |permissions, entry: Judged<MachineId>| {
                 let checked = permissions.check_machine(
                     entry?,
@@ -989,6 +896,23 @@ pub(super) fn validate_collecting<'m>(
             },
         );
         errors.extend(checked.into_iter().filter_map(Result::err));
+        drop(states);
+        governed_scalars = wave_context.governed_scalars;
+        routed_providers = wave_context.routed_providers;
+        review_members = wave_context.review_members;
+        private_helpers = wave_context.private_helpers;
+        declarations = wave_context.declarations;
+        incoming = wave_context.incoming;
+        drop(shared_graph);
+        if evict_between_waves {
+            rows.evict_descriptor_rows();
+            if (wave_index + 1).is_multiple_of(2) {
+                worker_budget::purge_phase_memory();
+            }
+        }
+    }
+    if evict_between_waves {
+        worker_budget::purge_phase_memory();
     }
     Ok(())
 }
@@ -1029,7 +953,7 @@ fn permission_roots_keep_untiled_rows_for_frame_publication() {
                     roots.selected = Ok(module.machines.iter().map(|machine| machine.id).collect());
                     validate_all(
                         roots,
-                        &mut DescriptorRowSource::of_mut(&mut analyses),
+                        &mut BorrowedStorageWaveCursor::evicting(&mut analyses),
                         &[],
                         &[],
                         &[],

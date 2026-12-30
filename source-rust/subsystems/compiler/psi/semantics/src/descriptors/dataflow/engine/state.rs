@@ -472,35 +472,15 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
             .is_ok()
     }
 
+    /// Ordered writes append or revisit the last entry without searching the prefix.
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        self.insert_with(key, value, std::mem::replace)
-    }
-
-    /// Report a change for a new key or when merging changes its value.
-    pub(crate) fn insert_or_merge(
-        &mut self,
-        key: K,
-        value: V,
-        merge: impl FnOnce(&mut V, &V) -> bool,
-    ) -> bool {
-        self.insert_with(key, value, |existing, incoming| merge(existing, &incoming)) != Some(false)
-    }
-
-    /// Return the update result only for an existing key. Ordered writes
-    /// append or revisit the last entry without searching the prefix.
-    fn insert_with<Output>(
-        &mut self,
-        key: K,
-        value: V,
-        update: impl FnOnce(&mut V, V) -> Output,
-    ) -> Option<Output> {
         use std::cmp::Ordering;
         if let Some(((last_key, last_value), prefix)) = self.entries.split_last_mut() {
             match key.cmp(last_key) {
-                Ordering::Equal => return Some(update(last_value, value)),
+                Ordering::Equal => return Some(std::mem::replace(last_value, value)),
                 Ordering::Less => {
                     match prefix.binary_search_by(|(existing, _)| existing.cmp(&key)) {
-                        Ok(index) => return Some(update(&mut prefix[index].1, value)),
+                        Ok(index) => return Some(std::mem::replace(&mut prefix[index].1, value)),
                         Err(index) => self.entries.insert(index, (key, value)),
                     }
                     return None;
@@ -582,14 +562,34 @@ impl PartialEq for State {
             && (Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents)
     }
 }
-/// Pruned arms, arrivals and exits are updated independently during the fixed point.
+/// Arrivals and normal exits are updated independently during the fixed point.
 pub(crate) type MutableStates = FlatSortedMap<DescriptorPosition, State>;
 
-/// Reachable positions in source order. Multiple rows may share one immutable state.
+/// Whether a position snapshot came from a reachable execution or a case-pruned
+/// exhaustive arm. Reachable-only consumers (write frames, access frames, and
+/// summary invalidation) ignore `PrunedCaseArm` entries while general snapshot
+/// lookups resolve both from one sorted table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reachability {
+    Reachable,
+    PrunedCaseArm,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StateEntry {
+    pub(super) position: DescriptorPosition,
+    pub(super) state_id: u32,
+    pub(super) reachability: Reachability,
+}
+
+/// Per-position snapshots in source order, tagged by [`Reachability`]. Multiple
+/// rows may share one immutable state; reachable unique states occupy the prefix
+/// `unique[..reachable_unique_len]` and pruned-arm unique states occupy the tail.
 #[derive(Default)]
 pub(crate) struct States {
     pub(super) unique: Box<[State]>,
-    pub(super) entries: Box<[(DescriptorPosition, u32)]>,
+    pub(super) entries: Box<[StateEntry]>,
+    pub(super) reachable_unique_len: usize,
 }
 
 impl States {
@@ -600,11 +600,31 @@ impl States {
     pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<&State> {
         let row = self
             .entries
-            .binary_search_by_key(position, |entry| entry.0)
+            .binary_search_by_key(position, |entry| entry.position)
             .ok()?;
-        Some(&self.unique[self.entries[row].1 as usize])
+        Some(&self.unique[self.entries[row].state_id as usize])
     }
 
+    pub(crate) fn get_reachable(&self, position: &DescriptorPosition) -> Option<&State> {
+        let row = self
+            .entries
+            .binary_search_by_key(position, |entry| entry.position)
+            .ok()?;
+        let entry = self.entries[row];
+        (entry.reachability == Reachability::Reachable)
+            .then(|| &self.unique[entry.state_id as usize])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reachability(&self, position: &DescriptorPosition) -> Option<Reachability> {
+        let row = self
+            .entries
+            .binary_search_by_key(position, |entry| entry.position)
+            .ok()?;
+        Some(self.entries[row].reachability)
+    }
+
+    #[cfg(test)]
     pub(crate) fn contains_key(&self, position: &DescriptorPosition) -> bool {
         self.get(position).is_some()
     }
@@ -615,29 +635,54 @@ impl States {
         position: DescriptorPosition,
         cursor: &mut usize,
     ) -> Option<&State> {
-        while let Some(&(key, id)) = self.entries.get(*cursor) {
-            if key >= position {
-                return (key == position).then(|| &self.unique[id as usize]);
+        while let Some(&entry) = self.entries.get(*cursor) {
+            if entry.position >= position {
+                return (entry.position == position).then(|| &self.unique[entry.state_id as usize]);
             }
             *cursor += 1;
         }
         None
     }
 
-    pub(crate) fn keys(&self) -> impl ExactSizeIterator<Item = &DescriptorPosition> {
-        self.entries.iter().map(|(position, _)| position)
+    pub(crate) fn reachable_keys(&self) -> impl Iterator<Item = &DescriptorPosition> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.reachability == Reachability::Reachable)
+            .map(|entry| &entry.position)
     }
 
+    pub(crate) fn any_reachable_invalidates_contents(&self) -> bool {
+        self.unique[..self.reachable_unique_len]
+            .iter()
+            .any(|state| state.contents_invalidated)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keys(&self) -> impl ExactSizeIterator<Item = &DescriptorPosition> {
+        self.entries.iter().map(|entry| &entry.position)
+    }
+
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&DescriptorPosition, &State)> {
         self.entries
             .iter()
-            .map(|(position, id)| (position, &self.unique[*id as usize]))
+            .map(|entry| (&entry.position, &self.unique[entry.state_id as usize]))
     }
 }
 
 impl PartialEq for States {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        self.len() == other.len()
+            && self
+                .entries
+                .iter()
+                .zip(other.entries.iter())
+                .all(|(left, right)| {
+                    left.position == right.position
+                        && left.reachability == right.reachability
+                        && self.unique[left.state_id as usize]
+                            == other.unique[right.state_id as usize]
+                })
     }
 }
 
@@ -648,7 +693,12 @@ impl From<[(DescriptorPosition, State); 1]> for States {
     fn from([(position, state)]: [(DescriptorPosition, State); 1]) -> Self {
         Self {
             unique: Box::new([state]),
-            entries: Box::new([(position, 0)]),
+            entries: Box::new([StateEntry {
+                position,
+                state_id: 0,
+                reachability: Reachability::Reachable,
+            }]),
+            reachable_unique_len: 1,
         }
     }
 }
@@ -1644,28 +1694,6 @@ mod tests {
     }
 
     #[test]
-    fn sorted_writes_merge_only_existing_keys_and_preserve_the_previous_value() {
-        let mut map = FlatSortedMap::new();
-        let mut merges = 0;
-        let mut combine = |existing: &mut u32, incoming: &u32| {
-            merges += 1;
-            let previous = *existing;
-            *existing |= incoming;
-            *existing != previous
-        };
-
-        assert!(map.insert_or_merge(1, 1, &mut combine));
-        assert!(map.insert_or_merge(5, 2, &mut combine));
-        assert!(!map.insert_or_merge(5, 2, &mut combine));
-        assert!(map.insert_or_merge(5, 4, &mut combine));
-        assert_eq!(map.insert(5, 8), Some(6));
-        assert!(map.insert_or_merge(3, 16, &mut combine));
-        assert!(map.insert_or_merge(3, 32, &mut combine));
-        assert_eq!(merges, 3);
-        assert_eq!(map.as_slice(), &[(1, 1), (3, 48), (5, 8)]);
-    }
-
-    #[test]
     fn flat_sorted_map_maintains_sorted_unique_entries() {
         let mut map = FlatSortedMap::new();
         assert!(map.is_empty());
@@ -1673,24 +1701,14 @@ mod tests {
         assert_eq!(map.insert(5u32, 50u32), None);
         assert_eq!(map.insert(1u32, 10u32), None);
         assert_eq!(map.insert(3u32, 31u32), Some(30));
+        assert_eq!(map.insert(2u32, 20u32), None);
+        assert_eq!(map.insert(2u32, 25u32), Some(20));
         assert_eq!(map.get(&1), Some(&10));
+        assert_eq!(map.get(&2), Some(&25));
         assert_eq!(map.get(&3), Some(&31));
         assert_eq!(map.get(&4), None);
         assert!(map.contains_key(&5));
         assert!(!map.contains_key(&4));
-
-        assert!(map.insert_or_merge(2, 20, |_, _| false));
-        assert!(!map.insert_or_merge(2, 20, |existing, incoming| {
-            let changed = *existing != *incoming;
-            *existing = *incoming;
-            changed
-        }));
-        assert!(map.insert_or_merge(2, 25, |existing, incoming| {
-            let changed = *existing != *incoming;
-            *existing = *incoming;
-            changed
-        }));
-        assert_eq!(map.get(&2), Some(&25));
 
         map.retain(|&k, _| k % 2 == 1);
         assert_eq!(map.as_slice(), &[(1, 10), (3, 31), (5, 50)]);

@@ -197,19 +197,28 @@ impl<'flow> RankTable<'flow> {
     }
 
     /// Move snapshots out in flow order so the map never needs to sort states.
+    /// Reachable unique states occupy indices `0..reachable_unique_cutoff`, so
+    /// after compaction `unique[..reachable_unique_len]` contains strictly the
+    /// live reachable states.
     fn snapshots_with_count(
         &self,
         unique_states: &mut Vec<State>,
         state_refcounts: &mut [u32],
         state_id_by_rank: &[u32],
         populated: usize,
+        reachable_unique_cutoff: usize,
     ) -> States {
         if populated == 0 {
+            unique_states.clear();
             return States::default();
         }
         // Counts are dead after convergence. Reuse them as the old-to-live ID map.
-        let mut live = 0;
-        for count in state_refcounts.iter_mut() {
+        let mut live = 0u32;
+        let mut reachable_live = 0usize;
+        for (index, count) in state_refcounts.iter_mut().enumerate() {
+            if index == reachable_unique_cutoff {
+                reachable_live = live as usize;
+            }
             if *count != 0 {
                 *count = live;
                 live += 1;
@@ -217,22 +226,39 @@ impl<'flow> RankTable<'flow> {
                 *count = u32::MAX;
             }
         }
+        if state_refcounts.len() <= reachable_unique_cutoff {
+            reachable_live = live as usize;
+        }
         if live as usize != unique_states.len() {
             let mut ids = state_refcounts.iter();
             unique_states.retain(|_| *ids.next().expect("one count per state") != u32::MAX);
         }
         let mut entries = Vec::with_capacity(populated);
         for (row, link) in self.links.iter().enumerate() {
-            let state_id = state_id_by_rank[link.rank()];
-            if state_id != u32::MAX {
-                let id = state_refcounts[state_id as usize];
+            let raw = state_id_by_rank[link.rank()];
+            if raw != u32::MAX {
+                let reachability = if (raw & PRUNED_STATE_TAG) != 0 {
+                    Reachability::PrunedCaseArm
+                } else {
+                    Reachability::Reachable
+                };
+                let old_id = (raw & !PRUNED_STATE_TAG) as usize;
+                let id = state_refcounts[old_id];
                 debug_assert!(id < live);
-                entries.push((self.rows[row].0, id));
+                debug_assert!(
+                    (reachability == Reachability::Reachable) == ((id as usize) < reachable_live)
+                );
+                entries.push(StateEntry {
+                    position: self.rows[row].0,
+                    state_id: id,
+                    reachability,
+                });
             }
         }
         States {
             unique: std::mem::take(unique_states).into_boxed_slice(),
             entries: entries.into_boxed_slice(),
+            reachable_unique_len: reachable_live,
         }
     }
 }
@@ -294,6 +320,15 @@ impl crate::machine_arena::ReusableArena for DataflowFrameScratch {
     }
 }
 
+/// High bit in `state_id_by_rank` marking a pruned case-arm snapshot (`u32::MAX`
+/// remains the unpopulated sentinel).
+pub(super) const PRUNED_STATE_TAG: u32 = 1u32 << 31;
+
+#[inline]
+fn is_reachable_rank_state(raw: u32) -> bool {
+    raw != u32::MAX && (raw & PRUNED_STATE_TAG) == 0
+}
+
 #[inline]
 fn push_unique_state(
     unique_states: &mut Vec<State>,
@@ -301,6 +336,10 @@ fn push_unique_state(
     state: State,
 ) -> u32 {
     let id = u32::try_from(unique_states.len()).expect("state table fits in u32");
+    assert!(
+        id < PRUNED_STATE_TAG,
+        "state table exceeded 31-bit id limit"
+    );
     unique_states.push(state);
     state_refcounts.push(1);
     id
@@ -317,16 +356,25 @@ fn merge_owned_into_rank(
     pending: &mut PendingRanks<'_>,
     target_rank: usize,
     carried: State,
+    reachability: Reachability,
 ) {
+    let tag = match reachability {
+        Reachability::Reachable => 0,
+        Reachability::PrunedCaseArm => PRUNED_STATE_TAG,
+    };
     let target_id = state_id_by_rank[target_rank];
     if target_id == u32::MAX {
         let id = push_unique_state(unique_states, state_refcounts, carried);
-        state_id_by_rank[target_rank] = id;
+        state_id_by_rank[target_rank] = id | tag;
         *states_populated += 1;
         pending.insert(target_rank);
         return;
     }
-    let target_slot = target_id as usize;
+    debug_assert!(
+        reachability == Reachability::Reachable || (target_id & PRUNED_STATE_TAG) != 0,
+        "pruned case-arm merge must never overwrite a reachable snapshot"
+    );
+    let target_slot = (target_id & !PRUNED_STATE_TAG) as usize;
     if state_refcounts[target_slot] <= 1 {
         if merge_state(type_index, &mut unique_states[target_slot], &carried) {
             pending.insert(target_rank);
@@ -336,7 +384,7 @@ fn merge_owned_into_rank(
         if merge_state(type_index, &mut forked, &carried) {
             state_refcounts[target_slot] -= 1;
             let new_id = push_unique_state(unique_states, state_refcounts, forked);
-            state_id_by_rank[target_rank] = new_id;
+            state_id_by_rank[target_rank] = new_id | tag;
             pending.insert(target_rank);
         }
     }
@@ -837,7 +885,7 @@ impl<'a> DescriptorDataflow<'a> {
                     state_id_by_rank,
                     ranks: &ranks,
                 };
-                let reads = DescriptorReadDepth::at_history(machine, before, Some(history));
+                let reads = DescriptorReadDepth::at(machine, before, Some(history));
                 *failure = incomplete(
                     Some(position),
                     "descriptor storage transfer cannot be reconstructed",
@@ -1064,7 +1112,6 @@ impl<'a> DescriptorDataflow<'a> {
                         cleanups,
                         exit_after,
                         history,
-                        None,
                         depth,
                         &case_storage,
                         &mut invocation_states,
@@ -1131,6 +1178,7 @@ impl<'a> DescriptorDataflow<'a> {
                                 &mut pending,
                                 target_rank,
                                 selected,
+                                Reachability::Reachable,
                             );
                         }
                     }
@@ -1200,7 +1248,6 @@ impl<'a> DescriptorDataflow<'a> {
                                     cleanups,
                                     selected,
                                     history,
-                                    None,
                                     depth,
                                     &case_storage,
                                     &mut invocation_states,
@@ -1222,7 +1269,6 @@ impl<'a> DescriptorDataflow<'a> {
                                     cleanups,
                                     selected.clone(),
                                     history,
-                                    None,
                                     depth,
                                     &case_storage,
                                     &mut invocation_states,
@@ -1235,8 +1281,7 @@ impl<'a> DescriptorDataflow<'a> {
                                 Some(position),
                                 "descriptor successor binding cannot be reconstructed",
                             );
-                            let reads =
-                                DescriptorReadDepth::at_history(machine, &selected, Some(history));
+                            let reads = DescriptorReadDepth::at(machine, &selected, Some(history));
                             self.transfer_edge_with_scratch(
                                 machine,
                                 &selected,
@@ -1256,31 +1301,39 @@ impl<'a> DescriptorDataflow<'a> {
                             &mut pending,
                             target_rank,
                             carried,
+                            Reachability::Reachable,
                         );
                     }
                 }
             }
+        }
+        let reachable_unique_cutoff = unique_states.len();
+        if !pruned_edges.is_empty() {
+            self.analyze_pruned_case_arms(
+                machine,
+                &ranks,
+                &mut pending,
+                unique_states,
+                state_refcounts,
+                state_id_by_rank,
+                &mut states_populated,
+                pruned_edges,
+                depth,
+                &case_storage,
+                &mut arrivals,
+                &mut invocation_states,
+            );
         }
         let states = ranks.snapshots_with_count(
             unique_states,
             state_refcounts,
             state_id_by_rank,
             states_populated,
+            reachable_unique_cutoff,
         );
         state_refcounts.clear();
         state_id_by_rank.clear();
         assigned.clear();
-        let pruned_before = self.analyze_pruned_case_arms(
-            machine,
-            &ranks,
-            &mut pending,
-            &states,
-            pruned_edges,
-            depth,
-            &case_storage,
-            &mut arrivals,
-            &mut invocation_states,
-        );
         let states = Arc::new(states);
         let callees = match self.requested_frame_starts.last() {
             Some(&start) => freeze_callees(&mut self.requested_machines[start..]),
@@ -1290,7 +1343,6 @@ impl<'a> DescriptorDataflow<'a> {
             identity,
             PreparedStateCache::Ready(Arc::new(PreparedStates {
                 before: states.clone(),
-                pruned_before: Arc::new(pruned_before),
                 arrivals,
                 invocations: invocation_states,
                 normal_exits,
@@ -1302,25 +1354,27 @@ impl<'a> DescriptorDataflow<'a> {
         Some(states)
     }
 
-    /// Populate fallback snapshots for blocks reached only through case-pruned
-    /// edges (for example, an exhaustive match arm on a callee whose current
-    /// body returns only one variant). Never mutates `reachable` or
-    /// `normal_exits`, so summaries, frames, and reachable joins stay exact.
+    /// Populate [`Reachability::PrunedCaseArm`]-tagged snapshots for blocks
+    /// reached only through case-pruned edges (for example, an exhaustive match
+    /// arm on a callee whose current body returns only one variant). Never
+    /// overwrites any reachable rank or mutates `normal_exits`, so summaries,
+    /// frames, and reachable joins stay exact.
+    #[allow(clippy::too_many_arguments)]
     fn analyze_pruned_case_arms(
         &mut self,
         machine: &DescriptorMachine,
         ranks: &RankTable<'_>,
         pending: &mut PendingRanks<'_>,
-        reachable: &States,
+        unique_states: &mut Vec<State>,
+        state_refcounts: &mut Vec<u32>,
+        state_id_by_rank: &mut [u32],
+        states_populated: &mut usize,
         pruned_edges: PrunedEdgeTable,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
         arrivals: &mut MutableStates,
         invocation_states: &mut InvocationStates,
-    ) -> MutableStates {
-        if pruned_edges.is_empty() {
-            return MutableStates::new();
-        }
+    ) {
         let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
         let has_calls = !machine.calls.is_empty();
         let has_case_constructors = !machine.case_constructors.is_empty();
@@ -1328,7 +1382,6 @@ impl<'a> DescriptorDataflow<'a> {
         let has_contents_transfers = !machine.contents_transfers.is_empty();
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
-        let mut pruned = MutableStates::new();
         debug_assert_eq!(pending.active_words, 0);
         for ((position, ordinal), mut selected) in pruned_edges.into_entries() {
             let Some(rank) = ranks.get(&position) else {
@@ -1338,12 +1391,12 @@ impl<'a> DescriptorDataflow<'a> {
             let Some(edge) = step.successors.get(ordinal) else {
                 continue;
             };
-            if reachable.contains_key(&edge.target) {
-                continue;
-            }
             let Some(target_rank) = ranks.get(&edge.target) else {
                 continue;
             };
+            if is_reachable_rank_state(state_id_by_rank[target_rank]) {
+                continue;
+            }
             if has_case_successors
                 && let Some((predicate, truth)) = machine
                     .case_successors
@@ -1369,13 +1422,17 @@ impl<'a> DescriptorDataflow<'a> {
             let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
             let carried = if edge_is_passthrough(edge) {
                 if let Some(cleanups) = edge_cleanups {
+                    let history = HistoryStates::Ranked {
+                        unique_states,
+                        state_id_by_rank,
+                        ranks,
+                    };
                     let Some(completed) = self.apply_cleanup_calls(
                         machine,
                         position,
                         cleanups,
                         selected,
-                        HistoryStates::Map(reachable),
-                        Some(&pruned),
+                        history,
                         depth,
                         case_storage,
                         invocation_states,
@@ -1387,6 +1444,11 @@ impl<'a> DescriptorDataflow<'a> {
                     selected
                 }
             } else {
+                let history = HistoryStates::Ranked {
+                    unique_states,
+                    state_id_by_rank,
+                    ranks,
+                };
                 let cleanup_completed;
                 let completed = if let Some(cleanups) = edge_cleanups {
                     let Some(completed) = self.apply_cleanup_calls(
@@ -1394,8 +1456,7 @@ impl<'a> DescriptorDataflow<'a> {
                         position,
                         cleanups,
                         selected.clone(),
-                        HistoryStates::Map(reachable),
-                        Some(&pruned),
+                        history,
                         depth,
                         case_storage,
                         invocation_states,
@@ -1407,8 +1468,7 @@ impl<'a> DescriptorDataflow<'a> {
                 } else {
                     &selected
                 };
-                let reads =
-                    DescriptorReadDepth::at_with_fallback(machine, &selected, reachable, &pruned);
+                let reads = DescriptorReadDepth::at(machine, &selected, Some(history));
                 let Some(carried) =
                     self.transfer_edge(machine, &selected, completed, edge, case_storage, &reads)
                 else {
@@ -1416,26 +1476,30 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 carried
             };
-            if pruned.insert_or_merge(edge.target, carried, |existing, incoming| {
-                merge_state(&*self.type_index, existing, incoming)
-            }) {
-                pending.insert(target_rank);
-            }
+            merge_owned_into_rank(
+                &self.type_index,
+                unique_states,
+                state_refcounts,
+                state_id_by_rank,
+                states_populated,
+                pending,
+                target_rank,
+                carried,
+                Reachability::PrunedCaseArm,
+            );
         }
         let mut visits = 0usize;
         let visit_bound = machine.flow.len().saturating_mul(64).max(256);
         while let Some((rank, is_normal_exit)) = pending.pop_last() {
-            let (position, step) = ranks.at(rank);
-            if reachable.contains_key(&position) {
+            let raw_before = state_id_by_rank[rank];
+            if raw_before == u32::MAX || is_reachable_rank_state(raw_before) {
                 continue;
             }
             visits += 1;
             if visits > visit_bound {
                 break;
             }
-            let Some(before) = pruned.get(&position).cloned() else {
-                continue;
-            };
+            let (position, step) = ranks.at(rank);
             let calls_at_position = if has_calls {
                 machine.calls_at(position)
             } else {
@@ -1446,11 +1510,16 @@ impl<'a> DescriptorDataflow<'a> {
                 continue;
             }
             let Some(after) = (|| {
-                let reads =
-                    DescriptorReadDepth::at_with_fallback(machine, &before, reachable, &pruned);
+                let before = &unique_states[(raw_before & !PRUNED_STATE_TAG) as usize];
+                let history = HistoryStates::Ranked {
+                    unique_states,
+                    state_id_by_rank,
+                    ranks,
+                };
+                let reads = DescriptorReadDepth::at(machine, before, Some(history));
                 let mut after = self.transfer(
                     machine,
-                    &before,
+                    before,
                     &step.definitions,
                     &step.consumed,
                     step.derivations
@@ -1498,7 +1567,7 @@ impl<'a> DescriptorDataflow<'a> {
                 {
                     self.transfer_contents(
                         machine,
-                        &before,
+                        before,
                         &mut after,
                         transfers,
                         &step.derivations,
@@ -1559,7 +1628,7 @@ impl<'a> DescriptorDataflow<'a> {
                     && self
                         .apply_invocation(
                             machine,
-                            &before,
+                            before,
                             &mut after,
                             call,
                             depth,
@@ -1583,13 +1652,17 @@ impl<'a> DescriptorDataflow<'a> {
             }
             if is_normal_exit && let Ok(Some(cleanups)) = CleanupCalls::for_exit(calls_at_position)
             {
+                let history = HistoryStates::Ranked {
+                    unique_states,
+                    state_id_by_rank,
+                    ranks,
+                };
                 let _ = self.apply_cleanup_calls(
                     machine,
                     position,
                     cleanups,
                     after.clone(),
-                    HistoryStates::Map(reachable),
-                    Some(&pruned),
+                    history,
                     depth,
                     case_storage,
                     invocation_states,
@@ -1604,8 +1677,8 @@ impl<'a> DescriptorDataflow<'a> {
             let mut remaining_after = Some(after);
             match step.flow_successors() {
                 crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
-                    if !reachable.contains_key(&target)
-                        && let Some(target_rank) = ranks.get(&target)
+                    if let Some(target_rank) = ranks.get(&target)
+                        && !is_reachable_rank_state(state_id_by_rank[target_rank])
                     {
                         let mut selected = remaining_after
                             .take()
@@ -1636,23 +1709,29 @@ impl<'a> DescriptorDataflow<'a> {
                         } else {
                             true
                         };
-                        if case_ok
-                            && pruned.insert_or_merge(target, selected, |existing, incoming| {
-                                merge_state(&*self.type_index, existing, incoming)
-                            })
-                        {
-                            pending.insert(target_rank);
+                        if case_ok {
+                            merge_owned_into_rank(
+                                &self.type_index,
+                                unique_states,
+                                state_refcounts,
+                                state_id_by_rank,
+                                states_populated,
+                                pending,
+                                target_rank,
+                                selected,
+                                Reachability::PrunedCaseArm,
+                            );
                         }
                     }
                 }
                 crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
                     for (ordinal, edge) in edges.iter().enumerate() {
-                        if reachable.contains_key(&edge.target) {
-                            continue;
-                        }
                         let Some(target_rank) = ranks.get(&edge.target) else {
                             continue;
                         };
+                        if is_reachable_rank_state(state_id_by_rank[target_rank]) {
+                            continue;
+                        }
                         let mut selected = if ordinal + 1 == successor_count {
                             remaining_after
                                 .take()
@@ -1695,13 +1774,17 @@ impl<'a> DescriptorDataflow<'a> {
                         let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
                         let carried = if edge_is_passthrough(edge) {
                             if let Some(cleanups) = edge_cleanups {
+                                let history = HistoryStates::Ranked {
+                                    unique_states,
+                                    state_id_by_rank,
+                                    ranks,
+                                };
                                 let Some(completed) = self.apply_cleanup_calls(
                                     machine,
                                     position,
                                     cleanups,
                                     selected,
-                                    HistoryStates::Map(reachable),
-                                    Some(&pruned),
+                                    history,
                                     depth,
                                     case_storage,
                                     invocation_states,
@@ -1713,6 +1796,11 @@ impl<'a> DescriptorDataflow<'a> {
                                 selected
                             }
                         } else {
+                            let history = HistoryStates::Ranked {
+                                unique_states,
+                                state_id_by_rank,
+                                ranks,
+                            };
                             let cleanup_completed;
                             let completed = if let Some(cleanups) = edge_cleanups {
                                 let Some(completed) = self.apply_cleanup_calls(
@@ -1720,8 +1808,7 @@ impl<'a> DescriptorDataflow<'a> {
                                     position,
                                     cleanups,
                                     selected.clone(),
-                                    HistoryStates::Map(reachable),
-                                    Some(&pruned),
+                                    history,
                                     depth,
                                     case_storage,
                                     invocation_states,
@@ -1733,9 +1820,7 @@ impl<'a> DescriptorDataflow<'a> {
                             } else {
                                 &selected
                             };
-                            let reads = DescriptorReadDepth::at_with_fallback(
-                                machine, &selected, reachable, &pruned,
-                            );
+                            let reads = DescriptorReadDepth::at(machine, &selected, Some(history));
                             let Some(carried) = self.transfer_edge(
                                 machine,
                                 &selected,
@@ -1748,16 +1833,21 @@ impl<'a> DescriptorDataflow<'a> {
                             };
                             carried
                         };
-                        if pruned.insert_or_merge(edge.target, carried, |existing, incoming| {
-                            merge_state(&*self.type_index, existing, incoming)
-                        }) {
-                            pending.insert(target_rank);
-                        }
+                        merge_owned_into_rank(
+                            &self.type_index,
+                            unique_states,
+                            state_refcounts,
+                            state_id_by_rank,
+                            states_populated,
+                            pending,
+                            target_rank,
+                            carried,
+                            Reachability::PrunedCaseArm,
+                        );
                     }
                 }
             }
         }
-        pruned
     }
 
     pub(crate) fn prepare_states(&mut self, identity: MachineId) -> Option<()> {
@@ -1941,7 +2031,7 @@ mod rank_tests {
         let mut unique = vec![State::default(), invalidated, State::default()];
         let mut refcounts = [0u32, 1, 1];
         let snapshots =
-            ranks.snapshots_with_count(&mut unique, &mut refcounts, &[1, 2, u32::MAX], 2);
+            ranks.snapshots_with_count(&mut unique, &mut refcounts, &[1, 2, u32::MAX], 2, 3);
         assert_eq!(snapshots.len(), 2);
         assert_eq!(snapshots.unique.len(), 2);
         assert!(!snapshots.get(&first).unwrap().contents_invalidated);
@@ -1949,7 +2039,7 @@ mod rank_tests {
         assert!(snapshots.get(&last).unwrap().contents_invalidated);
         assert!(
             ranks
-                .snapshots_with_count(&mut Vec::new(), &mut [], &[u32::MAX; 3], 0)
+                .snapshots_with_count(&mut Vec::new(), &mut [], &[u32::MAX; 3], 0, 0)
                 .entries
                 .is_empty()
         );

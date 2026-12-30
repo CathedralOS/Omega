@@ -446,3 +446,137 @@ fn reference_ends_read_the_borrowing_closure_from_the_bundle() {
         answer.unwrap_or_else(|error| panic!("reference ends refused the fixture: {error:?}"));
     assert_eq!(candidates.len(), module.machines.len());
 }
+
+#[test]
+fn borrowed_storage_wave_cursor_evicting_shared_and_malformed_agree_and_fail_closed() {
+    // Positive twin: multi-wave streaming with eviction (wave_size = 1) matches the shared cursor.
+    let valid = module();
+    let roots = [id(ROOT), id(BORROWER)];
+
+    let shared_analyses = ModuleAnalyses::new(&valid).unwrap();
+    let mut shared_cursor = BorrowedStorageWaveCursor::shared(&shared_analyses);
+    let mut shared_seen = Vec::new();
+    let shared_closure = shared_cursor
+        .extract_borrowed_storage_closure(
+            &roots,
+            1,
+            &mut shared_seen,
+            Vec::clear,
+            |seen, row| -> Result<(), ()> {
+                seen.push(row.id);
+                Ok(())
+            },
+        )
+        .unwrap()
+        .expect("shared cursor accepts valid module");
+
+    let mut evicting_analyses = ModuleAnalyses::new(&valid).unwrap();
+    let mut evicting_cursor = BorrowedStorageWaveCursor::evicting(&mut evicting_analyses);
+    let mut evicting_seen = Vec::new();
+    let evicting_closure = evicting_cursor
+        .extract_borrowed_storage_closure(
+            &roots,
+            1,
+            &mut evicting_seen,
+            Vec::clear,
+            |seen, row| -> Result<(), ()> {
+                seen.push(row.id);
+                Ok(())
+            },
+        )
+        .unwrap()
+        .expect("evicting cursor accepts valid module across 1-machine waves");
+    evicting_cursor.evict_descriptor_rows();
+
+    shared_seen.sort_unstable();
+    evicting_seen.sort_unstable();
+    assert_eq!(shared_seen, evicting_seen);
+    assert_eq!(
+        evicting_seen,
+        vec![id(ROOT), id(SELECTING), id(LEAF), id(BORROWER)]
+    );
+    match (&shared_closure, &evicting_closure) {
+        (
+            BorrowedStorageClosure::Members(shared_members),
+            BorrowedStorageClosure::Members(evicting_members),
+        ) => {
+            let mut left = shared_members.to_vec();
+            let mut right = evicting_members.to_vec();
+            left.sort_unstable();
+            right.sort_unstable();
+            assert_eq!(left, right);
+        }
+        _ => panic!("static module must stay on shared member slots"),
+    }
+    assert!(
+        shared_cursor
+            .type_index()
+            .find(StructuralTypeId::new(SCALAR).unwrap())
+            .is_some()
+    );
+    assert!(
+        evicting_cursor
+            .type_index()
+            .find(StructuralTypeId::new(SCALAR).unwrap())
+            .is_some()
+    );
+
+    // Negative twin 1: undeclared callee fails closed identically across shared and evicting cursors.
+    let failing = module_with_failure();
+    let failing_roots = [id(CALLS_MISSING)];
+    let shared_failing = ModuleAnalyses::new(&failing).unwrap();
+    let mut shared_fail_cursor = BorrowedStorageWaveCursor::shared(&shared_failing);
+    let mut dummy: Vec<MachineId> = Vec::new();
+    let shared_err = shared_fail_cursor
+        .extract_borrowed_storage_closure(
+            &failing_roots,
+            1,
+            &mut dummy,
+            Vec::clear,
+            |_, _| -> Result<(), ()> { Ok(()) },
+        )
+        .unwrap()
+        .err()
+        .expect("shared cursor must reject undeclared callee");
+    let mut evicting_failing = ModuleAnalyses::new(&failing).unwrap();
+    let mut evicting_fail_cursor = BorrowedStorageWaveCursor::evicting(&mut evicting_failing);
+    let evicting_err = evicting_fail_cursor
+        .extract_borrowed_storage_closure(
+            &failing_roots,
+            1,
+            &mut dummy,
+            Vec::clear,
+            |_, _| -> Result<(), ()> { Ok(()) },
+        )
+        .unwrap()
+        .err()
+        .expect("evicting cursor must reject undeclared callee");
+    assert_eq!(shared_err, evicting_err);
+
+    // Negative twin 2: duplicate-machine malformed module fails closed while still exposing type_index.
+    let mut duplicate = module();
+    duplicate.machines.push(machine(LEAF, Vec::new()));
+    let Err(malformed_err) = ModuleAnalyses::new(&duplicate) else {
+        panic!("duplicate-machine module must fail ModuleAnalyses::new");
+    };
+    let mut malformed_cursor = BorrowedStorageWaveCursor::malformed(&duplicate, malformed_err);
+    assert_eq!(
+        malformed_cursor
+            .extract_borrowed_storage_closure(
+                &roots,
+                1,
+                &mut dummy,
+                Vec::clear,
+                |_, _| -> Result<(), ()> { Ok(()) },
+            )
+            .unwrap()
+            .err(),
+        Some(malformed_err)
+    );
+    assert!(
+        malformed_cursor
+            .type_index()
+            .find(StructuralTypeId::new(SCALAR).unwrap())
+            .is_some()
+    );
+}
