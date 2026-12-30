@@ -7,6 +7,7 @@
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
 use commands/packages/build_edit.omg;
+use commands/packages/git_host.omg;
 use commands/packages/recovery.omg as publication;
 use arguments/build_inputs.omg as capture;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
@@ -27,7 +28,6 @@ use {omega_package_manager}/package_manager.omg;
 use {omega_package_manager}/driver/driver.omg as package_driver;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lock_wire;
-use project_build/native/native_capture.omg;
 use {system}/time/time_host.omg;
 use {omega_package_manager}/driver/planning/source_policy.omg;
 use {omega_package_manager}/driver/review/review_admission.omg as admission;
@@ -38,7 +38,6 @@ use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as ide
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
 use {system}/console/console.omg;
-use {system}/console_process/console_process.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fshost;
 use {system}/console/stderr.omg;
@@ -223,29 +222,6 @@ machine write_stdout_chunks(
             |console|::Console::write(@text[offset..next_offset]);
             match next_offset <= text.length && text.length - next_offset < text.length - offset {
                 true -> write_stdout_chunks(text, next_offset),
-                false -> {}
-            }
-        }
-    };
-}
-
-machine write_stderr_chunks(
-    text: @[u8],
-    offset: u64
-)
-    reaches |process|::StandardError
-    requires offset <= text.length
-    terminates by text.length - offset
-{
-    match offset < text.length {
-        false -> {},
-        true -> {
-            let remaining: u64 = text.length - offset;
-            let chunk: u64 = min_chunk(remaining, WRITE_CHUNK_BYTES);
-            let next_offset: u64 = offset + chunk;
-            |stderr|::ErrorConsole::write(@text[offset..next_offset]);
-            match next_offset <= text.length && text.length - next_offset < text.length - offset {
-                true -> write_stderr_chunks(text, next_offset),
                 false -> {}
             }
         }
@@ -1814,154 +1790,6 @@ machine run_source_audit_in_slots(
     outcome
 }
 
-machine starts_with_bytes(
-    text: @[u8],
-    prefix: @[u8],
-    index: u64
-) -> bool8
-    requires index <= prefix.length
-{
-    transition index <= text.length {
-        true -> |slice_operations|::bytes_starts_with(@text[index..text.length], @prefix[index..prefix.length]),
-        false -> index == prefix.length
-    }
-}
-
-machine classify_git_transport(
-    locator: @[u8]
-) -> u64 {
-    let outcome: u64 = match {
-        starts_with_bytes(locator, "https://", 0u64) -> |git_policy|::TRANSPORT_HTTPS,
-        starts_with_bytes(locator, "ssh://", 0u64) || starts_with_bytes(locator, "git@", 0u64) -> |git_policy|::TRANSPORT_SSH,
-        _ -> 0u64
-    };
-    outcome
-}
-
-machine run_hardened_git_source_audit(
-    locator: @[u8],
-    has_rev: bool8,
-    rev: @[u8]
-) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-{
-    let transport: u64 = classify_git_transport(locator);
-    let policy: |git_policy|::HardenedGitPolicySnapshot = |git_policy|::HardenedGitPolicySnapshot {
-        http_follow_redirects: false,
-        hooks_path_non_empty: false,
-        filters_enabled: false,
-        submodules_enabled: false,
-        symlinks_enabled: false,
-        fsmonitor_enabled: false,
-        replace_objects_enabled: false,
-        grafts_present: false,
-        alternates_present: false,
-        uses_system_config: false,
-        uses_global_config: false,
-        no_replace_objects_env: true,
-        config_nosystem_env: true
-    };
-    let policy_status: u64 = |package_manager|::pm_verify_hardened_git_policy(policy, transport, transport, false);
-    let rev_invalid: bool8 = has_rev && |git_policy|::validate_git_revision_slice(rev, GIT_REVISION_BYTE_LIMIT).err != |git_policy|::REV_OK;
-    let outcome: i32 = match policy_status != |git_policy|::HARDENED_OK || rev_invalid {
-        true -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect package source: Git transport, revision, or launch policy refused");
-            1i32
-        },
-        false -> {
-            let git_arguments_plain: [@[u8]; 21] = [
-                "-c",
-                "protocol.file.allow=never",
-                "-c",
-                "protocol.http.allow=never",
-                "-c",
-                "protocol.git.allow=never",
-                "-c",
-                "protocol.ext.allow=never",
-                "-c",
-                "http.followRedirects=false",
-                "-c",
-                "core.hooksPath=",
-                "-c",
-                "core.symlinks=false",
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "submodule.recurse=false",
-                "ls-remote",
-                "--",
-                locator
-            ];
-            let git_arguments_rev: [@[u8]; 22] = [
-                "-c",
-                "protocol.file.allow=never",
-                "-c",
-                "protocol.http.allow=never",
-                "-c",
-                "protocol.git.allow=never",
-                "-c",
-                "protocol.ext.allow=never",
-                "-c",
-                "http.followRedirects=false",
-                "-c",
-                "core.hooksPath=",
-                "-c",
-                "core.symlinks=false",
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "submodule.recurse=false",
-                "ls-remote",
-                "--",
-                locator,
-                rev
-            ];
-            let git_env: [@[u8]; 6] = [
-                "GIT_TERMINAL_PROMPT=0",
-                "GIT_CONFIG_NOSYSTEM=1",
-                "GIT_CONFIG_GLOBAL=/dev/null",
-                "GIT_NO_REPLACE_OBJECTS=1",
-                "GIT_ALLOW_PROTOCOL=https:ssh",
-                "PATH=/usr/bin:/bin"
-            ];
-            match allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |stderr|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
-                    1i32
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_owned } -> {
-                    mutable output_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move out_owned;
-                    match has_rev {
-                        true -> {
-                            let code: i32 = blocks? run_hardened_git_with_stdout(
-                                locator,
-                                @git_arguments_rev[..],
-                                @git_env[..],
-                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable output_buffer)
-                            );
-                            |dynamic_buffer|::release::<u8>(move output_buffer);
-                            code
-                        },
-                        false -> {
-                            let code: i32 = blocks? run_hardened_git_with_stdout(
-                                locator,
-                                @git_arguments_plain[..],
-                                @git_env[..],
-                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable output_buffer)
-                            );
-                            |dynamic_buffer|::release::<u8>(move output_buffer);
-                            code
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine git_revision_error_message(
     error_code: u64
 ) -> @[u8] {
@@ -1970,103 +1798,6 @@ machine git_revision_error_message(
         error_code == |git_policy|::REV_TOO_LONG -> "Git source revision exceeds 1024 bytes",
         _ -> "Git source revision must be one closed selector without refspec syntax"
     }
-}
-
-machine report_hardened_git_result(
-    locator: @[u8],
-    run_result: |native_capture|::Result,
-    output_slice: @[u8],
-    error_slice: @[u8]
-) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError
-{
-    let outcome: i32 = match run_result {
-        |native_capture|::Result::SpawnFailed -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect package source: failed to launch hardened git executable");
-            |command_policies|::package_source_audit_exit_status(true, true, false, false)
-        },
-        |native_capture|::Result::Incomplete -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect package source: hardened git acquisition timed out or truncated");
-            |command_policies|::package_source_audit_exit_status(true, true, false, false)
-        },
-        |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
-            let exited: bool8 = match status {
-                |console_process|::ExitStatus::Exited { .. } -> true,
-                |console_process|::ExitStatus::Signaled { .. } -> false,
-                |console_process|::ExitStatus::Unknown -> false
-            };
-            let process_exit_code: u32 = match status {
-                |console_process|::ExitStatus::Exited { code } -> code,
-                |console_process|::ExitStatus::Signaled { .. } -> 1u32,
-                |console_process|::ExitStatus::Unknown -> 1u32
-            };
-            let audit_outcome: u8 = |command_policies|::classify_git_source_audit_outcome(exited, process_exit_code, stdout_length, output_slice.length);
-            match {
-                audit_outcome == |command_policies|::GIT_AUDIT_OK && stdout_length <= output_slice.length -> {
-                    |console|::Console::write("git source audit (hardened): ");
-                    |console|::Console::write_line(locator);
-                    write_stdout_chunks(@output_slice[0u64..stdout_length], 0u64);
-                    |command_policies|::package_source_audit_exit_status(true, true, true, true)
-                },
-                audit_outcome == |command_policies|::GIT_AUDIT_NO_REFS -> {
-                    |stderr|::ErrorConsole::write_line("cannot inspect package source: hardened git returned no refs");
-                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
-                },
-                audit_outcome == |command_policies|::GIT_AUDIT_ABNORMAL_EXIT -> {
-                    |stderr|::ErrorConsole::write_line("cannot inspect package source: hardened git terminated abnormally");
-                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
-                },
-                _ -> {
-                    |stderr|::ErrorConsole::write_line("cannot inspect package source: hardened git failed");
-                    match stderr_length > 0u64 && stderr_length <= error_slice.length {
-                        true -> {
-                            write_stderr_chunks(@error_slice[0u64..stderr_length], 0u64);
-                            match |command_policies|::package_command_report_needs_newline(@error_slice[0u64..stderr_length]) {
-                                true -> |stderr|::ErrorConsole::write_line(""),
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine run_hardened_git_with_stdout(
-    locator: @[u8],
-    git_arguments: @[@[u8]],
-    git_env: @[@[u8]],
-    output_slice: @mutable [u8]
-) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-{
-    let outcome: i32 = match allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
-            |command_policies|::package_source_audit_exit_status(true, true, false, false)
-        },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as err_owned } -> {
-            mutable error_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move err_owned;
-            let run_result: |native_capture|::Result = blocks? |native_capture|::run_command(
-                "git",
-                git_arguments,
-                ".",
-                git_env,
-                output_slice,
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable error_buffer)
-            );
-            let exit_code: i32 = report_hardened_git_result(locator, run_result, @output_slice[..], |dynamic_buffer|::as_slice::<u8>(@error_buffer));
-            |dynamic_buffer|::release::<u8>(move error_buffer);
-            exit_code
-        }
-    };
-    outcome
 }
 
 public machine run_source_audit(
@@ -2104,7 +1835,7 @@ public machine run_source_audit(
                     |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                 },
                 _ -> {
-                    let git_exit: i32 = blocks? run_hardened_git_source_audit(locator, has_rev, rev);
+                    let git_exit: i32 = blocks? |git_host|::run_hardened_git_source_audit(locator, has_rev, rev);
                     match git_exit == 0i32 {
                         true -> {},
                         false -> {
