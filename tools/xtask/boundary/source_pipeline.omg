@@ -939,7 +939,7 @@ machine aligned_bucket_allowlist_text(
     let lists: [@[u8]; 25] = [
         "arguments, project_build, commands, execution, inspection, saved_program",
         "dependencies, driver, facade, lockfile, project, review, source-acquisition, transaction",
-        "embedding, engine, facade, host, instructions, memory, numeric-imports",
+        "embedding, engine, host, instructions, memory, numeric-imports",
         "build_execution, declarations, package, source, trees",
         "codecs, contract_forms, foundation_validation, semantic_module, verification",
         "access, closed-predicates, default-integer-layouts, descriptors, execution, invocations, proofs, references, scalars, storage, storage-bounds, structural, supply, verifiers, work",
