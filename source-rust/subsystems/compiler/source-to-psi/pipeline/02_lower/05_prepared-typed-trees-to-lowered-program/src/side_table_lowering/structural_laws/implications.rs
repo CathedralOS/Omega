@@ -58,15 +58,15 @@ pub(in crate::side_table_lowering) fn append(
     definitions.sort_unstable_by_key(|row| row.0);
     let mut layouts = Vec::new();
     let mut levels = Vec::new();
-    let mut carriers = Vec::new();
+    let mut sort_binders = Vec::new();
     let mut generics: Vec<GenericFamily<'_>> = Vec::new();
     for &(symbol, handle) in &context.resolved.mathematical_definitions {
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
-        // Include helpers over generic carriers, even when their propositions
-        // occur only under arrows or they only compose functions.
+        // A proposition can itself be a generic parameter. Its witnesses
+        // then have a named domain, not a literal Strict domain.
         let generics_params = syntax.items.type_parameters(definition.type_parameters);
-        if !parameters::has_carrier(context, generics_params)
+        if !parameters::has_sort_parameter(context, generics_params)
             && !parameters.iter().any(|&parameter| {
                 let domain = syntax.items.mathematical_parameter(parameter).ty;
                 matches!(syntax.items.mathematical_type(domain),
@@ -91,7 +91,7 @@ pub(in crate::side_table_lowering) fn append(
         }
         let mut binders = Vec::with_capacity(parameters.len() + inner.len());
         levels.clear();
-        carriers.clear();
+        sort_binders.clear();
         let sites_start = signature.argument_sources.sites.len();
         let mut reader = Reader {
             entry,
@@ -100,7 +100,7 @@ pub(in crate::side_table_lowering) fn append(
             context,
             definitions: &definitions,
             levels: &mut levels,
-            carriers: &mut carriers,
+            sort_binders: &mut sort_binders,
             layouts: &mut layouts,
             generics: &mut generics,
             signature,
@@ -174,7 +174,7 @@ struct Reader<'scope, 'syntax> {
     definitions: &'scope [(SymbolId, Option<Definition>)],
     layouts: &'scope mut Vec<Parameter>,
     levels: &'scope mut Vec<SymbolId>,
-    carriers: &'scope mut Vec<(SymbolId, Level)>,
+    sort_binders: &'scope mut Vec<(SymbolId, Level)>,
     generics: &'scope mut Vec<GenericFamily<'syntax>>,
     context: &'scope SideTableContext<'syntax>,
     signature: &'scope mut MathematicalSignature,
@@ -323,6 +323,18 @@ impl<'syntax> Reader<'_, 'syntax> {
         self.reference_level(argument)
     }
 
+    pub(super) fn sort(
+        &self,
+        reference: TypeReferenceHandle,
+        intrinsic: IntrinsicDeclaration,
+    ) -> Option<Sort> {
+        match intrinsic {
+            IntrinsicDeclaration::Strict => Some(Sort::Strict(self.level(reference)?)),
+            IntrinsicDeclaration::TypeWitness => Some(Sort::Type(self.level(reference)?)),
+            _ => None,
+        }
+    }
+
     pub(super) fn reference_ty(
         &mut self,
         binders: &[Binder<'syntax>],
@@ -334,13 +346,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             .resolved
             .type_symbol(context.dense_index, reference)?;
         match context.resolved.intrinsic(symbol.raw()) {
-            Some(IntrinsicDeclaration::Strict) => {
-                let level = self.level(reference)?;
-                Some(self.signature.arena.insert(Term::Sort(Sort::Strict(level))))
-            }
-            Some(IntrinsicDeclaration::TypeWitness) => {
-                let level = self.level(reference)?;
-                Some(self.signature.arena.insert(Term::Sort(Sort::Type(level))))
+            Some(intrinsic) => {
+                let sort = self.sort(reference, intrinsic)?;
+                Some(self.signature.arena.insert(Term::Sort(sort)))
             }
             None => match syntax.type_references.type_reference(reference) {
                 TypeReferenceNode::Named(identifier) => {
@@ -363,7 +371,6 @@ impl<'syntax> Reader<'_, 'syntax> {
                 }
                 _ => None,
             },
-            _ => None,
         }
     }
 

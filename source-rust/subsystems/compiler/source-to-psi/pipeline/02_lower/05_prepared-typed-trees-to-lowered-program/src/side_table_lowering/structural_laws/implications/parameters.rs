@@ -1,5 +1,5 @@
-// Levels are substituted by the kernel. Carrier parameters are ordinary
-// binders. Preserve their written order for explicit applications.
+// The kernel substitutes levels. Types and propositions are ordinary
+// binders with distinct sort domains, applied in written order.
 use super::*;
 use syntax_trees::expression::StaticMachineArgument;
 use syntax_trees::item::{TypeParameter, TypeParameterKind};
@@ -7,7 +7,7 @@ use syntax_trees::item::{TypeParameter, TypeParameterKind};
 #[derive(Clone, Copy)]
 pub(super) enum Parameter {
     Level,
-    Carrier(Option<u32>),
+    SortBinder(Option<u32>),
 }
 
 pub(super) struct Definition {
@@ -15,7 +15,10 @@ pub(super) struct Definition {
     pub(super) layout: std::ops::Range<usize>,
 }
 
-pub(super) fn has_carrier(context: &SideTableContext<'_>, parameters: &[TypeParameter]) -> bool {
+pub(super) fn has_sort_parameter(
+    context: &SideTableContext<'_>,
+    parameters: &[TypeParameter],
+) -> bool {
     parameters.iter().any(|parameter| {
         let TypeParameterKind::Value { type_reference } = parameter.kind else {
             return false;
@@ -25,7 +28,7 @@ pub(super) fn has_carrier(context: &SideTableContext<'_>, parameters: &[TypePara
                 .resolved
                 .type_symbol(context.dense_index, type_reference)
                 .and_then(|symbol| context.resolved.intrinsic(symbol.raw())),
-            Some(IntrinsicDeclaration::TypeWitness)
+            Some(IntrinsicDeclaration::TypeWitness | IntrinsicDeclaration::Strict)
         )
     })
 }
@@ -50,25 +53,24 @@ impl<'syntax> Reader<'_, 'syntax> {
                     self.levels.push(symbol);
                     self.layouts.push(Parameter::Level);
                 }
-                IntrinsicDeclaration::TypeWitness => {
-                    let level = self.level(type_reference)?;
-                    let level_index = match &level {
+                intrinsic => {
+                    let sort = self.sort(type_reference, intrinsic)?;
+                    let level_index = match sort.level_ref() {
                         Level::Parameter(index) => Some(*index),
                         _ => None,
                     };
-                    self.carriers.push((symbol, level.clone()));
-                    let sort = self.signature.arena.insert(Term::Sort(Sort::Type(level)));
-                    domains.push(sort);
+                    self.sort_binders.push((symbol, sort.level()));
+                    let sort_term = self.signature.arena.insert(Term::Sort(sort));
+                    domains.push(sort_term);
                     binders.push(Binder {
                         symbol: Some(symbol),
                         pattern_name: None,
-                        ty: sort,
+                        ty: sort_term,
                         kind: BinderKind::Parameter,
                     });
-                    self.bind_name(sort, Some(parameter.name.as_str(self.context.syntax)));
-                    self.layouts.push(Parameter::Carrier(level_index));
+                    self.bind_name(sort_term, Some(parameter.name.as_str(self.context.syntax)));
+                    self.layouts.push(Parameter::SortBinder(level_index));
                 }
-                _ => return None,
             }
         }
         Some(start..self.layouts.len())
@@ -149,8 +151,8 @@ impl<'syntax> Reader<'_, 'syntax> {
         arguments: &[StaticMachineArgument],
     ) -> Option<(Vec<Level>, Vec<TermHandle>)> {
         let layout: Vec<Parameter> = self.layouts[layout_range].to_vec();
-        // Only leading levels can be omitted. Recover them from declared
-        // carrier universes, without consulting the definition body.
+        // Only leading levels can be omitted. Recover them from
+        // declared sort levels, without consulting the definition body.
         let omitted = layout.len().checked_sub(arguments.len())?;
         if !layout[..omitted]
             .iter()
@@ -159,49 +161,46 @@ impl<'syntax> Reader<'_, 'syntax> {
             return None;
         }
         let mut levels = vec![None; omitted];
-        let mut carrier_terms = Vec::new();
+        let mut argument_terms = Vec::new();
         for (&slot, argument) in layout[omitted..].iter().zip(arguments) {
             match slot {
                 Parameter::Level => levels.push(Some(self.static_level(argument)?)),
-                Parameter::Carrier(parameter) => {
-                    let carrier_term = self.static_carrier_type(binders, argument)?;
+                Parameter::SortBinder(parameter) => {
+                    let argument_term = self.static_carrier_type(binders, argument)?;
                     if let Some(index) = parameter
                         && let Some(inferred) = levels[..omitted].get_mut(index as usize)
                     {
                         let level = if !argument.type_reference.is_valid()
-                            && let Some(carrier) = self
+                            && let Some(symbol) = self
                                 .context
                                 .resolved
                                 .static_argument_symbol(self.context.dense_index, argument)
                             && let Some((_, declared)) =
-                                self.carriers.iter().find(|(id, _)| *id == carrier)
+                                self.sort_binders.iter().find(|(id, _)| *id == symbol)
                         {
                             declared.clone()
                         } else {
                             let kernel_context = self.kernel_context(binders)?;
-                            let Sort::Type(level) = mathematical_kernel::infer_sort(
+                            mathematical_kernel::infer_sort(
                                 &mut self.signature.arena,
                                 &kernel_context,
-                                carrier_term,
+                                argument_term,
                                 &mut Default::default(),
                             )
                             .ok()?
-                            else {
-                                return None;
-                            };
-                            level
+                            .level()
                         };
                         if inferred.as_ref().is_some_and(|previous| *previous != level) {
                             return None;
                         }
                         *inferred = Some(level);
                     }
-                    carrier_terms.push(carrier_term);
+                    argument_terms.push(argument_term);
                 }
             }
         }
         let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
-        Some((levels, carrier_terms))
+        Some((levels, argument_terms))
     }
 
     pub(super) fn instantiate(
@@ -217,7 +216,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         let definition = self.definitions[position].1.as_ref()?;
         let declaration = definition.index;
         let layout_range = definition.layout.clone();
-        let (levels, carrier_terms) = self.instantiate_layout(binders, layout_range, arguments)?;
+        let (levels, argument_terms) = self.instantiate_layout(binders, layout_range, arguments)?;
         let function = self.signature.arena.insert(Term::Constant {
             declaration,
             levels,
@@ -225,7 +224,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         Some(
             self.signature
                 .arena
-                .apply_arguments(function, &carrier_terms),
+                .apply_arguments(function, &argument_terms),
         )
     }
 }
