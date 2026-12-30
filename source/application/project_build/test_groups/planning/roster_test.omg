@@ -1,4 +1,5 @@
 use planning/preflight.omg;
+use planning/engine_plan.omg;
 use planning/roster.omg;
 use reporting/comparison_diagnostic.omg as diagnostic;
 use {build_entry}/activation/returned_groups.omg as returned;
@@ -83,7 +84,7 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     entries[6].symbol = 53;
     entries[6].direct = true;
     mutable plan: |roster|::Plan;
-    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Ready);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Ready);
     check(plan.count == 4 && plan.group_count == 5);
     // Execution cannot re-read reused discovery or registration buffers.
     entries[2].symbol = 99;
@@ -121,18 +122,18 @@ public machine test_reject_inconsistent_roster_bounds_and_ordinals()
     mutable entries: [|tests|::Entry; 1];
     let selected: [bool8; 1] = [true];
     mutable plan: |roster|::Plan;
-    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..0], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..0], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Invalid);
     rows[0].event_ordinal = 1;
-    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Invalid);
     rows[0].event_ordinal = 0;
     rows[0].requirement_symbol_id = 7;
     entries[0].symbol = 1;
     entries[0].requirement = 7;
-    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Incomplete);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Incomplete);
     rows[0].requirement_symbol_id = 4294967296;
-    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
-    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..0], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
-    check(|preflight|::prepare(@mutable plan, @groups[..0], @rows[..0], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Ready);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..0], @selected[..], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..0], @rows[..0], @selected[..], @entries[..], 2, |engine_plan|::interpret(2)) in |preflight|::Result::Ready);
     let first: |roster|::Cursor = |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. };
     check(|roster|::next(@plan, first) in |roster|::Step::Done);
     plan.count = 1;

@@ -1,6 +1,11 @@
+use planning/psi_capture.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_declaration_encoding}/tags.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use reporting/comparison_diagnostic_test.omg as messages;
 use reporting/engine_results.omg as results;
+use reporting/results.omg as outcomes;
+use {build_entry}/activation/returned_groups.omg;
 use reporting/comparison_diagnostic.omg as diagnostic;
 use planning/engine_plan.omg;
 use {omega_interpreter}/engine.omg;
@@ -244,7 +249,7 @@ public machine comparison_keeps_a_native_result_when_psi_is_disabled()
     );
 }
 
-public machine psi_disabled_native_respects_observed_can_exit()
+public machine native_exit_admission_survives_psi_selection()
     satisfies EngineResultTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -291,9 +296,117 @@ public machine psi_disabled_native_respects_observed_can_exit()
                 "42",
                 ""
             );
+            // Matching bytes and a normal Psi return do not disambiguate
+            // status zero when the native executable can exit explicitly.
+            let compared: |diagnostic|::Failure = |results|::judge_with_native_exit(
+                @expected,
+                0,
+                |engine_plan|::Plan { psi: true, native: true, .. },
+                true,
+                |targets|::PROFILE_LINUX_X64,
+                |targets|::PROFILE_LINUX_X64,
+                returned(),
+                observed(0i32),
+                true,
+                "42",
+                "",
+                "42",
+                ""
+            );
             |streams|::release(move expected);
             check(normal_return in |diagnostic|::Failure::None);
             check(ambiguous_exit in |diagnostic|::Failure::Expectations);
+            check(compared in |diagnostic|::Failure::Expectations);
+        }
+    };
+}
+
+public machine private_windows_tests_require_native_observations_for_comparison()
+    satisfies EngineResultTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let host: u8 = |targets|::PROFILE_WINDOWS_X64;
+    let group: |returned_groups|::Registration = |returned_groups|::Registration { private_filesystem: true, .. };
+    let local: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
+    let missing: |results|::Native = |results|::Native::Unavailable;
+    let optional: |diagnostic|::Failure = outcome(local, false, returned(), missing);
+    let verdict: |outcomes|::Verdict = |outcomes|::for_build(optional, local, false, missing);
+    check(verdict in |outcomes|::Verdict::Passed && verdict.on in |outcomes|::Pass::NativePrivateFilesystemUnavailable);
+    let required: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, true));
+    let comparison: |diagnostic|::Failure = outcome(required, true, returned(), missing);
+    check(|outcomes|::for_build(comparison, required, true, missing) in |outcomes|::Verdict::Failed);
+    |messages|::verify(
+        comparison,
+        "not run on native: the target has no private filesystem adapter; passed on Psi interpreter; native/Psi comparison unavailable because both observations are required"
+    );
+    let other: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(|targets|::PROFILE_WINDOWS_ARM64, false));
+    |messages|::verify(
+        |outcomes|::failure(|outcomes|::unavailable(other, false)),
+        "has no runnable engine (Psi interpreter: the target has no private filesystem adapter; native: its target does not execute on this host); the test run is incomplete"
+    )
+}
+
+public machine comparison_labels_require_two_scheduled_observations()
+    satisfies EngineResultTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
+    let success: |diagnostic|::Failure = |diagnostic|::Failure::None;
+    let both: |outcomes|::Verdict = |outcomes|::for_build(success, plan, true, observed(0));
+    check(both in |outcomes|::Verdict::Passed);
+    let absent: |outcomes|::Verdict = |outcomes|::for_build(success, plan, true, |results|::Native::Unavailable);
+    check(|outcomes|::failure(absent) in |diagnostic|::Failure::MissingObservation);
+    plan.native = false;
+    plan.native_missing_adapter = true;
+    let impossible: |outcomes|::Verdict = |outcomes|::for_build(success, plan, true, observed(0));
+    check(|outcomes|::failure(impossible) in |diagnostic|::Failure::MissingObservation);
+    plan.psi = false;
+    let neither: |outcomes|::Verdict = |outcomes|::for_build(success, plan, false, |results|::Native::Unavailable);
+    check(|outcomes|::failure(neither) in |diagnostic|::Failure::MissingObservation)
+}
+
+public machine psi_reads_only_the_selected_registration_input()
+    satisfies EngineResultTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable fixtures: |streams|::Expectations = move expectations;
+            check(|streams|::set(@mutable fixtures, 0, |streams|::STDOUT, "previous"));
+            check(|streams|::set_stdin(@mutable fixtures, 1, "in\nrest"));
+            match |storage|::create_interpreter_state() {
+                |storage|::CreateStateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |storage|::CreateStateOutcome::Ok { vm } -> {
+                    mutable interpreter: |storage|::InterpreterState = move vm;
+                    mutable destination: |storage|::PlaceBinding = |storage|::empty_place();
+                    destination.access = |tags|::ACCESS_MUTABLE_BORROW;
+                    destination.cap = 7u64;
+                    check(|psi_capture|::install_stdin(@fixtures, 1, @mutable interpreter));
+                    let line: |storage|::StdinReadResult = |storage|::read_stdin_line_into_place(@mutable interpreter, destination);
+                    let expected: |storage|::PlaceBinding = |storage|::PlaceBinding {
+                        kind: |storage|::PLACE_BYTES_SEMANTIC,
+                        access: |tags|::ACCESS_SHARED_BORROW,
+                        len: 3u64,
+                        ..
+                    };
+                    check(line.ok && |storage|::place_bytes_equal("in\n", @interpreter, line.updated_binding, line.bytes_read, expected, 3u64));
+                    // The unread suffix belongs to the previous registration.
+                    check(|psi_capture|::install_stdin(@fixtures, 0, @mutable interpreter));
+                    let empty: |storage|::StdinReadResult = |storage|::read_stdin_line_into_place(@mutable interpreter, destination);
+                    check(empty.ok && empty.bytes_read == 0);
+                    check(!|psi_capture|::install_stdin(@fixtures, 18446744073709551615u64, @mutable interpreter));
+                    |storage|::release_interpreter_state(move interpreter);
+                }
+            };
+            |streams|::release(move fixtures);
         }
     };
 }

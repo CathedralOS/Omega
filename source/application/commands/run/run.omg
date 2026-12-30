@@ -746,37 +746,29 @@ public machine run_artifact(
     crashes? Trap
     crashes? Abort
 {
-    match {
-        product_run.options.run_allow_program_launch -> {
-            |stderr|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
-            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
-        },
-        _ -> {
-            match |vm_pages|::allocate_zeroed::<RunScratch>(1u64) {
-                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-                    mutable storage: |vm_pages|::PageBuffer<RunScratch> = move owned;
-                    let exit_code: i32 = blocks? run_artifact_with_buffer(
-                        path,
-                        has_max_bytes,
-                        max_bytes,
-                        has_trusted_artifact,
-                        trusted_arg_index,
-                        product_run,
-                        |vm_pages|::as_mut_slice::<RunScratch>(@mutable storage)
-                    );
-                    |vm_pages|::release_plain::<RunScratch>(move storage);
-                    match exit_code == |run_policy|::RUN_OK_EXIT {
-                        true -> {},
-                        false -> {
-                            |process_exit|::ProcessExit::exit_process(exit_code);
-                        }
-                    };
-                },
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+    match |vm_pages|::allocate_zeroed::<RunScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<RunScratch> = move owned;
+            let exit_code: i32 = blocks? run_artifact_with_buffer(
+                path,
+                has_max_bytes,
+                max_bytes,
+                has_trusted_artifact,
+                trusted_arg_index,
+                product_run,
+                |vm_pages|::as_mut_slice::<RunScratch>(@mutable storage)
+            );
+            |vm_pages|::release_plain::<RunScratch>(move storage);
+            match exit_code == |run_policy|::RUN_OK_EXIT {
+                true -> {},
+                false -> {
+                    |process_exit|::ProcessExit::exit_process(exit_code);
                 }
-            }
+            };
+        },
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         }
     };
 }
@@ -1230,6 +1222,8 @@ machine execute_guest(
                         false -> {
                             interpreter.filesystem = |storage|::FilesystemMode::Mapped;
                             interpreter.live_stdin = true;
+                            // Source and saved programs may carry unused runtime grants.
+                            // The interpreter still checks each demanded binding at entry.
                             let first_event: |engine|::RunEvent = launch_guest(
                                 program,
                                 material,
@@ -1252,7 +1246,13 @@ machine execute_guest(
                             };
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move interpreter);
-                            execution_result(event, target)
+                            match product_run.options.run_allow_program_launch && event in |engine|::RunEvent::SynchronizationRefused {
+                                true -> {
+                                    |stderr|::ErrorConsole::write_line("Psi host admission refused. The interpreter still requires a supported provider for each binding when --run-allow ProgramLaunch is set.");
+                                    |run_policy|::compile_failure_exit_status(true, false)
+                                },
+                                false -> execution_result(event, target)
+                            }
                         }
                     }
                 }
@@ -1858,10 +1858,6 @@ public machine run_source(
     crashes? Abort
 {
     match {
-        product_run.options.run_allow_program_launch -> {
-            |stderr|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
-            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
-        },
         !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) -> {
             |stderr|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);

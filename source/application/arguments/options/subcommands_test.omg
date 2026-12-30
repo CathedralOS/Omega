@@ -658,3 +658,19 @@ public machine test_cross_target_bundled_host_profile_twins()
     assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_UEFI_X64, |targets|::PROFILE_UEFI_X64) == |targets|::PROFILE_NONE);
     assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_MACOS_ARM64, 255u8) == |targets|::PROFILE_NONE);
 }
+
+public machine test_runtime_product_grants_are_exact_and_single_use()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    mutable launch: bool8 = false;
+    assert_true(|subcommands|::accept_run_grant(@mutable launch, "Network") in |subcommands|::RunGrantStatus::Unsupported);
+    assert_true(|subcommands|::accept_run_grant(@mutable launch, "programlaunch") in |subcommands|::RunGrantStatus::Unsupported);
+    assert_true(!launch);
+    assert_true(|subcommands|::accept_run_grant(@mutable launch, "ProgramLaunch") in |subcommands|::RunGrantStatus::Accepted);
+    assert_true(launch);
+    assert_true(|subcommands|::accept_run_grant(@mutable launch, "ProgramLaunch") in |subcommands|::RunGrantStatus::Duplicate);
+    assert_true(|subcommands|::accept_run_grant(@mutable launch, "Network") in |subcommands|::RunGrantStatus::Unsupported);
+    assert_true(launch);
+    assert_true(|subcommands|::classify_grant_service(|subcommands|::GrantScope::RootBuild, "Network") in |subcommands|::GrantService::Network);
+}
