@@ -2,7 +2,6 @@ use goals.omg;
 use knowledge_index.omg as knowledge;
 use substitution.omg as bindings;
 use verification.omg;
-use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
@@ -546,7 +545,7 @@ machine test_concrete_and_hypotheses()
                                         |sa|::ScalarTypeRow {
                                             kind: |scalars|::SCALAR_TYPE_INTEGER,
                                             int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                            int_sign: 0u8,
                                             float_format: 0u8,
                                             int_bits: 64u16,
                                             callable_contract_id: 0u64
@@ -556,7 +555,7 @@ machine test_concrete_and_hypotheses()
                                         @mutable tables.body_props,
                                         |sa|::IntTypeRow {
                                             carrier: |scalars|::INT_CARRIER_FIXED,
-                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                            sign: 0u8,
                                             bits: 64u16
                                         }
                                     );
@@ -781,7 +780,7 @@ machine test_kernel_and_tamper()
                                 |sa|::ScalarTypeRow {
                                     kind: |scalars|::SCALAR_TYPE_INTEGER,
                                     int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    int_sign: 0u8,
                                     float_format: 0u8,
                                     int_bits: 64u16,
                                     callable_contract_id: 0u64
@@ -791,7 +790,7 @@ machine test_kernel_and_tamper()
                                 @mutable prop_arena,
                                 |sa|::IntTypeRow {
                                     carrier: |scalars|::INT_CARRIER_FIXED,
-                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    sign: 0u8,
                                     bits: 64u16
                                 }
                             );
@@ -944,7 +943,7 @@ machine test_trail_alpha_and_derive()
                                 |sa|::ScalarTypeRow {
                                     kind: |scalars|::SCALAR_TYPE_INTEGER,
                                     int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    int_sign: 0u8,
                                     float_format: 0u8,
                                     int_bits: 64u16,
                                     callable_contract_id: 0u64
@@ -954,7 +953,7 @@ machine test_trail_alpha_and_derive()
                                 @mutable prop_arena,
                                 |sa|::IntTypeRow {
                                     carrier: |scalars|::INT_CARRIER_FIXED,
-                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    sign: 0u8,
                                     bits: 64u16
                                 }
                             );

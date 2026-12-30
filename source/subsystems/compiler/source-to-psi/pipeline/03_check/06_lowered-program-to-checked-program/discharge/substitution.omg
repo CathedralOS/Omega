@@ -7,7 +7,6 @@
 // legacy `engine/*` and `verification_test.omg` callers).
 
 use goals.omg;
-use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
@@ -19,6 +18,12 @@ use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_search}/translation.omg as graph;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+
+// Canonical `SymbolicPropArena` integer sign tags (0 = unsigned, 1 = signed)
+// matching Stage 05 (`wave_obligations/builder.omg`, `symbolic_contracts/scope.omg`)
+// and `W2-1B` (`proofs/known`, `proofs/search`).
+public const SYMBOLIC_INT_SIGN_UNSIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
+public const SYMBOLIC_INT_SIGN_SIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
 
 // ---------------------------------------------------------------------------
 // Legacy mini-Cell binding exports (retained intact until Wave 3A cleanup).
@@ -1244,7 +1249,7 @@ machine scalar_term_type_row(
                                 row: |sa|::ScalarTypeRow {
                                     kind: |scalars|::SCALAR_TYPE_INTEGER,
                                     int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    int_sign: SYMBOLIC_INT_SIGN_UNSIGNED,
                                     float_format: 0u8,
                                     int_bits: bits_width,
                                     callable_contract_id: 0u64
@@ -1636,7 +1641,7 @@ machine int_types_can_widen(
             match source_type.int_sign == target_type.int_sign {
                 true -> source_type.int_bits <= target_type.int_bits,
                 false ->
-                    source_type.int_sign == |int_carrier|::SIGN_UNSIGNED && target_type.int_sign == |int_carrier|::SIGN_SIGNED && source_type.int_bits < target_type.int_bits
+                    source_type.int_sign == SYMBOLIC_INT_SIGN_UNSIGNED && target_type.int_sign == SYMBOLIC_INT_SIGN_SIGNED && source_type.int_bits < target_type.int_bits
             }
     };
     outcome
@@ -1657,7 +1662,7 @@ machine int_types_admit_exact_add_or_sub(
                 true -> true,
                 false ->
                     result_type.int_carrier == |scalars|::INT_CARRIER_ADDRESS && left_type.int_carrier == |scalars|::INT_CARRIER_ADDRESS && right_type.int_carrier == |scalars|::INT_CARRIER_FIXED
-                        && right_type.int_sign == |int_carrier|::SIGN_UNSIGNED
+                        && right_type.int_sign == SYMBOLIC_INT_SIGN_UNSIGNED
             }
     };
     outcome
@@ -1799,7 +1804,7 @@ public machine validates_scalar_result_equation(
                                 left_lookup.row
                             ) && right_lookup.row.kind == |scalars|::SCALAR_TYPE_INTEGER && spec.int_type_pair_id != |sa|::SYMBOLIC_NONE,
                         spec.op_kind == SCALAR_OP_STORAGE_ALIGNMENT ->
-                            res_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && res_ty.int_sign == |int_carrier|::SIGN_UNSIGNED && spec.alignment_minimum >= 1u64
+                            res_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && res_ty.int_sign == SYMBOLIC_INT_SIGN_UNSIGNED && spec.alignment_minimum >= 1u64
                                 && spec.int_type_id != |sa|::SYMBOLIC_NONE,
                         spec.op_kind == SCALAR_OP_SCALAR_APP_READ -> spec.scalar_application_id != 0u64,
                         _ ->
