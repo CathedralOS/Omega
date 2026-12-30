@@ -1,0 +1,66 @@
+// Stage V2-4 verification package: whole-module content transformations,
+// program launcher activation, supply & logical providers, packages & witnesses,
+// received proof citations & seals, claims & closed predicates, bounded &
+// mathematical proofs, qualifications, closed synchronization, and execution
+// admission. Strictly `reaches none` (zero `OsPageMemory` / `DynamicBuffer`).
+
+use {omega}/build/dependency.omg;
+use content_proofs_and_admission_test.omg as content_tests;
+use proofs_and_admission_test.omg as proof_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_verify_content_proofs_and_admission" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/bignum" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/verification/values/identity_formations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/verification/proofs/theorem_citations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/verification/proofs/obligation_evidence" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../interfaces/provider-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../types/qualifications" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../semantics/structural/content_transformations/forwarding-and-shape" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../semantics/structural/content_transformations/intervals-and-quotients" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../semantics/structural/content_transformations/quotient-opacity" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/activation/program-launcher" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/logical-providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages/construction" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages/field-paths" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages/opening" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages/restoration" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages/subjects-and-owned" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages/witnesses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/supply/packages-and-issuance" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/closed-predicates" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/claims/closed-conformances" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/claims/closed-reach" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/claims/complete-claims" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/claims/fixed-index-symmetry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/claims/theorem-data-subjects" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/claims/theorems" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/bounded" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/bounded/kernel/vocabulary_and_bound_rules" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/bounded/integer_rules/arithmetic/integer_cast_chains" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/bounded/proof/elaboration_driver" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/mathematical" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/mathematical/term/arena" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/mathematical/arithmetic/integer_arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/qualifications" }));
+    _ = builder.tests.group::<|content_tests|::ContentSupplyAndActivationTests::run>();
+    _ = builder.tests.group::<|proof_tests|::ProofsAndAdmissionTests::run>();
+}
