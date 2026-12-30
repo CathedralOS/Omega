@@ -366,3 +366,413 @@ fn saved_supplier_inspection_is_bounded_and_only_lists_explicit_actions() {
     assert_eq!(hidden.export_count(), 0);
     assert!(hidden.export_at(0).is_none());
 }
+
+fn read_wasm_uleb128(bytes: &[u8], cursor: &mut usize) -> u32 {
+    let mut value = 0u32;
+    let mut shift = 0u32;
+    loop {
+        let byte = bytes[*cursor];
+        *cursor += 1;
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return value;
+        }
+        shift += 7;
+        assert!(shift < 35, "malformed LEB128 in wasm section");
+    }
+}
+
+fn parse_wasm_imports_and_exports(wasm_bytes: &[u8]) -> (usize, Vec<(String, u8)>) {
+    assert!(
+        wasm_bytes.len() >= 8 && &wasm_bytes[..8] == b"\0asm\x01\0\0\0",
+        "expected core Wasm module header"
+    );
+    let mut cursor = 8usize;
+    let mut import_count = 0usize;
+    let mut exports = Vec::new();
+    while cursor < wasm_bytes.len() {
+        let section_id = wasm_bytes[cursor];
+        cursor += 1;
+        let section_len = read_wasm_uleb128(wasm_bytes, &mut cursor) as usize;
+        let section_end = cursor + section_len;
+        if section_id == 2 {
+            let mut section_cursor = cursor;
+            import_count = read_wasm_uleb128(wasm_bytes, &mut section_cursor) as usize;
+        } else if section_id == 7 {
+            let mut section_cursor = cursor;
+            let count = read_wasm_uleb128(wasm_bytes, &mut section_cursor) as usize;
+            for _ in 0..count {
+                let name_len = read_wasm_uleb128(wasm_bytes, &mut section_cursor) as usize;
+                let name =
+                    std::str::from_utf8(&wasm_bytes[section_cursor..section_cursor + name_len])
+                        .expect("valid UTF-8 wasm export name")
+                        .to_owned();
+                section_cursor += name_len;
+                let kind = wasm_bytes[section_cursor];
+                section_cursor += 1;
+                let _index = read_wasm_uleb128(wasm_bytes, &mut section_cursor);
+                exports.push((name, kind));
+            }
+        }
+        cursor = section_end;
+    }
+    (import_count, exports)
+}
+
+#[test]
+fn wasm_shared_library_and_application_emit_provider_exports_with_canonical_names() {
+    let scratch = project::stage(
+        "wasm-provider-export-canonical",
+        &[
+            (
+                "interface/build.omg",
+                r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "output_api" };
+}
+"#,
+            ),
+            (
+                "interface/main.omg",
+                r#"public boundary trait Output {
+    machine value() -> u8 reaches none;
+}
+"#,
+            ),
+            (
+                "other_interface/build.omg",
+                r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "other_api" };
+}
+"#,
+            ),
+            (
+                "other_interface/main.omg",
+                r#"public boundary trait Output {
+    machine value() -> u8 reaches none;
+}
+"#,
+            ),
+            (
+                "reaction_interface/build.omg",
+                r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "reaction_api" };
+}
+"#,
+            ),
+            (
+                "reaction_interface/main.omg",
+                r#"public data Observation {
+    kind: u32;
+    amount: u32;
+}
+
+public data Command {
+    code: u32;
+    total: u32;
+}
+
+public boundary trait Reaction {
+    machine react(observation: Observation) -> Command reaches none;
+}
+"#,
+            ),
+        ],
+    );
+    let root = scratch.path();
+
+    // 1. Provider-only SharedLibrary emits `output_api::Output::value` with zero imports.
+    let provider_only_build = r#"use {omega}/build/dependency.omg;
+use {output_api}/main.omg as api;
+use main.omg as supplier;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "provider_only" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "interface" }));
+    Build::export_provider::<|api|::Output, |supplier|::Writer>(builder);
+}
+"#;
+    let provider_only_main = r#"use {output_api}/main.omg as api;
+
+Writer satisfies |api|::Output {
+    machine value() -> u8 reaches none {
+        1u8
+    }
+}
+"#;
+    project::write(
+        root,
+        &[
+            ("build.omg", provider_only_build),
+            ("main.omg", provider_only_main),
+        ],
+    );
+    project::assert_omega_succeeds(
+        root,
+        &[
+            "build",
+            "--target",
+            "wasm32_freestanding",
+            "--build-dir",
+            "out_provider_only",
+            "build.omg",
+        ],
+    );
+    let provider_only_path = root.join("out_provider_only/provider_only.wasm");
+    let (imports, exports) =
+        parse_wasm_imports_and_exports(&fs::read(&provider_only_path).unwrap());
+    assert_eq!(imports, 0, "provider-only wasm must have zero imports");
+    assert_eq!(
+        exports,
+        vec![
+            ("memory".to_owned(), 2),
+            ("output_api::Output::value".to_owned(), 0),
+        ]
+    );
+
+    // 2. Renaming the private implementation does not change the public coordinate.
+    project::write(
+        root,
+        &[
+            (
+                "build.omg",
+                &provider_only_build.replace("Writer", "AltWriter"),
+            ),
+            (
+                "main.omg",
+                &provider_only_main.replace("Writer", "AltWriter"),
+            ),
+        ],
+    );
+    project::assert_omega_succeeds(
+        root,
+        &[
+            "build",
+            "--target",
+            "wasm32_freestanding",
+            "--build-dir",
+            "out_renamed",
+            "build.omg",
+        ],
+    );
+    let (renamed_imports, renamed_exports) = parse_wasm_imports_and_exports(
+        &fs::read(root.join("out_renamed/provider_only.wasm")).unwrap(),
+    );
+    assert_eq!(renamed_imports, 0);
+    assert_eq!(renamed_exports, exports);
+
+    // 3. Mixed Build::export_provider (two same-named traits across packages + structured reaction)
+    //    alongside Build::export_native (`WasmExport { name: "ping" }`).
+    let mixed_build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use {output_api}/main.omg as api;
+use {other_api}/main.omg as other_api;
+use {reaction_api}/main.omg as reaction_api;
+use main.omg as supplier;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "mixed_plugin" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "interface" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "other_interface" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reaction_interface" }));
+    Build::export_provider::<|api|::Output, |supplier|::Writer>(builder);
+    Build::export_provider::<|other_api|::Output, |supplier|::OtherWriter>(builder);
+    Build::export_provider::<|reaction_api|::Reaction, |supplier|::Reactor>(builder);
+    Build::export_native::<|supplier|::ping>(
+        builder,
+        wasm32_freestanding,
+        |native|::ForeignExport::WasmExport { name: "ping" }
+    );
+}
+"#;
+    let mixed_main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
+use {output_api}/main.omg as api;
+use {other_api}/main.omg as other_api;
+use {reaction_api}/main.omg as reaction_api;
+
+Writer satisfies |api|::Output {
+    machine value() -> u8 reaches none {
+        1u8
+    }
+}
+
+OtherWriter satisfies |other_api|::Output {
+    machine value() -> u8 reaches none {
+        2u8
+    }
+}
+
+Reactor satisfies |reaction_api|::Reaction {
+    machine react(observation: |reaction_api|::Observation) -> |reaction_api|::Command reaches none {
+        |reaction_api|::Command {
+            code: observation.kind,
+            total: observation.amount +% 10u32,
+        }
+    }
+}
+
+public machine ping() -> u32 {
+    17u32
+}
+"#;
+    project::write(
+        root,
+        &[("build.omg", mixed_build), ("main.omg", mixed_main)],
+    );
+    project::assert_omega_succeeds(
+        root,
+        &[
+            "build",
+            "--target",
+            "wasm32_freestanding",
+            "--build-dir",
+            "out_mixed",
+            "build.omg",
+        ],
+    );
+    let mixed_path = root.join("out_mixed/mixed_plugin.wasm");
+    let (mixed_imports, mixed_exports) =
+        parse_wasm_imports_and_exports(&fs::read(&mixed_path).unwrap());
+    assert_eq!(mixed_imports, 0);
+    assert!(mixed_exports.contains(&("memory".to_owned(), 2)));
+    assert!(mixed_exports.contains(&("ping".to_owned(), 0)));
+    assert!(mixed_exports.contains(&("output_api::Output::value".to_owned(), 0)));
+    assert!(mixed_exports.contains(&("other_api::Output::value".to_owned(), 0)));
+    assert!(mixed_exports.contains(&("reaction_api::Reaction::react".to_owned(), 0)));
+
+    // 4. Negative twin: explicit WasmExport colliding with a provider export rejects.
+    let colliding_build = mixed_build.replace(
+        r#"ForeignExport::WasmExport { name: "ping" }"#,
+        r#"ForeignExport::WasmExport { name: "output_api::Output::value" }"#,
+    );
+    project::write(root, &[("build.omg", &colliding_build)]);
+    let (accepted, diagnostic) = project::status(&project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "wasm32_freestanding",
+            "--build-dir",
+            "out_colliding",
+            "build.omg",
+        ],
+    ));
+    assert!(
+        !accepted && diagnostic.contains("duplicate WebAssembly export name"),
+        "expected duplicate WebAssembly export name refusal, got: {diagnostic}"
+    );
+
+    // 5. Application with ProgramEntry + Build::export_provider emits both `_start` and the provider export.
+    let application_build = r#"use {omega}/build/dependency.omg;
+use {output_api}/main.omg as api;
+use main.omg as supplier;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app_with_provider" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "interface" }));
+    Build::export_provider::<|api|::Output, |supplier|::Writer>(builder);
+    Build::bind(builder, wasm32_freestanding::ProgramEntry, |supplier|::entry);
+}
+"#;
+    let application_main = r#"use {output_api}/main.omg as api;
+
+Writer satisfies |api|::Output {
+    machine value() -> u8 reaches none {
+        1u8
+    }
+}
+
+public machine entry() {}
+"#;
+    project::write(
+        root,
+        &[
+            ("build.omg", application_build),
+            ("main.omg", application_main),
+        ],
+    );
+    project::assert_omega_succeeds(
+        root,
+        &[
+            "build",
+            "--target",
+            "wasm32_freestanding",
+            "--build-dir",
+            "out_app",
+            "build.omg",
+        ],
+    );
+    let (app_imports, app_exports) = parse_wasm_imports_and_exports(
+        &fs::read(root.join("out_app/app_with_provider.wasm")).unwrap(),
+    );
+    assert_eq!(app_imports, 0);
+    assert!(app_exports.contains(&("memory".to_owned(), 2)));
+    assert!(app_exports.contains(&("_start".to_owned(), 0)));
+    assert!(app_exports.contains(&("output_api::Output::value".to_owned(), 0)));
+
+    // 6. Execute the emitted core Wasm modules in Node's V8 WebAssembly engine when available.
+    if let Ok(check) = std::process::Command::new("node").arg("--version").output()
+        && check.status.success()
+    {
+        let script = r#"
+const fs = require("fs");
+const [providerPath, mixedPath, appPath] = process.argv.slice(1);
+const providerMod = new WebAssembly.Module(fs.readFileSync(providerPath));
+if (WebAssembly.Module.imports(providerMod).length !== 0) {
+    throw new Error("provider module had ambient imports");
+}
+const providerInst = new WebAssembly.Instance(providerMod);
+if (providerInst.exports["output_api::Output::value"]() !== 1) {
+    throw new Error("provider value() != 1");
+}
+
+const mixedMod = new WebAssembly.Module(fs.readFileSync(mixedPath));
+if (WebAssembly.Module.imports(mixedMod).length !== 0) {
+    throw new Error("mixed module had ambient imports");
+}
+const mixedInst = new WebAssembly.Instance(mixedMod);
+if (mixedInst.exports["ping"]() !== 17) {
+    throw new Error("ping() != 17");
+}
+if (mixedInst.exports["output_api::Output::value"]() !== 1) {
+    throw new Error("output_api::Output::value() != 1");
+}
+if (mixedInst.exports["other_api::Output::value"]() !== 2) {
+    throw new Error("other_api::Output::value() != 2");
+}
+const mem = new DataView(mixedInst.exports.memory.buffer);
+const inPtr = 1024;
+const outPtr = 1056;
+mem.setUint32(inPtr, 7, true);
+mem.setUint32(inPtr + 4, 32, true);
+mixedInst.exports["reaction_api::Reaction::react"](inPtr, outPtr);
+const code = mem.getUint32(outPtr, true);
+const total = mem.getUint32(outPtr + 4, true);
+if (code !== 7 || total !== 42) {
+    throw new Error(`unexpected structured reaction output: code=${code}, total=${total}`);
+}
+
+const appMod = new WebAssembly.Module(fs.readFileSync(appPath));
+if (WebAssembly.Module.imports(appMod).length !== 0) {
+    throw new Error("app module had ambient imports");
+}
+const appInst = new WebAssembly.Instance(appMod);
+appInst.exports["_start"]();
+if (appInst.exports["output_api::Output::value"]() !== 1) {
+    throw new Error("app output_api::Output::value() != 1");
+}
+"#;
+        let run = std::process::Command::new("node")
+            .args(["-e", script, "--"])
+            .arg(&provider_only_path)
+            .arg(&mixed_path)
+            .arg(root.join("out_app/app_with_provider.wasm"))
+            .output()
+            .expect("run node WebAssembly check");
+        assert!(
+            run.status.success(),
+            "Node WebAssembly execution failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}

@@ -198,6 +198,25 @@ pub fn collect_foreign_exports(
     wasm_export_specifications
 }
 
+pub fn collect_provider_exports(
+    provider_exports: &[target::WasmProviderExport],
+) -> Result<Vec<WasmExportSpec>, Vec<Diagnostic>> {
+    let mut wasm_export_specifications = Vec::with_capacity(provider_exports.len());
+    for export in provider_exports {
+        let Some(machine_id) = MachineId::new(export.machine_id) else {
+            return Err(vec![Diagnostic::error(format!(
+                "WebAssembly provider export `{}` has an invalid machine identity",
+                export.export_name
+            ))]);
+        };
+        wasm_export_specifications.push(WasmExportSpec {
+            export_name: Arc::from(export.export_name.as_str()),
+            machine_id,
+        });
+    }
+    Ok(wasm_export_specifications)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

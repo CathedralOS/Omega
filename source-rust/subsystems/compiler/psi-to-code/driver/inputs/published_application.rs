@@ -337,6 +337,13 @@ fn close_program_demand(
             }
         }
     }
+    if profile.is_wasm() {
+        for export in &module.interfaces.provider_exports {
+            for member in &export.members {
+                roots.insert(member.machine);
+            }
+        }
+    }
     // Test admission also supplies process exits for the retained Psi image.
     // A single test still has this obligation even though it adds no extra root.
     for &entry in test_entries {
@@ -614,6 +621,18 @@ fn resolve_saved_shared_library_roots(
                 return Err(refuse(format!(
                     "shared library export `{path}` did not resolve to one lowered machine or data object for target `{target_name}`"
                 )));
+            }
+        }
+    }
+    if profile.is_wasm() {
+        for export in &module.interfaces.provider_exports {
+            export.check_members(module).map_err(|reason| {
+                refuse(format!(
+                    "shared library provider export is invalid for target `{target_name}`: {reason}"
+                ))
+            })?;
+            for member in &export.members {
+                roots.insert(member.machine);
             }
         }
     }

@@ -69,7 +69,8 @@ pub use image::foreign_locator::{
 pub use image::image_request::{
     ExecutableImageEmissionRequest, ForeignSharedLibraryDataRelocation,
     ForeignSharedLibraryExportRequest, ForeignSharedLibraryExportTarget,
-    ForeignSharedLibraryRequest, ImageApplicationMetadataError,
+    ForeignSharedLibraryRequest, ImageApplicationMetadataError, WasmProviderExport,
+    wasm_provider_export_name,
 };
 pub use image::linux_filesystem::LinuxFilesystemOperation;
 pub use language_core::cpu_features::{
@@ -107,6 +108,7 @@ pub struct NativeApplicationMetadata {
     pub subsystem: u16, // PE/COFF subsystem code (e.g. 3 = console, 10 = EFI application).
     pub elf_interpreter: Option<crate::NormalizedElfInterpreterPlan>, // Effective ELF loader of the realized target, or `None` for targets without `PT_INTERP`.
     pub foreign_shared_library: Option<ForeignSharedLibraryRequest>, // Target-scoped foreign shared-library export plan for `BuildProduct::SharedLibrary`.
+    pub wasm_provider_exports: Vec<WasmProviderExport>, // Checked `Build::export_provider` entries resolved for WebAssembly emission.
 }
 
 impl TargetProfile {

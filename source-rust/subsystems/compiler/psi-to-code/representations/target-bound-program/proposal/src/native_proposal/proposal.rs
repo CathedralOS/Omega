@@ -116,6 +116,29 @@ impl super::RetainedTerminalArtifact {
             .providers
             .native_bindings
             .with_entry_table_suppliers(entry_table_suppliers);
+        let provider_export_roots = if matches!(root, target_bound_program::NativeRoot::Program(_))
+        {
+            request
+                .application
+                .wasm_provider_exports
+                .iter()
+                .map(|export| {
+                    semantic_vocabulary::MachineId::new(export.machine_id).ok_or_else(|| {
+                        vec![
+                            Diagnostic::error(format!(
+                                "WebAssembly provider export `{}` has an invalid machine identity",
+                                export.export_name
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                        ]
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
         let scope_source = target_bound_program::NativeScopeSource::admit(
             &authorization,
             root,
@@ -125,7 +148,8 @@ impl super::RetainedTerminalArtifact {
             body.providers.native_bindings.identity_digest(),
             &body.providers.intrinsic_executions,
         )?
-        .with_cohort_extra_roots(&authorization, cohort_extra_roots)?;
+        .with_cohort_extra_roots(&authorization, cohort_extra_roots)?
+        .with_provider_export_roots(&authorization, provider_export_roots)?;
         let mut permissions = request.package_terminal_authority_permissions;
         let identities = request.package_terminal_authority_permission_identities;
         if permissions.len() > 1 {

@@ -11,7 +11,8 @@ use crate::wasm::codec::{
     Limits, MemArg, RefType, TableType, ValType, WasmModule,
 };
 use crate::wasm::lower::{
-    WasmImportPlan, collect_foreign_exports, intern_type_vec, lower_plan_functions,
+    WasmImportPlan, collect_foreign_exports, collect_provider_exports, intern_type_vec,
+    lower_plan_functions,
 };
 use crate::wasm::memory::{
     GLOBAL_STACK_POINTER, MemoryArena, MemoryLayout, NULL_GUARD_END, WasmLayouts,
@@ -25,6 +26,7 @@ pub struct WasmEmitRequest<'a> {
     pub native_target: NativeTarget,
     pub entry_machine: Option<MachineId>,
     pub image_request: &'a ExecutableImageEmissionRequest,
+    pub provider_exports: &'a [target::WasmProviderExport],
     pub emit_name_section: bool,
     pub product_name: Option<&'a str>,
     pub selections: &'a optimization_core::OptimizationSelections,
@@ -76,9 +78,12 @@ pub(crate) fn emit_wasm_module(
 
     let imported_count = import_plan.imports.len() as u32;
     let foreign_exports = collect_foreign_exports(request.image_request);
-    let mut exports = Vec::with_capacity(foreign_exports.len() + 3);
+    let provider_exports = collect_provider_exports(request.provider_exports)?;
+    let mut all_exports = Vec::with_capacity(foreign_exports.len() + provider_exports.len());
+    let mut exports = Vec::with_capacity(foreign_exports.len() + provider_exports.len() + 3);
     let mut exported_names = crate::wasm::id_table::FlatSet::new();
-    let mut exported_symbols = Vec::with_capacity(foreign_exports.len() + 2);
+    let mut exported_symbols =
+        Vec::with_capacity(foreign_exports.len() + provider_exports.len() + 2);
 
     exports.push(Export {
         name: std::sync::Arc::from("memory"),
@@ -87,50 +92,60 @@ pub(crate) fn emit_wasm_module(
     });
     exported_names.insert("memory".to_string());
 
-    // 3. Emit foreign exports (`ForeignExport::WasmExport` / `SharedLibrary` exports).
+    // 3. Emit foreign (`ForeignExport::WasmExport`) and `Build::export_provider` exports.
     let is_component_target = request.target_profile == TargetProfile::Wasm32WasiP2;
-    for spec in &foreign_exports {
-        if let Some(meta) = fn_metas.get(&spec.machine_id) {
-            if !exported_names.insert(spec.export_name.to_string()) {
+    let export_entries = foreign_exports
+        .into_iter()
+        .map(|spec| (spec, false))
+        .chain(provider_exports.into_iter().map(|spec| (spec, true)));
+    for (spec, require_lowered_body) in export_entries {
+        let Some(meta) = fn_metas.get(&spec.machine_id) else {
+            if require_lowered_body {
                 return Err(vec![Diagnostic::error(format!(
-                    "duplicate WebAssembly export name `{}`",
+                    "WebAssembly provider export `{}` has no lowered function body",
                     spec.export_name
                 ))]);
             }
-            let exported_function_index = request
-                .plan
-                .functions
-                .iter()
-                .find(|abstract_function| abstract_function.machine == spec.machine_id)
-                .map_or(meta.wasm_func_idx, |abstract_function| {
-                    let declared_parameter_order = request
-                        .plan
-                        .abi()
-                        .function(spec.machine_id)
-                        .map(|(order, _)| order);
-                    resolve_foreign_export_function_index(
-                        ForeignExportAdapterRequest {
-                            export_name: &spec.export_name,
-                            declared_parameter_order,
-                            target_meta: meta,
-                            scalar_parameter_count: abstract_function.parameters.len(),
-                            structural_parameter_count: abstract_function
-                                .structural_parameters
-                                .len(),
-                            is_memory64,
-                            imported_function_count: imported_count,
-                        },
-                        &mut types,
-                        &mut functions,
-                    )
-                });
-            exports.push(Export {
-                name: spec.export_name.clone(),
-                kind: ExportKind::Func,
-                index: exported_function_index,
-            });
-            exported_symbols.push(spec.export_name.clone());
+            continue;
+        };
+        if !exported_names.insert(spec.export_name.to_string()) {
+            return Err(vec![Diagnostic::error(format!(
+                "duplicate WebAssembly export name `{}`",
+                spec.export_name
+            ))]);
         }
+        let exported_function_index = request
+            .plan
+            .functions
+            .iter()
+            .find(|abstract_function| abstract_function.machine == spec.machine_id)
+            .map_or(meta.wasm_func_idx, |abstract_function| {
+                let declared_parameter_order = request
+                    .plan
+                    .abi()
+                    .function(spec.machine_id)
+                    .map(|(order, _)| order);
+                resolve_foreign_export_function_index(
+                    ForeignExportAdapterRequest {
+                        export_name: &spec.export_name,
+                        declared_parameter_order,
+                        target_meta: meta,
+                        scalar_parameter_count: abstract_function.parameters.len(),
+                        structural_parameter_count: abstract_function.structural_parameters.len(),
+                        is_memory64,
+                        imported_function_count: imported_count,
+                    },
+                    &mut types,
+                    &mut functions,
+                )
+            });
+        exports.push(Export {
+            name: spec.export_name.clone(),
+            kind: ExportKind::Func,
+            index: exported_function_index,
+        });
+        exported_symbols.push(spec.export_name.clone());
+        all_exports.push(spec);
     }
 
     // 4. Synthesize Wasm entry wrapper (`wasi:cli/run@0.2.0#run` for component model,
@@ -274,7 +289,7 @@ pub(crate) fn emit_wasm_module(
         });
         exported_symbols.push(cabi_name);
         crate::wasm::component::wit::prepare_wit_exports(
-            &foreign_exports,
+            &all_exports,
             request.plan,
             &layouts,
             &fn_metas,
