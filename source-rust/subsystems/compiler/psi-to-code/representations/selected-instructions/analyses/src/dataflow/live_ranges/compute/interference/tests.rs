@@ -1,4 +1,4 @@
-// Randomized differential tests verifying both the interval-tree and full-block-bitset interference paths against a pairwise reference.
+// Differential tests compare the bitset sweep with independent fragment-pair checks.
 
 use super::*;
 use selected_instructions::{LiveRangePoint, LiveRangeSlice, VirtualRegisterId};
@@ -159,7 +159,7 @@ fn bitset_domains_match_every_row_pair() {
         let (rows, slab) = pack(items);
         assert_eq!(
             InterferenceScratch::default()
-                .compute(&rows, &slab, &domains)
+                .compute(&rows, &slab)
                 .iter()
                 .collect::<Vec<_>>(),
             expected(&rows, &slab)
@@ -167,10 +167,96 @@ fn bitset_domains_match_every_row_pair() {
         let reversed = rows.into_iter().rev().collect::<Vec<_>>();
         assert_eq!(
             InterferenceScratch::default()
-                .compute(&reversed, &slab, &domains)
+                .compute(&reversed, &slab)
                 .iter()
                 .collect::<Vec<_>>(),
             expected(&reversed, &slab)
         );
+    }
+}
+
+#[test]
+fn popcount_matches_materialized_and_independent_cfg_overlaps() {
+    use super::super::scalar::{ScalarBlock, ScalarInstruction, compute_scalar_ranges};
+    use semantic_vocabulary::{BlockId, MachineId, ValueId};
+    let block = |id| BlockId::new(id).unwrap();
+    let value = |id| ValueId::new(id).unwrap();
+    let mut scratch = InterferenceScratch::default();
+    // 1 -> 3 is critical. The loop adds the critical backedge 3 -> 2.
+    // Live-through parameters overlap in multiple blocks. A dying input
+    // at the call has exactly the same end point as the result's start.
+    for (parameters, backedge) in [(130, true), (3, false), (64, true), (1, false)] {
+        let live: Vec<_> = (1..=parameters).map(value).collect();
+        let argument = value(parameters + 1);
+        let result = value(parameters + 2);
+        let blocks = [
+            ScalarBlock {
+                source: block(1),
+                parameters: live.clone(),
+                instructions: vec![
+                    ScalarInstruction {
+                        reads: vec![],
+                        write: Some(argument),
+                        call: false,
+                    },
+                    ScalarInstruction {
+                        reads: vec![argument],
+                        write: Some(result),
+                        call: true,
+                    },
+                ],
+                successors: vec![block(2), block(3)],
+            },
+            ScalarBlock {
+                source: block(2),
+                parameters: vec![],
+                instructions: vec![ScalarInstruction {
+                    reads: vec![result],
+                    write: None,
+                    call: false,
+                }],
+                successors: vec![block(3)],
+            },
+            ScalarBlock {
+                source: block(3),
+                parameters: vec![],
+                instructions: vec![ScalarInstruction {
+                    reads: live,
+                    write: None,
+                    call: false,
+                }],
+                successors: if backedge {
+                    vec![block(2), block(4)]
+                } else {
+                    vec![block(4)]
+                },
+            },
+            ScalarBlock {
+                source: block(4),
+                parameters: vec![],
+                instructions: vec![],
+                successors: vec![],
+            },
+        ];
+        let ranges = compute_scalar_ranges(
+            MachineId::new(1).unwrap(),
+            &blocks,
+            register_model::RegisterClassId(0),
+        )
+        .unwrap()
+        .ranges;
+        let rows = &ranges.virtual_registers;
+        let fragments = &ranges.virtual_fragments;
+        scratch.sweep(rows, fragments, false);
+        let graph = scratch.view(rows);
+        let reference = expected(rows, fragments);
+        assert_eq!(graph.pair_count(), ranges.interference.len());
+        assert_eq!(graph.pair_count(), reference.len());
+        assert_eq!(graph.iter().collect::<Vec<_>>(), reference);
+        assert!(reference.iter().all(|&edge| graph.contains(edge)));
+        assert!(!graph.contains(VirtualInterference {
+            lower: VirtualRegisterId(parameters as u32),
+            higher: VirtualRegisterId(parameters as u32 + 1),
+        }));
     }
 }

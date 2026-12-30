@@ -44,6 +44,7 @@ pub use from_flow::FromFlowScratch;
 #[cfg(test)]
 pub(crate) use from_flow::compute_function_from_flow;
 pub(crate) use function::{LiveRangesScratch, compute_function};
+pub use interference::InterferenceView;
 use interference::{CopyEquivalenceInputs, InterferenceScratch};
 
 pub(crate) fn compute_terminal_live_ranges(

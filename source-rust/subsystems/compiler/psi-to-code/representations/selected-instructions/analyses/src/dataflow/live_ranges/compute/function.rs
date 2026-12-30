@@ -311,22 +311,16 @@ pub(crate) fn compute_function(
     let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
         architectural_units(function_index, selected, liveness)?;
 
-    let raw_interference =
-        scratch
-            .interference
-            .compute(&virtual_rows, &virtual_fragments, &block_domains);
-    let interference = scratch.interference.filter_copy_equivalent(
-        raw_interference,
-        super::CopyEquivalenceInputs {
-            selected,
-            virtual_rows: &virtual_rows,
-            virtual_occurrences: &virtual_occurrences,
-            virtual_fixed_constraints: &virtual_fixed_constraints,
-            virtual_fragments: &virtual_fragments,
-            block_domains: &block_domains,
-            edge_transfers: &edge_transfers,
-        },
-    );
+    scratch.interference.build(super::CopyEquivalenceInputs {
+        selected,
+        virtual_rows: &virtual_rows,
+        virtual_occurrences: &virtual_occurrences,
+        virtual_fixed_constraints: &virtual_fixed_constraints,
+        virtual_fragments: &virtual_fragments,
+        block_domains: &block_domains,
+        edge_transfers: &edge_transfers,
+    });
+    let interference = scratch.interference.view(&virtual_rows).materialize();
     Ok(FunctionLiveRanges {
         machine: selected.machine,
         block_domains: block_domains.into(),

@@ -9,6 +9,7 @@ use crate::register_mask::RegisterMask;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::{FunctionRegisterHomes, RegisterHomePlan};
 use register_model::{RegisterUnitId, RegisterViewId};
+use selected_instruction_analyses::live_ranges::compute::InterferenceView;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     FrameStorageSlotId, FunctionLiveRanges, LiveRangePlan, LocalStorageSlotId, SelectedFunction,
@@ -193,6 +194,7 @@ pub(crate) fn verify_streamed_function_invariants(
     value_ranges: Option<&selected_instructions::SelectedValueRanges>,
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
+    interference: InterferenceView<'_>,
     homes: &FunctionRegisterHomes,
     environment: &ValidatedTargetRegisterEnvironment,
     footprints: &ViewUnitFootprints,
@@ -224,6 +226,7 @@ pub(crate) fn verify_streamed_function_invariants(
     verify_function_register_homes_with_scratch(
         function,
         ranges,
+        interference,
         homes,
         environment,
         footprints,
@@ -312,6 +315,7 @@ pub fn verify_post_allocation_invariants(
         verify_function_register_homes_with_scratch(
             function,
             function_ranges,
+            InterferenceView::published(&function_ranges.interference),
             function_homes,
             environment,
             &footprints,
@@ -345,6 +349,7 @@ pub fn verify_function_register_homes(
     verify_function_register_homes_with_scratch(
         function,
         ranges,
+        InterferenceView::published(&ranges.interference),
         homes,
         environment,
         &footprints,
@@ -355,6 +360,7 @@ pub fn verify_function_register_homes(
 fn verify_function_register_homes_with_scratch(
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
+    interference: InterferenceView<'_>,
     homes: &FunctionRegisterHomes,
     environment: &ValidatedTargetRegisterEnvironment,
     footprints: &ViewUnitFootprints,
@@ -394,7 +400,7 @@ fn verify_function_register_homes_with_scratch(
         }
     }
 
-    for edge in ranges.interference.iter() {
+    for edge in interference.iter() {
         let Some(&first_view) = assigned.get(edge.lower.0) else {
             continue;
         };
