@@ -116,6 +116,7 @@ data OmegaConstructionDirectory {
     max_nested_parameters: i32;
     parameter_rows: [i32; 393216];
     parameter_states: [i32; 393216];
+    // Zero until measured, -1 for no strings, otherwise the first descriptor.
     unit_literal_bases: [i32; 16384];
     // Persistent array shapes by owner: 32768 compact field and payload array
     // shapes, then 16384 parameters, 8192 array constants and 16384 state

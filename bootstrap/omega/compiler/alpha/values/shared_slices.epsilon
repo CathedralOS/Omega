@@ -146,7 +146,32 @@ machine OmegaScalarCompiler::emit_slice_element(@mutable self, element: i32) -> 
 // Write one jumped-over literal span before this unit's machine bodies. Pointer
 // and length are eight-byte Alpha words inside the immutable image itself.
 machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> i32 {
-    transition true { true -> measure(0, 0) }
+    // Each specialization resets its value table. Restore literal addresses
+    // from the first emission, or skip the walk if that unit had no strings.
+    transition (self.construction.active == 1) && (self.parser.unit_index >= 0) &&
+        (self.parser.unit_index < 16384) {
+        true -> self.emit_unit_literals_at(source, self.parser.unit_index)
+        _ -> self.emit_unit_literals_at(source, -1)
+    }
+}
+
+machine OmegaScalarCompiler::emit_unit_literals_at(@mutable self, source: @[u8], unit: i32) -> i32 {
+    transition unit >= 0 {
+        true -> indexed(self.construction.unit_literal_bases[unit])
+        _ -> measure(0, 0)
+    }
+    machine indexed(base: i32) {
+        transition base == -1 {
+            true -> 1
+            _ -> lookup(base)
+        }
+    }
+    machine lookup(base: i32) {
+        transition base {
+            0 -> measure(0, 0)
+            _ -> replay(0, base)
+        }
+    }
     machine measure(index: i32, size: i32) {
         transition index < self.parser.expression_count {
             true -> measure_row(index, size, self.parser.expressions[index])
@@ -161,16 +186,19 @@ machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> 
     }
     machine reserve(size: i32) {
         transition size == 0 {
-            true -> 1
-            _ -> check_cached(size)
-        }
-    }
-    machine check_cached(size: i32) {
-        transition (self.construction.active == 1) && (self.parser.unit_index >= 0) &&
-            (self.parser.unit_index < 16384) && (self.construction.unit_literal_bases[self.parser.unit_index] > 0) {
-            true -> replay(0, self.construction.unit_literal_bases[self.parser.unit_index])
+            true -> empty_image()
             _ -> space(size)
         }
+    }
+    machine empty_image() {
+        transition unit >= 0 {
+            true -> remember_empty()
+            _ -> 1
+        }
+    }
+    machine remember_empty() {
+        self.construction.unit_literal_bases[unit] = -1;
+        return 1;
     }
     machine replay(index: i32, cursor: i32) {
         transition index < self.parser.expression_count {
@@ -195,14 +223,13 @@ machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> 
         }
     }
     machine record_base(size: i32) {
-        transition (self.construction.active == 1) && (self.parser.unit_index >= 0) &&
-            (self.parser.unit_index < 16384) {
+        transition unit >= 0 {
             true -> store_base(size)
             _ -> field(0, self.tape.length + size)
         }
     }
     machine store_base(size: i32) {
-        self.construction.unit_literal_bases[self.parser.unit_index] = self.tape.length;
+        self.construction.unit_literal_bases[unit] = self.tape.length;
         transition true { true -> field(0, self.tape.length + size) }
     }
     machine field(index: i32, end: i32) {

@@ -2265,10 +2265,11 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine load_mono_staged_parse(mono_id: i32, mono: OmegaMonoMachine) {
-        self.load_construction_unit(source, mono.unit, 1);
-        transition self.construction_parse_succeeded() == 1 {
-            true -> prepare_mono_staged(mono_id, mono)
-            false -> audit_fail()
+        // Consecutive specializations can share their owner's full syntax.
+        // The checked values and physical cells still belong to one instance.
+        transition self.select_construction_unit_full(source, mono.unit) {
+            1 -> prepare_mono_staged(mono_id, mono)
+            _ -> audit_fail()
         }
     }
     machine prepare_mono_staged(mono_id: i32, mono: OmegaMonoMachine) {
