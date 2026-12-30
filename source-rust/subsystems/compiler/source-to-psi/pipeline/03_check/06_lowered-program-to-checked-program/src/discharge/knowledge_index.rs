@@ -171,20 +171,86 @@ fn join_definition(
     if assigns(*first) {
         return rest.iter().copied().all(assigns).then_some(parameter);
     }
-    // Two complementary tests of the same boolean value exhaust its domain.
-    // Extra conjuncts, integer tests and self-references may constrain inputs.
-    use terminal_check_tables::ScalarTermView;
+    use terminal_check_tables::{FactView, ScalarTermView};
+    // Permit repeated facts and reflexive value equalities. A second distinct
+    // assignment or guard could restrict the inputs even on the selected arm.
     let guarded = |arm| {
-        let &[left, right] = facts.view(arm)?.conjunction()? else {
+        let mut assignment = None;
+        let mut guard = None;
+        for &part in facts.view(arm)?.conjunction()? {
+            let view = facts.view(part)?;
+            if matches!(view, FactView::Truth)
+                || matches!(view, FactView::Equal(left, right) if left == right
+                    && matches!(facts.scalar_view(left)?, ScalarTermView::Value(_,
+                        semantic_vocabulary::ScalarType::BooleanBits(_) | semantic_vocabulary::ScalarType::Integer(_))))
+            {
+                continue;
+            }
+            let slot = if assigns(part) {
+                &mut assignment
+            } else {
+                &mut guard
+            };
+            if slot.replace(part).is_some_and(|previous| previous != part) {
+                return None;
+            }
+        }
+        Some((assignment?, guard?))
+    };
+    let (_, first_guard) = guarded(*first)?;
+    if let FactView::Case { subject_row, .. } = facts.view(first_guard)? {
+        let Proposition::StructuralCaseMembership { subject, .. } = &facts.get(first_guard)? else {
             return None;
         };
-        let guard = if assigns(left) {
-            right
-        } else if assigns(right) {
-            left
-        } else {
+        if !subject.path().is_empty()
+            || !matches!(
+                tables.values.get(parameter)?.scalar_type,
+                semantic_vocabulary::ScalarType::BooleanBits(_)
+            )
+        {
             return None;
-        };
+        }
+        let root = *tables.roots.get(subject.root())?;
+        // Storage::case_name_premises checks each boundary against the sum
+        // declaration. Never infer the domain from the observed arms.
+        let mut cases = Vec::with_capacity(arms.len());
+        for &arm in arms {
+            let (assignment, guard) = guarded(arm)?;
+            let FactView::Case {
+                subject_row: other,
+                case,
+            } = facts.view(guard)?
+            else {
+                return None;
+            };
+            let (_, rhs) = facts.view(assignment)?.equality()?;
+            if other != subject_row
+                || !matches!(facts.scalar_view(rhs)?, ScalarTermView::Boolean(_))
+            {
+                return None;
+            }
+            cases.push(case);
+        }
+        cases.sort_unstable();
+        if cases.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        // Entry case names are validated in (place, boundary, case) order.
+        let declared = tables.values.iter().filter_map(|(_, value)| {
+            if let terminal_check_tables::values::ValueOrigin::StorageCase {
+                place,
+                case,
+                after: None,
+            } = value.origin
+                && place == root
+            {
+                return Some(case);
+            }
+            None
+        });
+        return declared.eq(cases).then_some(parameter);
+    }
+    let boolean_guard = |guard| {
         let (subject, literal) = facts.view(guard)?.equality()?;
         let ScalarTermView::Value(
             value,
@@ -204,11 +270,8 @@ fn join_definition(
         .then_some((value, polarity))
     };
     let &[other] = rest else { return None };
-    let (value, polarity) = guarded(*first)?;
-    if guarded(other)? != (value, !polarity) {
-        return None;
-    }
-    Some(parameter)
+    let (value, polarity) = boolean_guard(first_guard)?;
+    (boolean_guard(guarded(other)?.1)? == (value, !polarity)).then_some(parameter)
 }
 
 pub(crate) enum NarrowedKnowledge<Assumption = Proposition, Axiom = Proposition> {
@@ -1319,6 +1382,34 @@ fn only_exhaustive_boolean_join_guards_leave_inputs_unconstrained() {
             join_definition(&graph, tables, &row),
             directed.then_some(parameter)
         );
+        if directed {
+            for (extra, expected) in [
+                (
+                    Proposition::Equal(argument(1), argument(1)),
+                    Some(parameter),
+                ),
+                (
+                    Proposition::Equal(argument(1), ScalarTerm::Boolean(true)),
+                    None,
+                ),
+            ] {
+                let mut extended = choice.clone();
+                let Proposition::Disjunction(arms) = &mut extended else {
+                    unreachable!()
+                };
+                let Proposition::Conjunction(parts) = &mut arms[0] else {
+                    unreachable!()
+                };
+                parts.push(extra);
+                let extended_row = KnowledgeRow {
+                    proposition: tables.propositions.intern_ref(&extended),
+                    available_from: point,
+                    justification: Justification::BlockInvariant { block },
+                    premises: Vec::new(),
+                };
+                assert_eq!(join_definition(&graph, tables, &extended_row), expected);
+            }
+        }
         let key = tables.knowledge.push(row);
         assert!(
             incremental
@@ -1345,5 +1436,90 @@ fn only_exhaustive_boolean_join_guards_leave_inputs_unconstrained() {
             };
             assert_eq!(rows.contains(&key), !directed);
         }
+    }
+}
+
+#[test]
+fn case_join_requires_the_whole_declared_subject_domain() {
+    use semantic_vocabulary::{BooleanWidth, ScalarType, StructuralCaseSubject};
+    use terminal_check_tables::values::{KnowledgeRow, ValueOrigin, ValueRow};
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        "data Mode [copy] { case Status; case Bench; case Qualify; }
+         machine entry(mode: Mode) -> bool8 {
+             let status: bool8 = match mode { Mode::Status -> true, Mode::Bench -> false, Mode::Qualify -> false };
+             status
+         }",
+    );
+    let (machine, root, place) = input
+        .module
+        .machines
+        .iter()
+        .find_map(|machine| {
+            let tables = input.tables.machines.get(machine.id)?;
+            tables.values.iter().find_map(|(_, value)| {
+                let ValueOrigin::StorageCase {
+                    place, after: None, ..
+                } = value.origin
+                else {
+                    return None;
+                };
+                let (root, _) = tables.roots.iter().find(|(_, exact)| **exact == place)?;
+                Some((machine, root, place))
+            })
+        })
+        .unwrap();
+    let tables = input.tables.machines.get_mut(machine.id).unwrap();
+    let cases: Vec<_> = tables
+        .values
+        .iter()
+        .filter_map(|(_, value)| {
+            if let ValueOrigin::StorageCase {
+                place: owner,
+                case,
+                after: None,
+            } = value.origin
+                && owner == place
+            {
+                return Some(case);
+            }
+            None
+        })
+        .collect();
+    assert_eq!(cases.len(), 3);
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    let block = machine.blocks.last().unwrap().id;
+    let scalar_type = ScalarType::BooleanBits(BooleanWidth::BYTE);
+    let parameter = tables.values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::BlockParameter { block, position: 0 },
+        rigid: None,
+    });
+    let arm = |case| {
+        Proposition::Conjunction(vec![
+            Proposition::StructuralCaseMembership {
+                subject: StructuralCaseSubject::new(root, Vec::new()),
+                case,
+            },
+            Proposition::Equal(
+                ScalarTerm::value(parameter, scalar_type),
+                ScalarTerm::Boolean(case == cases[0]),
+            ),
+        ])
+    };
+    for (arms, expected) in [
+        (
+            vec![arm(cases[2]), arm(cases[0]), arm(cases[1])],
+            Some(parameter),
+        ),
+        (vec![arm(cases[0]), arm(cases[1])], None),
+        (vec![arm(cases[0]), arm(cases[1]), arm(cases[1])], None),
+    ] {
+        let row = KnowledgeRow {
+            proposition: tables.propositions.intern(Proposition::Disjunction(arms)),
+            available_from: ProgramPoint::BlockEntry(block),
+            justification: Justification::BlockInvariant { block },
+            premises: Vec::new(),
+        };
+        assert_eq!(join_definition(&graph, tables, &row), expected);
     }
 }
