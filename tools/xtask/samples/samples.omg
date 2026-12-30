@@ -2135,7 +2135,7 @@ machine verify_and_retain_cargo_artifact(
                         let build_ok: bool8 = match scan_build_units {
                             false -> cargo_ok,
                             true ->
-                                blocks? scan_mbx_build_directory(
+                                blocks? scan_build_unit_directory(
                                     profile_directory,
                                     path_file_name_slice(artifact_file),
                                     crate_name,
@@ -2419,7 +2419,7 @@ machine verify_and_retain_cargo_artifact(
         }
     }
 
-    machine scan_mbx_build_directory(
+    machine scan_build_unit_directory(
         profile_directory: @[u8],
         binary_filename: @[u8],
         crate_name: @[u8],
@@ -2599,8 +2599,22 @@ machine verify_and_retain_cargo_artifact(
     }
 }
 
-machine run_mbx_json_build(
+// Windows worktrees pay for lockfile history traversal before mbx can
+// reuse a build. Both producers use the same locked Cargo JSON contract.
+public machine producer_build_tool(
+    is_windows: bool8
+) -> @[u8]
+    reaches none
+{
+    transition is_windows {
+        true -> "cargo",
+        false -> "mbx"
+    }
+}
+
+machine run_producer_build(
     repo_root: @[u8],
+    tool_name: @[u8],
     package_flag: @[u8],
     target_kind_flag: @[u8],
     target_item_name: @[u8]
@@ -2611,9 +2625,9 @@ machine run_mbx_json_build(
     crashes? Trap
     crashes? Abort
 {
-    let dispatch_outcome: |process|::ProcessCapture = match blocks? |process|::discover_tool_path("mbx") {
+    let dispatch_outcome: |process|::ProcessCapture = match blocks? |process|::discover_tool_path(tool_name) {
         |host_io|::BufferLookup::Missing -> |process|::failed_process_capture(|console_process|::ProcessErrorKind::NotFound),
-        |host_io|::BufferLookup::Found { value as mbx_executable } -> {
+        |host_io|::BufferLookup::Found { value as build_executable } -> {
             let environment: |text_list|::TextList = build_producer_environment();
             mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
             |text_list|::text_list_append(@mutable arguments, "build");
@@ -2625,7 +2639,7 @@ machine run_mbx_json_build(
             |text_list|::text_list_append(@mutable arguments, target_kind_flag);
             |text_list|::text_list_append(@mutable arguments, target_item_name);
             let capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
-                |byte_buffer|::buffer_as_bytes(@mbx_executable),
+                |byte_buffer|::buffer_as_bytes(@build_executable),
                 @arguments,
                 repo_root,
                 @environment,
@@ -2633,7 +2647,7 @@ machine run_mbx_json_build(
                 0u64,
                 0u32
             );
-            |byte_buffer|::buffer_release(move mbx_executable);
+            |byte_buffer|::buffer_release(move build_executable);
             |text_list|::text_list_release(move arguments);
             |text_list|::text_list_release(move environment);
             move capture
@@ -2769,7 +2783,7 @@ machine prepare_fixture_host_cargo(
     crashes? Trap
     crashes? Abort
 {
-    let capture: |process|::ProcessCapture = blocks? run_mbx_json_build(repo_root, "omega", "--example", "sample_fixture_host");
+    let capture: |process|::ProcessCapture = blocks? run_producer_build(repo_root, producer_build_tool(is_windows), "omega", "--example", "sample_fixture_host");
     let outcome: RetainedArtifactOutcome = match |process|::process_capture_succeeded(@capture) {
         false -> retained_artifact_failed(),
         true -> blocks? retain_json_line_artifact(|process|::process_capture_stdout(@capture), 0u64, "sample_fixture_host", true, fixture_base, is_windows)
@@ -2793,21 +2807,25 @@ machine prepare_producer_omega(
 {
     let producer_directory: |byte_buffer|::ByteBuffer = |host_io|::path_join(evidence_directory, "producer");
     let producer_dir_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@producer_directory);
+    let build_tool: @[u8] = producer_build_tool(is_windows);
     let prereqs_ok: bool8 = blocks? |host_io|::ensure_directory(producer_dir_slice) && blocks? write_source_identity_json_file(
         producer_dir_slice,
         "source-before.json",
         before_identity
     ) && blocks? run_and_capture_tool_version("rustc", "-vV", repo_root, producer_dir_slice, "rustc.stdout") && blocks? run_and_capture_tool_version(
-        "mbx",
+        build_tool,
         "--version",
         repo_root,
         producer_dir_slice,
-        "mbx.stdout"
+        match is_windows {
+            true -> "cargo.stdout",
+            false -> "mbx.stdout"
+        }
     ) && blocks? write_build_inputs_json_file(producer_dir_slice, host_target_name);
     let outcome: ProducerBuildOutcome = match !prereqs_ok {
         true -> producer_build_failed(),
         false -> {
-            let build_capture: |process|::ProcessCapture = blocks? run_mbx_json_build(repo_root, "omega", "--bin", "omega");
+            let build_capture: |process|::ProcessCapture = blocks? run_producer_build(repo_root, build_tool, "omega", "--bin", "omega");
             let built: ProducerBuildOutcome = match !|process|::process_capture_succeeded(@build_capture) {
                 true -> producer_build_failed(),
                 false -> {
