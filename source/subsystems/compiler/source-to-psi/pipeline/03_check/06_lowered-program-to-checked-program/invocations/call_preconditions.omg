@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use engine/compound_proof.omg;
 use engine/proof_terms.omg;
 use bounds/scalar_facts.omg;
@@ -82,7 +83,7 @@ machine check_preconditions(
                         program.comparisons.length,
                         verdict
                     );
-                    match |lowered_program|::param_field_bound_index_ready(program) {
+                    match |contract_indices|::param_field_bound_index_ready(program) {
                         true ->
                             prove_param_field_bounds_indexed(
                                 program,
@@ -99,21 +100,7 @@ machine check_preconditions(
                                 program.param_field_bound_count,
                                 verdict
                             ),
-                        false ->
-                            prove_param_field_bounds(
-                                program,
-                                facts,
-                                workspace,
-                                block,
-                                base,
-                                index - 1,
-                                callee_id,
-                                machine_idx,
-                                block_idx,
-                                inst_id,
-                                program.param_field_bound_count,
-                                verdict
-                            )
+                        false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0)
                     };
                     let cond_fail: u32 = |entry_guards_ext|::prove_entry_cond_orders(
                         program,
@@ -453,8 +440,8 @@ machine check_preconditions(
         terminates by budget
     {
         match {
-            slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) -> {},
-            slot_one_based > program.param_field_bounds.length || owner >= program.machines.length ->
+            slot_one_based == 0u64 || !|cverdict|::is_ok(verdict) -> {},
+            budget == 0u64 || slot_one_based > program.param_field_bound_count || slot_one_based > program.param_field_bounds.length || owner >= program.machines.length ->
                 refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, slot_one_based - 1u64);
@@ -474,34 +461,6 @@ machine check_preconditions(
                     budget - 1u64,
                     verdict
                 )
-            }
-        };
-    }
-
-    machine prove_param_field_bounds(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        workspace: @|check_workspace|::MachineCheckWorkspace,
-        block: u64,
-        base: u32,
-        owner: u64,
-        callee_id: u32,
-        machine_idx: u32,
-        block_idx: u32,
-        inst_id: u32,
-        remaining: u64,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    )
-        terminates by remaining
-    {
-        match {
-            remaining == 0u64 || !|cverdict|::is_ok(verdict) -> {},
-            remaining > program.param_field_bounds.length || owner >= program.machines.length ->
-                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
-            _ -> {
-                let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, remaining - 1u64);
-                prove_one_param_field_bound(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
-                prove_param_field_bounds(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
             }
         };
     }

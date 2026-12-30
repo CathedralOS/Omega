@@ -1458,6 +1458,7 @@ machine run_boundary_const_set_case(
     req.const_values[1] = 18i128;
     _ = |lpir|::set_boundary_requires_at(@mutable program, 0u64, req);
     program.boundary_requires_count = 1u64;
+    |lpir|::rebuild_boundary_requires_index(@mutable program);
 
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -1562,6 +1563,7 @@ machine run_boundary_dom_length_case(
     };
     _ = |lpir|::set_boundary_requires_at(@mutable program, 0u64, req);
     program.boundary_requires_count = 1u64;
+    |lpir|::rebuild_boundary_requires_index(@mutable program);
 
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);

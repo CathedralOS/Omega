@@ -3291,11 +3291,12 @@ machine emit_one_param_field_bound(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let local_slot: u64 = (bound.param_local as u64) -| 1u64;
-    let in_range: bool8 = bound.owner == machine_slot && !bound.has_index && bound.param_local != 0u32 && local_slot >= param_start && (local_slot -| param_start) < param_count
+    let in_range: bool8 = !bound.has_index && bound.param_local != 0u32 && local_slot >= param_start && (local_slot -| param_start) < param_count
         && |arenas_mod|::contains_local(arenas, local_slot) && (bound.lower || bound.upper);
-    let outcome: bool8 = match !in_range {
-        true -> true,
-        false -> {
+    let outcome: bool8 = match {
+        bound.owner != machine_slot -> false,
+        !in_range -> true,
+        _ -> {
             let place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
             match place.id == 0u64 || place.storage == 0u64 {
                 true -> true,
@@ -3368,31 +3369,19 @@ machine emit_param_field_bounds(
     first_raw: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
-    let limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
-        true -> program.param_field_bound_count,
-        false -> program.param_field_bounds.length
-    };
-    let outcome: bool8 = match limit == 0u64 {
-        true -> true,
-        false ->
-            match |lowered_program|::param_field_bound_index_ready(program) {
-                true ->
-                    walk_pfb_chain(
-                        program,
-                        machine_slot,
-                        param_start,
-                        param_count,
-                        arenas,
-                        first_raw,
-                        |lowered_program|::first_param_field_bound_for_owner(program, machine_slot),
-                        limit,
-                        limit,
-                        input
-                    ),
-                false -> scan_pfb_linear(program, machine_slot, param_start, param_count, arenas, first_raw, 0u64, limit, input)
-            }
-    };
-    outcome
+    let limit: u64 = program.param_field_bound_count;
+    walk_pfb_chain(
+        program,
+        machine_slot,
+        param_start,
+        param_count,
+        arenas,
+        first_raw,
+        |lowered_program|::first_param_field_bound_for_owner(program, machine_slot),
+        limit,
+        limit,
+        input
+    )
 
     machine walk_pfb_chain(
         program: @|lowered_program|::LoweredProgram,
@@ -3435,39 +3424,6 @@ machine emit_param_field_bounds(
                             fuel - 1u64,
                             input
                         )
-                }
-        };
-        outcome
-    }
-
-    machine scan_pfb_linear(
-        program: @|lowered_program|::LoweredProgram,
-        machine_slot: u64,
-        param_start: u64,
-        param_count: u64,
-        arenas: @|arenas_mod|::Stage07TranslationArenas,
-        first_raw: u64,
-        index: u64,
-        limit: u64,
-        input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool8
-        requires index <= limit
-        terminates by limit - index
-    {
-        let outcome: bool8 = match index == limit {
-            true -> true,
-            false ->
-                match emit_one_param_field_bound(
-                        |lowered_program|::param_field_bounds_at(program, index),
-                        machine_slot,
-                        param_start,
-                        param_count,
-                        arenas,
-                        first_raw,
-                        input
-                    ) {
-                    false -> false,
-                    true -> scan_pfb_linear(program, machine_slot, param_start, param_count, arenas, first_raw, index + 1u64, limit, input)
                 }
         };
         outcome
@@ -3532,39 +3488,7 @@ machine has_param_field_bounds_for_owner(
     program: @|lowered_program|::LoweredProgram,
     machine_slot: u64
 ) -> bool8 {
-    let limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
-        true -> program.param_field_bound_count,
-        false -> program.param_field_bounds.length
-    };
-    let outcome: bool8 = match limit == 0u64 {
-        true -> false,
-        false ->
-            match |lowered_program|::param_field_bound_index_ready(program) {
-                true -> |lowered_program|::first_param_field_bound_for_owner(program, machine_slot) != 0u64,
-                false -> scan(program, machine_slot, 0u64, limit)
-            }
-    };
-    outcome
-
-    machine scan(
-        program: @|lowered_program|::LoweredProgram,
-        machine_slot: u64,
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit
-        terminates by limit - index
-    {
-        let found: bool8 = match index == limit {
-            true -> false,
-            false ->
-                match |lowered_program|::param_field_bounds_at(program, index).owner == machine_slot {
-                    true -> true,
-                    false -> scan(program, machine_slot, index + 1u64, limit)
-                }
-        };
-        found
-    }
+    |lowered_program|::first_param_field_bound_for_owner(program, machine_slot) != 0u64
 }
 
 machine copy_existing_raw_requires(
@@ -3623,6 +3547,7 @@ public machine declare_place_requirements(
         && input.machine_require_span_count <= input.machine_require_spans.length);
     let outcome: EmittedRawRequires = match {
         !existing_valid || machine_slot >= program.machine_meta.length -> invalid,
+        program.param_field_bound_count > 0u64 && !|lowered_program|::param_field_bound_index_ready(program) -> invalid,
         program.param_field_bound_count == 0u64 || !has_param_field_bounds_for_owner(program, machine_slot) ->
             EmittedRawRequires {
                 ok: true,

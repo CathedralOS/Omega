@@ -55,7 +55,6 @@ const COMPLEXITY_INITIAL_CALL_FRAMES: u64 = 64u64;
 const COMPLEXITY_INITIAL_WALK_FRAMES: u64 = 128u64;
 const COMPLEXITY_INITIAL_ACTIVE_LOOPS: u64 = 64u64;
 const COMPLEXITY_INITIAL_PARTIAL_HELPERS: u64 = 64u64;
-const COMPLEXITY_INITIAL_SEEN_CASES: u64 = 256u64;
 
 data ComplexityWorkspace {
     children: |bundled|::Workspace;
@@ -177,7 +176,7 @@ machine allocate_complexity_buffers_tail(
             ComplexityBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as partial_helpers } -> {
-            match allocate_zeroed_buffer::<|inspection_summary|::TextSpan>(COMPLEXITY_INITIAL_SEEN_CASES) {
+            match |dynamic_buffer|::allocate::<|inspection_summary|::TextSpan>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|complexity_rep|::PartialHelperEntry>(move partial_helpers);
                     |dynamic_buffer|::release::<|complexity_paths|::LoopEntry>(move active_loops);
@@ -1069,7 +1068,7 @@ machine compare_reports(
     current_text: @[u8],
     identity_pool: @mutable [u8],
     measurement_summary: @mutable [u8],
-    seen_cases: @mutable [|inspection_summary|::TextSpan]
+    seen_cases: @mutable |dynamic_buffer|::DynamicBuffer<|inspection_summary|::TextSpan>
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
@@ -1270,7 +1269,7 @@ machine execute_complexity_in_workspace(
                                                 @current_text[..current_length],
                                                 artifact_bytes,
                                                 measurements_output,
-                                                |dynamic_buffer|::as_mut_slice::<|inspection_summary|::TextSpan>(@mutable buffers.seen_cases)
+                                                @mutable buffers.seen_cases
                                             )
                                     }
                                 },

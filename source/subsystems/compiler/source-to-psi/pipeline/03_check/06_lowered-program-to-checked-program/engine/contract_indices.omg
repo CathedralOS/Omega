@@ -1,0 +1,49 @@
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+
+// Lowering records the row count separately from allocating the chain.
+// A nonempty table needs heads and a link slot for every row. An empty
+// bucket in a populated index is a legitimate lookup miss.
+public machine field_bound_index_ready(
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches none
+{
+    |lowered_program|::field_bound_index_ready(program) && (program.field_bound_count == 0u64 || (program.field_bound_index.heads.length > 0u64
+        && program.field_bound_index.next.length >= program.field_bound_count))
+}
+
+public machine param_field_bound_index_ready(
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches none
+{
+    |lowered_program|::param_field_bound_index_ready(program) && (program.param_field_bound_count == 0u64 || (program.param_field_bound_index.heads.length > 0u64
+        && program.param_field_bound_index.next.length >= program.param_field_bound_count))
+}
+
+public machine crash_route_index_ready(
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches none
+{
+    |lowered_program|::crash_route_index_ready(program, false) && (program.crash_route_count == 0u64 || (program.crash_route_index.heads.length > 0u64
+        && program.crash_route_index.next.length >= program.crash_route_count))
+}
+
+public machine boundary_requires_index_ready(
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches none
+{
+    |lowered_program|::boundary_requires_index_ready(program) && (program.boundary_requires_count == 0u64 || (program.boundary_requires_index.heads.length > 0u64
+        && program.boundary_requires_index.next.length >= program.boundary_requires_count))
+}
+
+public machine boundary_crash_index_ready(
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches none
+{
+    |lowered_program|::boundary_crash_index_ready(program) && (program.boundary_crash_count == 0u64 || (program.boundary_crash_index.heads.length > 0u64
+        && program.boundary_crash_index.next.length >= program.boundary_crash_count))
+}

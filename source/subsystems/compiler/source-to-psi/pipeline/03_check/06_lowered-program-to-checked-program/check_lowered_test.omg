@@ -162,6 +162,9 @@ public machine test_record_construction_proves_each_declared_field_bound()
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 1, updated_field_bound);
     program.field_bound_count = 2;
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
+    // The raw rows alone must not discharge the obligation.
+    |test_support|::check_refused(@program, @mutable verdict, |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
     |test_support|::set_inst_imm(@mutable program, 0, 10);
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -179,6 +182,7 @@ public machine test_record_construction_proves_each_declared_field_bound()
     mutable field_bound_with_new_owner: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(@program, 1);
     field_bound_with_new_owner.owner = 4;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 1, field_bound_with_new_owner);
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
     |checked_verdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
@@ -785,6 +789,7 @@ public machine test_refuses_invalid_shift_and_checks_arithmetic_policies()
             guaranteed: false
         }
     );
+    |lowered_program|::rebuild_crash_route_index(@mutable program_shift);
     |checker|::check_lowered_program(@program_shift, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
     mutable crash_route_with_new_cause: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(@program_shift, 0);
@@ -793,11 +798,15 @@ public machine test_refuses_invalid_shift_and_checks_arithmetic_policies()
     mutable first_crash_route_with_new_unconditional: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(@program_shift, 0);
     first_crash_route_with_new_unconditional.unconditional = false;
     _ = |lowered_program|::set_crash_routes_at(@mutable program_shift, 0, first_crash_route_with_new_unconditional);
+    |lowered_program|::rebuild_crash_route_index(@mutable program_shift);
     |checker|::check_lowered_program(@program_shift, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
     mutable second_crash_route_with_new_unconditional: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(@program_shift, 0);
     second_crash_route_with_new_unconditional.unconditional = true;
     _ = |lowered_program|::set_crash_routes_at(@mutable program_shift, 0, second_crash_route_with_new_unconditional);
+    program_shift.crash_route_indexed_count = 0u64;
+    |test_support|::check_refused(@program_shift, @mutable verdict, |checked_verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    |lowered_program|::rebuild_crash_route_index(@mutable program_shift);
     |checker|::check_lowered_program(@program_shift, @mutable verdict);
     |test_support|::require_ok(|checker|::is_admitted(@verdict) && verdict.discharged_obligations == 1 && !|checked_verdict|::exact_arithmetic_proved_at(
         @verdict,
@@ -1412,6 +1421,7 @@ public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
         }
     );
     program.crash_route_count = 1;
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == store);
     |checked_verdict|::verdict_release(move verdict);
@@ -1530,16 +1540,19 @@ public machine test_requires_unconditional_same_cause_coverage_for_explicit_exit
             guaranteed: false
         }
     );
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
     mutable crash_route_with_new_unconditional: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(@program, 1);
     crash_route_with_new_unconditional.unconditional = true;
     _ = |lowered_program|::set_crash_routes_at(@mutable program, 1, crash_route_with_new_unconditional);
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
     |test_support|::return_block(@mutable program, block, 0);
     mutable crash_route_with_new_guaranteed: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(@program, 1);
     crash_route_with_new_guaranteed.guaranteed = true;
     _ = |lowered_program|::set_crash_routes_at(@mutable program, 1, crash_route_with_new_guaranteed);
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_NORMAL_RETURN);
     |checked_verdict|::verdict_release(move verdict);
@@ -1632,6 +1645,7 @@ public machine test_checked_singleton_equality_excludes_only_the_unreachable_cra
             guaranteed: false
         }
     );
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.admitted && verdict.checked_block_count == 3);
@@ -2747,6 +2761,7 @@ public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt(
     |test_support|::require_ok(verdict.admitted);
     program.field_bound_count = 1;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 1,.. });
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
 
@@ -2765,6 +2780,7 @@ public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt(
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
     program.field_bound_count = 0;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.admitted);
 
@@ -3570,6 +3586,7 @@ public machine test_field_read_applies_declared_field_bounds_fail_closed()
     |test_support|::set_single_machine(@mutable program, 1u32, |lowered_types|::TYPE_U8, 1u32, 1u32, block, 1u32);
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 2u32, depth: 1u64, upper: true, endpoint: 60u64,.. });
     program.field_bound_count = 1u64;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
 
     // Positive: `self.value <= 60` proves `field_val + 195 <= 255`.
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
@@ -4031,6 +4048,7 @@ public machine test_nested_record_constructor_and_multilevel_field_bounds_and_re
         |lowered_program|::FieldBound { owner: 11u32, depth: 2u64, upper: true, endpoint: 50u64, .. }
     );
     program_fb.field_bound_count = 1u64;
+    |lowered_program|::rebuild_field_bound_index(@mutable program_fb);
     _ = |lowered_program|::set_result_range(@mutable program_fb, 0, |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 50i128 });
     |test_support|::check_admitted(@program_fb, @mutable verdict);
 
@@ -4107,6 +4125,7 @@ public machine test_zero_remainder_survives_exact_arithmetic_and_record_projecti
     program.field_count = 2;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 2, depth: 1, multiple: 2,.. });
     program.field_bound_count = 1;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let input: u32 = |test_support|::append_param(@mutable program, 5, |lowered_types|::TYPE_U64);
     let temporary: u32 = |test_support|::append_var(@mutable program, 6, |lowered_types|::TYPE_U16);
     |lowered_program|::set_local_entry_range(@mutable program, (0) as u64, |lowered_program|::EntryRange::Bounded { minimum: 1, maximum: 4095 });
@@ -4164,6 +4183,7 @@ public machine test_divisibility_is_rechecked_on_field_writes()
     |lowered_program|::init_lowered_program(@mutable program);
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 1, depth: 1, multiple: 4,.. });
     program.field_bound_count = 1;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let root: u32 = |test_support|::append_mut_param(@mutable program, 2, destination);
     let block: u32 = |lowered_program|::append_block(@mutable program);
     let receiver: u32 = |test_support|::load_local(@mutable program, block, destination, root);
@@ -4200,6 +4220,7 @@ public machine test_multiple_parameter_is_checked_on_both_sides_of_call()
     program.field_count = 1;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 1, depth: 1, multiple: 2,.. });
     program.field_bound_count = 1;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let parameter: u32 = |test_support|::append_param(@mutable program, 3, |lowered_types|::TYPE_U16);
     |lowered_program|::set_local_entry_multiple(@mutable program, 0u64, 2u64);
     let callee: u32 = |lowered_program|::append_block(@mutable program);
@@ -4522,6 +4543,7 @@ public machine test_sibling_equality_requires_both_writes_and_the_scalar_bound()
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 1, depth: 1, upper: true, endpoint: 60,.. });
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 1, |lowered_program|::FieldBound { owner: 1, depth: 1, equal_field: 2,.. });
     program.field_bound_count = 2;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let root: u32 = |test_support|::append_mut_param(@mutable program, 4, destination);
     let input: u32 = |test_support|::append_param(@mutable program, 5, |lowered_types|::TYPE_I32);
     let other: u32 = |test_support|::append_param(@mutable program, 6, |lowered_types|::TYPE_I32);
@@ -4593,6 +4615,7 @@ public machine test_nested_write_restores_every_enclosing_owner()
     first_updated_field_bound.offsets[1] = 1;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, first_updated_field_bound);
     program.field_bound_count = 1;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == store);
@@ -4608,6 +4631,7 @@ public machine test_nested_write_restores_every_enclosing_owner()
     third_updated_field_bound.offsets[2] = 2;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 1, third_updated_field_bound);
     program.field_bound_count = 2;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == store);
     |test_support|::set_inst_imm(@mutable program, 3, 20);
@@ -4616,6 +4640,7 @@ public machine test_nested_write_restores_every_enclosing_owner()
     // An unrepresented relation still needs proof even when both scalar bounds hold.
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 2, |lowered_program|::FieldBound { owner: 1,.. });
     program.field_bound_count = 3;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == store);
     |checked_verdict|::verdict_release(move verdict);
@@ -4665,6 +4690,7 @@ public machine test_signed_field_bound_restoration_admits_negative_and_refuses_v
         |lowered_program|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 60u64, .. }
     );
     program.field_bound_count = 1u64;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     |lowered_program|::set_local_entry_range(@mutable program, (1) as u64, |lowered_program|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 60i128 });
 
     // Positive: signed `i32` in `[-2147483648, 60]` restores `self.field <= 60` after writing `61`.
@@ -4795,6 +4821,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
         }
     );
     program.crash_route_count = 1u64;
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
 
     // Negative twin 2: caller declaring `crashes? Trap` calling `BOUNDARY_CRASH_ABORT` requirement is refused.
@@ -4805,6 +4832,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     mutable crash_route_with_new_cause: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(@program, 0);
     crash_route_with_new_cause.cause = |lowered_program|::CRASH_ABORT;
     _ = |lowered_program|::set_crash_routes_at(@mutable program, 0, crash_route_with_new_cause);
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
     |checked_verdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
@@ -4857,6 +4885,9 @@ public machine test_boundary_call_enforces_scalar_field_and_unproved_preconditio
     program.boundary_requires_count = 1u64;
 
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
+    // The raw rows alone must not discharge the obligation.
+    |test_support|::check_refused(@program, @mutable verdict, |checked_verdict|::CHECK_REFUSAL_PRECONDITION);
+    |lowered_program|::rebuild_boundary_requires_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
 
     // Negative twin 1: scalar `requires x > 0` violated by `0u64` refuses fail-closed.
@@ -4934,6 +4965,7 @@ public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
         }
     );
     program.crash_route_count = 1u64;
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
 
     // Negative twin 3: covered trapping add `[210, 255]` fails closed on `<= 250`.
@@ -5436,6 +5468,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     b_source.endpoint = 60u64;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 1, b_source);
     program.field_bound_count = 2u64;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
 
     let counter_local: u32 = |test_support|::append_param(@mutable program, 10u32, mutable_counter_type);
     let source_local: u32 = |test_support|::append_param(@mutable program, 11u32, reference_source_type);
@@ -5713,6 +5746,7 @@ public machine test_deep_field_bounds_beyond_four_levels()
         |lowered_program|::FieldBound { owner: 20u32, depth: 6u64, upper: true, endpoint: 50u64, .. }
     );
     program_deep.field_bound_count = 1u64;
+    |lowered_program|::rebuild_field_bound_index(@mutable program_deep);
     |test_support|::check_admitted(@program_deep, @mutable verdict);
 
     mutable updated_field_bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(@program_deep, 0);
@@ -6126,6 +6160,7 @@ public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
         }
     );
     program.param_field_bound_count = 2u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
 
     // Positive: callee `local.header.limit + 10`, forwarding caller `probe`, and constructor caller `main` all admit.
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
@@ -6645,6 +6680,7 @@ public machine test_parameter_indexed_array_field_bound_twins()
         }
     );
     program.param_field_bound_count = 2u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
 
     // Positive: callee `80 - local_row.cells[local_idx]`, `run(r)` calling `read_and_sub(r, 2)`, and `main()` all admit.
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
@@ -6774,6 +6810,9 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
 
     // Positive: `entry` constructs `health = 42` -> `@mutable a` -> `observe_player` -> `copy = main.player` -> `inspect(copy)` admits.
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
+    // The raw rows alone must not discharge the obligation.
+    |test_support|::check_refused(@program, @mutable verdict, |checked_verdict|::CHECK_REFUSAL_PRECONDITION);
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     |test_support|::check_admitted(@program, @mutable verdict);
 
     // Negative twin 1: `entry` passes `health = 0` (violates `> 0`) -> refused at CHECK_REFUSAL_PRECONDITION.
@@ -6784,6 +6823,7 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     // Negative twin 2: `observe_player` drops its `main.player.health > 0` precondition -> `inspect(copy)` fails closed.
     |test_support|::set_inst_imm(@mutable program, 7, 42u64);
     program.param_field_bound_count = 1u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     |test_support|::check_refused(@program, @mutable verdict, |checked_verdict|::CHECK_REFUSAL_PRECONDITION);
     |checked_verdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
@@ -7127,6 +7167,7 @@ public machine test_constructor_establishes_only_its_own_payload_equality()
     program.field_count = 2;
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 0, |lowered_program|::FieldBound { owner: 6, depth: 1, equal_field: 2, sufficient_case: 7,.. });
     program.field_bound_count = 1;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let entry: u32 = |lowered_program|::append_block(@mutable program);
     let lower: u32 = |test_support|::const_u64(@mutable program, entry, 17);
     let upper: u32 = |test_support|::const_u64(@mutable program, entry, 17);
@@ -7278,6 +7319,7 @@ public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_match
         }
     );
     program.crash_route_count = 1u64;
+    |lowered_program|::rebuild_crash_route_index(@mutable program);
     let requirement_symbol: u32 = 10u32;
 
     // Case 65/68 negative twin: requirement allows no crashes, provider declares Abort.
@@ -9564,6 +9606,7 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     second_updated_parameter_field_bound.offsets[0] = 2u32;
     _ = |lowered_program|::set_param_field_bounds_at(@mutable program, 1, second_updated_parameter_field_bound);
     program.param_field_bound_count = 2u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
 
     mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
     |test_support|::check_admitted(@program, @mutable verdict);
@@ -11204,6 +11247,7 @@ machine seed_rvalue_sum_lower_bound_program(
         }
     );
     program.crash_route_count = 1u64;
+    |lowered_program|::rebuild_crash_route_index(program);
     let _dp: u32 = drop_local;
 
     _ = |lowered_program|::set_ensures_field_bounds_at(
@@ -11551,6 +11595,7 @@ public machine test_negative_field_bound_endpoint_twins()
     );
     _ = |lowered_program|::set_field_bounds_at(@mutable program, 1, |lowered_program|::FieldBound { owner: 1, depth: 1, upper: true, endpoint: 100,.. });
     program.field_bound_count = 2;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let root: u32 = |test_support|::append_mut_param(@mutable program, 3, destination);
     let input: u32 = |test_support|::append_param(@mutable program, 4, |lowered_types|::TYPE_I32);
     |lowered_program|::set_local_entry_range(@mutable program, (1) as u64, |lowered_program|::EntryRange::Bounded { minimum: -100, maximum: 30 });

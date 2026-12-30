@@ -81,7 +81,7 @@ machine can_zero_fixed_array(
 
 // Checks whether the current block has an unrestored `OP_MOVE_STRUCTURAL_FIELD`
 // (tag 77) on `(destination, path, field_id)` so a following write can publish
-// `OP_STORE_STRUCTURAL_FIELD_VACANT` (tag 78) instead of fail-closed replacement.
+// Format 332 `OP_STORE_STRUCTURAL_FIELD` with `DISPOSITION_VACANT`.
 machine has_open_vacancy(
     input: @|canonical_publish|::CanonicalPublishInput,
     block_first_op: u64,
@@ -157,7 +157,7 @@ machine has_open_vacancy(
     }
 }
 
-// Publishes `OP_STORE_STRUCTURAL_FIELD_VACANT` (tag 78) to restore a slot
+// Publishes Format 332 `OP_STORE_STRUCTURAL_FIELD` with `DISPOSITION_VACANT` to restore a slot
 // previously vacated by `OP_MOVE_STRUCTURAL_FIELD` (tag 77).
 machine emit_vacant_store(
     program: @|lowered_ir|::LoweredProgram,

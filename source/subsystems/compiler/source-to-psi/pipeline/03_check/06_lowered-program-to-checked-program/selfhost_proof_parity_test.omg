@@ -159,6 +159,7 @@ public machine test_signed_boundary_exclusion_twins()
     };
     _ = |lpir|::set_boundary_requires_at(@mutable program, 0, requirement);
     program.boundary_requires_count = 1u64;
+    |lpir|::rebuild_boundary_requires_index(@mutable program);
     expect_admitted(@program);
     requirement.endpoint = -2i128;
     _ = |lpir|::set_boundary_requires_at(@mutable program, 0, requirement);

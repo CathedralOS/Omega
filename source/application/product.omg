@@ -89,7 +89,7 @@ machine build(
     _ = |dependency|::add(builder, custody, @custody_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/worker-host" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/policy" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "inspection" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/options" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution" }));
     let alpha_entry_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "execution/alpha_entry" });

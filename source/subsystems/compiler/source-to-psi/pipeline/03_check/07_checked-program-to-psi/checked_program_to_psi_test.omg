@@ -3481,6 +3481,7 @@ public machine test_stage07_wave2_invoke_no_normal_publish_and_verify()
                     ));
                     require_ok(|lowered|::set_crash_conditions_at(@mutable program, 1u64, |lowered|::CrashCondition::Unknown));
                     program.crash_route_count = 2u64;
+                    |lowered|::rebuild_crash_route_index(@mutable program);
                     program.total_instructions = program.inst_count as u64;
 
                     match |checked_wave|::verdict_create() {
@@ -3566,6 +3567,7 @@ public machine test_stage07_wave2_crash_guards_and_boundary_crash_mask_twins()
                     ));
                     require_ok(|lowered|::set_crash_conditions_at(@mutable program, 0u64, |lowered|::CrashCondition::Word { parameter: 0u32, literal: 0u64 }));
                     program.crash_route_count = 1u64;
+                    |lowered|::rebuild_crash_route_index(@mutable program);
                     match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
                         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
                             |lowered|::lowered_program_release(move program);
@@ -3610,6 +3612,7 @@ public machine test_stage07_wave2_crash_guards_and_boundary_crash_mask_twins()
                                 }
                             ));
                             program.crash_route_count = 2u64;
+                            |lowered|::rebuild_crash_route_index(@mutable program);
                             let guards_subsumed: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
                                 @program,
                                 0u64,
@@ -3815,6 +3818,7 @@ public machine test_stage07_wave2_raw_requires_alternative_and_param_field_bound
                                 }
                             ));
                             program.param_field_bound_count = 3u64;
+                            |lowered|::rebuild_param_field_bound_index(@mutable program);
                             let decl: |scalar_contracts|::EmittedContract = |scalar_contracts|::declare_requirements(
                                 @program,
                                 0u64,
@@ -5504,6 +5508,18 @@ public machine test_stage07_place_field_bound_rebind_and_numeric_primitive_disch
                                     ..
                                 }
                             );
+                            let unindexed: |scalar_contracts|::EmittedRawRequires = |scalar_contracts|::declare_place_requirements(
+                                @program,
+                                1u64,
+                                0u64,
+                                1u64,
+                                @tr,
+                                pass1.first_raw_require,
+                                pass1.raw_require_count,
+                                @mutable ws.input
+                            );
+                            require_ok(!unindexed.ok);
+                            |lowered|::rebuild_param_field_bound_index(@mutable program);
                             let pass2: |scalar_contracts|::EmittedRawRequires = |scalar_contracts|::declare_place_requirements(
                                 @program,
                                 1u64,

@@ -99,7 +99,7 @@ machine replacement_place(
 }
 
 // Resolves a whole owned structural replacement value for a vacated slot
-// (`OP_STORE_STRUCTURAL_FIELD_VACANT`), permitting affine and linear values
+// (Format 332 `OP_STORE_STRUCTURAL_FIELD` with `DISPOSITION_VACANT`), permitting affine and linear values
 // because the previous occupant has already been moved out.
 machine vacant_replacement_place(
     program: @|lowered_ir|::LoweredProgram,

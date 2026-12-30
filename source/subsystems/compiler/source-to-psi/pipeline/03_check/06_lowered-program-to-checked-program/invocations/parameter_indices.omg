@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/ordering/value_origins.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
@@ -200,7 +201,7 @@ machine param_index_bound_holds(
     ) -> bool8
         requires remaining <= program.param_field_bounds.length
     {
-        let outcome: bool8 = match remaining == program.param_field_bound_count && |lowered_program|::param_field_bound_index_ready(program) {
+        let outcome: bool8 = match remaining == program.param_field_bound_count && |contract_indices|::param_field_bound_index_ready(program) {
             true ->
                 scan_indexed(
                     program,
@@ -213,7 +214,7 @@ machine param_index_bound_holds(
                     |lowered_program|::first_param_field_bound_for_owner(program, caller_owner),
                     program.param_field_bound_count
                 ),
-            false -> scan_linear(program, caller_owner, caller_param, caller_idx_param, has_const_idx, const_idx, req, remaining)
+            false -> false
         };
         outcome
 
@@ -269,48 +270,6 @@ machine param_index_bound_holds(
             };
             outcome
         }
-
-        machine scan_linear(
-            program: @|lowered_program|::LoweredProgram,
-            caller_owner: u64,
-            caller_param: u32,
-            caller_idx_param: u32,
-            has_const_idx: bool8,
-            const_idx: u64,
-            req: |lowered_program|::ParameterFieldBound,
-            remaining: u64
-        ) -> bool8
-            requires remaining <= program.param_field_bounds.length
-            terminates by remaining
-        {
-            let outcome: bool8 = match remaining == 0u64 {
-                true -> false,
-                false -> {
-                    let candidate: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, remaining - 1u64);
-                    let index_matches: bool8 = match candidate.index_param != 0u32 {
-                        true -> req.index_param != 0u32 && candidate.index_param == caller_idx_param,
-                        false -> has_const_idx && candidate.index_const == const_idx
-                    };
-                    let check_passed: bool8 = candidate.has_index && candidate.owner == caller_owner && candidate.param_local == caller_param
-                        && candidate.depth == req.depth && index_matches && |field_bounds|::same_field_offsets(@candidate.offsets, @req.offsets, req.depth)
-                        && |field_bounds|::field_bound_implies(
-                        candidate.lower,
-                        candidate.upper,
-                        candidate.strict,
-                        candidate.endpoint,
-                        req.lower,
-                        req.upper,
-                        req.strict,
-                        req.endpoint
-                    );
-                    match check_passed {
-                        true -> true,
-                        false -> scan_linear(program, caller_owner, caller_param, caller_idx_param, has_const_idx, const_idx, req, remaining - 1u64)
-                    }
-                }
-            };
-            outcome
-        }
     }
 }
 
@@ -327,7 +286,7 @@ machine apply_param_index_bounds(
     let outcome: |cverdict|::Interval = match {
         !carrier.known || machine_idx == 0u32 || program.param_field_bound_count == 0u64 || program.param_field_bound_count > program.param_field_bounds.length ->
             current,
-        |lowered_program|::param_field_bound_index_ready(program) -> {
+        |contract_indices|::param_field_bound_index_ready(program) -> {
             let owner: u64 = (machine_idx as u64) - 1u64;
             scan_idx_bounds_indexed(
                 program,
@@ -342,7 +301,7 @@ machine apply_param_index_bounds(
                 program.param_field_bound_count
             )
         },
-        _ -> scan_idx_bounds(program, block_idx, (machine_idx as u64) - 1u64, collection_val, index_val, carrier, verdict, current, 0u64)
+        _ -> current
     };
     outcome
 
@@ -476,31 +435,6 @@ machine apply_param_index_bounds(
                     |lowered_program|::next_param_field_bound_for_owner(program, slot_one_based),
                     budget - 1u64
                 )
-            }
-        };
-        outcome
-    }
-
-    machine scan_idx_bounds(
-        program: @|lowered_program|::LoweredProgram,
-        block_idx: u32,
-        owner: u64,
-        collection_val: u32,
-        index_val: u32,
-        carrier: |cverdict|::Interval,
-        verdict: @|cverdict|::CheckedProgramVerdict,
-        acc: |cverdict|::Interval,
-        index: u64
-    ) -> |cverdict|::Interval
-        requires index <= program.param_field_bound_count && program.param_field_bound_count <= program.param_field_bounds.length
-        terminates by program.param_field_bound_count - index
-    {
-        let outcome: |cverdict|::Interval = match index == program.param_field_bound_count {
-            true -> acc,
-            false -> {
-                let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, index);
-                let next: |cverdict|::Interval = apply_one_idx_bound(program, block_idx, owner, collection_val, index_val, carrier, verdict, acc, bound);
-                scan_idx_bounds(program, block_idx, owner, collection_val, index_val, carrier, verdict, next, index + 1u64)
             }
         };
         outcome
@@ -710,7 +644,7 @@ machine record_invariant_index_bound_holds(
     ) -> bool8
         requires program.field_bound_count <= program.field_bounds.length
     {
-        let outcome: bool8 = match |lowered_program|::field_bound_index_ready(program) {
+        let outcome: bool8 = match |contract_indices|::field_bound_index_ready(program) {
             true ->
                 scan_indexed(
                     program,
@@ -721,7 +655,7 @@ machine record_invariant_index_bound_holds(
                     |lowered_program|::first_field_bound_for_owner(program, owner_sym),
                     program.field_bound_count
                 ),
-            false -> scan_linear(program, owner_sym, field_offset, element_index, req, program.field_bound_count)
+            false -> false
         };
         outcome
 
@@ -752,30 +686,6 @@ machine record_invariant_index_bound_holds(
                                 |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
                                 budget - 1u64
                             )
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_linear(
-            program: @|lowered_program|::LoweredProgram,
-            owner_sym: u32,
-            field_offset: u32,
-            element_index: u64,
-            req: |lowered_program|::ParameterFieldBound,
-            remaining: u64
-        ) -> bool8
-            requires remaining <= program.field_bounds.length
-            terminates by remaining
-        {
-            let outcome: bool8 = match remaining == 0u64 {
-                true -> false,
-                false -> {
-                    let candidate: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1u64);
-                    match field_bound_satisfies(candidate, owner_sym, field_offset, element_index, req) {
-                        true -> true,
-                        false -> scan_linear(program, owner_sym, field_offset, element_index, req, remaining - 1u64)
                     }
                 }
             };

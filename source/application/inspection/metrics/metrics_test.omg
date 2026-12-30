@@ -95,6 +95,9 @@ public machine test_rate_tiers_flows_and_saved_program_policy()
     assert_true(!|metrics|::should_emit_boundary_rate(true, 100u64, 0u64));
     assert_true(!|metrics|::writes_output_flag_in_summary(|metrics|::CommittedProductKind::Psi));
     assert_true(|metrics|::writes_output_flag_in_summary(|metrics|::CommittedProductKind::NativeExecutable));
+    assert_true(|metrics|::writes_output_flag_in_summary(|metrics|::CommittedProductKind::BuildOutputs));
+    assert_true(|metrics|::writes_output_flag_in_summary(|metrics|::CommittedProductKind::Package));
+    assert_true(|metrics|::writes_output_flag_in_summary(|metrics|::CommittedProductKind::Check));
     assert_true(|metrics|::should_split_target_subdirectories(2u64));
     assert_true(!|metrics|::should_split_target_subdirectories(1u64));
     assert_true(|metrics|::artifact_bytes_within_limit(500u64, 500u64, true, 1024u64));

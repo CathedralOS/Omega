@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use bounds/field_bounds.omg;
 use bounds/index_bounds.omg;
 use bounds/domain_checks.omg;
@@ -30,11 +31,11 @@ public machine opaque_owner(
     let kind: u8 = |types|::type_kind(pool, carrier);
     let outcome: u32 = match {
         program.field_bound_count == 0 || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> 0,
-        |lowered_program|::field_bound_index_ready(program) -> {
+        |contract_indices|::field_bound_index_ready(program) -> {
             let owner: u32 = |types|::type_data_a(pool, carrier);
             scan_indexed(program, owner, offset, |lowered_program|::first_field_bound_for_owner(program, owner), program.field_bound_count)
         },
-        _ -> scan(program, |types|::type_data_a(pool, carrier), offset, program.field_bound_count)
+        _ -> |types|::type_data_a(pool, carrier)
     };
     outcome
 
@@ -59,35 +60,14 @@ public machine opaque_owner(
         terminates by budget
     {
         let outcome: u32 = match {
-            slot_one_based == 0u64 || budget == 0u64 -> 0,
+            slot_one_based == 0u64 -> 0,
+            budget == 0u64 -> owner,
             slot_one_based > program.field_bounds.length -> owner,
             _ -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
                 match bound.owner == owner && needs_preservation(bound, offset) {
                     true -> owner,
                     false -> scan_indexed(program, owner, offset, |lowered_program|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u32,
-        offset: u32,
-        remaining: u64
-    ) -> u32
-        terminates by remaining
-    {
-        let outcome: u32 = match {
-            remaining == 0 -> 0,
-            remaining > program.field_bounds.length -> owner,
-            _ -> {
-                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                match bound.owner == owner && needs_preservation(bound, offset) {
-                    true -> owner,
-                    false -> scan(program, owner, offset, remaining - 1)
                 }
             }
         };
@@ -137,7 +117,8 @@ public machine constrained_field_borrow_owner(
             true -> |types|::type_data_a(pool, carrier),
             false -> 0u32
         };
-        let owner_affected: bool8 = match owner != 0u32 {
+        let ready: bool8 = |contract_indices|::field_bound_index_ready(program);
+        let owner_affected: bool8 = match owner != 0u32 && ready {
             true -> owner_has_affected_bound(program, pool, owner, field_inst, depth),
             false -> false
         };
@@ -145,6 +126,7 @@ public machine constrained_field_borrow_owner(
             && (node.arg_a as u64) < receiver && depth < 18446744073709551615u64;
         transition {
             receiver == 0u64 || receiver > program.insts.length -> 0u32,
+            owner != 0u32 && !ready -> owner,
             owner_affected -> owner,
             can_ascend -> walk_owners(program, pool, field_inst, node.arg_a as u64, depth + 1u64),
             _ -> 0u32
@@ -167,15 +149,8 @@ public machine constrained_field_borrow_owner(
             selection: 0u32,
             ..
         };
-        let indexed_ready: bool8 = |lowered_program|::field_bound_index_ready(program);
-        let first_slot: u64 = match indexed_ready {
-            true -> |lowered_program|::first_field_bound_for_owner(program, owner),
-            false -> 0u64
-        };
-        transition indexed_ready {
-            true -> scan_owner_indexed(program, pool, owner, synthetic_store, depth, first_slot, program.field_bound_count),
-            false -> scan_owner_linear(program, pool, owner, synthetic_store, depth, program.field_bound_count)
-        }
+        let first_slot: u64 = |lowered_program|::first_field_bound_for_owner(program, owner);
+        scan_owner_indexed(program, pool, owner, synthetic_store, depth, first_slot, program.field_bound_count)
     }
 
     machine scan_owner_indexed(
@@ -200,34 +175,10 @@ public machine constrained_field_borrow_owner(
             false -> 0u64
         };
         transition {
-            slot_one_based == 0u64 || budget == 0u64 -> false,
-            slot_one_based > program.field_bounds.length -> true,
+            slot_one_based == 0u64 -> false,
+            budget == 0u64 || slot_one_based > program.field_bound_count || slot_one_based > program.field_bounds.length -> true,
             hits -> true,
             _ -> scan_owner_indexed(program, pool, owner, synthetic_store, depth, next_slot, budget - 1u64)
-        }
-    }
-
-    machine scan_owner_linear(
-        program: @|lowered_program|::LoweredProgram,
-        pool: @|types|::TypePool,
-        owner: u32,
-        synthetic_store: |lowered_program|::LoweredInst,
-        depth: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let bound: |lowered_program|::FieldBound = match remaining > 0u64 && remaining <= program.field_bounds.length {
-            true -> |lowered_program|::field_bounds_at(program, remaining - 1u64),
-            false -> |lowered_program|::FieldBound { .. }
-        };
-        let hits: bool8 = remaining > 0u64 && remaining <= program.field_bounds.length && bound.owner == owner && bound.sufficient_case == 0u32
-            && bound_matches_projection(program, bound, synthetic_store, depth);
-        transition {
-            remaining == 0u64 -> false,
-            remaining > program.field_bounds.length -> true,
-            hits -> true,
-            _ -> scan_owner_linear(program, pool, owner, synthetic_store, depth, remaining - 1u64)
         }
     }
 
@@ -1018,7 +969,7 @@ machine indexed_field_range(
     let base: u64 = read.arg_a as u64;
     let index: u64 = read.arg_b as u64;
     let outcome: |checks|::Interval = match {
-        base == 0 || base > program.insts.length || index == 0 || index > program.insts.length || index >(program.inst_count as u64) || !carrier.known || !|lowered_program|::field_bound_index_ready(program) ->
+        base == 0 || base > program.insts.length || index == 0 || index > program.insts.length || index >(program.inst_count as u64) || !carrier.known || !|contract_indices|::field_bound_index_ready(program) ->
             seed,
         _ -> {
             let field: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, base - 1);
@@ -1126,9 +1077,8 @@ public machine establishes(
 ) -> bool8 {
     let owner: u32 = |types|::type_data_a(@facts.pool, inst.type_id as u32);
     let outcome: bool8 = match {
-        program.field_bound_count == 0 -> true,
-        program.field_bound_count > program.field_bounds.length -> false,
-        |lowered_program|::field_bound_index_ready(program) ->
+        !|contract_indices|::field_bound_index_ready(program) -> false,
+        _ ->
             satisfies_all_indexed(
                 machine_idx,
                 program,
@@ -1143,22 +1093,6 @@ public machine establishes(
                 workspace.inst_base,
                 verdict,
                 |lowered_program|::first_field_bound_for_owner(program, owner),
-                program.field_bound_count
-            ),
-        _ ->
-            satisfies_all(
-                machine_idx,
-                program,
-                facts,
-                workspace,
-                block_local_slot,
-                inst,
-                id,
-                owner,
-                masks,
-                bits,
-                workspace.inst_base,
-                verdict,
                 program.field_bound_count
             )
     };
@@ -1183,8 +1117,8 @@ public machine establishes(
         terminates by budget
     {
         let outcome: bool8 = match {
-            slot_one_based == 0u64 || budget == 0u64 -> true,
-            slot_one_based > program.field_bounds.length -> false,
+            slot_one_based == 0u64 -> true,
+            budget == 0u64 || slot_one_based > program.field_bound_count || slot_one_based > program.field_bounds.length -> false,
             _ -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
                 match bound.owner == owner && !establishes_path(
@@ -1220,52 +1154,6 @@ public machine establishes(
                             |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
                             budget - 1u64
                         )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine satisfies_all(
-        machine_idx: u32,
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        workspace: @|flow|::MachineCheckWorkspace,
-        block_local_slot: u64,
-        inst: |lowered_program|::LoweredInst,
-        id: u32,
-        owner: u32,
-        masks: @[u64],
-        bits: @[u64],
-        inst_base: u64,
-        verdict: @|checks|::CheckedProgramVerdict,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            remaining > program.field_bounds.length -> false,
-            _ -> {
-                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                match bound.owner == owner && !establishes_path(
-                        machine_idx,
-                        program,
-                        facts,
-                        workspace,
-                        block_local_slot,
-                        inst,
-                        id,
-                        bound,
-                        bound.depth,
-                        masks,
-                        bits,
-                        inst_base,
-                        verdict
-                    ) {
-                    true -> false,
-                    false ->
-                        satisfies_all(machine_idx, program, facts, workspace, block_local_slot, inst, id, owner, masks, bits, inst_base, verdict, remaining - 1)
                 }
             }
         };
@@ -3438,9 +3326,10 @@ public machine payload_established(
 ) -> bool8 {
     let variant: u64 = inst.imm_u64;
     let outcome: bool8 = match {
+        remaining != program.field_bound_count || !|contract_indices|::field_bound_index_ready(program) -> false,
         remaining == 0 -> true,
         remaining > program.field_bounds.length || variant == 0 || variant > |types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
-        remaining == program.field_bound_count && |lowered_program|::field_bound_index_ready(program) -> {
+        _ -> {
             let owner: u32 = |types|::variant_owner_at(facts, variant - 1);
             scan_indexed(
                 program,
@@ -3453,8 +3342,7 @@ public machine payload_established(
                 |lowered_program|::first_field_bound_for_owner(program, owner),
                 program.field_bound_count
             )
-        },
-        _ -> scan_linear(program, @facts.pool, |types|::variant_owner_at(facts, variant - 1), variant, inst, id, verdict, remaining)
+        }
     };
     outcome
 
@@ -3472,8 +3360,8 @@ public machine payload_established(
         terminates by budget
     {
         let outcome: bool8 = match {
-            slot_one_based == 0u64 || budget == 0u64 -> true,
-            slot_one_based > program.field_bounds.length -> false,
+            slot_one_based == 0u64 -> true,
+            budget == 0u64 || slot_one_based > program.field_bound_count || slot_one_based > program.field_bounds.length -> false,
             _ -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
                 let required: bool8 = bound.owner == owner && (bound.sufficient_case as u64) == variant && bound.depth != 0;
@@ -3491,33 +3379,6 @@ public machine payload_established(
                             |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
                             budget - 1u64
                         )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        program: @|lowered_program|::LoweredProgram,
-        pool: @|types|::TypePool,
-        owner: u32,
-        variant: u64,
-        inst: |lowered_program|::LoweredInst,
-        id: u32,
-        verdict: @|checks|::CheckedProgramVerdict,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            remaining > program.field_bounds.length -> false,
-            _ -> {
-                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                let required: bool8 = bound.owner == owner && (bound.sufficient_case as u64) == variant && bound.depth != 0;
-                match required && !payload_proves(program, pool, inst, id, bound, |lowered_program|::LoweredInst { .. }, verdict) {
-                    true -> false,
-                    false -> scan_linear(program, pool, owner, variant, inst, id, verdict, remaining - 1)
                 }
             }
         };
@@ -3567,7 +3428,7 @@ machine restored_case(
                 false -> false,
                 true -> {
                     let owner: u32 = |types|::variant_owner_at(facts, variant - 1);
-                    match |lowered_program|::field_bound_index_ready(program) {
+                    match |contract_indices|::field_bound_index_ready(program) {
                         true ->
                             owner != 0 && verify_indexed(
                                 program,
@@ -3580,7 +3441,7 @@ machine restored_case(
                                 |lowered_program|::first_field_bound_for_owner(program, owner),
                                 program.field_bound_count
                             ),
-                        false -> verify(program, @facts.pool, owner, instruction, store, id, verdict, program.field_bound_count)
+                        false -> false
                     }
                 }
             }
@@ -3602,8 +3463,9 @@ machine restored_case(
         terminates by budget
     {
         let outcome: bool8 = match {
-            owner == 0 || slot_one_based > program.field_bounds.length -> false,
-            slot_one_based == 0u64 || budget == 0u64 -> true,
+            owner == 0 || slot_one_based > program.field_bound_count || slot_one_based > program.field_bounds.length -> false,
+            slot_one_based == 0u64 -> true,
+            budget == 0u64 -> false,
             _ -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
                 let holds: bool8 = bound.owner != owner || (bound.sufficient_case != 0 && ((bound.sufficient_case as u64) != init.imm_u64 || bound.depth == 0
@@ -3621,34 +3483,6 @@ machine restored_case(
                             |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
                             budget - 1u64
                         ),
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine verify(
-        program: @|lowered_program|::LoweredProgram,
-        pool: @|types|::TypePool,
-        owner: u32,
-        init: |lowered_program|::LoweredInst,
-        store: |lowered_program|::LoweredInst,
-        id: u32,
-        verdict: @|checks|::CheckedProgramVerdict,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            owner == 0 || remaining > program.field_bounds.length -> false,
-            remaining == 0 -> true,
-            _ -> {
-                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                let holds: bool8 = bound.owner != owner || (bound.sufficient_case != 0 && ((bound.sufficient_case as u64) != init.imm_u64 || bound.depth == 0
-                    || payload_proves(program, pool, init, id, bound, store, verdict)));
-                match holds {
-                    true -> verify(program, pool, owner, init, store, id, verdict, remaining - 1),
                     false -> false
                 }
             }

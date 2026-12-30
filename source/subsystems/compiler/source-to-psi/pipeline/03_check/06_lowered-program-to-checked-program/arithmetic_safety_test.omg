@@ -164,6 +164,7 @@ public machine test_signed_case_payload_requires_the_whole_converted_range()
         }
     );
     program.field_bound_count = 2;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let input: u32 = |lowered_program|::append_local(@mutable program, 2, |types|::TYPE_U8, true, false);
     let entry: u32 = |lowered_program|::append_block(@mutable program);
     let byte: u32 = |lowered_program|::append_inst(@mutable program, entry, |lowered_program|::OP_PARAM, |types|::TYPE_U8, input, 0, 0);

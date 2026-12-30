@@ -239,6 +239,7 @@ public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound
     mutable_row_447.param_local = parameter;
     _ = |lowered_program|::set_param_field_bounds_at(@mutable program, (0) as u64, mutable_row_447);
     program.param_field_bound_count = 1;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     mutable workspace: |check_workspace|::MachineCheckWorkspace = s06_test_make_workspace();
     |check_workspace|::set_val_origin_local(@mutable workspace, (3) as u64, parameter);
     let selected_words: [u64; 1] = [1u64];

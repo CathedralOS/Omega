@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use invocations/entry_guards.omg;
 use invocations/call_progress.omg;
 use invocations/crash_conditions.omg;
@@ -198,7 +199,7 @@ machine check_boundary_preconditions(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
                 true -> {
                     let member: u32 = |lowered_types|::boundary_application_at(facts, app_slot).symbol;
-                    match |lowered_program|::boundary_requires_index_ready(program) {
+                    match |contract_indices|::boundary_requires_index_ready(program) {
                         true ->
                             scan_indexed(
                                 program,
@@ -213,7 +214,7 @@ machine check_boundary_preconditions(
                                 count,
                                 verdict
                             ),
-                        false -> scan(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a)
                     }
                 }
             }
@@ -512,9 +513,11 @@ machine check_boundary_preconditions(
     )
         terminates by budget
     {
-        match slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) || slot_one_based > program.boundary_requires.length {
-            true -> {},
-            false -> {
+        match {
+            slot_one_based == 0u64 || !|cverdict|::is_ok(verdict) -> {},
+            budget == 0u64 || slot_one_based > program.boundary_requires_count || slot_one_based > program.boundary_requires.length ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, member),
+            _ -> {
                 check_row(
                     program,
                     facts,
@@ -540,41 +543,6 @@ machine check_boundary_preconditions(
                     budget - 1u64,
                     verdict
                 )
-            }
-        };
-    }
-
-    machine scan(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        workspace: @|check_workspace|::MachineCheckWorkspace,
-        inst: |lowered_program|::LoweredInst,
-        inst_id: u32,
-        machine_idx: u32,
-        block_idx: u32,
-        member: u32,
-        remaining: u64,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    )
-        requires remaining <= program.boundary_requires.length
-        terminates by remaining
-    {
-        match remaining == 0u64 || !|cverdict|::is_ok(verdict) {
-            true -> {},
-            false -> {
-                check_row(
-                    program,
-                    facts,
-                    workspace,
-                    inst,
-                    inst_id,
-                    machine_idx,
-                    block_idx,
-                    member,
-                    |lowered_program|::boundary_requires_at(program, remaining - 1u64),
-                    verdict
-                );
-                scan(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, remaining - 1u64, verdict)
             }
         };
     }
