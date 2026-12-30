@@ -1,6 +1,8 @@
 use {window}/platforms/darwin/appkit.omg;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
 use {window}/platforms/linux/xsettings.omg;
+use {window}/platforms/linux/randr.omg;
+use {system}/arguments/arguments.omg;
 use {window}/platforms/linux/linux.omg;
 use {window}/platforms/linux/wayland/wayland.omg;
 use {window}/platforms/linux/wayland/controls.omg;
@@ -73,7 +75,7 @@ public machine linux_main()
         60
     ) && |api|::WindowHost::present(@mutable window, @pixels[..]);
     |api|::WindowHost::close(@mutable window);
-    transition adjusted && window.backend == 0 && window.x11_bridge == 0 && window.x11_screen == 0 {
+    transition adjusted && window.backend == 0 && window.x11_bridge == 0 && window.x11_randr == 0 && window.x11_screen == 0 {
         true -> {},
         false -> {
             crash Trap;
@@ -349,14 +351,49 @@ machine fill_title(
     }
 }
 
+// For single-screen Xvfb runs, require a matching screen with RandR (1)
+// or the unavailable result from a server using -extension RANDR (0).
+machine check_monitor(
+    window: @|api|::Window,
+    monitor: @|randr|::Monitor,
+    pointer: |randr|::Position
+) -> bool8 {
+    mutable expected: [u8; 1];
+    let read: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_TEST_X11_RANDR", @mutable expected[..]);
+    let result: bool8 = match read {
+        |arguments|::EnvironmentRead::Ok { length } -> {
+            let inside: bool8 = |randr|::contains_point(monitor, pointer);
+            match {
+                length != 1 || window.backend != 2 -> false,
+                expected[0] == 48 -> monitor.width == 0 && monitor.height == 0,
+                expected[0] == 49 ->
+                    inside && monitor.left == 0 && monitor.top == 0 && (monitor.width as u64) == window.display_size.width && (monitor.height as u64) == window.display_size.height,
+                _ -> false
+            }
+        },
+        |arguments|::EnvironmentRead::Missing -> true,
+        _ -> false
+    };
+    result
+}
+
 machine adjust_hidden(
     window: @mutable |api|::Window
 ) -> bool8 {
+    let pointer: |randr|::Position = |linux|::x11_pointer_position(window);
+    let monitor: |randr|::Monitor = |linux|::x11_monitor(window, pointer);
+    let origin: |randr|::Position = |randr|::Position::Point { x: monitor.left, y: monitor.top };
+    let contains_origin: bool8 = |randr|::contains_point(@monitor, origin);
+    let expected: bool8 = check_monitor(window, @monitor, pointer);
     mutable value: [u8; 64];
     mutable settings: [u8; 65536];
     let settings_length: u64 = |linux|::x11_settings(window, @mutable settings[..]);
     let length: u64 = |linux|::x11_default(window, "Xft\0", "dpi\0", @mutable value[..]);
     let outcome: bool8 = match {
+        !expected -> false,
+        window.backend != 2 && (monitor.width != 0 || window.x11_randr != 0 || pointer in |randr|::Position::Point) -> false,
+        monitor.width > 0 && (!contains_origin || window.x11_randr == 0) -> false,
+        monitor.width == 0 && (contains_origin || monitor.height != 0) -> false,
         |linux|::x11_settings(window, @mutable settings[0..8]) != 0 || settings_length > settings.length -> false,
         settings_length != 0 && (window.backend != 2 || settings_length < 12) -> false,
         |linux|::x11_default(window, "Xft", "dpi\0", @mutable value[..]) != 0 -> false,

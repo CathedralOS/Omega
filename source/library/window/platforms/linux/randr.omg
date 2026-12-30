@@ -1,0 +1,255 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/math/nat.omg;
+use platforms/linux/imports.omg;
+
+// Coordinates are in root-window pixels. Physical measurements come
+// from the first output driven by the active CRTC, in millimeters.
+public data Position [copy] {
+    case Unknown;
+    case Point(x: i32, y: i32);
+}
+
+public data Monitor [copy] {
+    left: i32;
+    top: i32;
+    width: u32;
+    height: u32;
+    width_mm: u64;
+    height_mm: u64;
+}
+
+public machine contains_point(
+    monitor: @Monitor,
+    position: Position
+) -> bool8 {
+    let left: i64 = monitor.left as i64;
+    let top: i64 = monitor.top as i64;
+    transition position {
+        Position::Point { x, y } ->
+            (x as i64) >= left && (x as i64) < left + (monitor.width as i64) && (y as i64) >= top && (y as i64) < top + (monitor.height as i64),
+        Position::Unknown -> false
+    }
+}
+
+machine pointer(
+    display: u64,
+    root: u64,
+    library: u64
+) -> Position {
+    let symbol: |imports|::Symbol in |imports|::Entry::Loaded = |imports|::resolve_symbol::<14>(library, "XQueryPointer\0");
+    mutable screen: u64;
+    mutable child: u64;
+    mutable x: i32;
+    mutable y: i32;
+    mutable local_x: i32;
+    mutable local_y: i32;
+    mutable modifiers: u32;
+    let found: bool8 = symbol.target != (0 as address) && |imports|::Calls::query_pointer(
+        display,
+        root,
+        @mutable screen,
+        @mutable child,
+        @mutable x,
+        @mutable y,
+        @mutable local_x,
+        @mutable local_y,
+        @mutable modifiers,
+        @symbol
+    ) != 0;
+    transition found && screen == root {
+        true -> Position::Point { x: x, y: y },
+        false -> Position::Unknown
+    }
+}
+
+data Functions {
+    extension: |imports|::Symbol in |imports|::Entry::Loaded;
+    version: |imports|::Symbol in |imports|::Entry::Loaded;
+    resources: |imports|::Symbol in |imports|::Entry::Loaded;
+    current: |imports|::Symbol in |imports|::Entry::Loaded;
+    free_resources: |imports|::Symbol in |imports|::Entry::Loaded;
+    crtc: |imports|::Symbol in |imports|::Entry::Loaded;
+    free_crtc: |imports|::Symbol in |imports|::Entry::Loaded;
+    output: |imports|::Symbol in |imports|::Entry::Loaded;
+    free_output: |imports|::Symbol in |imports|::Entry::Loaded;
+}
+
+machine load(
+    handle: u64
+) -> Functions {
+    Functions {
+        extension: |imports|::resolve_symbol::<18>(handle, "XRRQueryExtension\0"),
+        version: |imports|::resolve_symbol::<16>(handle, "XRRQueryVersion\0"),
+        resources: |imports|::resolve_symbol::<22>(handle, "XRRGetScreenResources\0"),
+        current: |imports|::resolve_symbol::<29>(handle, "XRRGetScreenResourcesCurrent\0"),
+        free_resources: |imports|::resolve_symbol::<23>(handle, "XRRFreeScreenResources\0"),
+        crtc: |imports|::resolve_symbol::<15>(handle, "XRRGetCrtcInfo\0"),
+        free_crtc: |imports|::resolve_symbol::<16>(handle, "XRRFreeCrtcInfo\0"),
+        output: |imports|::resolve_symbol::<17>(handle, "XRRGetOutputInfo\0"),
+        free_output: |imports|::resolve_symbol::<18>(handle, "XRRFreeOutputInfo\0")
+    }
+}
+
+machine available(
+    functions: @Functions
+) -> bool8 {
+    functions.extension.target != (0 as address) && functions.version.target != (0 as address) && functions.resources.target != (0 as address)
+        && functions.free_resources.target != (0 as address) && functions.crtc.target != (0 as address) && functions.free_crtc.target != (0 as address)
+        && functions.output.target != (0 as address) && functions.free_output.target != (0 as address)
+}
+
+machine query(
+    display: u64,
+    root: u64,
+    handle: u64,
+    position: Position
+) -> Monitor {
+    let functions: Functions = load(handle);
+    mutable event_base: i32;
+    mutable error_base: i32;
+    mutable major: i32;
+    mutable minor: i32;
+    let loaded: bool8 = available(@functions);
+    let present: bool8 = loaded && |imports|::Calls::randr_query(display, @mutable event_base, @mutable error_base, @functions.extension) != 0;
+    let supported: bool8 = present && |imports|::Calls::randr_query(display, @mutable major, @mutable minor, @functions.version) != 0;
+    let resources: u64 = match {
+        !supported || major < 1 || (major == 1 && minor < 2) -> 0,
+        (major > 1 || minor >= 3) && functions.current.target != (0 as address) -> |imports|::Calls::randr_resources(display, root, @functions.current),
+        _ -> |imports|::Calls::randr_resources(display, root, @functions.resources)
+    };
+    let result: Monitor = match resources != 0 {
+        true -> {
+            let selected: Monitor = select_monitor(display, resources, @functions, position);
+            |imports|::Calls::randr_free(resources, @functions.free_resources);
+            selected
+        },
+        false -> Monitor { .. }
+    };
+    result
+}
+
+// Use the LP64 prefixes from Xrandr.h on both supported Linux ABIs.
+// The two Time fields precede ncrtc and the aligned RRCrtc pointer.
+// The server owns the IDs. XRRFreeScreenResources releases the array.
+machine select_monitor(
+    display: u64,
+    resources: u64,
+    functions: @Functions,
+    position: Position
+) -> Monitor {
+    mutable header: [u8; 32];
+    _ = |imports|::ResourceMemory::copy(@mutable header[0], resources, 32);
+    let count: u64 = |bytes|::load_u32_le(@header[..], 16) as u64;
+    let ids: u64 = |bytes|::load_u64_le(@header[..], 24);
+    let first: Monitor = Monitor { .. };
+    transition count > 0 && count <= 2147483647 && ids != 0 && ids <= 18446744073709551615 - count * 8 {
+        true -> visit(display, resources, functions, position, ids, count, 0, first),
+        false -> first
+    }
+
+    machine visit(
+        display: u64,
+        resources: u64,
+        functions: @Functions,
+        position: Position,
+        ids: u64,
+        count: u64,
+        index: u64,
+        first: Monitor
+    ) -> Monitor
+        requires index < count && count <= 2147483647 && ids <= 18446744073709551615 - count * 8
+        terminates by (index, count) -> |nat|::Nat::BoundedDistance
+    {
+        let id: u64 = identifier(ids + index * 8);
+        let current: Monitor = controller(display, resources, functions, id);
+        let fallback: Monitor = match first.width > 0 {
+            true -> first,
+            false -> current
+        };
+        let hit: bool8 = contains_point(@current, position);
+        transition {
+            hit -> current,
+            index + 1 >= count || (fallback.width > 0 && position in Position::Unknown) -> fallback,
+            _ -> visit(display, resources, functions, position, ids, count, index + 1, fallback)
+        }
+    }
+}
+
+machine identifier(
+    address_value: u64
+) -> u64 {
+    mutable id: [u8; 8];
+    _ = |imports|::ResourceMemory::copy(@mutable id[0], address_value, 8);
+    |bytes|::load_u64_le(@id[..], 0)
+}
+
+machine controller(
+    display: u64,
+    resources: u64,
+    functions: @Functions,
+    id: u64
+) -> Monitor {
+    let crtc: u64 = |imports|::Calls::randr_info(display, resources, id, @functions.crtc);
+    let result: Monitor = match crtc != 0 {
+        true -> {
+            // XRRCrtcInfo through its outputs pointer. The output ID belongs
+            // to this allocation, so copy it before releasing the controller.
+            mutable header: [u8; 48];
+            _ = |imports|::ResourceMemory::copy(@mutable header[0], crtc, 48);
+            let count: u32 = |bytes|::load_u32_le(@header[..], 36);
+            let outputs: u64 = |bytes|::load_u64_le(@header[..], 40);
+            let width: u32 = |bytes|::load_u32_le(@header[..], 16);
+            let height: u32 = |bytes|::load_u32_le(@header[..], 20);
+            let output: u64 = match count > 0 && count <= 2147483647 && outputs != 0 && width > 0 && height > 0 {
+                true -> identifier(outputs),
+                false -> 0
+            };
+            |imports|::Calls::randr_free(crtc, @functions.free_crtc);
+            match output != 0 {
+                true -> {
+                    let left: i32 = signed(|bytes|::load_u32_le(@header[..], 8));
+                    let top: i32 = signed(|bytes|::load_u32_le(@header[..], 12));
+                    let area: Monitor = Monitor { left: left, top: top, width: width, height: height, .. };
+                    measure(display, resources, functions, output, area)
+                },
+                false -> Monitor { .. }
+            }
+        },
+        false -> Monitor { .. }
+    };
+    result
+
+    machine signed(
+        value: u32
+    ) -> i32 {
+        let number: i64 = match value > 2147483647 {
+            true -> (value as i64) - 4294967296,
+            false -> value as i64
+        };
+        number as i32
+    }
+}
+
+machine measure(
+    display: u64,
+    resources: u64,
+    functions: @Functions,
+    id: u64,
+    area: Monitor
+) -> Monitor {
+    let output: u64 = |imports|::Calls::randr_info(display, resources, id, @functions.output);
+    let result: Monitor = match output != 0 {
+        true -> {
+            // XRROutputInfo has two aligned unsigned long dimensions.
+            mutable info: [u8; 48];
+            _ = |imports|::ResourceMemory::copy(@mutable info[0], output, 48);
+            |imports|::Calls::randr_free(output, @functions.free_output);
+            mutable measured: Monitor = area;
+            measured.width_mm = |bytes|::load_u64_le(@info[..], 32);
+            measured.height_mm = |bytes|::load_u64_le(@info[..], 40);
+            measured
+        },
+        false -> Monitor { .. }
+    };
+    result
+}

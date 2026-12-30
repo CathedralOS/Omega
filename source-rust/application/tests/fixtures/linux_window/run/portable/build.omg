@@ -35,7 +35,8 @@ machine build(
         Build::service::<|process|::ProcessExit>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let client_services: [BoundaryServiceReference; 3] = [
+    let client_services: [BoundaryServiceReference; 4] = [
+        Build::service::<|streams|::ProcessArguments>(builder),
         Build::service::<|unsafe|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|process|::ProcessExit>(builder)

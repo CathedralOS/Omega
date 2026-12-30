@@ -144,6 +144,7 @@ public data Window {
     x11_cursor_shape: u32;
     x11_screen: i32;
     x11_bridge: u64;
+    x11_randr: u64;
     key_state: u64;
     plain_state: u64;
     keyboard_library: u64;

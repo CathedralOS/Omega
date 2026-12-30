@@ -6,6 +6,7 @@ use platforms/linux/wayland/wayland.omg;
 use platforms/linux/imports.omg;
 use platforms/linux/x11.omg;
 use platforms/linux/x11_controls.omg;
+use platforms/linux/randr.omg;
 use platforms/linux/surface.omg;
 
 public LinuxPointerCursor satisfies |api|::PointerCursor {
@@ -320,6 +321,53 @@ machine x_show(
     outcome
 }
 
+// Query the root position, independently of any pointer events delivered
+// to this window. A pointer on a different X screen is not a local point.
+public machine x11_pointer_position(
+    window: @|api|::Window
+) -> |randr|::Position {
+    let position: |randr|::Position = match window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            match window.backend == 2 && window.display != 0 && window.library != 0 {
+                true -> {
+                    let root: u64 = |imports|::Calls::default_root(window.display, @symbols);
+                    |randr|::pointer(window.display, root, window.library)
+                },
+                false -> |randr|::Position::Unknown
+            }
+        },
+        _ -> |randr|::Position::Unknown
+    };
+    position
+}
+
+// Report the active monitor at a root position, or the first active
+// monitor if no output contains that position. Zero width means no data.
+public machine x11_monitor(
+    window: @mutable |api|::Window,
+    position: |randr|::Position
+) -> |randr|::Monitor {
+    match window.backend == 2 && window.display != 0 && window.x11_randr == 0 {
+        true -> {
+            window.x11_randr = |imports|::load_randr();
+        },
+        false -> {}
+    };
+    let monitor: |randr|::Monitor = match window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            match window.backend == 2 && window.display != 0 && window.x11_randr != 0 {
+                true -> {
+                    let root: u64 = |imports|::Calls::default_root(window.display, @symbols);
+                    |randr|::query(window.display, root, window.x11_randr, position)
+                },
+                false -> |randr|::Monitor { .. }
+            }
+        },
+        _ -> |randr|::Monitor { .. }
+    };
+    monitor
+}
+
 // Return one complete snapshot. The settings selection is per X screen,
 // even when several screens share the same display connection.
 public machine x11_settings(
@@ -577,6 +625,14 @@ machine x_close(
     match window.cache {
         |imports|::Cache::Ready { symbols } -> {
             _ = |imports|::Calls::close_display(window.display, @symbols);
+            // Xlib can call the extension's close hook during XCloseDisplay.
+            match window.x11_randr != 0 {
+                true -> {
+                    |imports|::unload(window.x11_randr);
+                    window.x11_randr = 0;
+                },
+                false -> {}
+            };
             window.cache = |imports|::Cache::Empty;
             match window.x11_bridge != 0 {
                 true -> {

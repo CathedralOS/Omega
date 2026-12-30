@@ -41,6 +41,23 @@ machine configure<'selection>(
     Build::bind_native::<|imports|::Loader::unload>(builder, linux_arm64, libc_binding::<7, 10>("dlclose", "GLIBC_2.34"));
     Build::select_provider::<|imports|::Calls, |imports|::X64Calls>(builder, linux_x86_64);
     Build::select_provider::<|imports|::Calls, |imports|::Arm64Calls>(builder, linux_arm64);
+    Build::bind_native::<|imports|::X64Imports::query_pointer>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::query_pointer::table))
+    );
+    Build::bind_native::<|imports|::X64Imports::randr_query>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::randr_query::table))
+    );
+    Build::bind_native::<|imports|::X64Imports::randr_resources>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::randr_resources::table))
+    );
+    Build::bind_native::<|imports|::X64Imports::randr_info>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::randr_info::table)));
+    Build::bind_native::<|imports|::X64Imports::randr_free>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::randr_free::table)));
     Build::bind_native::<|imports|::X64Imports::open_display>(
         builder,
         linux_x86_64,
@@ -198,6 +215,31 @@ machine configure<'selection>(
     );
     Build::bind_native::<|imports|::X64Imports::character>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::character::table)));
     Build::bind_native::<|imports|::X64Imports::unicode>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::unicode::table)));
+    Build::bind_native::<|imports|::Arm64Imports::query_pointer>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::query_pointer::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::randr_query>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::randr_query::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::randr_resources>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::randr_resources::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::randr_info>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::randr_info::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::randr_free>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::randr_free::table))
+    );
     Build::bind_native::<|imports|::Arm64Imports::open_display>(
         builder,
         linux_arm64,
