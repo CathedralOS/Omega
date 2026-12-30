@@ -5,6 +5,8 @@
 
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use alpha.omg as facade;
+use core_fixture_test.omg as fixture_core;
+use {compiler_source_to_psi}/driver/source_batch/multi_file_lower.omg as multi_lower;
 use {standalone_request}/standalone_request.omg as request;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -685,6 +687,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
 
     // 1a. Alpha tape -> execute on Alpha VM -> exit 42.
     let alpha_out: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -708,6 +711,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
 
     // 1b. Hosted Windows x86_64 PE.
     let win_out: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -727,6 +731,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
 
     // 1c. Hosted Linux x86_64 ELF.
     let linux_out: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -746,6 +751,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
 
     // 1d. Hosted macOS arm64 Mach-O.
     let macos_out: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -821,6 +827,7 @@ public machine test_authored_interpreted_build_alpha_and_hosted()
 
     // 2a. Alpha tape: AlphaGreeter returns 41, start adds 1 -> Alpha VM halts with 42.
     let alpha_res: |facade|::Outcome = |facade|::compile_authored_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -847,6 +854,7 @@ public machine test_authored_interpreted_build_alpha_and_hosted()
 
     // 2b. Hosted Linux x86_64 ELF.
     let linux_res: |facade|::Outcome = |facade|::compile_authored_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -869,6 +877,7 @@ public machine test_authored_interpreted_build_alpha_and_hosted()
 
     // 2c. Hosted Windows x86_64 PE.
     let win_res: |facade|::Outcome = |facade|::compile_authored_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
@@ -917,6 +926,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     );
     fixture_add_package(@mutable missing_fx, 0u32, 3u8, true, missing_build);
     let missing_out: |facade|::Outcome = |facade|::compile_authored_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@missing_fx.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@missing_fx.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@missing_fx.keys),
@@ -938,6 +948,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     let bad_main: u64 = fixture_add_file(@mutable bad_src, 0u32, "main.omg", "machine main( {");
     fixture_add_package(@mutable bad_src, 0u32, 4u8, false, 0u64);
     let syntax_out: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@bad_src.keys),
@@ -952,6 +963,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
 
     // 3c. Unsupported target/product mismatch -> Outcome::Incomplete.
     let mismatch_alpha_linux: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@bad_src.keys),
@@ -965,6 +977,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     require_ok(mismatch_alpha_linux in |facade|::Outcome::Incomplete);
 
     let mismatch_native_alpha: |facade|::Outcome = |facade|::compile_default_target(
+        |facade|::CorePackage { .. },
         |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
         |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@bad_src.keys),
@@ -980,4 +993,102 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
 
     |facade|::release_byte_buffer(move output_buf);
     |facade|::release_workspace(move workspace);
+}
+
+// The application uses the public path. The installed measure page imports
+// math/nat.omg locally. Both paths must bind the same declaration.
+public machine test_installed_core_provenance()
+    satisfies LeanAlphaFacadeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: FacadeFixture = fixture_open();
+    mutable workspace: |facade|::Workspace = alloc_workspace_or_trap();
+    mutable output: |facade|::ByteBuffer = alloc_output_or_trap(262144u64);
+    let main_index: u64 = fixture_add_file(
+        @mutable fixture,
+        0u32,
+        "main.omg",
+        "use {omega}/language/core/math/nat.omg; use {omega}/language/core/memory/measure.omg; machine main() -> u8 { 42u8 }"
+    );
+    _ = fixture_add_file(@mutable fixture, 1u32, "language/core/math/nat.omg", |fixture_core|::nat());
+    _ = fixture_add_file(@mutable fixture, 1u32, "language/core/memory/measure.omg", |fixture_core|::measure());
+    _ = fixture_add_file(@mutable fixture, 1u32, "math/nat.omg", |fixture_core|::nat());
+    _ = fixture_add_file(@mutable fixture, 1u32, "proof/foundation.omg", |fixture_core|::foundation());
+    _ = fixture_add_file(@mutable fixture, 1u32, "proof/algebra.omg", |fixture_core|::algebra());
+    fixture_add_product_edge(@mutable fixture, 0u32, "omega", 1u32);
+    fixture_add_package(@mutable fixture, 0u32, 11u8, false, 0u64);
+    fixture_add_package(@mutable fixture, 1u32, 22u8, false, 0u64);
+    let core: |facade|::CorePackage = |facade|::CorePackage { present: true, index: 1u32 };
+    let accepted: |facade|::Outcome = compile_fixture(@fixture, main_index, core, @mutable workspace, @mutable output);
+    require_ok(accepted in |facade|::Outcome::Complete);
+    require_ok(workspace.frontend.loaded_count == 5u64);
+    let user: |facade|::Outcome = compile_fixture(@fixture, main_index, |facade|::CorePackage { .. }, @mutable workspace, @mutable output);
+    expect_ranking_refusal(user);
+    // Change one comment byte in both projections. The parser still sees
+    // exactly the same declarations, but the content digest must fail.
+    let files: @[|facade|::SourceFile] = |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files);
+    let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable fixture.arena);
+    match files.length > 3u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let public_byte: u64 = files[1u64].source_start +| 70u64;
+            let relative_byte: u64 = files[3u64].source_start +| 70u64;
+            match public_byte < bytes.length && relative_byte < bytes.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    bytes[public_byte] = 88u8;
+                    bytes[relative_byte] = 88u8;
+                }
+            };
+        }
+    };
+    let tampered: |facade|::Outcome = compile_fixture(@fixture, main_index, core, @mutable workspace, @mutable output);
+    expect_ranking_refusal(tampered);
+    fixture_close(move fixture);
+    |facade|::release_byte_buffer(move output);
+    |facade|::release_workspace(move workspace);
+
+    machine compile_fixture(
+        fixture: @FacadeFixture,
+        main_index: u64,
+        core: |facade|::CorePackage,
+        workspace: @mutable |facade|::Workspace,
+        output: @mutable |facade|::ByteBuffer
+    ) -> |facade|::Outcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |facade|::compile_default_target(
+            core,
+            |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+            |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+            |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
+            |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+            main_index,
+            |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
+            |facade|::PROFILE_ALPHA_BOOTSTRAP,
+            workspace,
+            |facade|::byte_buffer_mut_slice(output)
+        )
+    }
+
+    machine expect_ranking_refusal(
+        outcome: |facade|::Outcome
+    )
+        crashes? Trap
+    {
+        match outcome {
+            |facade|::Outcome::SourceRefused { stage, source_id, kind, span_start, span_end, package_index, unit_index } ->
+                require_ok(stage == |multi_lower|::MULTI_LOWER_ERR_RESOLVE && kind == 19u8 && source_id == 1u64 && package_index == 1u32 && unit_index == 0u32
+                    && span_start == 747u64 && span_end == 762u64),
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
 }
