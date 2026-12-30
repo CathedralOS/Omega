@@ -3,6 +3,7 @@
 //
 // Usage:
 //   omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
+//   omega build --profile host_tests --build-dir target/xtask-host tools/xtask/build.omg
 //   omega run --tests --exclude-tag host tools/xtask/build.omg
 
 use host_ceiling/host_ceiling.omg;
@@ -28,6 +29,43 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "xtask" };
+    configure_host(builder);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+
+    _ = builder.tests.group::<|suite|::Suite::run>();
+    let host_group: TestGroup = builder.tests.group::<|integration_suite|::HostSuite::run>();
+    TestGroup::tag(host_group, "host");
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64, host_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64, host_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64, host_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, host_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, host_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, host_group);
+}
+
+// A native program with the same host providers as xtask. The test runner
+// still admits the tagged group only under its ordinary isolation rules.
+machine build_profile_host_tests(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "xtask_host_tests" };
+    configure_host(builder);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |integration_suite|::run_host_tests);
+    Build::bind(builder, windows_arm64::ProgramEntry, |integration_suite|::run_host_tests);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |integration_suite|::run_host_tests);
+    Build::bind(builder, linux_arm64::ProgramEntry, |integration_suite|::run_host_tests);
+    Build::bind(builder, macos_arm64::ProgramEntry, |integration_suite|::run_host_tests);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |integration_suite|::run_host_tests);
+}
+
+machine configure_host(
+    builder: @mutable BuildPlan
+) {
     let allowed: [BoundaryServiceReference; 16] = [
         Build::service::<|process_authority|::ProcessArguments>(builder),
         Build::service::<|process_authority|::StandardInput>(builder),
@@ -123,13 +161,6 @@ machine build(
 
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/foundation/wire" }));
 
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64);
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64);
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64);
@@ -148,16 +179,6 @@ machine build(
     bind_windows_arm64(builder);
     bind_macos_arm64(builder);
     bind_macos_x86_64(builder);
-
-    _ = builder.tests.group::<|suite|::Suite::run>();
-    let host_group: TestGroup = builder.tests.group::<|integration_suite|::HostSuite::run>();
-    TestGroup::tag(host_group, "host");
-    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64, host_group);
-    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64, host_group);
-    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64, host_group);
-    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, host_group);
-    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, host_group);
-    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, host_group);
 
     machine bind_windows_x86_64(
         builder: @mutable BuildPlan

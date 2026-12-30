@@ -10,6 +10,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/process/program_launch.omg;
+use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/process_list/process_list.omg;
@@ -29,6 +30,42 @@ public trait HostSuite {
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory;
+}
+
+// This explicit entry is only bound by the host_tests profile. Print each
+// name before invoking it because a failed assertion traps the process.
+public machine run_host_tests()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    |console|::Console::write_line("running test_command_lookup_and_missing_program");
+    blocks? test_command_lookup_and_missing_program();
+    |console|::Console::write_line("running test_repository_root_nested_and_refusal");
+    blocks? test_repository_root_nested_and_refusal();
+    |console|::Console::write_line("running test_claim_note_and_release_on_local_origin");
+    blocks? test_claim_note_and_release_on_local_origin();
+    |console|::Console::write_line("running test_claims_preflight_without_git");
+    blocks? test_claims_preflight_without_git();
+    |console|::Console::write_line("running test_worktree_status_claim_before_first_commit");
+    blocks? test_worktree_status_claim_before_first_commit();
+    |console|::Console::write_line("running test_worktree_assigned_slot_survives_acquire_and_clean");
+    blocks? test_worktree_assigned_slot_survives_acquire_and_clean();
+    |console|::Console::write_line("running test_worktree_clean_keep_and_dry_run");
+    blocks? test_worktree_clean_keep_and_dry_run();
+    |console|::Console::write_line("running test_worktree_resume_reuse_and_keep_validation");
+    blocks? test_worktree_resume_reuse_and_keep_validation();
+    |console|::Console::write_line("running test_worktree_ignores_unmanaged_and_rejects_list");
+    blocks? test_worktree_ignores_unmanaged_and_rejects_list();
+    |console|::Console::write_line("running test_provenance_codex_thread_isolation_and_unavailable");
+    blocks? test_provenance_codex_thread_isolation_and_unavailable();
+    |console|::Console::write_line("running test_provenance_worktree_interval_boundaries");
+    blocks? test_provenance_worktree_interval_boundaries();
+    |console|::Console::write_line("running test_provenance_claude_steers_and_subagents");
+    blocks? test_provenance_claude_steers_and_subagents();
+    |console|::Console::write_line("xtask host tests passed");
 }
 
 machine assert_true(
