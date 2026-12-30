@@ -48,12 +48,109 @@ machine type_leaf_equals(
     let outcome: bool8 = match span.length == 0u64 || span.offset > semantic.length || span.length > semantic.length - span.offset {
         true -> false,
         false -> {
-            let full: @[u8] = @semantic[span.offset..span.offset + span.length];
-            let leaf_start: u64 = last_component(full, full.length);
-            |target_profile|::bytes_eq(@full[leaf_start..full.length], expected)
+            let full_identity: @[u8] = @semantic[span.offset..span.offset + span.length];
+            match {
+                starts_with(full_identity, "named(name(") ->
+                    match full_identity.length > 13u64 && ends_with(full_identity, "))") {
+                        false -> false,
+                        true -> match_named_inner(@full_identity[11u64..full_identity.length - 2u64], expected)
+                    },
+                starts_with(full_identity, "named(") -> false,
+                starts_with(full_identity, "nominal(") -> match_unescaped_nominal(full_identity, expected),
+                _ -> plain_leaf_equals(full_identity, expected)
+            }
         }
     };
     outcome
+
+    machine starts_with(
+        text: @[u8],
+        prefix_bytes: @[u8]
+    ) -> bool8 {
+        transition text.length >= prefix_bytes.length {
+            true -> |target_profile|::bytes_eq(@text[..prefix_bytes.length], prefix_bytes),
+            false -> false
+        }
+    }
+
+    machine ends_with(
+        text: @[u8],
+        suffix_bytes: @[u8]
+    ) -> bool8 {
+        transition text.length >= suffix_bytes.length {
+            true -> |target_profile|::bytes_eq(@text[text.length - suffix_bytes.length..text.length], suffix_bytes),
+            false -> false
+        }
+    }
+
+    machine find_marker(
+        text: @[u8],
+        marker: @[u8],
+        cursor: u64
+    ) -> u64
+        requires marker.length > 0u64 && cursor <= text.length
+        ensures result <= text.length
+        terminates by text.length - cursor
+    {
+        let outcome: u64 = match text.length < marker.length || cursor > text.length - marker.length {
+            true -> text.length,
+            false ->
+                match |target_profile|::bytes_eq(@text[cursor..cursor + marker.length], marker) {
+                    true -> cursor,
+                    false -> find_marker(text, marker, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine match_named_inner(
+        inner_identity: @[u8],
+        expected_leaf: @[u8]
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            starts_with(inner_identity, "nominal\\(") ->
+                match inner_identity.length > 13u64 && ends_with(inner_identity, "\\)\\)") {
+                    false -> false,
+                    true -> {
+                        let body: @[u8] = @inner_identity[9u64..inner_identity.length - 4u64];
+                        let marker_offset: u64 = find_marker(body, "\\,path\\(", 0u64);
+                        match marker_offset < body.length && body.length - marker_offset > 8u64 {
+                            true -> plain_leaf_equals(@body[marker_offset + 8u64..body.length], expected_leaf),
+                            false -> false
+                        }
+                    }
+                },
+            starts_with(inner_identity, "nominal(") -> false,
+            _ -> plain_leaf_equals(inner_identity, expected_leaf)
+        };
+        outcome
+    }
+
+    machine match_unescaped_nominal(
+        nominal_identity: @[u8],
+        expected_leaf: @[u8]
+    ) -> bool8 {
+        let outcome: bool8 = match nominal_identity.length > 10u64 && ends_with(nominal_identity, "))") {
+            false -> false,
+            true -> {
+                let body: @[u8] = @nominal_identity[8u64..nominal_identity.length - 2u64];
+                let marker_offset: u64 = find_marker(body, ",path(", 0u64);
+                match marker_offset < body.length && body.length - marker_offset > 6u64 {
+                    true -> plain_leaf_equals(@body[marker_offset + 6u64..body.length], expected_leaf),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine plain_leaf_equals(
+        path_text: @[u8],
+        expected_leaf: @[u8]
+    ) -> bool8 {
+        let leaf_start: u64 = last_component(path_text, path_text.length);
+        |target_profile|::bytes_eq(@path_text[leaf_start..path_text.length], expected_leaf)
+    }
 
     machine last_component(
         name: @[u8],
