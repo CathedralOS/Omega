@@ -16,6 +16,8 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
+use {prepared_typed_trees_to_lowered_program}/lower/symbolic_contracts/catalog.omg as symbolic_catalog_lower;
+use {prepared_typed_trees_to_lowered_program}/lower/wave_obligations/builder.omg as wave_obligations_builder;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
@@ -645,6 +647,7 @@ public machine stream_compile_file(
                                                     false -> StreamResult::PrepareRefused { refusal: scratch.prepared.refusal },
                                                     true -> {
                                                         // Stage 05: lower this machine's body into LoweredProgram.
+                                                        let before_machines: u32 = program.machine_count;
                                                         |lower_batch|::lower_single_machine(
                                                             source,
                                                             parsed,
@@ -659,6 +662,25 @@ public machine stream_compile_file(
                                                         match |lowered_program|::is_ok(program) {
                                                             false -> StreamResult::LowerRefused { refusal: program.refusal },
                                                             true -> {
+                                                                |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                                                    @parsed.roots.tables,
+                                                                    @parsed.roots.parameters,
+                                                                    @parsed.roots.clauses,
+                                                                    @scratch.resolved,
+                                                                    @scratch.typed,
+                                                                    @scratch.prepared,
+                                                                    declaration,
+                                                                    symbol_id,
+                                                                    before_machines,
+                                                                    program.machine_count,
+                                                                    |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                                    @mutable program.symbolic_catalog
+                                                                );
+                                                                _ = |wave_obligations_builder|::build_wave_tables(
+                                                                    program,
+                                                                    before_machines as u64,
+                                                                    program.machine_count as u64
+                                                                );
                                                                 let after_symbols: u32 = scratch.resolved.symbol_count;
                                                                 let body_symbols: u32 = match after_symbols >= base_symbols {
                                                                     true -> after_symbols - base_symbols,
