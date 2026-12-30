@@ -113,17 +113,40 @@ fn mix_obligation_coordinate((owner, obligation): ObligationCoordinate) -> u64 {
     state ^ (state >> 31)
 }
 
-// Builds the optimization unit once from Stage 02's verified input, validates
-// every obligation evidence seal (refusing mismatched or unattached seals),
-// and issues `OptimizedAbstractProgram::unoptimized` so the receiving native
-// lowerer runs no Psi passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
+pub(crate) struct AdmittedBody {
+    pub plan: abstract_operations::AbstractOperationPlan,
+    unit: PsiOptimizationUnit,
+    lowering_facts: verified_optimization_input::AdmittedLoweringFacts,
+}
+
+// Validate producer trust and all obligation seals before preparing target layouts.
 pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::FunctionRanges>(
     mut input: VerifiedPsiOptimizationInput,
+    target: target::NativeTarget,
+) -> Result<AdmittedBody, AbstractInputError> {
+    input
+        .context()
+        .authorization()
+        .authorized()
+        .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
+    let (unit, index_orders) = build_unit::<Workers>(&mut input, target)?;
+    let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
+    plan.proved_value_ranges
+        .set_sealed_index_orders(index_orders);
+    Ok(AdmittedBody {
+        plan,
+        unit,
+        lowering_facts,
+    })
+}
+
+pub(crate) fn finish_abstract_body<Workers: optimization_core::function_ranges::FunctionRanges>(
+    admitted: AdmittedBody,
     target: target::NativeTarget,
     selections: &optimization_core::OptimizationSelections,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
     retain_original: bool,
-    layouts: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
+    inlining_layouts: Option<&calling_conventions::terminal_layout::StructuralLayouts<'_>>,
 ) -> Result<
     (
         optimization_unit::OptimizedAbstractProgram,
@@ -132,34 +155,28 @@ pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::F
     ),
     AbstractInputError,
 > {
-    input
-        .context()
-        .authorization()
-        .authorized()
-        .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
-    let (mut unit, index_orders) = build_unit::<Workers>(&mut input, target)?;
-    let (mut plan, mut lowering_facts) = input.into_plan_and_lowering_facts();
-    plan.proved_value_ranges
-        .set_sealed_index_orders(index_orders);
-    let wants_inlining = selections
-        .contains(optimization_core::Optimization::SelectedAcyclicCallInlining)
-        || selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion);
-    let take_blocks = !retain_original && wants_inlining && plan.functions.len() >= 2;
+    let AdmittedBody {
+        mut plan,
+        mut unit,
+        mut lowering_facts,
+    } = admitted;
+    let take_blocks = !retain_original && inlining_layouts.is_some();
     if take_blocks {
         optimization_unit::take_plan_blocks_for_inlining::<Workers>(&mut plan, &mut unit);
     } else if retain_original {
-        // The inliner skips single-function plans. Only validators need
-        // a second copy of those blocks alongside the optimization unit.
         optimization_unit::restore_plan_blocks(&mut plan, &unit);
     }
-    let modified_machines = crate::abstract_inlining::inline_acyclic_calls::<Workers>(
-        &mut plan,
-        &mut unit,
-        &mut lowering_facts,
-        target,
-        selections,
-        layouts,
-    );
+    let modified_machines = match inlining_layouts {
+        Some(layouts) => crate::abstract_inlining::inline_acyclic_calls::<Workers>(
+            &mut plan,
+            &mut unit,
+            &mut lowering_facts,
+            target,
+            selections,
+            layouts,
+        ),
+        None => Vec::new(),
+    };
     let source = if take_blocks {
         optimization_unit::OptimizationPlanSource::Taking(&mut plan)
     } else {

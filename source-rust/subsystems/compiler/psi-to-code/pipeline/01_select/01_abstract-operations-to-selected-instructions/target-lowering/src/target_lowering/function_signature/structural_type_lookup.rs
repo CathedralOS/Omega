@@ -171,24 +171,10 @@ impl<'a> StructuralTypeLookup<'a> {
         verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
         borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     ) -> Result<Self, NonDenseIdentities> {
-        let mut lookup = Self::build::<legalized_operations::function_ranges::SingleRange>(
-            source,
-            target,
-            verified,
-            borrowed_layouts,
-            None,
-        )?;
-        lookup.projections = Some(
-            legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
-                source,
-                source.storage_inputs(),
-                target,
-            )?,
-        );
-        Ok(lookup)
+        Self::build(source, target, verified, borrowed_layouts, None)?.with_geometry(target)
     }
 
-    pub(crate) fn build<Workers: legalized_operations::function_ranges::FunctionRanges>(
+    pub(crate) fn build(
         source: &'a StructuralTypeCatalog,
         target: NativeTarget,
         verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
@@ -217,10 +203,8 @@ impl<'a> StructuralTypeLookup<'a> {
             .into();
         let borrowed_layouts_sorted =
             borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
-        let (reference_bearing_types, home_layouts) = Workers::join(
-            || Arc::new(compute_reference_bearing_types(&layouts)),
-            || Arc::new(compute_home_layouts(&layouts)),
-        );
+        let reference_bearing_types = Arc::new(compute_reference_bearing_types(&layouts));
+        let home_layouts = Arc::new(compute_home_layouts(&layouts));
         Ok(Self {
             layouts,
             leaf_types,
@@ -263,16 +247,19 @@ impl<'a> StructuralTypeLookup<'a> {
         }
     }
 
-    pub(crate) fn with_frozen_geometry(
+    /// Resolve storage views on demand, once per lowering lane.
+    pub(crate) fn with_geometry(
         mut self,
-        frozen: &'a legalized_operations::native_geometry::FrozenNativeGeometries,
-    ) -> Self {
+        target: NativeTarget,
+    ) -> Result<Self, NonDenseIdentities> {
         self.projections = Some(
-            frozen
-                .get(self.catalog, self.catalog.storage_inputs())
-                .expect("frozen lowering catalog"),
+            legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                self.catalog,
+                self.catalog.storage_inputs(),
+                target,
+            )?,
         );
-        self
+        Ok(self)
     }
 
     #[inline]
