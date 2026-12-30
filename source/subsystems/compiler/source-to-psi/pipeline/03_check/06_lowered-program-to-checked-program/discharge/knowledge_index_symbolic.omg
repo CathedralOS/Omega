@@ -75,6 +75,9 @@ public data SymbolicGraphDom [linear] {
     // Optional CFG successor CSR (len == block_count + 1) for exact reachability.
     cfg_succ_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
     cfg_succ_targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    block_base_offset: u64;
+    op_base_offset: u64;
+    edge_base_offset: u64;
 }
 
 public data SymbolicGraphDomCreateOutcome {
@@ -384,7 +387,10 @@ public machine symbolic_graph_dom_create(
                             has_vector_control_writes: false,
                             vector_writes: move vector_writes,
                             cfg_succ_offsets: move cfg_succ_offsets,
-                            cfg_succ_targets: move cfg_succ_targets
+                            cfg_succ_targets: move cfg_succ_targets,
+                            block_base_offset: 0u64,
+                            op_base_offset: 0u64,
+                            edge_base_offset: 0u64
                         }
                     }
                 }
@@ -409,7 +415,10 @@ public machine symbolic_graph_dom_release(
         has_vector_control_writes as _,
         vector_writes,
         cfg_succ_offsets,
-        cfg_succ_targets
+        cfg_succ_targets,
+        block_base_offset as _,
+        op_base_offset as _,
+        edge_base_offset as _
     } = move graph;
     |dynamic_buffer|::release::<u32>(move cfg_succ_targets);
     |dynamic_buffer|::release::<u32>(move cfg_succ_offsets);
@@ -536,6 +545,19 @@ public machine symbolic_graph_dom_set_cfg_succs(
     ok_tgt
 }
 
+public machine symbolic_graph_dom_set_base_offsets(
+    graph: @mutable SymbolicGraphDom,
+    block_base: u64,
+    op_base: u64,
+    edge_base: u64
+)
+    reaches none
+{
+    graph.block_base_offset = block_base;
+    graph.op_base_offset = op_base;
+    graph.edge_base_offset = edge_base;
+}
+
 public machine dom_interval_dominates(
     outer_start: u32,
     outer_end: u32,
@@ -572,10 +594,10 @@ public machine graph_locate_point(
     let doms: @[SymbolicDomInterval] = |dynamic_buffer|::as_slice::<SymbolicDomInterval>(@graph.doms);
     let outcome: LocatedPoint = match {
         point.kind == |lp_obl|::PT_BLOCK_ENTRY ->
-            match point.primary_id > 0u64 && point.primary_id - 1u64 < doms.length && point.primary_id - 1u64 < SYM_HANDLE_LIMIT {
+            match point.primary_id > graph.block_base_offset && (point.primary_id - 1u64 - graph.block_base_offset) < doms.length && (point.primary_id - 1u64 - graph.block_base_offset) < SYM_HANDLE_LIMIT {
                 false -> empty,
                 true -> {
-                    let slot: u64 = point.primary_id - 1u64;
+                    let slot: u64 = point.primary_id - 1u64 - graph.block_base_offset;
                     let d: SymbolicDomInterval = doms[slot];
                     LocatedPoint {
                         found: true,
@@ -589,10 +611,10 @@ public machine graph_locate_point(
         point.kind == |lp_obl|::PT_AFTER_OPERATION -> {
             let op_blocks: @[u32] = |dynamic_buffer|::as_slice::<u32>(@graph.op_block_slots);
             let op_positions: @[u32] = |dynamic_buffer|::as_slice::<u32>(@graph.op_positions);
-            match point.primary_id > 0u64 && point.primary_id - 1u64 < op_blocks.length && point.primary_id - 1u64 < op_positions.length {
+            match point.primary_id > graph.op_base_offset && (point.primary_id - 1u64 - graph.op_base_offset) < op_blocks.length && (point.primary_id - 1u64 - graph.op_base_offset) < op_positions.length {
                 false -> empty,
                 true -> {
-                    let op_slot: u64 = point.primary_id - 1u64;
+                    let op_slot: u64 = point.primary_id - 1u64 - graph.op_base_offset;
                     let b_slot: u32 = op_blocks[op_slot];
                     let b_idx: u64 = b_slot as u64;
                     match b_idx < doms.length {
@@ -614,10 +636,10 @@ public machine graph_locate_point(
         point.kind == |lp_obl|::PT_EDGE || point.kind == |lp_obl|::PT_BEFORE_CLEANUP || point.kind == |lp_obl|::PT_AFTER_CLEANUP -> {
             let src_slots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@graph.edge_source_slots);
             let end_pos: @[u32] = |dynamic_buffer|::as_slice::<u32>(@graph.edge_end_positions);
-            match point.primary_id > 0u64 && point.primary_id - 1u64 < src_slots.length && point.primary_id - 1u64 < end_pos.length {
+            match point.primary_id > graph.edge_base_offset && (point.primary_id - 1u64 - graph.edge_base_offset) < src_slots.length && (point.primary_id - 1u64 - graph.edge_base_offset) < end_pos.length {
                 false -> empty,
                 true -> {
-                    let edge_slot: u64 = point.primary_id - 1u64;
+                    let edge_slot: u64 = point.primary_id - 1u64 - graph.edge_base_offset;
                     let b_slot: u32 = src_slots[edge_slot];
                     let b_idx: u64 = b_slot as u64;
                     match b_idx < doms.length {
@@ -648,8 +670,8 @@ public machine graph_edge_dominator_slot(
     reaches none
 {
     let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@graph.edge_dom_targets);
-    let outcome: u32 = match edge_id > 0u64 && edge_id - 1u64 < targets.length {
-        true -> targets[edge_id - 1u64],
+    let outcome: u32 = match edge_id > graph.edge_base_offset && (edge_id - 1u64 - graph.edge_base_offset) < targets.length {
+        true -> targets[edge_id - 1u64 - graph.edge_base_offset],
         false -> SYM_NO_IDOM
     };
     outcome
@@ -3341,10 +3363,26 @@ public machine symbolic_knowledge_index_build(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    symbolic_knowledge_index_build_span(index, graph, tables, 0u64, tables.knowledge.rows.length, root_place_map)
+}
+
+public machine symbolic_knowledge_index_build_span(
+    index: @mutable SymbolicKnowledgeIndex,
+    graph: @SymbolicGraphDom,
+    tables: @|sym_tables|::WaveCheckTables,
+    knowledge_start: u64,
+    knowledge_len: u64,
+    root_place_map: @[RootPlaceEntry]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     symbolic_knowledge_index_clear(index);
     let block_count: u64 = graph.doms.length;
-    let row_count: u64 = tables.knowledge.rows.length;
-    let outcome: bool8 = match block_count >= SYM_HANDLE_LIMIT || row_count >= SYM_HANDLE_LIMIT {
+    let row_count: u64 = knowledge_len;
+    let total_rows: u64 = tables.knowledge.rows.length;
+    let span_ok: bool8 = knowledge_start <= total_rows && knowledge_len <= total_rows - knowledge_start && knowledge_start < SYM_HANDLE_LIMIT
+        && knowledge_len < SYM_HANDLE_LIMIT - knowledge_start;
+    let outcome: bool8 = match block_count >= SYM_HANDLE_LIMIT || !span_ok {
         true -> false,
         false ->
             match alloc_quad::<RawBlockRowPair,
@@ -3403,6 +3441,7 @@ public machine symbolic_knowledge_index_build(
                             graph,
                             tables,
                             root_place_map,
+                            knowledge_start,
                             0u64,
                             row_count,
                             @mutable rb_rows,
@@ -3485,6 +3524,7 @@ public machine symbolic_knowledge_index_build(
         graph: @SymbolicGraphDom,
         tables: @|sym_tables|::WaveCheckTables,
         root_place_map: @[RootPlaceEntry],
+        knowledge_start: u64,
         row_pos: u64,
         rb_rows: @mutable |dynamic_buffer|::DynamicBuffer<RawBlockRowPair>,
         re_rows: @mutable |dynamic_buffer|::DynamicBuffer<RawEdgeTargetPair>,
@@ -3498,12 +3538,16 @@ public machine symbolic_knowledge_index_build(
         b_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         e_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires row_pos < tables.knowledge.rows.length && row_pos < SYM_HANDLE_LIMIT
+        requires row_pos < SYM_HANDLE_LIMIT && knowledge_start <= tables.knowledge.rows.length && row_pos < tables.knowledge.rows.length - knowledge_start
         reaches |virtual_memory|::OsPageMemory
     {
-        let krow: |lp_val|::KnowledgeRow = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows)[row_pos];
+        let global_pos: u64 = knowledge_start + row_pos;
+        let krow: |lp_val|::KnowledgeRow = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows)[global_pos];
         let row_idx: u32 = row_pos as u32;
-        let kid: u32 = row_idx + 1u32;
+        let kid: u32 = match global_pos < SYM_HANDLE_LIMIT {
+            true -> (global_pos + 1u64) as u32,
+            false -> 0u32
+        };
         |dynamic_buffer|::clear::<u32>(s_vals);
         |dynamic_buffer|::clear::<u32>(s_cases);
         let deps: |kid|::PropDependencySummary = |kid|::collect_prop_dependencies(@tables.body_props, krow.proposition, s_vals, s_cases);
@@ -3685,6 +3729,7 @@ public machine symbolic_knowledge_index_build(
         graph: @SymbolicGraphDom,
         tables: @|sym_tables|::WaveCheckTables,
         root_place_map: @[RootPlaceEntry],
+        knowledge_start: u64,
         row_pos: u64,
         row_count: u64,
         rb_rows: @mutable |dynamic_buffer|::DynamicBuffer<RawBlockRowPair>,
@@ -3699,11 +3744,14 @@ public machine symbolic_knowledge_index_build(
         b_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         e_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires row_pos <= row_count && row_count <= tables.knowledge.rows.length && row_count < SYM_HANDLE_LIMIT
+        requires row_count < SYM_HANDLE_LIMIT
+            && knowledge_start <= tables.knowledge.rows.length
+            && row_count <= tables.knowledge.rows.length - knowledge_start
+            && row_pos <= row_count
         reaches |virtual_memory|::OsPageMemory
         terminates by row_count - row_pos
     {
-        let ok: bool8 = match row_pos < row_count {
+        let ok: bool8 = match row_pos < row_count && row_pos < tables.knowledge.rows.length - knowledge_start {
             false -> true,
             true ->
                 match scan_one_knowledge_row(
@@ -3711,6 +3759,7 @@ public machine symbolic_knowledge_index_build(
                         graph,
                         tables,
                         root_place_map,
+                        knowledge_start,
                         row_pos,
                         rb_rows,
                         re_rows,
@@ -3731,6 +3780,7 @@ public machine symbolic_knowledge_index_build(
                             graph,
                             tables,
                             root_place_map,
+                            knowledge_start,
                             row_pos + 1u64,
                             row_count,
                             rb_rows,

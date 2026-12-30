@@ -271,7 +271,6 @@ fn resolve_storage_location(
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }
@@ -431,7 +430,6 @@ fn resolve_root_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }
@@ -472,12 +470,14 @@ fn resolve_root_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
     current
 }
 
-fn is_exclusive_root(machine: &TerminalMachine, place: PlaceId) -> bool {
-    let row = usize::try_from(place.get() - 1)
-        .ok()
-        .and_then(|slot| machine.structural_places.get(slot))
-        .filter(|row| row.id == place)
-        .or_else(|| machine.structural_places.iter().find(|row| row.id == place));
+fn is_exclusive_root(
+    machine: &TerminalMachine,
+    places: &arena::FlatFnvMap<u64, usize>,
+    place: PlaceId,
+) -> bool {
+    let row = places
+        .get(place.get())
+        .and_then(|&slot| machine.structural_places.get(slot));
     row.is_some_and(|row| match row.kind {
         StructuralPlaceKind::OperationResult { producer, .. } => {
             machine.operation(producer).is_some_and(|producer_op| {
@@ -666,12 +666,16 @@ fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checke
         return Ok(());
     }
 
+    let mut places = arena::FlatFnvMap::with_capacity(machine.structural_places.len());
+    for (slot, place) in machine.structural_places.iter().enumerate() {
+        places.insert(place.id.get(), slot);
+    }
     let dense_blocks = machine
         .blocks
         .iter()
         .enumerate()
         .all(|(block_index, block)| block.id.get() == (block_index as u64) + 1);
-    let sorted_blocks: Vec<(BlockId, usize)> = if dense_blocks || machine.blocks.len() <= 8 {
+    let sorted_blocks: Vec<(BlockId, usize)> = if dense_blocks {
         Vec::new()
     } else {
         let mut entries: Vec<_> = machine
@@ -689,14 +693,11 @@ fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checke
             let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
             return (slot < machine.blocks.len()).then_some(slot);
         }
-        if !sorted_blocks.is_empty() {
-            let position = sorted_blocks.partition_point(|&(bid, _)| bid < id);
-            return sorted_blocks
-                .get(position)
-                .filter(|&&(bid, _)| bid == id)
-                .map(|&(_, block_index)| block_index);
-        }
-        machine.blocks.iter().position(|block| block.id == id)
+        let position = sorted_blocks.partition_point(|&(block_id, _)| block_id < id);
+        sorted_blocks
+            .get(position)
+            .filter(|&&(block_id, _)| block_id == id)
+            .map(|&(_, slot)| slot)
     };
     let Some(entry_idx) = block_index(machine.entry) else {
         return Ok(());
@@ -726,7 +727,7 @@ fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checke
                     if pool.working.control == ControlState::Canonical
                         && let Some(key) =
                             resolve_storage_location(machine, source.place, &source.path)
-                        && is_exclusive_root(machine, key.0)
+                        && is_exclusive_root(machine, &places, key.0)
                     {
                         pool.working.mark_canonical(key);
                     }
@@ -837,7 +838,6 @@ fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checke
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }

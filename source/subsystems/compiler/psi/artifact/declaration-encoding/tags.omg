@@ -30,9 +30,6 @@ public const INVOCATION_SEG_CASE: u8 = 3u8;
 public const INVOCATION_SEG_REFERENT: u8 = 4u8;
 public const INVOCATION_SEG_ELEMENT: u8 = 5u8;
 
-public const REF_ORIGIN_PARAMETER: u8 = 1u8;
-public const REF_ORIGIN_INVOCATION: u8 = 2u8;
-
 public const QUOTIENT_POS_QUOTIENT: u8 = 1u8;
 public const QUOTIENT_POS_EXACT_EQUALITY: u8 = 2u8;
 

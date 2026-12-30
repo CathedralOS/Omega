@@ -89,10 +89,7 @@ pub fn validate_descriptor_result_regions(
                 let mut advertised = false;
                 for region in regions.iter().filter(|region| region.path == leaf.path) {
                     let terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } =
-                        region.origin
-                    else {
-                        return Err("dynamic literal view has no shared input-region contract");
-                    };
+                        region.origin;
                     if region.access != StructuralAccess::SharedBorrow {
                         return Err("dynamic literal view exceeds its public access");
                     }
@@ -131,8 +128,11 @@ pub fn validate_descriptor_result_regions(
                 regions
                     .iter()
                     .filter(|region| {
+                        let terminal_psi::TerminalDynamicReferenceOrigin::Parameter {
+                            argument_index,
+                        } = region.origin;
                         region.path == leaf.path
-                            && matches!(region.origin, terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } if usize::try_from(argument_index).ok() == Some(position))
+                            && usize::try_from(argument_index).ok() == Some(position)
                     })
                     .map(|region| ReferenceOriginSource {
                         place: parameter.place,

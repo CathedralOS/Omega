@@ -1,17 +1,27 @@
-// Build plan for Stage 06 proof search and vector displacement checks.
-
+// Search over prepared symbolic facts and evaluate interval batches.
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use search_test.omg as test_mod;
+use interval_test.omg;
 use combinators_test.omg as combinators;
+use arena_test.omg as arena_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_search" };
+    let memory: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../known" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../floats" }), @memory[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../equality" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../arithmetic" }));
+    _ = builder.tests.group::<|interval_test|::IntervalTests::run>();
+    _ = builder.tests.group::<|arena_tests|::ArenaTests::run>();
     _ = builder.tests.group::<|test_mod|::SearchTests::run>();
     _ = builder.tests.group::<|combinators|::CombinatorTests::run>();
 }

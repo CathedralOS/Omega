@@ -62,14 +62,10 @@ public const FIELD_ACCESS_ATOMIC: u8 = 3u8;
 public const FIELD_ACCESS_REGION: u8 = 5u8;
 
 // Access lifecycle wire tags (`declaration-encoding/src/access/lifecycles.rs`).
-// Operation tags 0, 1, 3 (Initialize, MoveOut, Relocate) and owner tag 1 (Run) are retired.
-public const LIFECYCLE_OP_VIEW: u8 = 2u8;
-
+// Single-variant Operation (`View`) and Owner (`Extent`) discriminants are omitted on the wire.
 public const LIFECYCLE_EXEC_SELECTED_PROVIDER: u8 = 0u8;
 
 public const LIFECYCLE_EXEC_COMPILER_PRIMITIVE: u8 = 1u8;
-
-public const LIFECYCLE_OWNER_EXTENT: u8 = 0u8;
 
 // Borrow restoration wire tags (`module_wire/storage/borrow_wire.rs`).
 public const BORROW_BOUNDARY_STATEMENT: u8 = 1u8;
@@ -161,12 +157,10 @@ public data AccessLifecyclePlanRow [copy] {
     end: u64;
     boundary: u64;
     has_target: bool8;
-    operation: u8;
     execution_tag: u8;
     schema: u64;
     image_field_count: u64;
     carrier: u64;
-    owner_tag: u8;
     base: u64;
     length: u64;
     granted: u64;
@@ -710,7 +704,6 @@ public machine read_access_lifecycle_storage_and_tail(
     row_start: u64,
     boundary: u64,
     has_target: bool8,
-    operation: u8,
     execution_tag: u8
 ) -> u8 {
     let schema: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -729,51 +722,38 @@ public machine read_access_lifecycle_storage_and_tail(
                             match carrier.status != |codec|::CODEC_OK {
                                 true -> carrier.status,
                                 false -> {
-                                    let owner_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                                    let owner_status: u8 = match {
-                                        owner_tag.status != |codec|::CODEC_OK -> owner_tag.status,
-                                        owner_tag.value == LIFECYCLE_OWNER_EXTENT -> |codec|::CODEC_OK,
-                                        _ -> |codec|::CODEC_ERR_INVALID_TAG
+                                    let base: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                                    let length: |wire|::ReadU64Result = match base.status == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(reader, bytes),
+                                        false -> |wire|::ReadU64Result { status: base.status, value: 0u64 }
                                     };
-                                    match owner_status != |codec|::CODEC_OK {
-                                        true -> owner_status,
-                                        false -> {
-                                            let base: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                                            let length: |wire|::ReadU64Result = match base.status == |codec|::CODEC_OK {
-                                                true -> |wire|::read_id(reader, bytes),
-                                                false -> |wire|::ReadU64Result { status: base.status, value: 0u64 }
-                                            };
-                                            let granted: |wire|::ReadU64Result = match length.status == |codec|::CODEC_OK {
-                                                true -> |wire|::read_id(reader, bytes),
-                                                false -> |wire|::ReadU64Result { status: length.status, value: 0u64 }
-                                            };
-                                            mutable placement: |ac_plans|::IdentifiedPlacement;
-                                            let status: u8 = match granted.status == |codec|::CODEC_OK {
-                                                true -> |ac_plans|::read_identified_placement(reader, bytes, @mutable placement),
-                                                false -> granted.status
-                                            };
-                                            match status == |codec|::CODEC_OK {
-                                                false -> status,
-                                                true -> {
-                                                    row.start = row_start;
-                                                    row.end = reader.offset;
-                                                    row.boundary = boundary;
-                                                    row.has_target = has_target;
-                                                    row.operation = operation;
-                                                    row.execution_tag = execution_tag;
-                                                    row.schema = schema.value;
-                                                    row.image_field_count = image_count.value;
-                                                    row.carrier = carrier.value;
-                                                    row.owner_tag = owner_tag.value;
-                                                    row.base = base.value;
-                                                    row.length = length.value;
-                                                    row.granted = granted.value;
-                                                    row.policy_identity = placement.policy;
-                                                    row.policy_plan_machine_identity = placement.policy_plan_machine;
-                                                    row.schema_identity = placement.schema;
-                                                    |codec|::CODEC_OK
-                                                }
-                                            }
+                                    let granted: |wire|::ReadU64Result = match length.status == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(reader, bytes),
+                                        false -> |wire|::ReadU64Result { status: length.status, value: 0u64 }
+                                    };
+                                    mutable placement: |ac_plans|::IdentifiedPlacement;
+                                    let status: u8 = match granted.status == |codec|::CODEC_OK {
+                                        true -> |ac_plans|::read_identified_placement(reader, bytes, @mutable placement),
+                                        false -> granted.status
+                                    };
+                                    match status == |codec|::CODEC_OK {
+                                        false -> status,
+                                        true -> {
+                                            row.start = row_start;
+                                            row.end = reader.offset;
+                                            row.boundary = boundary;
+                                            row.has_target = has_target;
+                                            row.execution_tag = execution_tag;
+                                            row.schema = schema.value;
+                                            row.image_field_count = image_count.value;
+                                            row.carrier = carrier.value;
+                                            row.base = base.value;
+                                            row.length = length.value;
+                                            row.granted = granted.value;
+                                            row.policy_identity = placement.policy;
+                                            row.policy_plan_machine_identity = placement.policy_plan_machine;
+                                            row.schema_identity = placement.schema;
+                                            |codec|::CODEC_OK
                                         }
                                     }
                                 }
@@ -954,12 +934,8 @@ machine read_boundary_machine_signature_and_contracts(
     ) -> u8 {
         row.result_start = reader.offset;
         let tag: |wire|::ReadU8Result = |boundary_machines|::read_call_result(reader, bytes, row);
-        let regions: u8 = match tag.status == |codec|::CODEC_OK {
-            true -> |boundary_machines|::skip_reference_regions(reader, bytes),
-            false -> tag.status
-        };
-        let outcome: u8 = match regions == |codec|::CODEC_OK {
-            false -> regions,
+        let outcome: u8 = match tag.status == |codec|::CODEC_OK {
+            false -> tag.status,
             true -> {
                 row.result_lifetime_count = 0;
                 let lifetimes: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);

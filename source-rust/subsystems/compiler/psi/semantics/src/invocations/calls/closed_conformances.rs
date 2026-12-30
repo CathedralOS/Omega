@@ -209,7 +209,6 @@ pub fn hosted_primitive_requirement(
         || !boundary.structural_parameters.is_empty()
         || boundary.parameter_order != canonical.parameter_order
         || boundary.result != canonical.result
-        || boundary.result_reference_regions != canonical.result_reference_regions
         || boundary.result_lifetimes != canonical.result_lifetimes
         || checked.source.parameter_types != canonical_source.source.parameter_types
         || checked.source.result_type != canonical_source.source.result_type
@@ -270,10 +269,8 @@ pub fn validate_boundary_result_lifetimes(
         .as_ref()
         .is_some_and(|declaration| super::owned_activation::transfers_owner(declaration.execution))
     {
-        if boundary.result_lifetimes.is_some() || !boundary.result_reference_regions.is_empty() {
-            return Err(
-                "activation ownership cannot advertise independent result lifetimes or regions",
-            );
+        if boundary.result_lifetimes.is_some() {
+            return Err("activation ownership cannot advertise independent result lifetimes");
         }
         validate_boundary_callable(module, boundary)
     } else {

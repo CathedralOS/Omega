@@ -138,8 +138,9 @@ machine upgrade_view_shapes_match(
     outcome
 }
 
-// Lowers OP_BORROW_AT to wire tag 145 (single typed reference from `address`)
-// or wire tag 158 (bounded native slice from `u64` base and `u64` element count).
+// Lowers OP_BORROW_AT to canonical Format 332 wire tag 145 with optional element count
+// (absent for a single typed reference from `address`; present for a bounded native
+// slice from `u64` base and `u64` element count).
 public machine emit_borrow_at_op(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,

@@ -6,10 +6,13 @@
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 
-public const SCALAR_BOOLEAN: u8 = 0u8;
+public const SCALAR_BOOLEAN_BITS: u8 = 0u8;
 public const SCALAR_INTEGER: u8 = 1u8;
 public const SCALAR_FLOAT: u8 = 2u8;
 public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const BOOLEAN_BYTE_BITS: u64 = 8u64;
+public const BOOLEAN_WIDTH_LIMIT: u64 = 4096u64;
 
 public const LAYOUT_SIZE: u8 = 0u8;
 public const LAYOUT_ALIGNMENT: u8 = 1u8;
@@ -217,11 +220,12 @@ public machine u8_scalar(
     }
 }
 
-public machine bool_scalar(
+public machine boolean_bits_scalar(
+    bits: u64
 ) -> ScalarType {
     ScalarType {
-        kind: SCALAR_BOOLEAN,
-        bits: 1u64,
+        kind: SCALAR_BOOLEAN_BITS,
+        bits: bits,
         is_signed: false,
         is_address: false
     }
@@ -1413,7 +1417,9 @@ machine scalar_endpoint(
     is_primitive: bool8,
     declaration_id: u64
 ) -> ReadEndpointResult {
-    let outcome: ReadEndpointResult = match (scalar.kind == SCALAR_BOOLEAN || scalar.kind == SCALAR_INTEGER || scalar.kind == SCALAR_FLOAT || scalar.kind == SCALAR_CALLABLE) {
+    let valid_scalar: bool8 = (scalar.kind == SCALAR_BOOLEAN_BITS && scalar.bits >= 1u64 && scalar.bits <= BOOLEAN_WIDTH_LIMIT && !scalar.is_signed
+        && !scalar.is_address) || scalar.kind == SCALAR_INTEGER || scalar.kind == SCALAR_FLOAT || scalar.kind == SCALAR_CALLABLE;
+    let outcome: ReadEndpointResult = match valid_scalar {
         true -> {
             ReadEndpointResult {
                 found: true,

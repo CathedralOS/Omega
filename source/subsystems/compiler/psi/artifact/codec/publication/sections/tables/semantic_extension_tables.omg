@@ -1,9 +1,4 @@
-// Real dynamic-slice encoders and round-trip decoders for semantic module
-// extension tables in `PSITERM\0` (`module_wire.rs`, `package_wire.rs`, and
-// `opaque_representation_wire.rs`). Replaces hardcoded `write_zero_u32s` slots
-// in `semantic_sections.omg` with bit-exact encoding for supported tables and
-// fail-closed rejection whenever any unsupported table is non-empty.
-
+// Semantic extension encoders and decoders for PSITERM.
 use {wire}/codec_bytes.omg as bytes;
 use {psi_wire_module_wire}/module_wire.omg as mod_wire;
 
@@ -57,13 +52,6 @@ public data OpaqueRepresentationRow [copy] {
 // Counts for sections without full encoders yet must be zero; any non-zero count
 // fails closed rather than silently emitting `0u32`.
 public data SemanticUnsupportedCounts [copy] {
-    prelude: u64;
-    folded_target: bool8;
-    scalar_applications: u64;
-    mid_sections: u64;
-    structural_qualification_changes: u64;
-    access_sections: u64;
-    boundary_bindings: u64;
     provider_exports: u64;
     boundary_application_demands: u64;
     callback_applications: u64;
@@ -84,27 +72,6 @@ public data ExtensionDecodeStatus [copy] {
 public data ExtensionWriteStatus [copy] {
     code: u8;
     next_pos: u64;
-}
-
-public machine zero_unsupported_counts(
-) -> SemanticUnsupportedCounts {
-    SemanticUnsupportedCounts {
-        prelude: 0u64,
-        folded_target: false,
-        scalar_applications: 0u64,
-        mid_sections: 0u64,
-        structural_qualification_changes: 0u64,
-        access_sections: 0u64,
-        boundary_bindings: 0u64,
-        provider_exports: 0u64,
-        boundary_application_demands: 0u64,
-        callback_applications: 0u64,
-        installed_interrupt_registrations: 0u64,
-        boundary_application_candidates: 0u64,
-        task_activation_demands: 0u64,
-        package_openings: 0u64,
-        package_sites: 0u64
-    }
 }
 
 public machine span_in_bounds(

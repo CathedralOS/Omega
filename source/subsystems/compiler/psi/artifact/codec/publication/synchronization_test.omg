@@ -1616,34 +1616,22 @@ machine expected_policy_wire_operation(
         27u8 -> true,
         28u8 -> true,
         33u8 -> true,
-        34u8 -> true,
-        39u8 -> true,
         40u8 -> true,
-        41u8 -> true,
         42u8 -> true,
         43u8 -> true,
         46u8 -> true,
-        50u8 -> true,
         62u8 -> true,
         66u8 -> true,
         68u8 -> true,
         69u8 -> true,
         70u8 -> true,
-        75u8 -> true,
         78u8 -> true,
         83u8 -> true,
         84u8 -> true,
-        89u8 -> true,
-        90u8 -> true,
         94u8 -> true,
         103u8 -> true,
-        108u8 -> true,
-        111u8 -> true,
-        116u8 -> true,
         117u8 -> true,
-        118u8 -> true,
         124u8 -> true,
-        157u8 -> true,
         _ -> false
     }
 }
@@ -1655,17 +1643,19 @@ public machine test_wire_tag_policy_and_sync_classifiers()
     // Mirrors `#29478` (`fc8865ec3`) positive/negative twins and `admission.rs:445-482`.
     require_true(|synchronization|::is_policy_wire_operation(66u8)); // StructuralCaseMembership
     require_true(|synchronization|::is_policy_wire_operation(117u8)); // EstablishPrimitiveLocal
-    require_true(|synchronization|::is_policy_wire_operation(116u8)); // WriteOnlyPrimitiveStore (restricted)
+    require_true(|synchronization|::is_policy_wire_operation(43u8)); // WriteOnlyPrimitiveStore
     require_true(|synchronization|::is_policy_wire_operation(124u8)); // MoveStructuralValue
-    require_true(|synchronization|::is_policy_wire_operation(157u8)); // StoreStructuralField (streaming)
+    require_true(|synchronization|::is_policy_wire_operation(78u8)); // StoreStructuralField
+    require_true(!|synchronization|::is_policy_wire_operation(116u8)); // retired WriteOnlyPrimitiveStore (restricted)
+    require_true(!|synchronization|::is_policy_wire_operation(157u8)); // retired StoreStructuralField (streaming)
     require_true(!|synchronization|::is_policy_wire_operation(61u8)); // retired EstablishPrimitiveLocal
     require_true(!|synchronization|::is_policy_wire_operation(121u8)); // RegisterAccess
-    require_true(!|synchronization|::is_policy_wire_operation(126u8)); // RegisterObservation / CpuPause
+    require_true(!|synchronization|::is_policy_wire_operation(126u8)); // retired RegisterAccess (plain)
     require_true(!|synchronization|::is_policy_wire_operation(93u8)); // AtomicAccess
     require_true(!|synchronization|::is_policy_wire_operation(119u8)); // AtomicFence
-    require_true(!|synchronization|::is_policy_wire_operation(131u8)); // AtomicAccess (restricted)
+    require_true(!|synchronization|::is_policy_wire_operation(131u8)); // retired AtomicAccess (restricted)
     require_true(!|synchronization|::is_policy_wire_operation(145u8)); // BorrowAt
-    require_true(!|synchronization|::is_policy_wire_operation(158u8)); // BorrowAt (bounded slice)
+    require_true(!|synchronization|::is_policy_wire_operation(158u8)); // retired BorrowAt (bounded slice)
     require_true(!|synchronization|::is_policy_wire_operation(146u8)); // UpgradeMutability
     require_true(!|synchronization|::is_policy_wire_operation(154u8)); // FxState
     require_true(!|synchronization|::is_policy_wire_operation(159u8)); // CpuSupports
@@ -1681,8 +1671,10 @@ public machine test_wire_tag_policy_and_sync_classifiers()
     require_true(catalog_row.kind == |synchronization|::SYNC_ROW_CATALOG_CALL && |synchronization|::sync_row_tag(catalog_row) == 111u8);
     let atomic_valid_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(93u8, 74u8, 0u64);
     require_true(atomic_valid_row.kind == |synchronization|::SYNC_ROW_ATOMIC && |synchronization|::sync_row_tag(atomic_valid_row) == 74u8);
-    let atomic_invalid_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(131u8, 76u8, 0u64);
+    let atomic_invalid_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(93u8, 76u8, 0u64);
     require_true(atomic_invalid_row.kind == |synchronization|::SYNC_ROW_OTHER && atomic_invalid_row.tag == 255u8);
+    let atomic_retired_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(131u8, 74u8, 0u64);
+    require_true(atomic_retired_row.kind == |synchronization|::SYNC_ROW_OTHER && atomic_retired_row.tag == 255u8);
     let fence_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(119u8, 0u8, 0u64);
     require_true(fence_row.kind == |synchronization|::SYNC_ROW_FENCE && |synchronization|::sync_row_tag(fence_row) == 76u8);
     require_true(!|synchronization|::sync_row_reviewed(fence_row) && !|synchronization|::sync_row_reviewed_for_publication(fence_row));
@@ -1690,19 +1682,23 @@ public machine test_wire_tag_policy_and_sync_classifiers()
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(129u8, 0u8, 0u64)) == 125u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(130u8, 0u8, 0u64)) == 125u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(128u8, 0u8, 0u64)) == 126u8);
-    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(126u8, 0u8, 0u64)) == 141u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(121u8, 0u8, 0u64)) == 141u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(126u8, 0u8, 0u64)) == 255u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(154u8, 0u8, 0u64)) == 141u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(145u8, 0u8, 0u64)) == 77u8);
-    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(158u8, 0u8, 0u64)) == 77u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(158u8, 0u8, 0u64)) == 255u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(146u8, 0u8, 0u64)) == 78u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(159u8, 0u8, 0u64)) == 0u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(160u8, 0u8, 0u64)) == 0u8);
     // Retired and unassigned tags fail closed to 255.
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(0u8, 0u8, 0u64)) == 255u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(48u8, 0u8, 0u64)) == 255u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(55u8, 0u8, 0u64)) == 255u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(61u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(81u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(92u8, 0u8, 0u64)) == 255u8);
     require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(109u8, 0u8, 0u64)) == 255u8);
-    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(160u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(161u8, 0u8, 0u64)) == 255u8);
 
     machine check_all_wire_tags(
         tag_value: u16

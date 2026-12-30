@@ -223,22 +223,7 @@ pub(super) fn publish_envelopes_and_reach(
             let need_inferred_services = machine.declared_service_reach.is_none();
             let need_body_scan =
                 eligible_private_decl || need_service_callees || need_inferred_services;
-            if eligible_private_decl && !need_inferred_services && machine.blocks.len() <= 1 {
-                if machine_cfg_is_acyclic(machine) && machine_has_only_direct_calls(machine) {
-                    private_terminating_candidate = true;
-                    direct_callees.extend(machine_direct_callees(machine));
-                    if direct_callees.len() > 1 {
-                        direct_callees.sort_unstable();
-                        direct_callees.dedup();
-                    }
-                } else if need_service_callees {
-                    direct_callees.extend(machine_direct_callees(machine));
-                    if direct_callees.len() > 1 {
-                        direct_callees.sort_unstable();
-                        direct_callees.dedup();
-                    }
-                }
-            } else if need_body_scan {
+            if need_body_scan {
                 let mut only_direct_calls = true;
                 for block in &machine.blocks {
                     if matches!(
@@ -371,7 +356,6 @@ pub(super) fn publish_envelopes_and_reach(
                                 | terminal_psi::OperationKind::IeeeFloatCompare { .. }
                                 | terminal_psi::OperationKind::ScalarRepresentationView { .. }
                                 | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                                | terminal_psi::OperationKind::BooleanStructuralField { .. }
                                 | terminal_psi::OperationKind::ScalarStructuralField { .. }
                                 | terminal_psi::OperationKind::BooleanNot { .. }
                                 | terminal_psi::OperationKind::BooleanEqual { .. }
@@ -411,10 +395,7 @@ pub(super) fn publish_envelopes_and_reach(
                         }
                     }
                 }
-                if eligible_private_decl
-                    && only_direct_calls
-                    && machine_cfg_is_acyclic_linear(machine)
-                {
+                if eligible_private_decl && only_direct_calls && machine_cfg_is_acyclic(machine) {
                     private_terminating_candidate = true;
                 }
                 if direct_callees.len() > 1 {
@@ -1214,7 +1195,6 @@ pub(super) fn publish_envelopes_and_reach(
                             | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd {
                                 ..
                             }
-                            | terminal_psi::OperationKind::BooleanStructuralField { .. }
                             | terminal_psi::OperationKind::ScalarStructuralField { .. }
                             | terminal_psi::OperationKind::BooleanNot { .. }
                             | terminal_psi::OperationKind::BooleanEqual { .. }
@@ -1276,75 +1256,40 @@ pub(super) fn publish_envelopes_and_reach(
     Ok((machine_envelopes, callback_plans))
 }
 
-/// Linear-time O(B + E) iterative DFS acyclicity check over `machine.blocks`,
-/// using O(1) dense block-ID slot lookup before falling back to linear scan
-/// if block IDs are non-contiguous.
-fn machine_cfg_is_acyclic_linear(machine: &terminal_psi::TerminalMachine) -> bool {
+fn machine_cfg_is_acyclic(machine: &terminal_psi::TerminalMachine) -> bool {
     let block_count = machine.blocks.len();
-    if block_count == 0 {
-        return true;
+    if let [block] = machine.blocks.as_slice() {
+        return !block
+            .terminator
+            .successor_target_iter()
+            .any(|target| target == block.id);
     }
-    let block_slot = |target_id: semantic_vocabulary::BlockId| -> Option<usize> {
-        let direct = usize::try_from(target_id.get() - 1).ok()?;
-        if machine
-            .blocks
-            .get(direct)
-            .is_some_and(|block| block.id == target_id)
-        {
-            return Some(direct);
-        }
-        machine
-            .blocks
-            .iter()
-            .position(|block| block.id == target_id)
-    };
+    let mut slots = arena::FlatFnvMap::with_capacity(block_count);
+    for (slot, block) in machine.blocks.iter().enumerate() {
+        slots.insert(block.id.get(), slot);
+    }
     let mut state = vec![0u8; block_count]; // 0 = unvisited, 1 = visiting, 2 = done
-    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let successors = |slot: usize| machine.blocks[slot].terminator.successor_target_iter();
+    let mut stack = Vec::new();
     for start in 0..block_count {
         if state[start] != 0 {
             continue;
         }
         state[start] = 1;
-        stack.push((start, 0));
-        while let Some((block_index, edge_cursor)) = stack.last_mut() {
-            let current_block = *block_index;
-            let cursor = *edge_cursor;
-            let next_target = match &machine.blocks[current_block].terminator {
-                terminal_psi::Terminator::Jump { target, .. } => (cursor == 0).then_some(*target),
-                terminal_psi::Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => match cursor {
-                    0 => Some(when_true.target),
-                    1 => Some(when_false.target),
-                    _ => None,
-                },
-                terminal_psi::Terminator::StructuralCase { cases, .. } => {
-                    cases.get(cursor).map(|arm| arm.target)
-                }
-                terminal_psi::Terminator::Return { .. }
-                | terminal_psi::Terminator::ReturnUnit { .. }
-                | terminal_psi::Terminator::ReturnStructural { .. }
-                | terminal_psi::Terminator::Crash { .. }
-                | terminal_psi::Terminator::InvokeNoNormal { .. }
-                | terminal_psi::Terminator::ExternalCompletion { .. }
-                | terminal_psi::Terminator::EliminateEmpty { .. }
-                | terminal_psi::Terminator::PrivilegeExit { .. } => None,
-            };
-            if let Some(target_id) = next_target {
-                *edge_cursor += 1;
-                if let Some(target_index) = block_slot(target_id) {
+        stack.push((start, successors(start)));
+        while let Some((current_block, targets)) = stack.last_mut() {
+            if let Some(target_id) = targets.next() {
+                if let Some(target_index) = slots.get(target_id.get()).copied() {
                     if state[target_index] == 1 {
                         return false;
                     }
                     if state[target_index] == 0 {
                         state[target_index] = 1;
-                        stack.push((target_index, 0));
+                        stack.push((target_index, successors(target_index)));
                     }
                 }
             } else {
-                state[current_block] = 2;
+                state[*current_block] = 2;
                 stack.pop();
             }
         }

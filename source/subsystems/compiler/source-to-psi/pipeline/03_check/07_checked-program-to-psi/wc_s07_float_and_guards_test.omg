@@ -661,7 +661,7 @@ public machine test_s07_crash_condition_compare_positive_and_negative_twins()
                                 |lowered|::CrashCondition::Compare { parameter: 0u32, operator: 99u8, literal: 0i128 }
                             ));
                             require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
-                            |arenas_mod|::set_local_types(@mutable tr, 1u64, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_type()));
+                            |arenas_mod|::set_local_types(@mutable tr, 1u64, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(8)));
                             require_ok(|lowered|::set_crash_conditions_at(
                                 @mutable program,
                                 0u64,

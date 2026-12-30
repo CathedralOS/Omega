@@ -1,11 +1,8 @@
-// Tests for build/inputs dependency closure validation and canonical input identity framing.
+// Tests for package construction, dependency closure, and Build handoffs.
 
-use {wire}/hashes/digest_encoder.omg;
 use {build_input_trees}/portable_paths.omg;
 use build_handoffs.omg;
 use dependency_graph.omg;
-use input_identity.omg;
-use inputs.omg;
 use inputs_support_test.omg as support;
 use package_construction.omg;
 
@@ -208,138 +205,13 @@ public machine test_closure_acceptance_and_refusals()
     );
 }
 
-public machine test_input_identity_framing()
+public machine test_handoff_bundle_rejects_required_count_beyond_entries()
     satisfies BuildInputsTests::run
     crashes? Trap
 {
     let root_digest: |dependency_graph|::PackageKeyDigest = |support|::make_digest(1u8);
     let dependency_digest: |dependency_graph|::PackageKeyDigest = |support|::make_digest(2u8);
     let packages: [|dependency_graph|::PackageKeyDigest; 2] = [root_digest, dependency_digest];
-    let text_pool: [u8; 8] = [100u8, 101u8, 112u8, 115u8, 97u8, 46u8, 111u8, 109u8];
-    let edges: [|dependency_graph|::PackageDependencyEdge; 1] = [|support|::make_dependency_edge(root_digest, dependency_digest, |dependency_graph|::PURPOSE_PRODUCT, 0u64, 4u64)];
-    let metadata_rows: [|input_identity|::MetadataRowRecord; 2] = [
-        |input_identity|::MetadataRowRecord {
-            path: |input_identity|::ByteSpan { offset: 0u64, len: 4u64 },
-            kind: |input_identity|::META_ROW_DIRECTORY,
-            byte_length: 0u64,
-            executable: false
-        },
-        |input_identity|::MetadataRowRecord {
-            path: |input_identity|::ByteSpan { offset: 4u64, len: 4u64 },
-            kind: |input_identity|::META_ROW_FILE,
-            byte_length: 42u64,
-            executable: true
-        }
-    ];
-    let commit_digest: [u8; 32] = |support|::make_digest(9u8).bytes;
-    let component: |input_identity|::ComponentDescriptionRecord = |input_identity|::ComponentDescriptionRecord {
-        package: dependency_digest,
-        vocabulary_marker: 7u64,
-        program_fingerprint: |support|::make_digest(5u8).bytes,
-        description: |input_identity|::ByteSpan { offset: 0u64, len: 4u64 }
-    };
-    let suppliers: [|dependency_graph|::PackageKeyDigest; 1] = [root_digest];
-
-    let inputs_domain: [u8; 35] = |input_identity|::inputs_digest_domain();
-    let handoff_domain: [u8; 32] = |input_identity|::handoff_digest_domain();
-
-    // Deterministic digest for identical inputs; changing root_role or domain alters the digest.
-    let first_digest: [u8; 32] = |support|::encode_full_input_digest(
-        @inputs_domain[..],
-        @root_digest,
-        |dependency_graph|::DECL_APPLICATION,
-        @packages[..],
-        @edges[..],
-        @text_pool[..],
-        @commit_digest,
-        @metadata_rows[..],
-        @component,
-        @suppliers[..]
-    );
-    let repeated_digest: [u8; 32] = |support|::encode_full_input_digest(
-        @inputs_domain[..],
-        @root_digest,
-        |dependency_graph|::DECL_APPLICATION,
-        @packages[..],
-        @edges[..],
-        @text_pool[..],
-        @commit_digest,
-        @metadata_rows[..],
-        @component,
-        @suppliers[..]
-    );
-    let package_role_digest: [u8; 32] = |support|::encode_full_input_digest(
-        @inputs_domain[..],
-        @root_digest,
-        |dependency_graph|::DECL_PACKAGE,
-        @packages[..],
-        @edges[..],
-        @text_pool[..],
-        @commit_digest,
-        @metadata_rows[..],
-        @component,
-        @suppliers[..]
-    );
-    let handoff_domain_digest: [u8; 32] = |support|::encode_full_input_digest(
-        @handoff_domain[..],
-        @root_digest,
-        |dependency_graph|::DECL_APPLICATION,
-        @packages[..],
-        @edges[..],
-        @text_pool[..],
-        @commit_digest,
-        @metadata_rows[..],
-        @component,
-        @suppliers[..]
-    );
-
-    expect(|support|::bytes32_eq(@first_digest, @repeated_digest));
-    expect(!|support|::bytes32_eq(@first_digest, @package_role_digest));
-    expect(!|support|::bytes32_eq(@first_digest, @handoff_domain_digest));
-
-    // Closure with per-edge max_reach services differs from empty-reach closure.
-    mutable encoder: |digest_encoder|::DomainDigestEncoder;
-    let service_spans: [|input_identity|::ByteSpan; 1] = [|input_identity|::ByteSpan { offset: 0u64, len: 4u64 }];
-    let edge_ranges: [|input_identity|::ByteSpan; 1] = [|input_identity|::ByteSpan { offset: 0u64, len: 1u64 }];
-    |digest_encoder|::dde_init(@mutable encoder, @inputs_domain[..]);
-    expect(|input_identity|::encode_dependency_closure(
-        @mutable encoder,
-        @root_digest,
-        |dependency_graph|::DECL_APPLICATION,
-        @packages[..],
-        @edges[..],
-        @text_pool[..]
-    ));
-    let digest_without_reach: [u8; 32] = |digest_encoder|::dde_finish(@encoder);
-    |digest_encoder|::dde_init(@mutable encoder, @inputs_domain[..]);
-    expect(|input_identity|::encode_dependency_closure_with_reach(
-        @mutable encoder,
-        @root_digest,
-        |dependency_graph|::DECL_APPLICATION,
-        @packages[..],
-        @edges[..],
-        @text_pool[..],
-        @edge_ranges[..],
-        @service_spans[..],
-        @text_pool[..]
-    ));
-    let digest_with_reach: [u8; 32] = |digest_encoder|::dde_finish(@encoder);
-    expect(!|support|::bytes32_eq(@digest_without_reach, @digest_with_reach));
-
-    // Unknown metadata row.kind and out-of-bounds ByteSpan fail closed instead of aliasing.
-    let bad_kind_rows: [|input_identity|::MetadataRowRecord; 1] = [|input_identity|::MetadataRowRecord { path: |input_identity|::ByteSpan { offset: 0u64, len: 4u64 }, kind: 3u8, byte_length: 0u64, executable: false }];
-    |digest_encoder|::dde_init(@mutable encoder, @inputs_domain[..]);
-    expect(!|input_identity|::encode_metadata_index(@mutable encoder, 1u32, @commit_digest, @bad_kind_rows[..], @text_pool[..]));
-
-    let bad_span_component: |input_identity|::ComponentDescriptionRecord = |input_identity|::ComponentDescriptionRecord {
-        package: dependency_digest,
-        vocabulary_marker: 7u64,
-        program_fingerprint: |support|::make_digest(5u8).bytes,
-        description: |input_identity|::ByteSpan { offset: 999u64, len: 4u64 }
-    };
-    |digest_encoder|::dde_init(@mutable encoder, @inputs_domain[..]);
-    expect(!|input_identity|::encode_component_description(@mutable encoder, @bad_span_component, @suppliers[..], @text_pool[..]));
-
     // Required count exceeding required_entries.length fails closed even if overflowed == false.
     mutable required_entries: [|build_handoffs|::HandoffInstanceKey; 2];
     mutable seen_flags: [bool8; 4];
@@ -1150,87 +1022,42 @@ public machine test_fail_closed_inputs_hardening()
         @mutable links[..],
         |package_construction|::CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY
     );
-
-    // 7. input_identity encoders reject unknown root_role / edge.purpose / OOB spans atomically without mutating encoder state.
-    let inputs_domain: [u8; 35] = |input_identity|::inputs_digest_domain();
-    mutable reference_encoder: |digest_encoder|::DomainDigestEncoder;
-    |digest_encoder|::dde_init(@mutable reference_encoder, @inputs_domain[..]);
-    let baseline_digest: [u8; 32] = |digest_encoder|::dde_finish(@reference_encoder);
-
-    mutable test_encoder: |digest_encoder|::DomainDigestEncoder;
-    |digest_encoder|::dde_init(@mutable test_encoder, @inputs_domain[..]);
-    expect(!|input_identity|::encode_dependency_closure(@mutable test_encoder, @root_digest, 99u8, @sorted_packages[..], @valid_edges[..], @text_pool[..]));
-    expect(!|input_identity|::encode_dependency_closure(
-        @mutable test_encoder,
-        @root_digest,
-        |dependency_graph|::DECL_APPLICATION,
-        @sorted_packages[..],
-        @bad_edge_purpose[..],
-        @text_pool[..]
-    ));
-    let bad_metadata_rows: [|input_identity|::MetadataRowRecord; 2] = [
-        |input_identity|::MetadataRowRecord {
-            path: |input_identity|::ByteSpan { offset: 0u64, len: 4u64 },
-            kind: |input_identity|::META_ROW_DIRECTORY,
-            byte_length: 0u64,
-            executable: false
-        },
-        |input_identity|::MetadataRowRecord {
-            path: |input_identity|::ByteSpan { offset: 99u64, len: 2u64 },
-            kind: |input_identity|::META_ROW_FILE,
-            byte_length: 1u64,
-            executable: false
-        }
-    ];
-    let commit_digest: [u8; 32] = |support|::make_digest(9u8).bytes;
-    expect(!|input_identity|::encode_metadata_index(@mutable test_encoder, 1u32, @commit_digest, @bad_metadata_rows[..], @text_pool[..]));
-    let after_fail_digest: [u8; 32] = |digest_encoder|::dde_finish(@test_encoder);
-    expect(|support|::bytes32_eq(@baseline_digest, @after_fail_digest));
 }
 
-public machine test_wired_input_trees_entrypoints()
+public machine test_input_paths_and_symlink_targets()
     satisfies BuildInputsTests::run
     crashes? Trap
 {
     let good_path: [u8; 12] = "src/main.omg";
     let empty_path: [u8; 0] = [];
     let reserved_path: [u8; 7] = "src/CON";
-    expect(|inputs|::validate_input_relative_path(@good_path[..]) == |portable_paths|::PATH_OK);
-    expect(|inputs|::validate_input_relative_path(@empty_path[..]) == |portable_paths|::PATH_EMPTY);
-    expect(|inputs|::validate_input_relative_path(@reserved_path[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_canonical_relative_path(@good_path[..]) == |portable_paths|::PATH_OK);
+    expect(|portable_paths|::validate_canonical_relative_path(@empty_path[..]) == |portable_paths|::PATH_EMPTY);
+    expect(|portable_paths|::validate_canonical_relative_path(@reserved_path[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
 
     let safe_target: [u8; 10] = "../lib.omg";
     let escape_target: [u8; 13] = "../../out.omg";
     let link_path: [u8; 9] = "src/a.omg";
-    expect(|inputs|::validate_input_symlink_target(@safe_target[..], @link_path[..]) == |portable_paths|::PATH_OK);
-    expect(|inputs|::validate_input_symlink_target(@escape_target[..], @link_path[..]) == |portable_paths|::PATH_SYMLINK_ESCAPES_ROOT);
+    expect(|portable_paths|::validate_symlink_target(@safe_target[..], @link_path[..]) == |portable_paths|::PATH_OK);
+    expect(|portable_paths|::validate_symlink_target(@escape_target[..], @link_path[..]) == |portable_paths|::PATH_SYMLINK_ESCAPES_ROOT);
 }
 
-public machine test_wired_all_build_inputs_direct_modules()
+public machine test_handoff_purposes_aliases_and_root_exclusions()
     satisfies BuildInputsTests::run
     crashes? Trap
 {
     // 1. build_handoffs.omg
-    expect(|inputs|::inputs_resolve_instance_purpose(|dependency_graph|::PURPOSE_PRODUCT, |dependency_graph|::PURPOSE_PRODUCT) == |dependency_graph|::PURPOSE_PRODUCT);
-    expect(|inputs|::inputs_resolve_instance_purpose(|dependency_graph|::PURPOSE_PRODUCT, |dependency_graph|::PURPOSE_BUILD) == |dependency_graph|::PURPOSE_BUILD);
+    expect(|build_handoffs|::resolve_instance_purpose(|dependency_graph|::PURPOSE_PRODUCT, |dependency_graph|::PURPOSE_PRODUCT) == |dependency_graph|::PURPOSE_PRODUCT);
+    expect(|build_handoffs|::resolve_instance_purpose(|dependency_graph|::PURPOSE_PRODUCT, |dependency_graph|::PURPOSE_BUILD) == |dependency_graph|::PURPOSE_BUILD);
 
     // 2. dependency_graph.omg (positive snake_case vs fail-closed uppercase/empty)
-    expect(|inputs|::inputs_is_snake_case("build_inputs"));
-    expect(!|inputs|::inputs_is_snake_case("BuildInputs"));
-    expect(!|inputs|::inputs_is_snake_case(""));
+    expect(|dependency_graph|::is_snake_case("build_inputs"));
+    expect(!|dependency_graph|::is_snake_case("BuildInputs"));
+    expect(!|dependency_graph|::is_snake_case(""));
 
-    // 3. input_identity.omg
-    let handoff_domain: [u8; 32] = |inputs|::inputs_handoff_digest_domain();
-    expect(handoff_domain[0u64] != 0u8);
-
-    // 4. inputs_subpackages.omg
-    let dependency_capture_mode: u8 = |inputs|::inputs_snapshot_capture_mode(true);
-    let root_capture_mode: u8 = |inputs|::inputs_snapshot_capture_mode(false);
-    expect(dependency_capture_mode != root_capture_mode);
-
-    // 5. package_construction.omg (excluded .git/target vs included source)
-    expect(|inputs|::inputs_is_local_package_root_excluded(".git"));
-    expect(!|inputs|::inputs_is_local_package_root_excluded("source"));
+    // 3. package_construction.omg (excluded .git/target vs included source)
+    expect(|package_construction|::is_local_package_root_excluded(".git"));
+    expect(!|package_construction|::is_local_package_root_excluded("source"));
 }
 
 public machine test_unbounded_package_construction_graph_validation()
@@ -1352,7 +1179,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
 
     // Positive: unbounded collection discovers all 40 transitive required instances.
     mutable required_entries: [|build_handoffs|::HandoffInstanceKey; 40];
-    let collection_ok: |build_handoffs|::RequiredInstancesSliceResult = |inputs|::inputs_collect_required_handoff_instances_into(
+    let collection_ok: |build_handoffs|::RequiredInstancesSliceResult = |build_handoffs|::collect_required_handoff_instances_into(
         root_digest,
         |dependency_graph|::PURPOSE_PRODUCT,
         @edges[..],
@@ -1364,7 +1191,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
     mutable seen_flags: [bool8; 40];
     seen_flags[0u64] = true;
     seen_flags[39u64] = true;
-    |support|::assert_inputs_bundle_status(
+    |support|::assert_bundle_status(
         @root_digest,
         @known[..],
         @required_entries[..],
@@ -1377,14 +1204,14 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
 
     // Negative twin 1: undersized out_entries (32 < 40) sets overflowed = true and fails validation with CAPACITY_EXCEEDED.
     mutable short_entries: [|build_handoffs|::HandoffInstanceKey; 32];
-    let collection_overflowed: |build_handoffs|::RequiredInstancesSliceResult = |inputs|::inputs_collect_required_handoff_instances_into(
+    let collection_overflowed: |build_handoffs|::RequiredInstancesSliceResult = |build_handoffs|::collect_required_handoff_instances_into(
         root_digest,
         |dependency_graph|::PURPOSE_PRODUCT,
         @edges[..],
         @mutable short_entries[..]
     );
     expect(collection_overflowed.overflowed);
-    |support|::assert_inputs_bundle_status(
+    |support|::assert_bundle_status(
         @root_digest,
         @known[..],
         @short_entries[..],
@@ -1396,7 +1223,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
     );
 
     // Negative twin 2: dropping last bundle row reports MISSING_HANDOFF at index 39.
-    |support|::assert_inputs_bundle_error_at(
+    |support|::assert_bundle_error_at(
         @root_digest,
         @known[..],
         @required_entries[..],
@@ -1410,7 +1237,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
 
     // Negative twin 3: duplicating row 0 into row 39 reports DUPLICATE_HANDOFF at index 39.
     bundles[39u64] = bundles[0u64];
-    |support|::assert_inputs_bundle_error_at(
+    |support|::assert_bundle_error_at(
         @root_digest,
         @known[..],
         @required_entries[..],
@@ -1424,7 +1251,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
 
     // Negative twin 4: undersized seen_flags (16 < 40) fails closed with CAPACITY_EXCEEDED.
     mutable short_seen: [bool8; 16];
-    |support|::assert_inputs_bundle_status(
+    |support|::assert_bundle_status(
         @root_digest,
         @known[..],
         @required_entries[..],

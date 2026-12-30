@@ -365,7 +365,7 @@ machine scan_block_ops_reachability(
         false -> {
             let operation: |scalar|::ScalarOperation = input.ops[slot];
             let added: bool8 = match {
-                operation.kind == |scalar|::SCALAR_CALL || operation.kind == |scalar|::UNIT_CALL -> mark_machine_id(input, machine_bits, operation.callee),
+                operation.kind == |scalar|::DIRECT_CALL -> mark_machine_id(input, machine_bits, operation.callee),
                 operation.kind == |scalar|::SELECT_MACHINE ->
                     match operation.callee != 0u64 && operation.callee <= input.callable_descriptor_count && operation.callee <= input.callable_descriptors.length {
                         true -> mark_machine_id(input, machine_bits, input.callable_descriptors[operation.callee - 1u64].machine_id),
@@ -376,8 +376,7 @@ machine scan_block_ops_reachability(
                     let struct_op: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
                     match {
                         struct_op.op_tag == |structural|::OP_BOUNDARY_CALL -> mark_boundary_id(input, boundary_bits, struct_op.id_a),
-                        struct_op.op_tag == |structural|::OP_CALL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_UNIT || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS ->
-                            mark_machine_id(input, machine_bits, struct_op.id_a),
+                        struct_op.op_tag == |structural|::OP_DIRECT_CALL -> mark_machine_id(input, machine_bits, struct_op.id_a),
                         _ -> false
                     }
                 },

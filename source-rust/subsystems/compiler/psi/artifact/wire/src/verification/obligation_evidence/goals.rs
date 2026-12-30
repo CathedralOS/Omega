@@ -154,7 +154,6 @@ pub(super) fn operation_safety_obligation(
         | OperationKind::IeeeFloatCompare { .. }
         | OperationKind::ScalarRepresentationView { .. }
         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::BooleanNot { .. }
         | OperationKind::BooleanEqual { .. }
@@ -278,7 +277,6 @@ fn operation_has_wanted_runtime_index(
         | OperationKind::SaturatingIntegerRemainder { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicFence { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::StructuralCaseLeafCopy { .. }
         | OperationKind::SelectMachine { .. } => false,

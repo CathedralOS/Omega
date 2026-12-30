@@ -313,10 +313,9 @@ machine emit_measured_read(
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
-                op_tag: match {
-                    byte -> |structural|::OP_BYTE_SEQUENCE_READ,
-                    path.count == 0 -> |stores|::OP_ELEMENT_VIEW_READ,
-                    _ -> |stores|::OP_ELEMENT_VIEW_READ_PROJECTED
+                op_tag: match byte {
+                    true -> |structural|::OP_BYTE_SEQUENCE_READ,
+                    false -> |stores|::OP_ELEMENT_VIEW_READ
                 },
                 result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
                 first_a: argument as u32,
@@ -435,7 +434,7 @@ machine emit_measured_predicate(
                 id_b: length,
                 ..
             };
-            emit_measured_scalar(slot, |scalar_body|::boolean_type(), operation, state, workspace, arenas)
+            emit_measured_scalar(slot, |scalar_body|::boolean_storage_type(8), operation, state, workspace, arenas)
         }
     };
     outcome

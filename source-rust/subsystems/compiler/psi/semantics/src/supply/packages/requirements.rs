@@ -437,10 +437,11 @@ impl ClauseBindings for PlaceFields<'_> {
     ) -> Result<ScalarTerm, Self::Error> {
         let (path, _) = self.resolve_path(root, path)?;
         Ok(match value_type {
-            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
                 version,
@@ -589,10 +590,11 @@ impl ClauseBindings for MemberFields<'_> {
     ) -> Result<ScalarTerm, Self::Error> {
         let path = self.path(root, path)?;
         Ok(match value_type {
-            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
                 version,

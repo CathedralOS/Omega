@@ -1,3 +1,7 @@
+use facts.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
 use {omega}/language/core/numeric/integer.omg;
 // Stage 06 child-branch premise normalization inheritance.
 //
@@ -553,4 +557,125 @@ public machine transport_worklist_step(
         }
     };
     outcome
+}
+
+// Each query has its own generation. A mapping with this generation and
+// result zero is on the current work stack. Encountering it again is a
+// cycle, never an equality proof.
+public machine begin_query(
+    scratch: @mutable |facts|::KnownScratch
+) {
+    match scratch.epoch == 4294967295u32 {
+        true -> {
+            |db|::clear::<|facts|::Guard>(@mutable scratch.guards);
+            |db|::clear::<|facts|::Mapping>(@mutable scratch.prop_map);
+            |db|::clear::<|facts|::Mapping>(@mutable scratch.scalar_map);
+            |db|::clear::<|facts|::Mapping>(@mutable scratch.math_map);
+            |db|::clear::<|facts|::Mapping>(@mutable scratch.operand_map);
+            scratch.epoch = 1u32;
+        },
+        false -> {
+            scratch.epoch = scratch.epoch + 1u32;
+        }
+    };
+    |db|::clear::<|facts|::Visit>(@mutable scratch.visits);
+    |db|::clear::<u32>(@mutable scratch.selected);
+    |db|::clear::<|facts|::Term>(@mutable scratch.changed);
+}
+
+machine mapping(
+    column: @|db|::DynamicBuffer<|facts|::Mapping>,
+    handle: u32,
+    epoch: u32
+) -> |facts|::Mapping {
+    let rows: @[|facts|::Mapping] = |db|::as_slice::<|facts|::Mapping>(column);
+    let slot: u64 = handle as u64;
+    transition slot > 0u64 && slot <= rows.length && rows[slot - 1u64].epoch == epoch {
+        true -> rows[slot - 1u64],
+        false -> |facts|::Mapping { .. }
+    }
+}
+
+public machine lookup(
+    scratch: @|facts|::KnownScratch,
+    domain: u8,
+    handle: u32
+) -> |facts|::Mapping {
+    transition {
+        domain == |facts|::PROPOSITION -> mapping(@scratch.prop_map, handle, scratch.epoch),
+        domain == |facts|::SCALAR -> mapping(@scratch.scalar_map, handle, scratch.epoch),
+        domain == |facts|::MATH -> mapping(@scratch.math_map, handle, scratch.epoch),
+        domain == |facts|::IDENTITY_OPERAND -> mapping(@scratch.operand_map, handle, scratch.epoch),
+        _ -> |facts|::Mapping { .. }
+    }
+}
+
+public machine mapped(
+    scratch: @|facts|::KnownScratch,
+    domain: u8,
+    handle: u32
+) -> u32 {
+    lookup(scratch, domain, handle).result
+}
+
+machine assign(
+    column: @mutable |db|::DynamicBuffer<|facts|::Mapping>,
+    handle: u32,
+    value: |facts|::Mapping
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = handle as u64;
+    let grown: bool8 = slot > 0u64 && |db|::ensure_len_zeroed_in_place::<|facts|::Mapping>(column, slot);
+    let rows: @mutable [|facts|::Mapping] = |db|::as_mut_slice::<|facts|::Mapping>(column);
+    let outcome: bool8 = match grown && slot > 0u64 && slot <= rows.length {
+        false -> false,
+        true -> {
+            rows[slot - 1u64] = value;
+            true
+        }
+    };
+    outcome
+}
+
+public machine mark(
+    scratch: @mutable |facts|::KnownScratch,
+    term: |facts|::Term,
+    replacement: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let value: |facts|::Mapping = |facts|::Mapping { epoch: scratch.epoch, result: replacement };
+    transition {
+        term.domain == |facts|::PROPOSITION -> assign(@mutable scratch.prop_map, term.handle, value),
+        term.domain == |facts|::SCALAR -> assign(@mutable scratch.scalar_map, term.handle, value),
+        term.domain == |facts|::MATH -> assign(@mutable scratch.math_map, term.handle, value),
+        term.domain == |facts|::IDENTITY_OPERAND -> assign(@mutable scratch.operand_map, term.handle, value),
+        _ -> false
+    }
+}
+
+public machine record(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    source: u32,
+    derived: u32,
+    start: u64,
+    length: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let original: |facts|::Fact = |facts|::at(@$context, source);
+    let consequence: |facts|::Fact = |facts|::at(@$context, derived);
+    let original_prop: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, original.proposition);
+    let result_prop: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, consequence.proposition);
+    original_prop.found && result_prop.found && start <= context.dependencies.length && length <= context.dependencies.length - start && |db|::push_in_place::<|facts|::Normalization>(
+        @mutable context.normalizations,
+        |facts|::Normalization {
+            source: source,
+            result: derived,
+            start: start,
+            length: length
+        }
+    )
 }

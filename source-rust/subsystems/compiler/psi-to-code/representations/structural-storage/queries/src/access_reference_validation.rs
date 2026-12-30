@@ -92,11 +92,7 @@ pub fn borrowed_view_formation(
         .access_lifecycles()
         .iter()
         .find(|plan| plan.boundary == declaration.id)?;
-    // Vacant and resident roles belong to owning/resident lifecycles, not pure borrowed views.
-    if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
-        || plan.storage.vacant.is_some()
-        || plan.storage.resident.is_some()
-    {
+    if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View {
         return None;
     }
     let (path, carrier) =

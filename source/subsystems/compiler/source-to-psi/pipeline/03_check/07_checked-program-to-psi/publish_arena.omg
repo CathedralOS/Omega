@@ -5,6 +5,7 @@
 use {compiler_foundation}/native_bindings.omg as build_bindings;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
+use {psi_artifact_codec}/integer_evidence.omg as evidence;
 use {psi_artifact_codec}/publication/arena_types.omg as at;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
 use {psi_artifact_codec}/publication/machines/encoding/machine_signatures.omg;
@@ -3188,6 +3189,10 @@ public data ScratchBytesGroup [linear] {
     pub_bytes: |dyn|::DynamicBuffer<u8>;
     encode_arena: |dyn|::DynamicBuffer<u8>;
     scalar_req_buf: |dyn|::DynamicBuffer<u8>;
+    contract_require_pool: |dyn|::DynamicBuffer<u8>;
+    contract_require_starts: |dyn|::DynamicBuffer<u64>;
+    contract_require_lengths: |dyn|::DynamicBuffer<u64>;
+    contract_require_order: |dyn|::DynamicBuffer<u64>;
     dfs_visits: |dyn|::DynamicBuffer<|canon|::DfsVisit>;
     sorted_service_ids: |dyn|::DynamicBuffer<u32>;
     wire_routes: |dyn|::DynamicBuffer<|at|::EstablishmentRouteWire>;
@@ -3270,17 +3275,83 @@ machine create_bytes(
                                                                     ScratchBytesGroupOutcome::Failed
                                                                 },
                                                                 |dyn|::CreateOutcome::Ok { buffer as v_wire_routes } ->
-                                                                    ScratchBytesGroupOutcome::Ok {
-                                                                        group: ScratchBytesGroup {
-                                                                            meta_bytes: move v_meta_bytes,
-                                                                            evidence_bytes: move v_evidence_bytes,
-                                                                            pub_bytes: move v_pub_bytes,
-                                                                            encode_arena: move v_encode_arena,
-                                                                            scalar_req_buf: move v_scalar_req_buf,
-                                                                            dfs_visits: move v_dfs_visits,
-                                                                            sorted_service_ids: move v_sorted_service_ids,
-                                                                            wire_routes: move v_wire_routes
-                                                                        }
+                                                                    match |dyn|::allocate::<u8>(0u64) {
+                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                            |dyn|::release::<|at|::EstablishmentRouteWire>(move v_wire_routes);
+                                                                            |dyn|::release::<u32>(move v_sorted_service_ids);
+                                                                            |dyn|::release::<|canon|::DfsVisit>(move v_dfs_visits);
+                                                                            |dyn|::release::<u8>(move v_scalar_req_buf);
+                                                                            |dyn|::release::<u8>(move v_encode_arena);
+                                                                            |dyn|::release::<u8>(move v_pub_bytes);
+                                                                            |dyn|::release::<u8>(move v_evidence_bytes);
+                                                                            |dyn|::release::<u8>(move v_meta_bytes);
+                                                                            ScratchBytesGroupOutcome::Failed
+                                                                        },
+                                                                        |dyn|::CreateOutcome::Ok { buffer as v_contract_require_pool } ->
+                                                                            match |dyn|::allocate::<u64>(0u64) {
+                                                                                |dyn|::CreateOutcome::Failed -> {
+                                                                                    |dyn|::release::<u8>(move v_contract_require_pool);
+                                                                                    |dyn|::release::<|at|::EstablishmentRouteWire>(move v_wire_routes);
+                                                                                    |dyn|::release::<u32>(move v_sorted_service_ids);
+                                                                                    |dyn|::release::<|canon|::DfsVisit>(move v_dfs_visits);
+                                                                                    |dyn|::release::<u8>(move v_scalar_req_buf);
+                                                                                    |dyn|::release::<u8>(move v_encode_arena);
+                                                                                    |dyn|::release::<u8>(move v_pub_bytes);
+                                                                                    |dyn|::release::<u8>(move v_evidence_bytes);
+                                                                                    |dyn|::release::<u8>(move v_meta_bytes);
+                                                                                    ScratchBytesGroupOutcome::Failed
+                                                                                },
+                                                                                |dyn|::CreateOutcome::Ok { buffer as v_contract_require_starts } ->
+                                                                                    match |dyn|::allocate::<u64>(0u64) {
+                                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                                            |dyn|::release::<u64>(move v_contract_require_starts);
+                                                                                            |dyn|::release::<u8>(move v_contract_require_pool);
+                                                                                            |dyn|::release::<|at|::EstablishmentRouteWire>(move v_wire_routes);
+                                                                                            |dyn|::release::<u32>(move v_sorted_service_ids);
+                                                                                            |dyn|::release::<|canon|::DfsVisit>(move v_dfs_visits);
+                                                                                            |dyn|::release::<u8>(move v_scalar_req_buf);
+                                                                                            |dyn|::release::<u8>(move v_encode_arena);
+                                                                                            |dyn|::release::<u8>(move v_pub_bytes);
+                                                                                            |dyn|::release::<u8>(move v_evidence_bytes);
+                                                                                            |dyn|::release::<u8>(move v_meta_bytes);
+                                                                                            ScratchBytesGroupOutcome::Failed
+                                                                                        },
+                                                                                        |dyn|::CreateOutcome::Ok { buffer as v_contract_require_lengths } ->
+                                                                                            match |dyn|::allocate::<u64>(0u64) {
+                                                                                                |dyn|::CreateOutcome::Failed -> {
+                                                                                                    |dyn|::release::<u64>(move v_contract_require_lengths);
+                                                                                                    |dyn|::release::<u64>(move v_contract_require_starts);
+                                                                                                    |dyn|::release::<u8>(move v_contract_require_pool);
+                                                                                                    |dyn|::release::<|at|::EstablishmentRouteWire>(move v_wire_routes);
+                                                                                                    |dyn|::release::<u32>(move v_sorted_service_ids);
+                                                                                                    |dyn|::release::<|canon|::DfsVisit>(move v_dfs_visits);
+                                                                                                    |dyn|::release::<u8>(move v_scalar_req_buf);
+                                                                                                    |dyn|::release::<u8>(move v_encode_arena);
+                                                                                                    |dyn|::release::<u8>(move v_pub_bytes);
+                                                                                                    |dyn|::release::<u8>(move v_evidence_bytes);
+                                                                                                    |dyn|::release::<u8>(move v_meta_bytes);
+                                                                                                    ScratchBytesGroupOutcome::Failed
+                                                                                                },
+                                                                                                |dyn|::CreateOutcome::Ok { buffer as v_contract_require_order } ->
+                                                                                                    ScratchBytesGroupOutcome::Ok {
+                                                                                                        group: ScratchBytesGroup {
+                                                                                                            meta_bytes: move v_meta_bytes,
+                                                                                                            evidence_bytes: move v_evidence_bytes,
+                                                                                                            pub_bytes: move v_pub_bytes,
+                                                                                                            encode_arena: move v_encode_arena,
+                                                                                                            scalar_req_buf: move v_scalar_req_buf,
+                                                                                                            dfs_visits: move v_dfs_visits,
+                                                                                                            sorted_service_ids: move v_sorted_service_ids,
+                                                                                                            wire_routes: move v_wire_routes,
+                                                                                                            contract_require_pool: move v_contract_require_pool,
+                                                                                                            contract_require_starts: move v_contract_require_starts,
+                                                                                                            contract_require_lengths: move v_contract_require_lengths,
+                                                                                                            contract_require_order: move v_contract_require_order
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
                                                                     }
                                                             }
                                                     }
@@ -3304,6 +3375,10 @@ machine release_bytes(
         pub_bytes,
         encode_arena,
         scalar_req_buf,
+        contract_require_pool,
+        contract_require_starts,
+        contract_require_lengths,
+        contract_require_order,
         dfs_visits,
         sorted_service_ids,
         wire_routes
@@ -3311,6 +3386,10 @@ machine release_bytes(
     |dyn|::release::<|at|::EstablishmentRouteWire>(move wire_routes);
     |dyn|::release::<u32>(move sorted_service_ids);
     |dyn|::release::<|canon|::DfsVisit>(move dfs_visits);
+    |dyn|::release::<u64>(move contract_require_order);
+    |dyn|::release::<u64>(move contract_require_lengths);
+    |dyn|::release::<u64>(move contract_require_starts);
+    |dyn|::release::<u8>(move contract_require_pool);
     |dyn|::release::<u8>(move scalar_req_buf);
     |dyn|::release::<u8>(move encode_arena);
     |dyn|::release::<u8>(move pub_bytes);
@@ -4989,7 +5068,7 @@ public data ScratchSizing [copy] {
     evidence_bytes: u64;
     pub_bytes: u64;
     encode_arena: u64;
-    scalar_req: u64;
+    contract_requirements: u64;
     contract_env: u64;
 }
 
@@ -5134,7 +5213,7 @@ public machine scratch_sizing_for_input(
         evidence_bytes: evidence_bytes,
         pub_bytes: pub_bytes,
         encode_arena: encode_arena,
-        scalar_req: clamp_shift(8192u64, scale_shift),
+        contract_requirements: state.contract_require_count,
         contract_env: clamp_shift(max_u64(params +| 256u64, 256u64), scale_shift)
     }
 }
@@ -5330,13 +5409,20 @@ machine ensure_sc_bytes(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
+    let pool_bytes: u64 = sz.contract_requirements *| |evidence|::SCALAR_CONTRACT_PROP_BYTE_BOUND;
     ensure_scratch_len_zeroed::<u8>(@mutable group.meta_bytes, sz.meta_bytes) && ensure_scratch_len_zeroed::<u8>(
         @mutable group.evidence_bytes,
         sz.evidence_bytes
     ) && ensure_scratch_len_zeroed::<u8>(@mutable group.pub_bytes, sz.pub_bytes) && ensure_scratch_len_zeroed::<u8>(
         @mutable group.encode_arena,
         sz.encode_arena
-    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.scalar_req_buf, sz.scalar_req) && ensure_scratch_len_zeroed::<|canon|::DfsVisit>(
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.scalar_req_buf, pool_bytes +| 4u64) && ensure_scratch_len_zeroed::<u8>(
+        @mutable group.contract_require_pool,
+        pool_bytes
+    ) && ensure_scratch_len_zeroed::<u64>(@mutable group.contract_require_starts, sz.contract_requirements) && ensure_scratch_len_zeroed::<u64>(
+        @mutable group.contract_require_lengths,
+        sz.contract_requirements
+    ) && ensure_scratch_len_zeroed::<u64>(@mutable group.contract_require_order, sz.contract_requirements) && ensure_scratch_len_zeroed::<|canon|::DfsVisit>(
         @mutable group.dfs_visits,
         sz.services
     ) && ensure_scratch_len_zeroed::<u32>(@mutable group.sorted_service_ids, sz.services) && ensure_scratch_len_zeroed::<|at|::EstablishmentRouteWire>(
@@ -5851,6 +5937,10 @@ public machine bind_scratch<'storage>(
         wire_domains: |dyn|::as_mut_slice::<|at|::BoundaryDomainReqWire>(@mutable arena.tmp.wire_domains),
         wire_struct_params: |dyn|::as_mut_slice::<|at|::BoundaryStructuralParamWire>(@mutable arena.tmp.wire_struct_params),
         scalar_req_buf: |dyn|::as_mut_slice::<u8>(@mutable arena.bytes.scalar_req_buf),
+        contract_require_pool: |dyn|::as_mut_slice::<u8>(@mutable arena.bytes.contract_require_pool),
+        contract_require_starts: |dyn|::as_mut_slice::<u64>(@mutable arena.bytes.contract_require_starts),
+        contract_require_lengths: |dyn|::as_mut_slice::<u64>(@mutable arena.bytes.contract_require_lengths),
+        contract_require_order: |dyn|::as_mut_slice::<u64>(@mutable arena.bytes.contract_require_order),
         structural_args_tmp: |dyn|::as_mut_slice::<|at|::StructuralArgument>(@mutable arena.tmp.structural_args_tmp),
         block_indegree: |dyn|::as_mut_slice::<u16>(@mutable arena.tmp.block_indegree),
         block_peeled: |dyn|::as_mut_slice::<bool8>(@mutable arena.tmp.block_peeled),

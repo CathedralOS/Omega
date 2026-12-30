@@ -1,3 +1,18 @@
+// Entry points for the symbolic prover are prove_wave, symbolic_prove_under
+// and prove_prepared. The Cell entry point above InlineValueBits keeps
+// discharge/verification.omg callable until the Stage 06 facade switches.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/known.omg;
+use {stage06_proof_known}/assembly.omg;
+use {stage06_proof_known}/value_rows.omg;
+use {stage06_proof_known}/transport.omg as substitution;
+use {lowered_program_names}/proofs/symbolic_tables.omg as wave;
+use value_uses.omg as uses;
 use fact_tables.omg as tables;
 use translation.omg as graph;
 use structural.omg;
@@ -223,4 +238,2431 @@ machine walk(
         }
     };
     outcome
+}
+
+// This limits one propagation batch. Further units start another batch.
+public const UNIT_SPLIT_BATCH_LIMIT: u64 = 16u64;
+
+// The inline storage covers 1,024 dense value positions without reserving
+// pages. Larger domains have a growable word column. A value outside the
+// chosen domain keeps its full ID and cannot alias a dense value.
+public data InlineValueBits [linear] {
+    base: u64;
+    dense_len: u64;
+    words_len: u64;
+    used_lo: u64;
+    used_hi: u64;
+    inline_words: [u64; 16];
+    spill: |db|::DynamicBuffer<u64>;
+    out_of_range: |db|::DynamicBuffer<u64>;
+    valid: bool8;
+}
+
+public machine create_value_bits(
+) -> InlineValueBits
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    InlineValueBits {
+        spill: |facts|::empty::<u64>(),
+        out_of_range: |facts|::empty::<u64>(),
+        ..
+    }
+}
+
+public machine release_value_bits(
+    bits: InlineValueBits
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        base as _,
+        dense_len as _,
+        words_len as _,
+        used_lo as _,
+        used_hi as _,
+        inline_words as _,
+        spill,
+        out_of_range,
+        valid as _
+    } = move bits;
+    |db|::release::<u64>(move spill);
+    |db|::release::<u64>(move out_of_range);
+}
+
+machine clear_words(
+    words: @mutable [u64],
+    first: u64,
+    end: u64
+)
+    terminates by end
+{
+    match first < end && end <= words.length {
+        true -> {
+            words[end - 1u64] = 0u64;
+        },
+        false -> {}
+    };
+    transition {
+        first >= end || end > words.length -> {},
+        _ -> clear_words(words, first, end - 1u64)
+    }
+}
+
+public machine clear_value_bits(
+    bits: @mutable InlineValueBits
+) {
+    let first: u64 = bits.used_lo;
+    let end: u64 = bits.used_hi;
+    match bits.words_len <= 16u64 {
+        true -> clear_words(@mutable bits.inline_words[..], first, end),
+        false -> clear_words(|db|::as_mut_slice::<u64>(@mutable bits.spill), first, end)
+    };
+    |db|::clear::<u64>(@mutable bits.out_of_range);
+    bits.used_lo = bits.words_len;
+    bits.used_hi = 0u64;
+}
+
+public machine reset_value_bits(
+    bits: @mutable InlineValueBits,
+    base: u64,
+    dense_len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    clear_value_bits(bits);
+    let tail: u64 = match (dense_len & 63u64) == 0u64 {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let count: u64 = (dense_len >> 6u64) +| tail;
+    let ready: bool8 = count <= 16u64 || |db|::ensure_len_zeroed_in_place::<u64>(@mutable bits.spill, count);
+    bits.base = base;
+    bits.dense_len = dense_len;
+    bits.words_len = count;
+    bits.used_lo = count;
+    bits.valid = ready;
+    ready
+}
+
+machine read_word(
+    bits: @InlineValueBits,
+    index: u64
+) -> u64 {
+    let words: @[u64] = |db|::as_slice::<u64>(@bits.spill);
+    transition {
+        index >= bits.words_len -> 0u64,
+        bits.words_len <= 16u64 && index < 16u64 -> bits.inline_words[index],
+        bits.words_len > 16u64 && index < words.length -> words[index],
+        _ -> 0u64
+    }
+}
+
+machine set_bit(
+    bits: @mutable InlineValueBits,
+    index: u64,
+    mask: u64
+) -> bool8 {
+    let words: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable bits.spill);
+    let ok: bool8 = match {
+        index >= bits.words_len -> false,
+        bits.words_len <= 16u64 && index < 16u64 -> {
+            bits.inline_words[index] = bits.inline_words[index] | mask;
+            true
+        },
+        bits.words_len > 16u64 && index < words.length -> {
+            words[index] = words[index] | mask;
+            true
+        },
+        _ -> false
+    };
+    match ok && index < bits.used_lo {
+        true -> {
+            bits.used_lo = index;
+        },
+        false -> {}
+    };
+    match ok && index >= bits.used_hi {
+        true -> {
+            bits.used_hi = index +| 1u64;
+        },
+        false -> {}
+    };
+    ok
+}
+
+machine has_id(
+    ids: @[u64],
+    value: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || remaining > ids.length -> false,
+        ids[remaining - 1u64] == value -> true,
+        _ -> has_id(ids, value, remaining - 1u64)
+    }
+}
+
+public machine contains_value(
+    bits: @InlineValueBits,
+    value: u64
+) -> bool8 {
+    let offset: u64 = value -| bits.base;
+    let index: u64 = offset >> 6u64;
+    let mask: u64 = 1u64 << (offset & 63u64);
+    let found: bool8 = match {
+        !bits.valid -> false,
+        value < bits.base || offset >= bits.dense_len -> has_id(|db|::as_slice::<u64>(@bits.out_of_range), value, bits.out_of_range.length),
+        index < bits.used_lo || index >= bits.used_hi -> false,
+        _ -> (read_word(bits, index) & mask) != 0u64
+    };
+    found
+}
+
+// True denotes a newly inserted value. The separate validity bit
+// distinguishes a duplicate from a failed allocation.
+public machine insert_value(
+    bits: @mutable InlineValueBits,
+    value: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let offset: u64 = value -| bits.base;
+    let present: bool8 = contains_value(@$bits, value);
+    let inserted: bool8 = match {
+        !bits.valid || present -> false,
+        value < bits.base || offset >= bits.dense_len -> |db|::push_in_place::<u64>(@mutable bits.out_of_range, value),
+        _ -> set_bit(bits, offset >> 6u64, 1u64 << (offset & 63u64))
+    };
+    bits.valid = bits.valid && (inserted || present);
+    inserted
+}
+
+machine bit_count(
+    word: u64
+) -> u64 {
+    let pairs: u64 = word -% ((word >> 1u64) & 0x5555_5555_5555_5555u64);
+    let fours: u64 = (pairs & 0x3333_3333_3333_3333u64) +% ((pairs >> 2u64) & 0x3333_3333_3333_3333u64);
+    let bytes: u64 = (fours +% (fours >> 4u64)) & 0x0F0F_0F0F_0F0F_0F0Fu64;
+    (bytes *% 0x0101_0101_0101_0101u64) >> 56u64
+}
+
+machine shared_words(
+    left: @InlineValueBits,
+    right: @InlineValueBits,
+    first: u64,
+    end: u64,
+    count: u64,
+    stop: u64
+) -> u64
+    terminates by end
+{
+    let shared: u64 = match first < end {
+        true -> read_word(left, end - 1u64) & read_word(right, end - 1u64),
+        false -> 0u64
+    };
+    let total: u64 = count +| bit_count(shared);
+    transition {
+        first >= end || total >= stop -> total,
+        _ -> shared_words(left, right, first, end - 1u64, total, stop)
+    }
+}
+
+machine shared_ids(
+    ids: @[u64],
+    right: @InlineValueBits,
+    remaining: u64,
+    count: u64,
+    stop: u64
+) -> u64
+    terminates by remaining
+{
+    let member: bool8 = remaining > 0u64 && remaining <= ids.length && contains_value(right, ids[remaining - 1u64]);
+    let total: u64 = match member {
+        true -> count +| 1u64,
+        false -> count
+    };
+    transition {
+        remaining == 0u64 || remaining > ids.length || total >= stop -> total,
+        _ -> shared_ids(ids, right, remaining - 1u64, total, stop)
+    }
+}
+
+machine shared_values(
+    left: @InlineValueBits,
+    right: @InlineValueBits,
+    stop: u64
+) -> u64 {
+    let first: u64 = match left.used_lo > right.used_lo {
+        true -> left.used_lo,
+        false -> right.used_lo
+    };
+    let end: u64 = match left.used_hi < right.used_hi {
+        true -> left.used_hi,
+        false -> right.used_hi
+    };
+    let compatible: bool8 = left.valid && right.valid && left.base == right.base && left.dense_len == right.dense_len;
+    let count: u64 = match compatible && first < end {
+        true -> shared_words(left, right, first, end, 0u64, stop),
+        false -> 0u64
+    };
+    let outcome: u64 = match compatible && count < stop && left.out_of_range.length != 0u64 && right.out_of_range.length != 0u64 {
+        true -> shared_ids(|db|::as_slice::<u64>(@left.out_of_range), right, left.out_of_range.length, count, stop),
+        false -> count
+    };
+    outcome
+}
+
+public machine intersects(
+    left: @InlineValueBits,
+    right: @InlineValueBits
+) -> bool8 {
+    shared_values(left, right, 1u64) != 0u64
+}
+
+public machine intersection_count(
+    left: @InlineValueBits,
+    right: @InlineValueBits
+) -> u64 {
+    shared_values(left, right, 18446744073709551615u64)
+}
+
+// Most goals mention a handful of subjects. Keep the first eight IDs
+// directly and promote only when a ninth distinct value is encountered.
+public data SubjectBits [linear] {
+    small: [u64; 8];
+    count: u64;
+    dense_len: u64;
+    promoted: bool8;
+    bits: InlineValueBits;
+    terms: |db|::DynamicBuffer<u32>;
+}
+
+public machine create_subject_bits(
+) -> SubjectBits
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    SubjectBits { bits: create_value_bits(), terms: |facts|::empty::<u32>(), .. }
+}
+
+public machine release_subject_bits(
+    owned: SubjectBits
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        small as _,
+        count as _,
+        dense_len as _,
+        promoted as _,
+        bits,
+        terms
+    } = move owned;
+    release_value_bits(move bits);
+    |db|::release::<u32>(move terms);
+}
+
+machine clear_subjects(
+    subjects: @mutable SubjectBits,
+    dense_len: u64
+) {
+    clear_value_bits(@mutable subjects.bits);
+    subjects.count = 0u64;
+    subjects.dense_len = dense_len;
+    subjects.promoted = false;
+    |db|::clear::<u32>(@mutable subjects.terms);
+}
+
+machine promote(
+    bits: @mutable InlineValueBits,
+    small: @[u64],
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let ok: bool8 = remaining > 0u64 && remaining <= small.length && insert_value(bits, small[remaining - 1u64]);
+    transition {
+        remaining == 0u64 -> true,
+        !ok -> false,
+        _ -> promote(bits, small, remaining - 1u64)
+    }
+}
+
+public machine subject_present(
+    subjects: @SubjectBits,
+    value: u64
+) -> bool8 {
+    transition subjects.promoted {
+        true -> contains_value(@subjects.bits, value),
+        false -> has_id(@subjects.small[..], value, subjects.count)
+    }
+}
+
+public machine insert_subject(
+    subjects: @mutable SubjectBits,
+    value: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let count: u64 = subjects.count;
+    let added: bool8 = match {
+        subjects.promoted -> insert_value(@mutable subjects.bits, value),
+        has_id(@subjects.small[..], value, count) -> false,
+        count < 8u64 -> {
+            subjects.small[count] = value;
+            subjects.count = count + 1u64;
+            true
+        },
+        _ -> {
+            let ready: bool8 = reset_value_bits(@mutable subjects.bits, 0u64, subjects.dense_len) && promote(@mutable subjects.bits, @subjects.small[..], count);
+            subjects.promoted = ready;
+            ready && insert_value(@mutable subjects.bits, value)
+        }
+    };
+    added
+}
+
+machine count_small(
+    ids: @[u64],
+    right: @SubjectBits,
+    remaining: u64,
+    total: u64
+) -> u64
+    terminates by remaining
+{
+    let shared: bool8 = remaining > 0u64 && remaining <= ids.length && subject_present(right, ids[remaining - 1u64]);
+    let next: u64 = match shared {
+        true -> total +| 1u64,
+        false -> total
+    };
+    transition {
+        remaining == 0u64 || remaining > ids.length -> total,
+        _ -> count_small(ids, right, remaining - 1u64, next)
+    }
+}
+
+machine has_term(
+    terms: @[u32],
+    term: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || remaining > terms.length -> false,
+        terms[remaining - 1u64] == term -> true,
+        _ -> has_term(terms, term, remaining - 1u64)
+    }
+}
+
+machine shared_terms(
+    terms: @[u32],
+    other: @[u32],
+    remaining: u64,
+    total: u64
+) -> u64
+    terminates by remaining
+{
+    let shared: bool8 = remaining != 0u64 && remaining <= terms.length && has_term(other, terms[remaining - 1u64], other.length);
+    let next: u64 = match shared {
+        true -> total +| 1u64,
+        false -> total
+    };
+    transition {
+        remaining == 0u64 || remaining > terms.length -> total,
+        _ -> shared_terms(terms, other, remaining - 1u64, next)
+    }
+}
+
+public machine subject_coverage(
+    left: @SubjectBits,
+    right: @SubjectBits
+) -> u64 {
+    let values: u64 = match {
+        !left.promoted -> count_small(@left.small[..], right, left.count, 0u64),
+        !right.promoted -> count_small(@right.small[..], left, right.count, 0u64),
+        _ -> intersection_count(@left.bits, @right.bits)
+    };
+    shared_terms(|db|::as_slice::<u32>(@left.terms), |db|::as_slice::<u32>(@right.terms), left.terms.length, values)
+}
+
+public data SubjectScratch [linear] {
+    domain_ready: bool8;
+    members: |db|::DynamicBuffer<u64>;
+    dependencies: |db|::DynamicBuffer<u32>;
+    observed: |db|::DynamicBuffer<|uses|::ValueUse>;
+    relevant: SubjectBits;
+    candidate: SubjectBits;
+    direct: SubjectBits;
+    enclosing: SubjectBits;
+}
+
+public machine create_subject_scratch(
+) -> SubjectScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    SubjectScratch {
+        domain_ready: false,
+        members: |facts|::empty::<u64>(),
+        dependencies: |facts|::empty::<u32>(),
+        observed: |facts|::empty::<|uses|::ValueUse>(),
+        relevant: create_subject_bits(),
+        candidate: create_subject_bits(),
+        direct: create_subject_bits(),
+        enclosing: create_subject_bits()
+    }
+}
+
+public machine release_subject_scratch(
+    owned: SubjectScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        domain_ready as _,
+        members,
+        dependencies,
+        observed,
+        relevant,
+        candidate,
+        direct,
+        enclosing
+    } = move owned;
+    |db|::release::<u64>(move members);
+    |db|::release::<u32>(move dependencies);
+    |db|::release::<|uses|::ValueUse>(move observed);
+    release_subject_bits(move relevant);
+    release_subject_bits(move candidate);
+    release_subject_bits(move direct);
+    release_subject_bits(move enclosing);
+}
+
+machine gather_terms(
+    terms: @[|facts|::Term],
+    subjects: @mutable SubjectBits,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let next: |facts|::Term = match remaining > 0u64 && remaining <= terms.length {
+        true -> terms[remaining - 1u64],
+        false -> |facts|::Term { .. }
+    };
+    // Scalar IDs start at one. Zero groups CPU feature propositions.
+    let handle: u32 = match next.domain == |facts|::PROPOSITION {
+        true -> 0u32,
+        false -> next.handle
+    };
+    let ready: bool8 = remaining > 0u64 && (has_term(|db|::as_slice::<u32>(@subjects.terms), handle, subjects.terms.length) || |db|::push_in_place::<u32>(
+        @mutable subjects.terms,
+        handle
+    ));
+    transition {
+        remaining == 0u64 -> true,
+        remaining > terms.length || !ready -> false,
+        _ -> gather_terms(terms, subjects, remaining - 1u64)
+    }
+}
+
+machine gather_subjects(
+    members: @|db|::DynamicBuffer<u64>,
+    observed: @[|uses|::ValueUse],
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    subjects: @mutable SubjectBits,
+    position: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires position <= observed.length
+    terminates by observed.length - position
+{
+    let ok: bool8 = match position < observed.length {
+        false -> false,
+        true -> {
+            let item: |uses|::ValueUse = observed[position];
+            let dense: u64 = |value_rows|::arena_value_index(members, item.value_id as u64);
+            let inserted: bool8 = dense < members.length && insert_subject(subjects, dense);
+            let stored: bool8 = dense < members.length && (inserted || subject_present(@$subjects, dense));
+            stored && (!inserted || item.scalar == 0u32 || |db|::push_in_place::<u32>(pending, item.scalar))
+        }
+    };
+    transition {
+        position == observed.length -> true,
+        !ok -> false,
+        _ -> gather_subjects(members, observed, pending, subjects, position + 1u64)
+    }
+}
+
+machine expand_definition_closure(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    query: @mutable |facts|::KnownScratch,
+    members: @|db|::DynamicBuffer<u64>,
+    observed: @mutable |db|::DynamicBuffer<|uses|::ValueUse>,
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    subjects: @mutable SubjectBits,
+    position: u64,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let done: bool8 = position >= pending.length;
+    let subject: u32 = |facts|::get(@$pending, position);
+    let selected: |facts|::Definition = |facts|::definition(context, subject);
+    let equation: u32 = match selected.equation == 0u32 {
+        true -> selected.arrival,
+        false -> selected.equation
+    };
+    let definition: u32 = |substitution|::rhs(storage, context, subject, equation);
+    let term: |facts|::Term = |facts|::Term { domain: |facts|::SCALAR, handle: definition };
+    let complete: bool8 = equation == 0u32 || (definition != 0u32 && |uses|::collect(storage, query, observed, term) && gather_terms(
+        |db|::as_slice::<|facts|::Term>(@query.changed),
+        subjects,
+        query.changed.length
+    ) && gather_subjects(members, |db|::as_slice::<|uses|::ValueUse>(@$observed), pending, subjects, 0u64));
+    transition {
+        done -> true,
+        !complete || remaining == 0u64 -> false,
+        _ -> expand_definition_closure(storage, context, query, members, observed, pending, subjects, position +| 1u64, remaining - 1u64)
+    }
+}
+
+public machine definition_closure(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    query: @mutable |facts|::KnownScratch,
+    members: @|db|::DynamicBuffer<u64>,
+    observed: @mutable |db|::DynamicBuffer<|uses|::ValueUse>,
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    subjects: @mutable SubjectBits,
+    proposition: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    clear_subjects(subjects, members.length);
+    |db|::clear::<u32>(pending);
+    |uses|::collect_proposition(storage, query, observed, proposition) && gather_terms(
+        |db|::as_slice::<|facts|::Term>(@query.changed),
+        subjects,
+        query.changed.length
+    ) && gather_subjects(members, |db|::as_slice::<|uses|::ValueUse>(@$observed), pending, subjects, 0u64) && expand_definition_closure(
+        storage,
+        context,
+        query,
+        members,
+        observed,
+        pending,
+        subjects,
+        0u64,
+        members.length
+    )
+}
+
+machine trim_subjects(
+    subjects: @mutable SubjectBits
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_subjects(subjects, 0u64);
+    |facts|::trim_column::<u32>(@mutable subjects.terms, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable subjects.bits.spill, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable subjects.bits.out_of_range, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    subjects.bits.words_len = 0u64;
+    subjects.bits.used_lo = 0u64;
+    subjects.bits.valid = false;
+}
+
+machine trim_subject_scratch(
+    subjects: @mutable SubjectScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    trim_subjects(@mutable subjects.direct);
+    trim_subjects(@mutable subjects.enclosing);
+    trim_subjects(@mutable subjects.relevant);
+    trim_subjects(@mutable subjects.candidate);
+    |facts|::trim_column::<u64>(@mutable subjects.members, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable subjects.dependencies, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|uses|::ValueUse>(@mutable subjects.observed, |tables|::PROVER_RETAINED_EXACT_TRIM);
+}
+
+// A successful frame appends one postorder step. All handles exposed
+// here belong to the arena. Branch-local fact positions expire on rewind.
+public data ProofStep [copy] {
+    rule: u8;
+    goal: u32;
+    assumption: u32;
+    source: u32;
+    child_start: u64;
+}
+
+public data SearchOptions [copy] {
+    mode: u64;
+    steps: u64;
+    combinations: u64;
+    case_subject: u32;
+}
+
+public machine default_options(
+) -> SearchOptions {
+    SearchOptions {
+        mode: |tables|::MODE_FULL,
+        steps: |tables|::PROOF_STEP_BUDGET,
+        combinations: CASE_COMBINATION_BUDGET,
+        ..
+    }
+}
+
+public data SearchResult [copy] {
+    valid: bool8;
+    proved: bool8;
+    exhausted: bool8;
+    steps: u64;
+    peak_stack: u64;
+    branches: u64;
+    units: u64;
+    batches: u64;
+    reused_probes: u64;
+    conflicts: u64;
+    shared_splits: u64;
+}
+
+public data Arm [copy] {
+    proposition: u32;
+    refuted: bool8;
+}
+
+const ENTER_GOAL: u8 = 1u8;
+const AFTER_REDUCTION: u8 = 2u8;
+const NEXT_PART: u8 = 3u8;
+const AFTER_PART: u8 = 4u8;
+const TRY_IMPLICATION: u8 = 5u8;
+const AFTER_IMPLICATION: u8 = 6u8;
+const SELECT_SPLIT: u8 = 7u8;
+const NEXT_CASE: u8 = 8u8;
+const AFTER_CASE: u8 = 9u8;
+const AFTER_UNITS: u8 = 10u8;
+
+// A frame owns the fact suffix introduced on its incoming edge. Its
+// parent retains any cut, arm probes and proofs shared by all siblings.
+public data SplitFrame [copy] {
+    goal: u32;
+    phase: u8;
+    assumption: u32;
+    parent: |assembly|::IncrementalBranchState;
+    parent_scope: u64;
+    previous: u32;
+    fact_count: u64;
+    cut_count: u64;
+    proof_start: u64;
+    arm_start: u64;
+    probe_mark: u64;
+    cases_before: u64;
+    source: u32;
+    next: u32;
+    rule: u8;
+    all: bool8;
+    shared: bool8;
+    was_exhausted: bool8;
+}
+
+public data SearchScratch [linear] {
+    stack: |db|::DynamicBuffer<SplitFrame>;
+    active: |db|::DynamicBuffer<u32>;
+    proofs: |db|::DynamicBuffer<ProofStep>;
+    arms: |db|::DynamicBuffer<Arm>;
+    probe: |db|::DynamicBuffer<Arm>;
+    units: |db|::DynamicBuffer<u32>;
+    non_units: |db|::DynamicBuffer<u32>;
+    unit_changes: |db|::DynamicBuffer<u32>;
+    checking: |tables|::CheckingScratch;
+    orders: |graph|::OrderScratch;
+    subjects: SubjectScratch;
+    outcome: SearchResult;
+    base: u64;
+    remaining_cases: u64;
+    falsehood: u32;
+    last_success: bool8;
+}
+
+public machine create_search_scratch(
+) -> SearchScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    SearchScratch {
+        stack: |facts|::empty::<SplitFrame>(),
+        active: |facts|::empty::<u32>(),
+        proofs: |facts|::empty::<ProofStep>(),
+        arms: |facts|::empty::<Arm>(),
+        probe: |facts|::empty::<Arm>(),
+        units: |facts|::empty::<u32>(),
+        non_units: |facts|::empty::<u32>(),
+        unit_changes: |facts|::empty::<u32>(),
+        checking: |tables|::create_checking_scratch(),
+        orders: |graph|::create_order_scratch(),
+        subjects: create_subject_scratch(),
+        outcome: SearchResult { .. },
+        base: 0u64,
+        remaining_cases: 0u64,
+        falsehood: 0u32,
+        last_success: false
+    }
+}
+
+public machine release_search_scratch(
+    owned: SearchScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        stack,
+        active,
+        proofs,
+        arms,
+        probe,
+        units,
+        non_units,
+        unit_changes,
+        checking,
+        orders,
+        subjects,
+        outcome as _,
+        base as _,
+        remaining_cases as _,
+        falsehood as _,
+        last_success as _
+    } = move owned;
+    |tables|::release_checking_scratch(move checking);
+    |graph|::release_order_scratch(move orders);
+    release_subject_scratch(move subjects);
+    |db|::release::<SplitFrame>(move stack);
+    |db|::release::<u32>(move active);
+    |db|::release::<ProofStep>(move proofs);
+    |db|::release::<Arm>(move arms);
+    |db|::release::<Arm>(move probe);
+    |db|::release::<u32>(move units);
+    |db|::release::<u32>(move non_units);
+    |db|::release::<u32>(move unit_changes);
+}
+
+public machine clear_query(
+    storage: @mutable SearchScratch
+)
+    reaches none
+{
+    |db|::clear::<SplitFrame>(@mutable storage.stack);
+    |db|::clear::<u32>(@mutable storage.active);
+    |db|::clear::<ProofStep>(@mutable storage.proofs);
+    |db|::clear::<Arm>(@mutable storage.arms);
+    |db|::clear::<Arm>(@mutable storage.probe);
+    |db|::clear::<u32>(@mutable storage.units);
+    |db|::clear::<u32>(@mutable storage.non_units);
+    |db|::clear::<u32>(@mutable storage.unit_changes);
+
+    |graph|::clear_order_scratch(@mutable storage.orders);
+
+    storage.subjects.domain_ready = false;
+    storage.outcome = SearchResult { .. };
+    storage.base = 0u64;
+    storage.remaining_cases = 0u64;
+    storage.falsehood = 0u32;
+    storage.last_success = false;
+}
+
+public machine trim_search_scratch(
+    storage: @mutable SearchScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_query(storage);
+    |facts|::trim_column::<SplitFrame>(@mutable storage.stack, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.active, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<ProofStep>(@mutable storage.proofs, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<Arm>(@mutable storage.arms, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<Arm>(@mutable storage.probe, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.units, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.non_units, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.unit_changes, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |tables|::trim_checking_scratch(@mutable storage.checking);
+    |graph|::trim_order_scratch(@mutable storage.orders);
+    trim_subject_scratch(@mutable storage.subjects);
+}
+
+machine assumption_count(
+    rows: @[|facts|::Fact],
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let proof: |facts|::ProofCell = match remaining > 0u64 && remaining <= rows.length {
+        true -> rows[remaining - 1u64].proof,
+        false -> |facts|::ProofCell { .. }
+    };
+    transition {
+        remaining == 0u64 || remaining > rows.length -> 0u64,
+        proof.rule == |facts|::ASSUMPTION -> proof.ordinal as u64,
+        _ -> assumption_count(rows, remaining - 1u64)
+    }
+}
+
+machine frame_at(
+    scratch: @SearchScratch,
+    position: u64
+) -> SplitFrame {
+    let stack: @[SplitFrame] = |db|::as_slice::<SplitFrame>(@scratch.stack);
+    transition position > 0u64 && position <= stack.length {
+        true -> stack[position - 1u64],
+        false -> SplitFrame { .. }
+    }
+}
+
+machine resume_at(
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    phase: u8
+) -> bool8 {
+    let stack: @mutable [SplitFrame] = |db|::as_mut_slice::<SplitFrame>(@mutable scratch.stack);
+    let stored: bool8 = match stack.length > 0u64 {
+        false -> false,
+        true -> {
+            let top: u64 = stack.length - 1u64;
+            stack[top] = frame;
+            stack[top].phase = phase;
+            true
+        }
+    };
+    stored
+}
+
+machine add_assumptions(
+    storage: @mutable |arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    premises: @[u32],
+    base: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    premises.length == 0u64 || |assembly|::append_branch_premises(storage, @mutable check.context, @mutable check.worker.known, premises, base)
+}
+
+// Cache only unsuccessful refutation probes. A remembered result cannot
+// establish an arm or discard one. Each changed bit is logged for the
+// frame that owns the new facts, including invalidations of parent bits.
+machine toggle_probe(
+    scratch: @mutable SearchScratch,
+    index: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = index as u64;
+    let before: u32 = |facts|::get(@scratch.non_units, slot);
+    index != 0u32 && before <= 1u32 && |db|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.non_units, slot + 1u64) && |db|::push_in_place::<u32>(
+        @mutable scratch.unit_changes,
+        index
+    ) && |facts|::set(@mutable scratch.non_units, slot, 1u32 - before)
+}
+
+machine restore_probes(
+    states: @mutable |db|::DynamicBuffer<u32>,
+    changes: @[u32],
+    mark: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = match remaining > mark && remaining <= changes.length {
+        true -> changes[remaining - 1u64] as u64,
+        false -> 0u64
+    };
+    let state: u32 = |facts|::get(@$states, index);
+    let restored: bool8 = index != 0u64 && state <= 1u32 && |facts|::set(states, index, 1u32 - state);
+    transition {
+        remaining == mark -> true,
+        remaining == 0u64 || !restored -> false,
+        _ -> restore_probes(states, changes, mark, remaining - 1u64)
+    }
+}
+
+machine changed_subjects(
+    storage: @|arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    subjects: @mutable SubjectScratch,
+    first: u64,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let index: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let proposition: u32 = |facts|::at(@check.context, index).proposition;
+    let collected: bool8 = remaining > first && proposition != 0u32 && direct_subjects(
+        storage,
+        @mutable check.worker.known,
+        @subjects.members,
+        @mutable subjects.observed,
+        @mutable subjects.dependencies,
+        @mutable subjects.relevant,
+        proposition
+    );
+    transition {
+        remaining == first ->
+            expand_definition_closure(
+                storage,
+                @check.context,
+                @mutable check.worker.known,
+                @subjects.members,
+                @mutable subjects.observed,
+                @mutable subjects.dependencies,
+                @mutable subjects.relevant,
+                0u64,
+                subjects.members.length
+            ),
+        remaining == 0u64 || !collected -> false,
+        _ -> changed_subjects(storage, check, subjects, first, remaining - 1u64)
+    }
+}
+
+machine invalidate_probes(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let handle: u32 = |facts|::get(@scratch.checking.context.disjunctions, remaining -| 1u64);
+    let choice: u32 = |facts|::at(@scratch.checking.context, handle).proposition;
+    let cached: bool8 = remaining > 0u64 && |facts|::get(@scratch.non_units, handle as u64) != 0u32;
+    let collected: bool8 = cached && definition_closure(
+        storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @scratch.subjects.members,
+        @mutable scratch.subjects.observed,
+        @mutable scratch.subjects.dependencies,
+        @mutable scratch.subjects.candidate,
+        choice
+    );
+    let updated: bool8 = !cached || (collected && (subject_coverage(@scratch.subjects.candidate, @scratch.subjects.relevant) == 0u64 || toggle_probe(
+        scratch,
+        handle
+    )));
+    transition {
+        remaining == 0u64 -> true,
+        !updated -> false,
+        _ -> invalidate_probes(storage, scratch, remaining - 1u64)
+    }
+}
+
+machine inherit_unit_state(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    parent: |assembly|::IncrementalBranchState
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let count: u64 = scratch.checking.context.facts.length;
+    let needed: bool8 = count > parent.facts && scratch.unit_changes.length > 0u64;
+    let valid: bool8 = match needed {
+        false -> true,
+        true -> {
+            let size: u64 = scratch.subjects.members.length;
+            clear_subjects(@mutable scratch.subjects.relevant, size);
+            |db|::clear::<u32>(@mutable scratch.subjects.dependencies);
+            scratch.subjects.domain_ready && changed_subjects(storage, @mutable scratch.checking, @mutable scratch.subjects, parent.facts, count)
+                && invalidate_probes(storage, scratch, parent.disjunctions)
+        }
+    };
+    valid
+}
+
+// No goal can cite itself at the same point. A recursive occurrence
+// after adding premises is a distinct proof obligation.
+machine push_frame(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    goal: u32,
+    assumption: u32,
+    batch: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let before: u64 = scratch.stack.length;
+    let parent: |assembly|::IncrementalBranchState = |assembly|::branch_state(@scratch.checking.context, @scratch.checking.worker.known);
+    let previous: u32 = |facts|::get(@scratch.active, goal as u64);
+    let earlier: SplitFrame = frame_at(@$scratch, previous as u64);
+    let single: [u32; 1] = [assumption];
+    let introduced: bool8 = assumption != 0u32 && |facts|::find(@scratch.checking.context, assumption) == 0u32;
+    let count: u64 = match {
+        batch -> scratch.units.length,
+        introduced -> 1u64,
+        _ -> 0u64
+    };
+    let base: u64 = scratch.base;
+    let recorded: bool8 = match {
+        !parent.ready || goal == 0u32 || before >= 4294967295u64 || (batch && count == 0u64) -> false,
+        previous != 0u32 && count == 0u64 && earlier.fact_count == parent.facts -> {
+            scratch.last_success = false;
+            true
+        },
+        _ -> {
+            let ok: bool8 = match {
+                batch -> add_assumptions(storage, @mutable scratch.checking, |db|::as_slice::<u32>(@scratch.units), base),
+                introduced -> add_assumptions(storage, @mutable scratch.checking, @single[..], base),
+                _ -> count == 0u64
+            };
+            let frame: SplitFrame = SplitFrame {
+                goal: goal,
+                phase: ENTER_GOAL,
+                assumption: assumption,
+                parent: parent,
+                parent_scope: base,
+                previous: previous,
+                fact_count: scratch.checking.context.facts.length,
+                cut_count: scratch.checking.worker.active_cuts.length,
+                proof_start: scratch.proofs.length,
+                arm_start: scratch.arms.length,
+                cases_before: scratch.remaining_cases,
+                probe_mark: scratch.unit_changes.length,
+                ..
+            };
+            let pushed: bool8 = ok && inherit_unit_state(@$storage, scratch, parent) && |db|::ensure_len_zeroed_in_place::<u32>(
+                @mutable scratch.active,
+                (goal as u64) + 1u64
+            ) && |db|::push_in_place::<SplitFrame>(@mutable scratch.stack, frame) && |facts|::set(@mutable scratch.active, goal as u64, (before + 1u64) as u32);
+            scratch.base = base +| count;
+            match scratch.stack.length > scratch.outcome.peak_stack {
+                true -> {
+                    scratch.outcome.peak_stack = scratch.stack.length;
+                },
+                false -> {}
+            };
+            pushed
+        }
+    };
+    recorded
+}
+
+machine retire_frame(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    success: bool8,
+    rule: u8,
+    source: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let step: ProofStep = ProofStep {
+        goal: frame.goal,
+        assumption: frame.assumption,
+        rule: rule,
+        source: source,
+        child_start: frame.proof_start
+    };
+    let saved: bool8 = match success {
+        true -> rule != 0u8 && |db|::push_in_place::<ProofStep>(@mutable scratch.proofs, step),
+        false -> {
+            |db|::truncate::<ProofStep>(@mutable scratch.proofs, frame.proof_start);
+            scratch.remaining_cases = frame.cases_before;
+            true
+        }
+    };
+    let changed: bool8 = frame.parent.facts != scratch.checking.context.facts.length;
+    let restored: bool8 = !changed || (restore_probes(
+        @mutable scratch.non_units,
+        |db|::as_slice::<u32>(@scratch.unit_changes),
+        frame.probe_mark,
+        scratch.unit_changes.length
+    ) && |assembly|::rewind(storage, @mutable scratch.checking.context, @mutable scratch.checking.worker.known, frame.parent));
+    match changed {
+        true -> |db|::truncate::<u32>(@mutable scratch.unit_changes, frame.probe_mark),
+        false -> {}
+    };
+    let parent: u64 = scratch.stack.length -| 1u64;
+    |db|::truncate::<SplitFrame>(@mutable scratch.stack, parent);
+    |db|::truncate::<Arm>(@mutable scratch.arms, frame.arm_start);
+    |db|::truncate::<|tables|::ActiveCut>(@mutable scratch.checking.worker.active_cuts, frame.cut_count);
+    scratch.base = frame.parent_scope;
+    scratch.last_success = success;
+    saved && restored && |facts|::set(@mutable scratch.active, frame.goal as u64, frame.previous)
+}
+
+// A group is speculative. On failure restore the complete reservation,
+// including the partially materialized branch proof, and visit each
+// conjunct separately without having to rebuild the current context.
+machine individual_parts(
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame
+) -> bool8 {
+    |db|::truncate::<ProofStep>(@mutable scratch.proofs, frame.proof_start);
+    |db|::truncate::<Arm>(@mutable scratch.arms, frame.arm_start);
+    |db|::truncate::<|tables|::ActiveCut>(@mutable scratch.checking.worker.active_cuts, frame.cut_count);
+    scratch.remaining_cases = frame.cases_before;
+    mutable parts: SplitFrame = frame;
+    parts.shared = false;
+    parts.source = 0u32;
+    parts.next = 0u32;
+    parts.all = true;
+    parts.rule = |structural|::INTRODUCTION;
+    resume_at(scratch, parts, NEXT_PART)
+}
+
+machine finish_frame(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    success: bool8,
+    rule: u8,
+    source: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let advanced: bool8 = match {
+        frame.shared && !success -> {
+            scratch.outcome.exhausted = frame.was_exhausted;
+            individual_parts(scratch, frame)
+        },
+        _ -> {
+            match frame.shared {
+                true -> {
+                    scratch.outcome.shared_splits = scratch.outcome.shared_splits +| 1u64;
+                },
+                false -> {}
+            };
+            retire_frame(storage, scratch, frame, success, rule, source)
+        }
+    };
+    advanced
+}
+
+machine changed_step(
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    phase: u8,
+    source: u32,
+    rule: u8,
+    next: u32,
+    all: bool8
+) -> bool8 {
+    mutable updated: SplitFrame = frame;
+    updated.source = source;
+    updated.rule = rule;
+    updated.next = next;
+    updated.all = all;
+    resume_at(scratch, updated, phase)
+}
+
+// Failed structural probes must release their complete proof prefix and
+// case reservation before trying an implication for the original goal.
+machine retry(
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame
+) -> bool8 {
+    |db|::truncate::<ProofStep>(@mutable scratch.proofs, frame.proof_start);
+    scratch.remaining_cases = frame.cases_before;
+    changed_step(scratch, frame, TRY_IMPLICATION, 0u32, 0u8, 0u32, false)
+}
+
+machine enter_goal(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    options: SearchOptions,
+    shape: @[u64]
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let answer: |structural|::Decision = |structural|::prove_direct(
+        storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker,
+        @mutable scratch.orders,
+        frame.goal,
+        options.mode,
+        options.case_subject,
+        shape
+    );
+    let node: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, frame.goal);
+    let evidence: u32 = match answer.source == 0u32 {
+        true -> answer.target,
+        false -> |facts|::at(@scratch.checking.context, answer.source).proposition
+    };
+    let advanced: bool8 = match answer.status {
+        |structural|::OPEN -> retry(scratch, frame),
+        |structural|::PROVED -> finish_frame(@$storage, scratch, frame, true, answer.rule, evidence),
+        |structural|::ALL_PARTS -> node.found && try_shared_conjunction_split(storage, scratch, frame, node.node, options.mode == |tables|::MODE_FULL),
+        |structural|::ONE_PART -> changed_step(scratch, frame, NEXT_PART, 0u32, |structural|::INTRODUCTION, 0u32, false),
+        |structural|::UNDER_PREMISE ->
+            node.found && changed_step(scratch, frame, AFTER_REDUCTION, node.node.a, |structural|::INTRODUCTION, 0u32, false) && push_frame(
+                storage,
+                scratch,
+                answer.target,
+                node.node.a,
+                false
+            ),
+        |structural|::DENOTED ->
+            changed_step(scratch, frame, AFTER_REDUCTION, evidence, answer.rule, 0u32, false) && push_frame(storage, scratch, answer.target, 0u32, false),
+        _ -> false
+    };
+    advanced
+}
+
+machine next_part(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let node: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, frame.goal);
+    let part: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, node.node, frame.next);
+    let advanced: bool8 = match {
+        !node.found || frame.next > node.node.b -> false,
+        frame.phase == AFTER_PART && frame.all && !scratch.last_success -> retry(scratch, frame),
+        frame.phase == AFTER_PART && !frame.all && scratch.last_success -> finish_frame(@$storage, scratch, frame, true, frame.rule, frame.source),
+        frame.next == node.node.b && frame.all -> finish_frame(@$storage, scratch, frame, true, frame.rule, 0u32),
+        frame.next == node.node.b -> retry(scratch, frame),
+        !part.found -> false,
+        _ ->
+            changed_step(scratch, frame, AFTER_PART, part.handle, frame.rule, frame.next +| 1u32, frame.all) && push_frame(
+                storage,
+                scratch,
+                part.handle,
+                0u32,
+                false
+            )
+    };
+    advanced
+}
+
+machine try_implication(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |structural|::Implication = |structural|::by_implication(storage, @scratch.checking.context, @scratch.checking.worker, frame.goal, frame.next);
+    let source: u32 = |facts|::at(@scratch.checking.context, entry.source).proposition;
+    let advanced: bool8 = match {
+        entry.source == 0u32 -> resume_at(scratch, frame, SELECT_SPLIT),
+        source == 0u32 || entry.source <= frame.next -> false,
+        _ ->
+            changed_step(scratch, frame, AFTER_IMPLICATION, source, |structural|::IMPLICATION_ELIMINATION, entry.source, false) && push_frame(
+                storage,
+                scratch,
+                entry.premise,
+                0u32,
+                false
+            )
+    };
+    advanced
+}
+
+machine refuted_conjunct(
+    storage: @mutable |arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    orders: @mutable |graph|::OrderScratch,
+    node: |arena|::PropositionNode,
+    bottom: u32,
+    full: bool8,
+    remaining: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let part: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, node, remaining -| 1u32);
+    let refuted: bool8 = remaining > 0u32 && part.found && |structural|::direct_arm_refutation(
+        storage,
+        @check.context,
+        @mutable check.worker,
+        orders,
+        part.handle,
+        bottom,
+        full
+    );
+    transition {
+        remaining == 0u32 || !part.found -> false,
+        refuted -> true,
+        _ -> refuted_conjunct(storage, check, orders, node, bottom, full, remaining - 1u32)
+    }
+}
+
+machine refuted_arm(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    arm: u32,
+    full: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, arm);
+    let bottom: u32 = scratch.falsehood;
+    entry.found && (|structural|::direct_arm_refutation(
+        storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker,
+        @mutable scratch.orders,
+        arm,
+        bottom,
+        full
+    ) || (entry.node.kind == |arena|::PROP_NODE_CONJUNCTION && refuted_conjunct(
+        storage,
+        @mutable scratch.checking,
+        @mutable scratch.orders,
+        entry.node,
+        bottom,
+        full,
+        entry.node.b
+    )))
+}
+
+data Probed [copy] {
+    valid: bool8;
+    satisfied: bool8;
+    count: u32;
+    survivor: u32;
+}
+
+machine probe_arms(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    node: |arena|::PropositionNode,
+    full: bool8,
+    cached: bool8,
+    position: u32,
+    count: u32,
+    survivor: u32
+) -> Probed
+    requires position <= node.b
+    reaches |vm|::OsPageMemory
+    terminates by node.b - position
+{
+    let member: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, node, position);
+    let known: bool8 = member.found && |facts|::find(@scratch.checking.context, member.handle) != 0u32;
+    let refuted: bool8 = member.found && !known && !cached && refuted_arm(storage, scratch, member.handle, full);
+    let retained: bool8 = member.found && !known && |db|::push_in_place::<Arm>(@mutable scratch.probe, Arm { proposition: member.handle, refuted: refuted });
+    transition {
+        position == node.b -> Probed { valid: true, count: count, survivor: survivor, .. },
+        known -> Probed { valid: true, satisfied: true, .. },
+        !retained -> Probed { .. },
+        refuted -> probe_arms(storage, scratch, node, full, cached, position + 1u32, count, survivor),
+        _ -> probe_arms(storage, scratch, node, full, cached, position + 1u32, count +| 1u32, member.handle)
+    }
+}
+
+machine direct_subjects(
+    storage: @|arena|::SymbolicPropArena,
+    query: @mutable |facts|::KnownScratch,
+    members: @|db|::DynamicBuffer<u64>,
+    observed: @mutable |db|::DynamicBuffer<|uses|::ValueUse>,
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    subjects: @mutable SubjectBits,
+    proposition: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |uses|::collect_proposition(storage, query, observed, proposition) && gather_terms(
+        |db|::as_slice::<|facts|::Term>(@query.changed),
+        subjects,
+        query.changed.length
+    ) && gather_subjects(members, |db|::as_slice::<|uses|::ValueUse>(@$observed), pending, subjects, 0u64)
+}
+
+machine enclosing_subjects(
+    storage: @|arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    subjects: @mutable SubjectScratch,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let cuts: @[|tables|::ActiveCut] = |db|::as_slice::<|tables|::ActiveCut>(@check.worker.active_cuts);
+    let ready: bool8 = remaining > 0u64 && remaining <= cuts.length && direct_subjects(
+        storage,
+        @mutable check.worker.known,
+        @subjects.members,
+        @mutable subjects.observed,
+        @mutable subjects.dependencies,
+        @mutable subjects.enclosing,
+        cuts[remaining - 1u64].proposition
+    );
+    transition {
+        remaining == 0u64 -> true,
+        !ready -> false,
+        _ -> enclosing_subjects(storage, check, subjects, remaining - 1u64)
+    }
+}
+
+machine seed_subjects(
+    storage: @|arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    subjects: @mutable SubjectScratch,
+    goal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    subjects.domain_ready = subjects.domain_ready || |uses|::value_domain(storage, @mutable subjects.members);
+    let size: u64 = subjects.members.length;
+    let count: u64 = check.worker.active_cuts.length;
+    clear_subjects(@mutable subjects.direct, size);
+    clear_subjects(@mutable subjects.enclosing, size);
+    |db|::clear::<u32>(@mutable subjects.dependencies);
+    let ready: bool8 = subjects.domain_ready && direct_subjects(
+        storage,
+        @mutable check.worker.known,
+        @subjects.members,
+        @mutable subjects.observed,
+        @mutable subjects.dependencies,
+        @mutable subjects.direct,
+        goal
+    ) && definition_closure(
+        storage,
+        @check.context,
+        @mutable check.worker.known,
+        @subjects.members,
+        @mutable subjects.observed,
+        @mutable subjects.dependencies,
+        @mutable subjects.relevant,
+        goal
+    );
+    |db|::clear::<u32>(@mutable subjects.dependencies);
+    ready && enclosing_subjects(storage, check, subjects, count) && expand_definition_closure(
+        storage,
+        @check.context,
+        @mutable check.worker.known,
+        @subjects.members,
+        @mutable subjects.observed,
+        @mutable subjects.dependencies,
+        @mutable subjects.enclosing,
+        0u64,
+        size
+    )
+}
+
+data Relevance [copy] {
+    rank: u8;
+    hits: u64;
+}
+
+const DIRECT: u8 = 1u8;
+const DEFINITION: u8 = 2u8;
+const ENCLOSING: u8 = 3u8;
+const UNRELATED: u8 = 4u8;
+
+machine relevance(
+    storage: @|arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    subjects: @mutable SubjectScratch,
+    proposition: u32,
+    bottom: bool8
+) -> Relevance
+    reaches |vm|::OsPageMemory
+{
+    let size: u64 = subjects.members.length;
+    clear_subjects(@mutable subjects.candidate, size);
+    |db|::clear::<u32>(@mutable subjects.dependencies);
+    let direct: bool8 = !bottom && direct_subjects(
+        storage,
+        @mutable check.worker.known,
+        @subjects.members,
+        @mutable subjects.observed,
+        @mutable subjects.dependencies,
+        @mutable subjects.candidate,
+        proposition
+    );
+    let hits: u64 = subject_coverage(@subjects.direct, @subjects.candidate);
+    let result_rank: Relevance = match {
+        bottom -> Relevance { rank: DIRECT, .. },
+        !direct -> Relevance { .. },
+        hits > 0u64 -> Relevance { rank: DIRECT, hits: hits },
+        !expand_definition_closure(storage, @check.context, @mutable check.worker.known, @subjects.members, @mutable subjects.observed, @mutable subjects.dependencies, @mutable subjects.candidate, 0u64, size) ->
+            Relevance { .. },
+        subject_coverage(@subjects.relevant, @subjects.candidate) != 0u64 -> Relevance { rank: DEFINITION, .. },
+        subject_coverage(@subjects.enclosing, @subjects.candidate) != 0u64 -> Relevance { rank: ENCLOSING, .. },
+        _ -> Relevance { rank: UNRELATED, .. }
+    };
+    result_rank
+}
+
+const NO_CUT: u8 = 1u8;
+const BRANCH: u8 = 2u8;
+const UNIT_BATCH: u8 = 3u8;
+const CONFLICT: u8 = 4u8;
+
+data Selection [copy] {
+    kind: u8;
+    cut: |tables|::ActiveCut;
+    relevance: Relevance;
+    survivors: u32;
+    extra: u64;
+    seeded: bool8;
+}
+
+machine better_branch(
+    best: Selection,
+    score: Relevance,
+    count: u32
+) -> bool8 {
+    transition {
+        best.kind == NO_CUT -> true,
+        best.kind != BRANCH -> false,
+        score.rank != best.relevance.rank -> score.rank < best.relevance.rank,
+        score.hits != best.relevance.hits -> score.hits > best.relevance.hits,
+        _ -> count < best.survivors
+    }
+}
+
+machine store_selection(
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    best: Selection,
+    cut: |tables|::ActiveCut,
+    score: Relevance,
+    probe: Probed
+) -> Selection
+    reaches |vm|::OsPageMemory
+{
+    let extra: u64 = scratch.probe.length -| 1u64;
+    let previous: u64 = match best.kind == UNIT_BATCH {
+        true -> best.extra,
+        false -> 0u64
+    };
+    let fits: bool8 = previous +| extra <= (scratch.remaining_cases >> 1u64) || scratch.units.length == 0u64;
+    let selected: Selection = match {
+        !probe.valid -> Selection { .. },
+        probe.satisfied -> best,
+        probe.count == 0u32 -> Selection { kind: CONFLICT, cut: cut, extra: extra, .. },
+        probe.count == 1u32 && fits -> {
+            let stored: bool8 = probe.survivor != 0u32 && |db|::push_in_place::<|tables|::ActiveCut>(@mutable scratch.checking.worker.active_cuts, cut)
+                && |db|::push_in_place::<u32>(@mutable scratch.units, probe.survivor);
+            match stored {
+                true -> Selection { kind: UNIT_BATCH, extra: previous +| extra, seeded: true, .. },
+                false -> Selection { .. }
+            }
+        },
+        score.rank == UNRELATED || !better_branch(best, score, probe.count) -> best,
+        _ -> {
+            |db|::truncate::<Arm>(@mutable scratch.arms, frame.arm_start);
+            match |db|::extend_from_slice_in_place::<Arm>(@mutable scratch.arms, |db|::as_slice::<Arm>(@scratch.probe)) {
+                true -> Selection {
+                        kind: BRANCH,
+                        cut: cut,
+                        relevance: score,
+                        survivors: probe.count,
+                        extra: extra,
+                        seeded: true
+                    },
+                false -> Selection { .. }
+            }
+        }
+    };
+    selected
+}
+
+// Probe a unit against the unchanged parent. Later members of the batch
+// may rely on earlier ones only in the single child opened for the batch.
+machine consider_disjunction(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    full: bool8,
+    best: Selection,
+    index: u32,
+    proposition: u32,
+    node: |arena|::PropositionNode
+) -> Selection
+    reaches |vm|::OsPageMemory
+{
+    let origin: u32 = |facts|::disjunction_origin(@$storage, @scratch.checking.context, index);
+    let cut: |tables|::ActiveCut = |tables|::ActiveCut { proposition: proposition, origin: origin };
+    let duplicate: bool8 = |facts|::find(@scratch.checking.context, proposition) != index || |tables|::cut_contains(
+        |db|::as_slice::<|tables|::ActiveCut>(@scratch.checking.worker.active_cuts),
+        proposition,
+        origin,
+        scratch.checking.worker.active_cuts.length
+    );
+    let bottom: bool8 = frame.goal == scratch.falsehood;
+    mutable current: Selection = best;
+    current.seeded = best.seeded || bottom || (!duplicate && seed_subjects(@$storage, @mutable scratch.checking, @mutable scratch.subjects, frame.goal));
+    let score: Relevance = match !duplicate && current.seeded {
+        true -> relevance(@$storage, @mutable scratch.checking, @mutable scratch.subjects, proposition, bottom),
+        false -> Relevance { .. }
+    };
+    let selected: Selection = match {
+        duplicate -> current,
+        score.rank == 0u8 -> Selection { .. },
+        score.rank == UNRELATED && !full -> current,
+        _ -> {
+            |db|::clear::<Arm>(@mutable scratch.probe);
+            let cached: bool8 = |facts|::get(@scratch.non_units, index as u64) != 0u32;
+            let probe: Probed = probe_arms(storage, scratch, node, full, cached, 0u32, 0u32, 0u32);
+            // An opaque proposition without a value has no value-based
+            // invalidation key. Probe those arms in every new scope.
+            let remember: bool8 = !cached && !bottom && probe.valid && !probe.satisfied && probe.count >= 2u32 && probe.count == node.b && scratch.subjects.candidate.count > 0u64;
+            match cached {
+                true -> {
+                    scratch.outcome.reused_probes = scratch.outcome.reused_probes +| 1u64;
+                },
+                false -> {}
+            };
+            match !remember || toggle_probe(scratch, index) {
+                true -> store_selection(scratch, frame, current, cut, score, probe),
+                false -> Selection { .. }
+            }
+        }
+    };
+    selected
+}
+
+machine split_candidate(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    full: bool8,
+    best: Selection,
+    index: u64,
+    remaining: u64
+) -> Selection
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let handle: u32 = |facts|::get(@scratch.checking.context.disjunctions, index);
+    let fact: |facts|::Fact = |facts|::at(@scratch.checking.context, handle);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, fact.proposition);
+    let selected: Selection = match {
+        remaining == 0u64 -> best,
+        !entry.found || entry.node.kind != |arena|::PROP_NODE_DISJUNCTION -> Selection { .. },
+        _ -> consider_disjunction(storage, scratch, frame, full, best, handle, fact.proposition, entry.node)
+    };
+    transition {
+        remaining == 0u64 || selected.kind == 0u8 || selected.kind == CONFLICT || scratch.units.length >= UNIT_SPLIT_BATCH_LIMIT -> selected,
+        _ -> split_candidate(storage, scratch, frame, full, selected, index +| 1u64, remaining - 1u64)
+    }
+}
+
+// Locate a pair of open goals supported by the same cut. For a unit
+// batch every conjunct can use the same new assumptions. For a branch,
+// follow definitions on both sides before sharing the proof.
+machine open_conjunct(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    node: |arena|::PropositionNode,
+    related: bool8,
+    position: u32,
+    remaining: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let member: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, node, position);
+    let pending: bool8 = remaining > 0u32 && member.found && |structural|::direct_leaf_proof(storage, @scratch.checking.context, member.handle).status == |structural|::OPEN;
+    let selected: bool8 = pending && (!related || (definition_closure(
+        @$storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @scratch.subjects.members,
+        @mutable scratch.subjects.observed,
+        @mutable scratch.subjects.dependencies,
+        @mutable scratch.subjects.candidate,
+        member.handle
+    ) && subject_coverage(@scratch.subjects.relevant, @scratch.subjects.candidate) != 0u64));
+    transition {
+        remaining == 0u32 || !member.found -> 0u32,
+        selected -> position +| 1u32,
+        _ -> open_conjunct(storage, scratch, node, related, position +| 1u32, remaining - 1u32)
+    }
+}
+
+machine try_shared_conjunction_split(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    node: |arena|::PropositionNode,
+    full: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let count: u64 = scratch.checking.context.disjunctions.length;
+    let first: u32 = match node.b >= 2u32 && count != 0u64 && scratch.remaining_cases != 0u64 {
+        true -> open_conjunct(storage, scratch, node, false, 0u32, node.b),
+        false -> 0u32
+    };
+    let part: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, node, first -| 1u32);
+    mutable probe: SplitFrame = frame;
+    probe.goal = part.handle;
+    |db|::clear::<u32>(@mutable scratch.units);
+    let selected: Selection = match first != 0u32 && first < node.b && part.found {
+        true -> split_candidate(storage, scratch, probe, full, Selection { kind: NO_CUT,.. }, 0u64, count),
+        false -> Selection { kind: NO_CUT, .. }
+    };
+    let branch: bool8 = selected.kind == BRANCH;
+    let ready: bool8 = selected.kind == UNIT_BATCH || (branch && definition_closure(
+        @$storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @scratch.subjects.members,
+        @mutable scratch.subjects.observed,
+        @mutable scratch.subjects.dependencies,
+        @mutable scratch.subjects.relevant,
+        selected.cut.proposition
+    ));
+    let covered: bool8 = ready && selected.extra <= scratch.remaining_cases && open_conjunct(storage, scratch, node, branch, first, node.b -| first) != 0u32;
+    mutable group: SplitFrame = frame;
+    group.shared = true;
+    group.was_exhausted = scratch.outcome.exhausted;
+    // Keep the original conjunction as the branch goal. This also
+    // checks any remaining parts and preserves their authored order.
+    transition {
+        selected.kind == 0u8 -> false,
+        covered || selected.kind == CONFLICT -> begin_split(storage, scratch, group, selected),
+        _ -> individual_parts(scratch, frame)
+    }
+}
+
+machine record_units(
+    proofs: @mutable |db|::DynamicBuffer<ProofStep>,
+    cuts: @[|tables|::ActiveCut],
+    frame: SplitFrame,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let done: bool8 = remaining <= frame.cut_count +| 1u64;
+    let recorded: bool8 = !done && remaining > 0u64 && remaining <= cuts.length && |db|::push_in_place::<ProofStep>(
+        proofs,
+        ProofStep {
+            goal: frame.goal,
+            rule: |structural|::SPLIT,
+            source: cuts[remaining - 1u64].proposition,
+            child_start: frame.proof_start,
+            ..
+        }
+    );
+    transition {
+        done -> true,
+        !recorded || remaining == 0u64 -> false,
+        _ -> record_units(proofs, cuts, frame, remaining - 1u64)
+    }
+}
+
+machine finish_units(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let cuts: @[|tables|::ActiveCut] = |db|::as_slice::<|tables|::ActiveCut>(@scratch.checking.worker.active_cuts);
+    let first: u32 = match frame.cut_count < cuts.length {
+        true -> cuts[frame.cut_count].proposition,
+        false -> 0u32
+    };
+    let saved: bool8 = !scratch.last_success || (first != 0u32 && record_units(@mutable scratch.proofs, cuts, frame, cuts.length));
+    let success: bool8 = scratch.last_success;
+    saved && finish_frame(storage, scratch, frame, success, |structural|::SPLIT, first)
+}
+
+machine next_case(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let arms: @[Arm] = |db|::as_slice::<Arm>(@scratch.arms);
+    let position: u64 = frame.arm_start +| (frame.next as u64);
+    let count: u64 = arms.length;
+    let branch: Arm = match position < count {
+        true -> arms[position],
+        false -> Arm { .. }
+    };
+    let advanced: bool8 = match {
+        frame.phase == AFTER_CASE && !scratch.last_success -> finish_frame(@$storage, scratch, frame, false, 0u8, 0u32),
+        position == count && count > frame.arm_start -> finish_frame(@$storage, scratch, frame, true, |structural|::SPLIT, frame.source),
+        branch.proposition == 0u32 || frame.next == 4294967295u32 -> false,
+        branch.refuted -> {
+            let step: ProofStep = ProofStep {
+                goal: frame.goal,
+                assumption: branch.proposition,
+                rule: |structural|::EX_FALSO,
+                source: branch.proposition,
+                child_start: scratch.proofs.length
+            };
+            |db|::push_in_place::<ProofStep>(@mutable scratch.proofs, step) && changed_step(
+                scratch,
+                frame,
+                NEXT_CASE,
+                frame.source,
+                frame.rule,
+                frame.next + 1u32,
+                true
+            )
+        },
+        _ -> {
+            scratch.outcome.branches = scratch.outcome.branches +| 1u64;
+            changed_step(scratch, frame, AFTER_CASE, frame.source, frame.rule, frame.next + 1u32, true) && push_frame(
+                storage,
+                scratch,
+                frame.goal,
+                branch.proposition,
+                false
+            )
+        }
+    };
+    advanced
+}
+
+machine begin_split(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    selected: Selection
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let fits: bool8 = selected.extra <= scratch.remaining_cases;
+    scratch.remaining_cases = scratch.remaining_cases -| selected.extra;
+    let advanced: bool8 = match {
+        !fits -> {
+            scratch.outcome.exhausted = true;
+            finish_frame(@$storage, scratch, frame, false, 0u8, 0u32)
+        },
+        selected.kind == NO_CUT -> finish_frame(@$storage, scratch, frame, false, 0u8, 0u32),
+        selected.kind == CONFLICT -> {
+            scratch.outcome.conflicts = scratch.outcome.conflicts +| 1u64;
+            finish_frame(@$storage, scratch, frame, true, |structural|::SPLIT, selected.cut.proposition)
+        },
+        selected.kind == UNIT_BATCH -> {
+            scratch.outcome.units = scratch.outcome.units +| scratch.units.length;
+            scratch.outcome.batches = scratch.outcome.batches +| 1u64;
+            |db|::truncate::<Arm>(@mutable scratch.arms, frame.arm_start);
+            resume_at(scratch, frame, AFTER_UNITS) && push_frame(storage, scratch, frame.goal, 0u32, true)
+        },
+        selected.kind == BRANCH ->
+            |db|::push_in_place::<|tables|::ActiveCut>(@mutable scratch.checking.worker.active_cuts, selected.cut) && changed_step(
+                scratch,
+                frame,
+                NEXT_CASE,
+                selected.cut.proposition,
+                |structural|::SPLIT,
+                0u32,
+                true
+            ),
+        _ -> false
+    };
+    advanced
+}
+
+// For two alternatives guarded by opposite tests, exhaust the Boolean
+// value. Each branch must still establish the entire requested formula.
+data BooleanTest [copy] {
+    subject: u32;
+    polarity: bool8;
+}
+
+machine part_count(
+    node: |arena|::PropositionNode
+) -> u32 {
+    transition node.kind == |arena|::PROP_NODE_CONJUNCTION {
+        true -> node.b,
+        false -> 1u32
+    }
+}
+
+machine test_at(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode,
+    position: u32
+) -> BooleanTest {
+    let child: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, node, position);
+    let member: |arena|::PropositionNode = match node.kind == |arena|::PROP_NODE_CONJUNCTION {
+        true -> |arena|::symbolic_arena_get_prop(storage, child.handle).node,
+        false -> node
+    };
+    let first: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, member.a);
+    let flipped: bool8 = first.node.kind == |kinds|::SCALAR_KIND_BOOLEAN;
+    let subject: u32 = match flipped {
+        true -> member.b,
+        false -> member.a
+    };
+    let tested: u32 = match flipped {
+        true -> member.a,
+        false -> member.b
+    };
+    let variable: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, subject);
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, subject);
+    let literal: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, tested);
+    let valid: bool8 = member.kind == |arena|::PROP_NODE_EQUAL && carrier.valid && carrier.kind == |terms|::BOOLEAN && variable.found && variable.node.kind == |kinds|::SCALAR_KIND_VALUE
+        && literal.found && literal.node.kind == |kinds|::SCALAR_KIND_BOOLEAN && literal.node.flags <= 1u16;
+    transition valid {
+        true -> BooleanTest { subject: subject, polarity: literal.node.flags == 1u16 },
+        false -> BooleanTest { .. }
+    }
+}
+
+machine opposite_test(
+    storage: @|arena|::SymbolicPropArena,
+    parts: |arena|::PropositionNode,
+    wanted: BooleanTest,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let current: BooleanTest = test_at(storage, parts, remaining -| 1u32);
+    transition {
+        remaining == 0u32 || wanted.subject == 0u32 -> false,
+        current.subject == wanted.subject && current.polarity != wanted.polarity -> true,
+        _ -> opposite_test(storage, parts, wanted, remaining - 1u32)
+    }
+}
+
+machine boolean_cases(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    subject: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let yes: u32 = |arena|::symbolic_arena_intern_scalar_bool(storage, true);
+    let no: u32 = |arena|::symbolic_arena_intern_scalar_bool(storage, false);
+    let taken: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, subject, yes);
+    let missed: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, subject, no);
+    let fixed: bool8 = |transport|::exact_or_closed(storage, context, taken) || |transport|::exact_or_closed(storage, context, missed);
+    let members: [u32; 2] = [missed, taken];
+    transition {
+        fixed || taken == 0u32 || missed == 0u32 -> 0u32,
+        _ -> |arena|::symbolic_arena_intern_disjunction(storage, @members[..])
+    }
+}
+
+machine paired_test(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    left: |arena|::PropositionNode,
+    right: |arena|::PropositionNode,
+    remaining: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let test: BooleanTest = test_at(@$storage, left, remaining -| 1u32);
+    let cases: u32 = match remaining > 0u32 && opposite_test(@$storage, right, test, part_count(right)) {
+        true -> boolean_cases(storage, context, test.subject),
+        false -> 0u32
+    };
+    transition {
+        cases != 0u32 || remaining == 0u32 -> cases,
+        _ -> paired_test(storage, context, left, right, remaining - 1u32)
+    }
+}
+
+// An order on an integer with a closed endpoint can be split at one
+// known bound. Restrict the cut to values with a mathematical bound
+// and a connection to the goal through definitions or a published
+// integer equality. These tests select a cut. Both cases still need a
+// proof, including the equality case at the endpoint.
+machine literal_endpoint(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> bool8 {
+    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, term);
+    entry.found && entry.node.kind == |kinds|::MATH_KIND_LITERAL
+}
+
+machine collect_bound_values(
+    storage: @|arena|::SymbolicPropArena,
+    check: @mutable |tables|::CheckingScratch,
+    subjects: @mutable SubjectScratch,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let index: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let fact: |facts|::Fact = |facts|::at(@check.context, index);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact.proposition);
+    let node: |arena|::PropositionNode = entry.node;
+    let ordered: bool8 = node.kind == |arena|::PROP_NODE_MATH_LESS_THAN || node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL;
+    let ready: bool8 = match {
+        !entry.found -> false,
+        ordered && (literal_endpoint(storage, node.a) || literal_endpoint(storage, node.b)) ->
+            direct_subjects(
+                storage,
+                @mutable check.worker.known,
+                @subjects.members,
+                @mutable subjects.observed,
+                @mutable subjects.dependencies,
+                @mutable subjects.enclosing,
+                fact.proposition
+            ),
+        node.kind == |arena|::PROP_NODE_MATH_EQUAL -> {
+            clear_subjects(@mutable subjects.candidate, subjects.members.length);
+            let read: bool8 = direct_subjects(
+                storage,
+                @mutable check.worker.known,
+                @subjects.members,
+                @mutable subjects.observed,
+                @mutable subjects.dependencies,
+                @mutable subjects.candidate,
+                fact.proposition
+            );
+            read && (subject_coverage(@subjects.relevant, @subjects.candidate) == 0u64 || direct_subjects(
+                storage,
+                @mutable check.worker.known,
+                @subjects.members,
+                @mutable subjects.observed,
+                @mutable subjects.dependencies,
+                @mutable subjects.direct,
+                fact.proposition
+            ))
+        },
+        _ -> node.kind < |arena|::PROP_NODE_KIND_COUNT
+    };
+    transition {
+        remaining == 0u64 -> true,
+        !ready -> false,
+        _ -> collect_bound_values(storage, check, subjects, remaining - 1u64)
+    }
+}
+
+machine bound_candidate(
+    storage: @|arena|::SymbolicPropArena,
+    subjects: @SubjectScratch,
+    node: |arena|::PropositionNode,
+    upper: bool8
+) -> |terms|::Literal {
+    let term: u32 = match upper {
+        true -> node.a,
+        false -> node.b
+    };
+    let other: u32 = match upper {
+        true -> node.b,
+        false -> node.a
+    };
+    let variable: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term);
+    let endpoint: |terms|::Literal = |terms|::literal(storage, other);
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, term);
+    let position: u64 = |value_rows|::arena_value_index(@subjects.members, variable.node.a as u64);
+    let related: bool8 = position < subjects.members.length && subject_present(@subjects.enclosing, position) && (subject_present(@subjects.direct, position)
+        || subject_present(@subjects.relevant, position));
+    let compatible: bool8 = endpoint.valid && carrier.kind == |terms|::INTEGER && carrier.integer.carrier != |terms|::ADDRESS && |terms|::same(
+        carrier,
+        |terms|::from_int_type(storage, endpoint.int_type)
+    );
+    transition variable.found && variable.node.kind == |kinds|::SCALAR_KIND_VALUE && compatible && related {
+        true -> endpoint,
+        false -> |terms|::Literal { .. }
+    }
+}
+
+machine preferred_bound(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    subjects: @SubjectScratch,
+    upper: bool8,
+    limit: |terms|::Literal,
+    candidate: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let index: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let fact: |facts|::Fact = |facts|::at(context, index);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact.proposition);
+    let endpoint: |terms|::Literal = match entry.found && entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL {
+        true -> bound_candidate(storage, subjects, entry.node, upper),
+        false -> |terms|::Literal { .. }
+    };
+    let best: u32 = match candidate == 0u32 && endpoint.valid {
+        true -> fact.proposition,
+        false -> candidate
+    };
+    let preferred: bool8 = |terms|::compare_literals(endpoint, limit, |arena|::PROP_NODE_EQUAL) == |terms|::HOLDS;
+    transition {
+        remaining == 0u64 -> candidate,
+        preferred -> fact.proposition,
+        _ -> preferred_bound(storage, context, subjects, upper, limit, best, remaining - 1u64)
+    }
+}
+
+machine split_integer_bound(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    node: |arena|::PropositionNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let upper_limit: |terms|::Literal = |terms|::literal(@$storage, node.b);
+    let lower_limit: |terms|::Literal = |terms|::literal(@$storage, node.a);
+    let upper: bool8 = upper_limit.valid;
+    let limit: |terms|::Literal = match upper {
+        true -> upper_limit,
+        false -> lower_limit
+    };
+    let root: bool8 = frame.cut_count == 0u64 && frame.fact_count == scratch.checking.worker.next_implication.length -| 1u64;
+    let count: u64 = scratch.checking.context.facts.length;
+    let prepared: bool8 = root && count != 0u64 && limit.valid && (upper != lower_limit.valid) && seed_subjects(
+        @$storage,
+        @mutable scratch.checking,
+        @mutable scratch.subjects,
+        frame.goal
+    ) && collect_bound_values(@$storage, @mutable scratch.checking, @mutable scratch.subjects, count);
+    let selected: u32 = match prepared {
+        true -> preferred_bound(@$storage, @scratch.checking.context, @scratch.subjects, upper, limit, 0u32, count),
+        false -> 0u32
+    };
+    let bound: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, selected);
+    let other: u32 = match upper {
+        true -> bound.node.b,
+        false -> bound.node.a
+    };
+    let endpoint: |terms|::Literal = |terms|::literal(@$storage, other);
+    let test: u32 = match bound.found && endpoint.valid {
+        true -> |arena|::symbolic_arena_intern_scalar_binary(storage, |kinds|::SCALAR_KIND_INTEGER_LESS_THAN, bound.node.a, bound.node.b, endpoint.int_type),
+        false -> 0u32
+    };
+    transition test == 0u32 {
+        true -> 0u32,
+        false -> boolean_cases(storage, @scratch.checking.context, test)
+    }
+}
+
+machine split_boolean_alternatives(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    best: Selection
+) -> Selection
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, frame.goal);
+    let left: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, entry.node, 0u32);
+    let right: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, entry.node, 1u32);
+    let first: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, left.handle);
+    let second: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, right.handle);
+    let pair: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_DISJUNCTION && entry.node.b == 2u32 && left.found && right.found && first.found
+        && second.found;
+    let cases: u32 = match {
+        pair -> paired_test(storage, @scratch.checking.context, first.node, second.node, part_count(first.node)),
+        entry.found && (entry.node.kind == |arena|::PROP_NODE_LESS_THAN || entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
+            split_integer_bound(storage, scratch, frame, entry.node),
+        _ -> 0u32
+    };
+    let node: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, cases);
+    let selected: Selection = match cases != 0u32 && node.found && !|tables|::cut_contains(
+            |db|::as_slice::<|tables|::ActiveCut>(@scratch.checking.worker.active_cuts),
+            cases,
+            0u32,
+            scratch.checking.worker.active_cuts.length
+        ) {
+        false -> best,
+        true -> {
+            |db|::clear::<Arm>(@mutable scratch.probe);
+            let probe: Probed = probe_arms(storage, scratch, node.node, true, false, 0u32, 0u32, 0u32);
+            store_selection(scratch, frame, best, |tables|::ActiveCut { proposition: cases,.. }, Relevance { rank: DIRECT,.. }, probe)
+        }
+    };
+    selected
+}
+
+machine select_split(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    frame: SplitFrame,
+    full: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let bottom: u32 = scratch.falsehood;
+    let conflict: u32 = |structural|::contradiction(storage, @scratch.checking.context, @mutable scratch.checking.worker, @mutable scratch.orders, bottom);
+    let source: u32 = |facts|::at(@scratch.checking.context, conflict).proposition;
+    let advanced: bool8 = match source != 0u32 {
+        true -> {
+            scratch.outcome.conflicts = scratch.outcome.conflicts +| 1u64;
+            finish_frame(@$storage, scratch, frame, true, |structural|::EX_FALSO, source)
+        },
+        false -> {
+            |db|::clear::<u32>(@mutable scratch.units);
+            let count: u64 = scratch.checking.context.disjunctions.length;
+            let selected: Selection = split_candidate(storage, scratch, frame, full, Selection { kind: NO_CUT,.. }, 0u64, count);
+            let decision: Selection = match full && selected.kind == NO_CUT {
+                true -> split_boolean_alternatives(storage, scratch, frame, selected),
+                false -> selected
+            };
+            begin_split(storage, scratch, frame, decision)
+        }
+    };
+    advanced
+}
+
+machine advance(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    options: SearchOptions,
+    shape: @[u64]
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let frame: SplitFrame = frame_at(@$scratch, scratch.stack.length);
+    scratch.outcome.steps = scratch.outcome.steps +| 1u64;
+    let advanced: bool8 = match {
+        frame.phase == ENTER_GOAL -> enter_goal(storage, scratch, frame, options, shape),
+        frame.phase == AFTER_REDUCTION && !scratch.last_success -> retry(scratch, frame),
+        frame.phase == AFTER_REDUCTION || (frame.phase == AFTER_IMPLICATION && scratch.last_success) ->
+            finish_frame(@$storage, scratch, frame, true, frame.rule, frame.source),
+        frame.phase == NEXT_PART || frame.phase == AFTER_PART -> next_part(storage, scratch, frame),
+        frame.phase == TRY_IMPLICATION || frame.phase == AFTER_IMPLICATION -> try_implication(storage, scratch, frame),
+        frame.phase == SELECT_SPLIT -> select_split(storage, scratch, frame, options.mode == |tables|::MODE_FULL),
+        frame.phase == NEXT_CASE || frame.phase == AFTER_CASE -> next_case(storage, scratch, frame),
+        frame.phase == AFTER_UNITS -> finish_units(@$storage, scratch, frame),
+        _ -> false
+    };
+    advanced
+}
+
+// Only this transition drives nested proof search. Every other machine
+// either finishes one frame or records the continuation before pushing.
+machine search_loop(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    options: SearchOptions,
+    shape: @[u64],
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let done: bool8 = scratch.stack.length == 0u64;
+    let advanced: bool8 = !done && remaining > 0u64 && advance(storage, scratch, options, shape);
+    scratch.outcome.exhausted = scratch.outcome.exhausted || (!done && remaining == 0u64);
+    transition {
+        done || remaining == 0u64 -> true,
+        !advanced -> false,
+        _ -> search_loop(storage, scratch, options, shape, remaining - 1u64)
+    }
+}
+
+machine end_query(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    parent: |assembly|::IncrementalBranchState,
+    ok: bool8
+) -> SearchResult {
+    let finished: bool8 = scratch.stack.length == 0u64;
+    let valid: bool8 = ok && parent.ready && scratch.checking.context.ready;
+    let restored: bool8 = parent.ready && (scratch.checking.context.facts.length == parent.facts || |assembly|::rewind(
+        storage,
+        @mutable scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        parent
+    ));
+    |db|::clear::<SplitFrame>(@mutable scratch.stack);
+    |db|::clear::<u32>(@mutable scratch.active);
+    |db|::clear::<|tables|::ActiveCut>(@mutable scratch.checking.worker.active_cuts);
+    |db|::clear::<u32>(@mutable scratch.non_units);
+    |db|::clear::<u32>(@mutable scratch.unit_changes);
+    scratch.outcome.valid = valid && restored;
+    scratch.outcome.proved = scratch.outcome.valid && finished && scratch.last_success && scratch.proofs.length > 0u64;
+    match scratch.outcome.proved {
+        true -> {
+            scratch.outcome.exhausted = false;
+        },
+        false -> {
+            |db|::clear::<ProofStep>(@mutable scratch.proofs);
+        }
+    };
+    scratch.outcome
+}
+
+public machine prove_prepared(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    goal: u32,
+    options: SearchOptions,
+    shape: @[u64]
+) -> SearchResult
+    reaches |vm|::OsPageMemory
+{
+    clear_query(scratch);
+    |db|::clear::<|tables|::ActiveCut>(@mutable scratch.checking.worker.active_cuts);
+    let parent: |assembly|::IncrementalBranchState = |assembly|::branch_state(@scratch.checking.context, @scratch.checking.worker.known);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    scratch.base = assumption_count(|db|::as_slice::<|facts|::Fact>(@scratch.checking.context.facts), parent.facts);
+    scratch.falsehood = |arena|::symbolic_arena_intern_falsehood(storage);
+    scratch.remaining_cases = options.combinations -| 1u64;
+    let valid: bool8 = parent.ready && entry.found && scratch.falsehood != 0u32 && options.combinations > 0u64 && options.combinations <= CASE_COMBINATION_BUDGET
+        && (options.mode == |tables|::MODE_FULL || options.mode == |tables|::MODE_FLOOR_ONLY);
+    let initialized: bool8 = valid && |tables|::index_implications(@$storage, @scratch.checking.context, @mutable scratch.checking.worker) && push_frame(
+        storage,
+        scratch,
+        goal,
+        0u32,
+        false
+    );
+    let ok: bool8 = initialized && search_loop(storage, scratch, options, shape, options.steps);
+    end_query(@$storage, scratch, parent, ok)
+}
+
+public machine symbolic_prove_under(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    options: SearchOptions,
+    shape: @[u64]
+) -> SearchResult
+    reaches |vm|::OsPageMemory
+{
+    let prepared: bool8 = |known|::prepare(storage, assumptions, axioms, @mutable scratch.checking.context, @mutable scratch.checking.worker.known);
+    let answer: SearchResult = match prepared {
+        true -> prove_prepared(storage, scratch, goal, options, shape),
+        false -> {
+            clear_query(scratch);
+            SearchResult { .. }
+        }
+    };
+    answer
+}
+
+public machine prove_wave(
+    tables: @mutable |wave|::WaveCheckTables,
+    scratch: @mutable SearchScratch,
+    selected: @[u32],
+    goal: u32,
+    options: SearchOptions,
+    shape: @[u64]
+) -> SearchResult
+    reaches |vm|::OsPageMemory
+{
+    let prepared: bool8 = |known|::prepare_wave(tables, selected, @mutable scratch.checking.context, @mutable scratch.checking.worker.known);
+    let answer: SearchResult = match prepared {
+        true -> prove_prepared(@mutable tables.body_props, scratch, goal, options, shape),
+        false -> {
+            clear_query(scratch);
+            SearchResult { .. }
+        }
+    };
+    answer
 }

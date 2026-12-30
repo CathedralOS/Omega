@@ -845,8 +845,7 @@ fn nested_reference_fixture() -> (
 fn nested_resident_backing_cannot_bypass_the_outer_completion_contract() {
     let (mut execution, boundary, result, supplied) = nested_reference_fixture();
     let mut materialized = supplied.clone();
-    let aggregate = resident_mut(&mut materialized.references[0].1).0.clone();
-    materialized.references[0].1.referent = TerminalReferencePayload::Aggregate(aggregate);
+    materialized.references[0].1.referent = TerminalReferencePayload::Zeroed;
     // The root reference's existing materialized route itself is supported.
     execution
         .preflight_boundary_result(
@@ -997,19 +996,6 @@ fn edit_boundary(
         .fixture_module_mut();
     update(&mut module.interfaces.boundary_machines[0]);
 }
-fn legacy_invocation(execution: &mut TerminalExecution<'_>, referent: u64) {
-    edit_boundary(execution, |boundary| {
-        boundary.result_lifetimes = None;
-        boundary.result_reference_regions = vec![TerminalDynamicReferenceRegion {
-            path: vec![],
-            source_path: vec![],
-            access: StructuralAccess::SharedBorrow,
-            origin: TerminalDynamicReferenceOrigin::Invocation {
-                carrier_type: StructuralTypeId::new(referent).unwrap(),
-            },
-        }];
-    });
-}
 
 #[test]
 fn ordinary_dispatch_refuses_missing_and_forged_provider_frontiers_before_the_handler() {
@@ -1048,61 +1034,22 @@ fn ordinary_dispatch_refuses_missing_and_forged_provider_frontiers_before_the_ha
 }
 
 #[test]
-fn ordinary_dispatch_preserves_materialized_reference_contracts() {
-    for zeroed in [false, true] {
-        for legacy in [false, true] {
-            let (mut execution, _, result) = fixture();
-            if legacy {
-                legacy_invocation(&mut execution, 1);
-            }
-            let (_, mut sample) = single_resident(1, 37);
-            let aggregate = resident_mut(&mut sample).0.clone();
-            let mut handler = ReferenceHandler {
-                returned: TerminalReferenceResult {
-                    referent: if zeroed {
-                        TerminalReferencePayload::Zeroed
-                    } else {
-                        TerminalReferencePayload::Aggregate(aggregate)
-                    },
-                    references: vec![],
-                },
-                calls: 0,
-            };
-            let outcome = dispatch(&mut execution, &mut handler);
-            assert_eq!(handler.calls, 1);
-            if legacy {
-                assert!(matches!(
-                    outcome.unwrap(),
-                    crate::engine::execution::OperationFlow::Advance
-                ));
-                assert_eq!(
-                    read(&execution, &result, &[], scalar()).unwrap(),
-                    word(scalar(), if zeroed { 0 } else { 37 })
-                );
-            } else {
-                assert!(
-                    outcome.is_err(),
-                    "a canonical lifetime alone must not authorize materialized reference contents"
-                );
-                assert!(!execution.structural_values.contains_key(&result.place));
-                assert!(execution.reference_referents.is_empty());
-            }
-        }
-    }
-}
-
-#[test]
-fn ordinary_dispatch_refuses_nested_resident_under_a_legacy_materialized_reference() {
-    let (mut execution, _, result, supplied) = nested_reference_fixture();
-    legacy_invocation(&mut execution, 3);
+fn ordinary_dispatch_refuses_zeroed_reference_under_canonical_provider_lifetime() {
+    let (mut execution, _, result) = fixture();
     let mut handler = ReferenceHandler {
-        returned: supplied,
+        returned: TerminalReferenceResult {
+            referent: TerminalReferencePayload::Zeroed,
+            references: vec![],
+        },
         calls: 0,
     };
-    assert!(dispatch(&mut execution, &mut handler).is_err());
+    let outcome = dispatch(&mut execution, &mut handler);
     assert_eq!(handler.calls, 1);
+    assert!(
+        outcome.is_err(),
+        "a canonical lifetime alone must not authorize zeroed reference contents"
+    );
     assert!(!execution.structural_values.contains_key(&result.place));
-    assert_eq!(execution.structural_primitive_storage.len(), 0);
     assert!(execution.reference_referents.is_empty());
 }
 

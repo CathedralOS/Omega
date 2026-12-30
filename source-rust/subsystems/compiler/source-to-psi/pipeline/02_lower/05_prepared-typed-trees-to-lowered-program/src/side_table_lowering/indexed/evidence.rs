@@ -350,7 +350,10 @@ impl EvidenceScope {
                     .ok_or_else(invalid)?;
                 let expected = applied.types[type_index].as_ref();
                 let valid = match syntax.expressions.expression(written.value) {
-                    ExpressionNode::Boolean(_) => expected == "bool",
+                    ExpressionNode::Boolean(_) => expected
+                        .strip_prefix("bool")
+                        .and_then(numerics::integer_carrier::positive_decimal_width)
+                        .is_some(),
                     ExpressionNode::Name { .. } => {
                         let machine = context
                             .machine_plan(id)

@@ -1027,7 +1027,6 @@ fn operation_has_storage_uses(kind: &terminal_psi::OperationKind) -> bool {
         | OperationKind::CallStructural { .. }
         | OperationKind::CallStructuralWithScalarArguments { .. }
         | OperationKind::BoundaryCall { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::AtomicAccess { .. } => true,
     }

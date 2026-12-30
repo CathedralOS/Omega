@@ -266,11 +266,12 @@ public machine scalar_spec_float(
 }
 
 public machine scalar_spec_bool(
+    bits: u16
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
         kind: |vocabulary|::SCALAR_BOOLEAN,
-        bits: 1u16,
+        bits: bits,
         is_signed: false
     }
 }
@@ -449,11 +450,10 @@ public machine scalar_shape(
         _ -> {
             match {
                 spec.kind == |vocabulary|::SCALAR_CALLABLE -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
-                spec.kind == |vocabulary|::SCALAR_BOOLEAN -> shape_ok(|vocabulary|::shape_integer(1u32, 1u16)),
                 spec.kind == |vocabulary|::SCALAR_IEEE_FLOAT && spec.bits == 32u16 -> shape_ok(|vocabulary|::shape_float(4u16)),
                 spec.kind == |vocabulary|::SCALAR_IEEE_FLOAT && spec.bits == 64u16 -> shape_ok(|vocabulary|::shape_float(8u16)),
                 spec.kind == |vocabulary|::SCALAR_ADDRESS_INTEGER -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
-                spec.kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
+                spec.kind == |vocabulary|::SCALAR_BOOLEAN || spec.kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
                     let state: |vocabulary|::OptValueShape = |vocabulary|::shape_standalone_integer(spec.bits);
                     match state.some {
                         true -> shape_ok(state.shape),
@@ -514,11 +514,12 @@ public machine scalar_field_shape(
                 _ -> {
                     match {
                         field.scalar.kind == |vocabulary|::SCALAR_CALLABLE -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
-                        field.scalar.kind == |vocabulary|::SCALAR_BOOLEAN -> shape_ok(|vocabulary|::shape_integer(1u32, 1u16)),
+                        field.kind == FIELD_KIND_ATOMIC && field.scalar.kind == |vocabulary|::SCALAR_BOOLEAN && field.scalar.bits != 8u16 ->
+                            shape_err(LAYOUT_ERR_UNKNOWN, owner_id),
                         field.scalar.kind == |vocabulary|::SCALAR_IEEE_FLOAT && field.scalar.bits == 32u16 -> shape_ok(|vocabulary|::shape_float(4u16)),
                         field.scalar.kind == |vocabulary|::SCALAR_IEEE_FLOAT && field.scalar.bits == 64u16 -> shape_ok(|vocabulary|::shape_float(8u16)),
                         field.scalar.kind == |vocabulary|::SCALAR_ADDRESS_INTEGER -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
-                        field.scalar.kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
+                        field.scalar.kind == |vocabulary|::SCALAR_BOOLEAN || field.scalar.kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
                             let state: |vocabulary|::OptValueShape = |vocabulary|::shape_field_integer(field.scalar.bits);
                             match state.some {
                                 true -> shape_ok(state.shape),
@@ -784,11 +785,11 @@ public machine scalar_storage_codec_ok(
         true -> false,
         _ -> {
             match {
-                spec.kind == |vocabulary|::SCALAR_BOOLEAN -> true,
                 spec.kind == |vocabulary|::SCALAR_CALLABLE -> true,
                 spec.kind == |vocabulary|::SCALAR_ADDRESS_INTEGER -> true,
                 spec.kind == |vocabulary|::SCALAR_IEEE_FLOAT && (spec.bits == 32u16 || spec.bits == 64u16) -> true,
-                spec.kind == |vocabulary|::SCALAR_FIXED_INTEGER && spec.bits >= 1u16 && spec.bits <= 64u16 -> true,
+                (spec.kind == |vocabulary|::SCALAR_BOOLEAN || spec.kind == |vocabulary|::SCALAR_FIXED_INTEGER) && spec.bits >= 1u16 && spec.bits <= 64u16 ->
+                    true,
                 _ -> false
             }
         }

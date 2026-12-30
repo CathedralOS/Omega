@@ -518,7 +518,6 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
             || !header.reference_outputs.is_empty()
-            || !header.result_reference_regions.is_empty()
             || !header.program_local_root_introductions.is_empty()
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()

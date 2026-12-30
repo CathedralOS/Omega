@@ -194,10 +194,7 @@ pub(crate) fn primitive_read_field<'a>(
 
 fn integer_or_boolean_field(field: &StructuralFieldType) -> Option<ScalarType> {
     match field {
-        StructuralFieldType::Scalar(
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-            | ScalarType::Integer(_),
-        )
+        StructuralFieldType::Scalar(ScalarType::BooleanBits(_) | ScalarType::Integer(_))
         | StructuralFieldType::BoundedInteger(_)
         | StructuralFieldType::RefinedScalar(_) => field.scalar_type(),
         _ => None,

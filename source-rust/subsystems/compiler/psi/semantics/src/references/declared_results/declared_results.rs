@@ -369,7 +369,6 @@ fn callable_reference_result_with_index<'module>(
         || !callable
             .result
             .matches_machine_result(&callable.proof_result)
-        || !callable.result_reference_regions.is_empty()
     {
         return Err("runtime result differs from its one declared lifetime account");
     }
@@ -736,9 +735,7 @@ fn declared_region_with_access(
 }
 
 fn region_argument(region: &TerminalDynamicReferenceRegion) -> Result<usize, &'static str> {
-    let TerminalDynamicReferenceOrigin::Parameter { argument_index } = region.origin else {
-        return Err("declared lifetime input unexpectedly uses an invocation origin");
-    };
+    let TerminalDynamicReferenceOrigin::Parameter { argument_index } = region.origin;
     usize::try_from(argument_index)
         .map_err(|_| "selected lifetime input ordinal exceeds host positions")
 }

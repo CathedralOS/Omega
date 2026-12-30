@@ -8,7 +8,6 @@
 // strict fail-closed error reporting.
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/proofs/knowledge.omg as lp_know;
@@ -273,18 +272,16 @@ machine wave_builder_scratch_reset_machine(
 }
 
 // Classify a lowered type ID into the compact `ValueRow.scalar_type` byte tag.
-const SCALAR_TYPE_NONE: u8 = 0u8;
-
 machine classify_value_scalar_type(
     type_id: u32
 ) -> u8
     reaches none
 {
     transition {
-        type_id == |typed_side|::TYPE_BOOL -> |scalar_desc|::SCALAR_TYPE_BOOLEAN,
-        type_id >= |typed_side|::TYPE_U8 && type_id <= |typed_side|::TYPE_ADDRESS -> |scalar_desc|::SCALAR_TYPE_INTEGER,
-        type_id == |typed_side|::TYPE_F32 || type_id == |typed_side|::TYPE_F64 -> |scalar_desc|::SCALAR_TYPE_IEEE_FLOAT,
-        _ -> SCALAR_TYPE_NONE
+        type_id == |typed_side|::TYPE_BOOL -> |lp_val|::SCALAR_TYPE_BOOLEAN,
+        type_id >= |typed_side|::TYPE_U8 && type_id <= |typed_side|::TYPE_ADDRESS -> |lp_val|::SCALAR_TYPE_INTEGER,
+        type_id == |typed_side|::TYPE_F32 || type_id == |typed_side|::TYPE_F64 -> |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
+        _ -> |lp_val|::SCALAR_TYPE_NONE
     }
 }
 
@@ -296,22 +293,22 @@ machine intern_body_scalar_type_for(
 {
     let kind_u8: u8 = classify_value_scalar_type(type_id);
     let row: |sa|::ScalarTypeRow = match {
-        kind_u8 == |scalar_desc|::SCALAR_TYPE_BOOLEAN ->
+        kind_u8 == |lp_val|::SCALAR_TYPE_BOOLEAN ->
             |sa|::ScalarTypeRow {
-                kind: |scalar_desc|::SCALAR_TYPE_BOOLEAN,
+                kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
                 int_carrier: 0u8,
                 int_sign: 0u8,
                 float_format: 0u8,
                 int_bits: 0u16,
                 callable_contract_id: 0u64
             },
-        kind_u8 == |scalar_desc|::SCALAR_TYPE_IEEE_FLOAT -> {
+        kind_u8 == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
             let fmt: u8 = match type_id == |typed_side|::TYPE_F32 {
-                true -> |scalar_desc|::IEEE_FMT_BINARY32,
-                false -> |scalar_desc|::IEEE_FMT_BINARY64
+                true -> |lp_val|::IEEE_FMT_BINARY32,
+                false -> |lp_val|::IEEE_FMT_BINARY64
             };
             |sa|::ScalarTypeRow {
-                kind: |scalar_desc|::SCALAR_TYPE_IEEE_FLOAT,
+                kind: |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
                 int_carrier: 0u8,
                 int_sign: 0u8,
                 float_format: fmt,
@@ -321,8 +318,8 @@ machine intern_body_scalar_type_for(
         },
         _ -> {
             let sign: u8 = match type_id >= |typed_side|::TYPE_I8 && type_id <= |typed_side|::TYPE_I64 {
-                true -> 1u8,
-                false -> 0u8
+                true -> |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
             };
             let bits: u16 = match {
                 type_id == |typed_side|::TYPE_U8 || type_id == |typed_side|::TYPE_I8 -> 8u16,
@@ -331,14 +328,14 @@ machine intern_body_scalar_type_for(
                 _ -> 64u16
             };
             let carrier: u8 = match type_id == |typed_side|::TYPE_ADDRESS {
-                true -> |scalar_desc|::INT_CARRIER_ADDRESS,
-                false -> |scalar_desc|::INT_CARRIER_FIXED
+                true -> |lp_val|::INT_CARRIER_ADDRESS,
+                false -> |lp_val|::INT_CARRIER_FIXED
             };
             |sa|::ScalarTypeRow {
-                kind: |scalar_desc|::SCALAR_TYPE_INTEGER,
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
                 int_carrier: carrier,
                 int_sign: sign,
-                float_format: 0u8,
+                float_format: |lp_val|::IEEE_FMT_NONE,
                 int_bits: bits,
                 callable_contract_id: 0u64
             }
@@ -354,8 +351,8 @@ machine intern_body_int_type_for(
     reaches |virtual_memory|::OsPageMemory
 {
     let sign: u8 = match type_id >= |typed_side|::TYPE_I8 && type_id <= |typed_side|::TYPE_I64 {
-        true -> 1u8,
-        false -> 0u8
+        true -> |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+        false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
     };
     let bits: u16 = match {
         type_id == |typed_side|::TYPE_U8 || type_id == |typed_side|::TYPE_I8 -> 8u16,
@@ -364,8 +361,8 @@ machine intern_body_int_type_for(
         _ -> 64u16
     };
     let carrier: u8 = match type_id == |typed_side|::TYPE_ADDRESS {
-        true -> |scalar_desc|::INT_CARRIER_ADDRESS,
-        false -> |scalar_desc|::INT_CARRIER_FIXED
+        true -> |lp_val|::INT_CARRIER_ADDRESS,
+        false -> |lp_val|::INT_CARRIER_FIXED
     };
     |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: carrier, sign: sign, bits: bits })
 }
@@ -1658,8 +1655,8 @@ machine build_machine_with_scratch(
             },
             op == |lowered_program|::OP_CONST_FLOAT -> {
                 let fmt: u8 = match inst.type_id == |typed_side|::TYPE_F32 {
-                    true -> |scalar_desc|::IEEE_FMT_BINARY32,
-                    false -> |scalar_desc|::IEEE_FMT_BINARY64
+                    true -> |lp_val|::IEEE_FMT_BINARY32,
+                    false -> |lp_val|::IEEE_FMT_BINARY64
                 };
                 let rhs: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable program.wave_tables.body_props, fmt, inst.imm_u64);
                 let eq: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(

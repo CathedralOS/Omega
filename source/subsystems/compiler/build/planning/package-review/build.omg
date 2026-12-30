@@ -1,21 +1,13 @@
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
 use package_review_test.omg as prtest;
 use calling_policy_plan_test.omg as calling_plans;
-use declaration-review/contract_operands_test.omg as operands;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_package_review" };
-    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../providers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-review" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../inputs/source/source-consumption" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source-to-psi/representations/syntax-trees" }));
     _ = builder.tests.group::<|calling_plans|::CallingPolicyPlanTests::run>();
-    _ = builder.tests.group::<|operands|::ContractOperandTests::run>();
-    _ = builder.tests.group::<|prtest|::PackageReviewTests::run, |prtest|::with_package_review_bufs>();
+    _ = builder.tests.group::<|prtest|::PackageReviewTests::run>();
 }

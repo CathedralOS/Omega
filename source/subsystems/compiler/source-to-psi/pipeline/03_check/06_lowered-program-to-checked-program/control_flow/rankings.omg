@@ -1487,7 +1487,8 @@ public machine normalize_symbolic_rank_term(
                 n.kind == |st|::SCALAR_KIND_VALUE -> {
                     // Reject non-finite (float / non-integer) carriers fail closed!
                     let st_lookup: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(sym_arena, n.b);
-                    let is_finite_int: bool8 = st_lookup.found && st_lookup.row.kind == 1u8 && st_lookup.row.int_bits > 0u16 && st_lookup.row.int_bits <= 128u16;
+                    let is_finite_int: bool8 = st_lookup.found && st_lookup.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && (st_lookup.row.int_carrier == |lp_val|::INT_CARRIER_FIXED
+                        || st_lookup.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS) && st_lookup.row.int_bits > 0u16 && st_lookup.row.int_bits <= 128u16;
                     match is_finite_int {
                         false -> 0u32,
                         true ->

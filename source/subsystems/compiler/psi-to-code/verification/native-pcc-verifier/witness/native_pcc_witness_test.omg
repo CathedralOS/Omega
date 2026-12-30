@@ -116,7 +116,7 @@ public machine test_round_trip_and_every_byte_tamper_resistance()
     let created: |witness|::WitnessBuilderCreateOutcome = |witness|::witness_builder_create(
         |witness|::ARCH_X86_64,
         |witness|::ABI_SYSV_AMD64,
-        330u16,
+        332u16,
         fingerprint
     );
     match created {
@@ -190,7 +190,7 @@ public machine test_round_trip_and_every_byte_tamper_resistance()
                         },
                         |witness|::WitnessParseOutcome::Ok { view } -> {
                             require_ok(view.header.function_count == 1u32);
-                            require_ok(view.header.psi_vocabulary_marker == 330u16);
+                            require_ok(view.header.psi_vocabulary_marker == 332u16);
                             let expected_text_digest: [u8; 32] = |witness|::compute_text_digest(@text_bytes[..]);
                             require_ok(|slice|::bytes_equal(@view.header.text_digest[..], @expected_text_digest[..]));
                             match |witness|::witness_function(view, encoded, 0u64) {
@@ -263,7 +263,7 @@ public machine test_large_span_and_large_prologue_and_reserved_rejection()
     let created: |witness|::WitnessBuilderCreateOutcome = |witness|::witness_builder_create(
         |witness|::ARCH_AARCH64,
         |witness|::ABI_DARWIN_AAPCS64,
-        330u16,
+        332u16,
         fingerprint
     );
     match created {

@@ -3619,7 +3619,7 @@ fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
         (unsigned(5), 0x0000_00AA_BBCC_DDEE),
         (signed(8), (-42i64) as u64), (signed(8), i64::MIN as u64),
         (unsigned(8), u64::MAX),
-        (ScalarStorageCodec::Boolean, 1),
+        (ScalarStorageCodec::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE), 1),
     ];
 
     for (codec, expected) in cases {

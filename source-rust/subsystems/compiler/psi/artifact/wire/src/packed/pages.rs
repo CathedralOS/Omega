@@ -1,4 +1,4 @@
-//! Format 330 has inline bytes and independently compressed 1 MiB pages.
+//! Format 332 has inline bytes and independently compressed 1 MiB pages.
 //! Use a private contiguous view for the latter so rows spanning two pages
 //! require no joins. Workers expand directly into disjoint final ranges.
 use crate::CodecError;

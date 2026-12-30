@@ -184,6 +184,7 @@ impl<'a> Lowering<'a> {
             let Step::Index { contract, .. } = steps[position] else {
                 return Err(self.internal("an element view read lost its collection contract"));
             };
+            self.name_passed_clauses(root, steps)?;
             // Demand the read element leaf's storage snapshot (mirroring
             // `read_primitive_leaf`) so demand-driven `name_contents` keeps
             // `StorageContent` available for element-view reads without eagerly
@@ -229,30 +230,26 @@ impl<'a> Lowering<'a> {
                 Step::Referent { owner } | Step::Index { owner, .. } => *owner,
                 Step::Field { .. } | Step::Payload { .. } => continue,
             };
-            match self.record_type(owner)?.shape {
-                StorageShape::Reference { access, .. }
-                | StorageShape::ElementView {
-                    access: Some(access),
-                    ..
-                }
+            let access = match self.record_type(owner)?.shape {
+                StorageShape::Reference { access, .. } => Some(access),
+                StorageShape::ElementView { access, .. }
                 | StorageShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BorrowedView {
-                        access: Some(access),
-                    }
-                    | terminal_psi::ByteSequenceCarrier::BoundedView {
-                        access: Some(access),
-                        ..
-                    },
-                ) => check(access)?,
-                StorageShape::Opaque
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+                    | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
+                ) => access,
+                StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned {
+                    ..
+                })
+                | StorageShape::FixedArray { .. }
+                | StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
                 | StorageShape::Record(_)
                 | StorageShape::Sum(_)
-                | StorageShape::ByteSequence(_)
-                | StorageShape::ElementView { .. }
-                | StorageShape::FixedArray { .. }
                 | StorageShape::AtomicCell(..)
-                | StorageShape::PrimitiveScalar { .. } => {}
+                | StorageShape::PrimitiveScalar { .. } => None,
+            };
+            if let Some(access) = access {
+                check(access)?;
             }
         }
         Ok(())

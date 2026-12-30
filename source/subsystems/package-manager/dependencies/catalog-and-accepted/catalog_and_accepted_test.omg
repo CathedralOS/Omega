@@ -1,6 +1,4 @@
-use catalog_validation.omg;
 use accepted_source_admission.omg;
-use catalog_and_accepted.omg;
 
 public trait CatalogAndAcceptedTests {
     machine run()
@@ -19,53 +17,6 @@ machine assert_true(
             crash Trap;
         }
     };
-}
-
-machine make_source_entry(
-    key_id: u64,
-    lineage: u64,
-    resolution_id: u64,
-    is_member_navigation: bool8,
-    navigation_id: u64
-) -> |catalog_validation|::SourceCustodyEntry {
-    |catalog_validation|::SourceCustodyEntry {
-        key_id: key_id,
-        lineage: lineage,
-        resolution_id: resolution_id,
-        is_member_nav: is_member_navigation,
-        nav_id: navigation_id
-    }
-}
-
-machine make_catalog_dependency(
-    observer_kind: u64,
-    observer_id: u64,
-    observer_lineage: u64,
-    observer_resolution_id: u64,
-    has_preparation: bool8,
-    preparation_successor: u64,
-    ordinal: u64,
-    provider_request_count: u64,
-    member_ledger_matches: bool8
-) -> |catalog_validation|::CatalogDepRow {
-    |catalog_validation|::CatalogDepRow {
-        observer_kind: observer_kind,
-        observer_id: observer_id,
-        observer_lineage: observer_lineage,
-        observer_resolution_is_git: true,
-        observer_resolution_id: observer_resolution_id,
-        has_preparation: has_preparation,
-        prep_ordinal: 0u64,
-        prep_successor: preparation_successor,
-        purpose: 1u64,
-        ordinal: ordinal,
-        provider_has_nested_catalog: false,
-        provider_target: 7u64,
-        provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-        provider_pkg_count: 1u64,
-        provider_req_count: provider_request_count,
-        member_ledger_matches: member_ledger_matches
-    }
 }
 
 machine make_locked_package(
@@ -114,47 +65,6 @@ machine make_locked_catalog(
         ordinal: ordinal,
         request_hash: request_hash
     }
-}
-
-machine make_projected_dependency(
-    observer_id: u64,
-    has_preparation: bool8,
-    purpose: u64,
-    custody_digest: u64
-) -> |catalog_validation|::ProjectedCatalogDependency {
-    |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: observer_id,
-        has_preparation: has_preparation,
-        preparation_ordinal: 0u64,
-        purpose: purpose,
-        ordinal: 0u64,
-        custody_digest: custody_digest
-    }
-}
-
-machine validate_catalog(
-    dependencies: @[|catalog_validation|::CatalogDepRow],
-    dependency_count: u64,
-    sources: @[|catalog_validation|::SourceCustodyEntry],
-    source_count: u64,
-    base_packages: u64,
-    base_requests: u64,
-    max_packages: u64,
-    max_requests: u64,
-    scratch: @mutable [|catalog_validation|::SourceCustodyEntry]
-) -> u64 {
-    |catalog_validation|::validate_catalog_dependencies_with_scratch(
-        dependencies,
-        dependency_count,
-        sources,
-        source_count,
-        7u64,
-        base_packages,
-        base_requests,
-        max_packages,
-        max_requests,
-        scratch
-    )
 }
 
 machine admit_request(
@@ -214,39 +124,6 @@ machine admit_issued(
         0u64,
         request_hash
     )
-}
-
-public machine test_catalog_dependency_validation_and_custody_consistency()
-    satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
-    let sources_ok: [|catalog_validation|::SourceCustodyEntry; 2] = [
-        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
-        make_source_entry(2u64, 20u64, 600u64, false, 0u64)
-    ];
-    let sources_conflict: [|catalog_validation|::SourceCustodyEntry; 2] = [
-        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
-        make_source_entry(1u64, 10u64, 501u64, true, 1u64)
-    ];
-
-    // Valid ordered catalog deps: Workspace anchored Git observer + prepared Member observer
-    let dependencies_ok: [|catalog_validation|::CatalogDepRow; 2] = [
-        make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 0u64, 0u64, false),
-        make_catalog_dependency(|catalog_validation|::OBS_MEMBER, 2u64, 20u64, 600u64, true, 33u64, 0u64, 1u64, false)
-    ];
-    mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 32];
-    // Empty deps fast path succeeds immediately even on conflicting sources
-    assert_true(validate_catalog(@dependencies_ok[..], 0u64, @sources_conflict[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
-    // Valid deps pass on consistent sources and fail on custody conflict
-    assert_true(validate_catalog(@dependencies_ok[..], 2u64, @sources_ok[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
-    assert_true(validate_catalog(@dependencies_ok[..], 2u64, @sources_conflict[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_CUSTODY_CONFLICT);
-
-    // Same observer + same prep_ordinal with disagreeing successor fails
-    let dependencies_bad_successor: [|catalog_validation|::CatalogDepRow; 2] = [
-        make_catalog_dependency(|catalog_validation|::OBS_MEMBER, 2u64, 20u64, 600u64, true, 33u64, 0u64, 0u64, true),
-        make_catalog_dependency(|catalog_validation|::OBS_MEMBER, 2u64, 20u64, 600u64, true, 34u64, 1u64, 0u64, true)
-    ];
-    assert_true(validate_catalog(@dependencies_bad_successor[..], 2u64, @sources_ok[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_PREP_SUCCESSOR);
 }
 
 public machine test_admit_locked_source_request_and_mutable_root()
@@ -315,134 +192,10 @@ public machine test_issued_source_request_and_build_activation()
     assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 2u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
 }
 
-public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
+public machine test_locked_package_and_edge_lookups()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let row_b: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(2u64, false, 1u64, 200u64);
-    let row_a: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, false, 1u64, 100u64);
-    let row_a_prepared: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, true, 1u64, 150u64);
-    let row_a_conflict: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, false, 1u64, 999u64);
-
-    // Unsorted observations with an exact duplicate project into strictly sorted canonical order
-    let observations_ok: [|catalog_validation|::ProjectedCatalogDependency; 4] = [row_b, row_a_prepared, row_a, row_b];
-    mutable staging_scratch: [|catalog_validation|::ProjectedCatalogDependency; 8];
-    mutable projected_output: [|catalog_validation|::ProjectedCatalogDependency; 8];
-    let summary_ok: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
-        @observations_ok[..],
-        4u64,
-        8u64,
-        @mutable staging_scratch[..],
-        @mutable projected_output[..]
-    );
-    assert_true(summary_ok.status == |catalog_validation|::CAT_OK && summary_ok.projected_count == 3u64);
-    assert_true(projected_output[0u64].custody_digest == 100u64 && projected_output[1u64].custody_digest == 150u64 && projected_output[2u64].custody_digest == 200u64);
-
-    // Limit exceeded rejected before inserting third distinct coordinate
-    assert_true(|catalog_validation|::project_catalog_dependencies_with_scratch(
-        @observations_ok[..],
-        4u64,
-        2u64,
-        @mutable staging_scratch[..],
-        @mutable projected_output[..]
-    ).status == |catalog_validation|::CAT_ERR_REQ_LIMIT);
-
-    // Conflicting observation at an existing coordinate is rejected without mutating projected_output
-    let observations_conflict: [|catalog_validation|::ProjectedCatalogDependency; 3] = [row_b, row_a, row_a_conflict];
-    let summary_conflict: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
-        @observations_conflict[..],
-        3u64,
-        8u64,
-        @mutable staging_scratch[..],
-        @mutable projected_output[..]
-    );
-    assert_true(summary_conflict.status == |catalog_validation|::CAT_ERR_OBSERVATION_DISAGREES && summary_conflict.projected_count == 0u64);
-    assert_true(projected_output[0u64].custody_digest == 100u64 && projected_output[1u64].custody_digest == 150u64 && projected_output[2u64].custody_digest == 200u64);
-
-    // Over-capacity observation_count fails closed without mutating projected_output
-    let summary_oob: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
-        @observations_ok[..],
-        5u64,
-        16u64,
-        @mutable staging_scratch[..],
-        @mutable projected_output[..]
-    );
-    assert_true(summary_oob.status == |catalog_validation|::CAT_ERR_REQ_LIMIT && summary_oob.projected_count == 0u64 && projected_output[0u64].custody_digest == 100u64);
-
-    // Unsorted sources exercise insertion-sort fallback + repeated workspace observer fast path
-    let sources_unsorted_ok: [|catalog_validation|::SourceCustodyEntry; 3] = [
-        make_source_entry(9u64, 20u64, 600u64, false, 0u64),
-        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
-        make_source_entry(9u64, 20u64, 600u64, false, 0u64)
-    ];
-    let sources_unsorted_conflict: [|catalog_validation|::SourceCustodyEntry; 3] = [
-        make_source_entry(9u64, 20u64, 600u64, false, 0u64),
-        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
-        make_source_entry(9u64, 20u64, 601u64, false, 0u64)
-    ];
-    let repeated_workspace_dependencies: [|catalog_validation|::CatalogDepRow; 2] = [
-        make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 0u64, 0u64, false),
-        make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 1u64, 0u64, false)
-    ];
-    mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 8];
-    assert_true(validate_catalog(
-        @repeated_workspace_dependencies[..],
-        2u64,
-        @sources_unsorted_ok[..],
-        3u64,
-        1u64,
-        0u64,
-        16u64,
-        16u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_OK);
-    assert_true(validate_catalog(
-        @repeated_workspace_dependencies[..],
-        2u64,
-        @sources_unsorted_conflict[..],
-        3u64,
-        1u64,
-        0u64,
-        16u64,
-        16u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_CUSTODY_CONFLICT);
-}
-
-public machine test_catalog_and_accepted_lookup_fast_paths()
-    satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
-    let first_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, false, 0u64, 11u64);
-    let second_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(2u64, false, 0u64, 22u64);
-    let third_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(3u64, false, 0u64, 33u64);
-    let fourth_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(4u64, false, 0u64, 44u64);
-    let fifth_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(5u64, false, 0u64, 55u64);
-    // Exercises empty, prepend before head, tail append, middle insert (len==2),
-    // narrowed interior insert (len>=3), plus head/tail/interior duplicate hits
-    let observations: [|catalog_validation|::ProjectedCatalogDependency; 8] = [
-        fourth_row,
-        second_row,
-        fifth_row,
-        first_row,
-        third_row,
-        first_row,
-        fifth_row,
-        third_row
-    ];
-    mutable staging_scratch: [|catalog_validation|::ProjectedCatalogDependency; 8];
-    mutable projected_output: [|catalog_validation|::ProjectedCatalogDependency; 8];
-    let summary: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
-        @observations[..],
-        8u64,
-        16u64,
-        @mutable staging_scratch[..],
-        @mutable projected_output[..]
-    );
-    assert_true(summary.status == |catalog_validation|::CAT_OK && summary.projected_count == 5u64);
-    assert_true(projected_output[0u64].custody_digest == 11u64 && projected_output[1u64].custody_digest == 22u64 && projected_output[2u64].custody_digest == 33u64
-        && projected_output[3u64].custody_digest == 44u64 && projected_output[4u64].custody_digest == 55u64);
-
     // Exercises bsearch_pkg and bsearch_edge empty, 1-elem, 2-elem, head, tail, interior, and misses
     let product: u64 = |accepted_source_admission|::PURPOSE_PRODUCT;
     let build: u64 = |accepted_source_admission|::PURPOSE_BUILD;
@@ -482,41 +235,13 @@ public machine test_catalog_and_accepted_lookup_fast_paths()
     assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 5u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
 }
 
-public machine test_wired_catalog_and_accepted_entrypoints()
+public machine test_build_activation_requires_recorded_package()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
     let packages: [|accepted_source_admission|::LockedPackageRow; 1] = [make_locked_package(10u64, 100u64, 1u64, 0u64, 11u64)];
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 1u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 1u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
-
-    let dependencies: [|catalog_validation|::CatalogDepRow; 0] = [];
-    let sources: [|catalog_validation|::SourceCustodyEntry; 0] = [];
-    mutable scratch: [|catalog_validation|::SourceCustodyEntry; 1];
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @dependencies[..],
-        0u64,
-        @sources[..],
-        0u64,
-        1u64,
-        2u64,
-        2u64,
-        10u64,
-        10u64,
-        @mutable scratch[..]
-    ) == |catalog_validation|::CAT_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @dependencies[..],
-        0u64,
-        @sources[..],
-        1u64,
-        1u64,
-        2u64,
-        2u64,
-        10u64,
-        10u64,
-        @mutable scratch[..]
-    ) == |catalog_validation|::CAT_ERR_PKG_LIMIT);
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 1u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 1u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
 }
 
 machine fill_forty_locked_packages_and_edges(
@@ -540,89 +265,17 @@ machine fill_forty_locked_packages_and_edges(
     };
 }
 
-machine fill_forty_catalog_dependencies_and_reverse_sources(
-    dependencies: @mutable [|catalog_validation|::CatalogDepRow],
-    sources: @mutable [|catalog_validation|::SourceCustodyEntry],
-    index: u64
-)
-    requires 40u64 <= dependencies.length && 40u64 <= sources.length && index <= 40u64
-    terminates by 40u64 - index
-{
-    match index == 40u64 {
-        true -> {},
-        false -> {
-            dependencies[index] = make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 500u64, 900u64, false, 0u64, index, 1u64, true);
-            // Reverse key_id order (40..1) so heapsort must run on all 40 entries;
-            // slot 39 (key_id 1) anchors workspace lineage 500 / resolution 900.
-            let reverse_key: u64 = 40u64 - index;
-            let lineage: u64 = match index == 39u64 {
-                true -> 500u64,
-                false -> 1000u64 + reverse_key
-            };
-            let resolution_id: u64 = match index == 39u64 {
-                true -> 900u64,
-                false -> 2000u64 + reverse_key
-            };
-            sources[index] = make_source_entry(reverse_key, lineage, resolution_id, index == 39u64, index);
-            fill_forty_catalog_dependencies_and_reverse_sources(dependencies, sources, index + 1u64)
-        }
-    };
-}
-
-machine fill_reverse_observations(
-    observations: @mutable [|catalog_validation|::ProjectedCatalogDependency],
-    index: u64
-)
-    requires 40u64 <= observations.length && index <= 40u64
-    terminates by 40u64 - index
-{
-    match index == 40u64 {
-        true -> {},
-        false -> {
-            // 30 distinct coordinates inserted in reverse order (30..1), followed by
-            // 10 agreeing duplicate observations for coordinates 1..10.
-            let coordinate: u64 = match index < 30u64 {
-                true -> 30u64 - index,
-                false -> index - 29u64
-            };
-            observations[index] = make_projected_dependency(coordinate, false, 0u64, 5000u64 + coordinate);
-            fill_reverse_observations(observations, index + 1u64)
-        }
-    };
-}
-
-machine verify_projected_thirty(
-    projected: @[|catalog_validation|::ProjectedCatalogDependency],
-    index: u64
-) -> bool8
-    requires 30u64 <= projected.length && index <= 30u64
-    terminates by 30u64 - index
-{
-    let outcome: bool8 = match index == 30u64 {
-        true -> true,
-        false -> {
-            let expected: u64 = index + 1u64;
-            match projected[index].observer_id == expected && projected[index].custody_digest == 5000u64 + expected {
-                true -> verify_projected_thirty(projected, index + 1u64),
-                false -> false
-            }
-        }
-    };
-    outcome
-}
-
-public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
+public machine test_admit_sources_with_forty_packages_edges_and_catalog_entries()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    // 1. Accepted source admission beyond 16 packages / 32 edges / 16 catalog entries (40 of each).
     mutable packages: [|accepted_source_admission|::LockedPackageRow; 40];
     mutable edges: [|accepted_source_admission|::LockedEdgeRow; 40];
     mutable catalogs: [|accepted_source_admission|::LockedCatalogRow; 40];
     fill_forty_locked_packages_and_edges(@mutable packages[..], @mutable edges[..], @mutable catalogs[..], 0u64);
 
     // Hit index 38 (key 390), issued requests at package 37 and catalog entry 39, and build activation at index 39.
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_source_request_in_slice(
+    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
         @packages[..],
         40u64,
         @edges[..],
@@ -637,7 +290,7 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         0u64,
         4038u64
     ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_issued_source_request_in_slice(
+    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
         @packages[..],
         40u64,
         @edges[..],
@@ -653,7 +306,7 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         0u64,
         4037u64
     ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_issued_source_request_in_slice(
+    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
         @packages[..],
         40u64,
         @edges[..],
@@ -669,85 +322,8 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         0u64,
         7039u64
     ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 40u64, 1039u64, 39u64, 2039u64) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 40u64, 1039u64, 39u64, 9999u64) == |accepted_source_admission|::ADM_ERR_STALE_RECORDED);
-
-    // 2. Catalog validation with 40 deps and 40 reverse-ordered sources (heapsort + conflict detection).
-    mutable dependencies: [|catalog_validation|::CatalogDepRow; 40];
-    mutable sources: [|catalog_validation|::SourceCustodyEntry; 40];
-    mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 40];
-    fill_forty_catalog_dependencies_and_reverse_sources(@mutable dependencies[..], @mutable sources[..], 0u64);
-
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @dependencies[..],
-        40u64,
-        @sources[..],
-        40u64,
-        7u64,
-        1u64,
-        1u64,
-        1000u64,
-        1000u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_OK);
-
-    // Undersized sorted_sources_scratch (16 < 40) on unsorted sources fails closed with CAT_ERR_CAPACITY.
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @dependencies[..],
-        40u64,
-        @sources[..],
-        40u64,
-        7u64,
-        1u64,
-        1u64,
-        1000u64,
-        1000u64,
-        @mutable sorted_scratch[0u64..16u64]
-    ) == |catalog_validation|::CAT_ERR_CAPACITY);
-
-    // Introduce a conflicting duplicate key_id across distant slots (0 and 30) -> caught after heapsort.
-    sources[30u64].key_id = sources[0u64].key_id;
-    sources[30u64].resolution_id = 999999u64;
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @dependencies[..],
-        40u64,
-        @sources[..],
-        40u64,
-        7u64,
-        1u64,
-        1u64,
-        1000u64,
-        1000u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_CUSTODY_CONFLICT);
-
-    // 3. Catalog projection with 40 observations deduplicating to 30 canonical rows (> legacy cap 16).
-    mutable observations: [|catalog_validation|::ProjectedCatalogDependency; 40];
-    mutable staging: [|catalog_validation|::ProjectedCatalogDependency; 32];
-    mutable projected: [|catalog_validation|::ProjectedCatalogDependency; 32];
-    fill_reverse_observations(@mutable observations[..], 0u64);
-
-    let projection_ok: |catalog_validation|::CatalogProjectionSummary = |catalog_and_accepted|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
-        @observations[..],
-        40u64,
-        64u64,
-        @mutable staging[..],
-        @mutable projected[..]
-    );
-    assert_true(projection_ok.status == |catalog_validation|::CAT_OK && projection_ok.projected_count == 30u64 && verify_projected_thirty(@projected[..], 0u64));
-
-    // Undersized staging scratch (16 < 30) fails closed with CAT_ERR_CAPACITY without mutating projected.
-    let projection_capacity: |catalog_validation|::CatalogProjectionSummary = |catalog_and_accepted|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
-        @observations[..],
-        40u64,
-        64u64,
-        @mutable staging[0u64..16u64],
-        @mutable projected[..]
-    );
-    assert_true(projection_capacity.status == |catalog_validation|::CAT_ERR_CAPACITY && projection_capacity.projected_count == 0u64 && verify_projected_thirty(
-        @projected[..],
-        0u64
-    ));
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 40u64, 1039u64, 39u64, 2039u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 40u64, 1039u64, 39u64, 9999u64) == |accepted_source_admission|::ADM_ERR_STALE_RECORDED);
 }
 
 // #24143: Warm dependency handoff-cache key validation and private artifact store symlink admission.
@@ -777,45 +353,4 @@ public machine test_dependency_handoff_cache_and_store_base_admission()
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(false, true, true) == |accepted_source_admission|::STORE_BASE_OK);
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(true, false, true) == |accepted_source_admission|::STORE_BASE_ERR_BASE_IS_SYMLINK);
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(false, true, false) == |accepted_source_admission|::STORE_BASE_ERR_UNRESOLVED_PREFIX);
-}
-
-public machine test_catalog_full_u64_limits_and_purpose_hardening()
-    satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
-    let max_u64: u64 = 18446744073709551615u64;
-    let sources: [|catalog_validation|::SourceCustodyEntry; 1] = [make_source_entry(1u64, 10u64, 500u64, true, 1u64)];
-    mutable dependencies: [|catalog_validation|::CatalogDepRow; 1] = [make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 0u64, 1u64, true)];
-    mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 2];
-
-    // Positive twins: limits above 1_000_000_000 (including u64::MAX) and exact u64::MAX sums succeed.
-    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, 1u64, 1u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
-    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, max_u64 - 2u64, max_u64 - 2u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
-
-    // Negative twins: exact u64 overflow in package count or request count fails closed with the right error.
-    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, max_u64 - 1u64, 0u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_PKG_LIMIT);
-    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, 0u64, max_u64 - 1u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_REQ_LIMIT);
-
-    // Negative twin: unknown DependencyPurpose (> 1) fails closed with CAT_ERR_PROVIDER_SHAPE.
-    dependencies[0u64].purpose = 2u64;
-    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, 1u64, 1u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_PROVIDER_SHAPE);
-
-    // Catalog projection also rejects unknown DependencyPurpose (> 1) without mutating projected output.
-    let observations: [|catalog_validation|::ProjectedCatalogDependency; 2] = [
-        make_projected_dependency(1u64, false, 1u64, 100u64),
-        make_projected_dependency(2u64, false, 2u64, 200u64)
-    ];
-    mutable staging: [|catalog_validation|::ProjectedCatalogDependency; 2];
-    mutable projected: [|catalog_validation|::ProjectedCatalogDependency; 2] = [
-        make_projected_dependency(42u64, false, 0u64, 777u64),
-        make_projected_dependency(0u64, false, 0u64, 0u64)
-    ];
-    let bad_projection: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
-        @observations[..],
-        2u64,
-        8u64,
-        @mutable staging[..],
-        @mutable projected[..]
-    );
-    assert_true(bad_projection.status == |catalog_validation|::CAT_ERR_PROVIDER_SHAPE && bad_projection.projected_count == 0u64 && projected[0u64].custody_digest == 777u64);
 }

@@ -562,7 +562,6 @@ fn write_operation_summary(
         | other @ OperationKind::IeeeFloatCompare { .. }
         | other @ OperationKind::ScalarRepresentationView { .. }
         | other @ OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | other @ OperationKind::BooleanStructuralField { .. }
         | other @ OperationKind::ScalarStructuralField { .. }
         | other @ OperationKind::BooleanNot { .. }
         | other @ OperationKind::BooleanEqual { .. }

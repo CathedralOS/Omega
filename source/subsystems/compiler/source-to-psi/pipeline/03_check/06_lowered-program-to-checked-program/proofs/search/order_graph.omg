@@ -1,0 +1,373 @@
+// A vertex denotes an affine expression without its constant. An edge
+// left -> right of weight delta records right >= left + delta. Equalities
+// contribute both directions. All edge weights use checked arithmetic.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_arithmetic}/linear.omg;
+use fact_tables.omg as tables;
+use affine.omg;
+
+public data Vertex [copy] {
+    form: |affine|::Form;
+    collision: u32;
+}
+
+public data Arc [copy] {
+    source: u32;
+    target: u32;
+    weight: i64;
+    premise: u32;
+}
+
+public data Path [copy] {
+    reached: bool8;
+    distance: i64;
+    predecessor: u64;
+}
+
+public data Result [copy] {
+    known: bool8;
+    distance: i64;
+    contradiction: bool8;
+}
+
+machine reset_buckets(
+    buckets: @mutable |tables|::DirtyHashTable
+) {
+    _ = |tables|::reset_dirty_table(buckets);
+}
+
+public data OrderGraph [linear] {
+    vertices: |db|::DynamicBuffer<Vertex>;
+    arcs: |db|::DynamicBuffer<Arc>;
+    paths: |db|::DynamicBuffer<Path>;
+    buckets: |tables|::DirtyHashTable;
+}
+
+public machine create_order_graph(
+) -> OrderGraph
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    OrderGraph {
+        vertices: |facts|::empty::<Vertex>(),
+        arcs: |facts|::empty::<Arc>(),
+        paths: |facts|::empty::<Path>(),
+        buckets: |tables|::create_dirty_table()
+    }
+}
+
+public machine release_order_graph(
+    owned: OrderGraph
+)
+    reaches |vm|::OsPageMemory
+{
+    let { vertices, arcs, paths, buckets } = move owned;
+    |tables|::release_dirty_table(move buckets);
+    |db|::release::<Vertex>(move vertices);
+    |db|::release::<Arc>(move arcs);
+    |db|::release::<Path>(move paths);
+}
+
+public machine clear_order_graph(
+    storage: @mutable OrderGraph
+)
+    reaches none
+{
+    |db|::clear::<Vertex>(@mutable storage.vertices);
+    |db|::clear::<Arc>(@mutable storage.arcs);
+    |db|::clear::<Path>(@mutable storage.paths);
+    reset_buckets(@mutable storage.buckets);
+}
+
+public machine trim_order_graph(
+    storage: @mutable OrderGraph
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_order_graph(storage);
+    |facts|::trim_column::<Vertex>(@mutable storage.vertices, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<Arc>(@mutable storage.arcs, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<Path>(@mutable storage.paths, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |tables|::trim_dirty_table(@mutable storage.buckets);
+}
+
+machine hash_span(
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form,
+    seed: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let column: |affine|::Coefficient = |affine|::item(forms, form, remaining -| 1u64);
+    let sign: u64 = match column.amount < 0i64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let mixed: u64 = ((seed ^ column.atom) *% 1099511628211u64) ^ sign;
+    transition {
+        remaining == 0u64 -> seed,
+        _ -> hash_span(forms, form, mixed, remaining - 1u64)
+    }
+}
+
+machine find_vertex(
+    vertices: @[Vertex],
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form,
+    handle: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let index: u64 = handle as u64;
+    let candidate: Vertex = match index > 0u64 && index <= vertices.length {
+        true -> vertices[index - 1u64],
+        false -> Vertex { .. }
+    };
+    let same: bool8 = |affine|::parallel(forms, form, candidate.form, false);
+    transition {
+        remaining == 0u64 || handle == 0u32 -> 0u32,
+        same -> handle,
+        _ -> find_vertex(vertices, forms, form, candidate.collision, remaining - 1u64)
+    }
+}
+
+machine add_collision(
+    vertices: @mutable [Vertex],
+    head: u32,
+    next: u32
+) -> bool8 {
+    let first: u64 = head as u64;
+    let last: u64 = next as u64;
+    let saved: bool8 = match first > 0u64 && first < last && last <= vertices.length {
+        false -> false,
+        true -> {
+            vertices[last - 1u64].collision = vertices[first - 1u64].collision;
+            vertices[first - 1u64].collision = next;
+            true
+        }
+    };
+    saved
+}
+
+public machine vertex(
+    graph: @mutable OrderGraph,
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let hash: u64 = hash_span(forms, form, 14695981039346656037u64, form.length);
+    let head: u32 = |tables|::dirty_find(@graph.buckets, hash, 1u32);
+    let count: u64 = graph.vertices.length;
+    let found: u32 = find_vertex(|db|::as_slice::<Vertex>(@graph.vertices), forms, form, head, count);
+    let outcome: u32 = match {
+        !form.valid -> 0u32,
+        found != 0u32 -> found,
+        count >= 4294967295u64 -> 0u32,
+        !|db|::push_in_place::<Vertex>(@mutable graph.vertices, Vertex { form: form,.. }) -> 0u32,
+        _ -> {
+            let next: u32 = (count + 1u64) as u32;
+            let linked: bool8 = match head == 0u32 {
+                true -> |tables|::dirty_insert_if_absent(@mutable graph.buckets, hash, 1u32, next),
+                false -> add_collision(|db|::as_mut_slice::<Vertex>(@mutable graph.vertices), head, next)
+            };
+            match linked {
+                true -> next,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+public machine minimum_offset(
+    left: i64,
+    right: i64,
+    strict: bool8
+) -> |linear|::OptionalI64 {
+    let difference: |linear|::OptionalI64 = |linear|::checked_sub_i64(left, right);
+    transition difference.present && strict {
+        true -> |linear|::checked_add_i64(difference.value, 1i64),
+        false -> difference
+    }
+}
+
+machine edge(
+    graph: @mutable OrderGraph,
+    source: u32,
+    target: u32,
+    delta: |linear|::OptionalI64,
+    premise: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    // An unrepresentable displacement contributes no bound. It can
+    // never turn into a wrapped, weaker or oppositely signed premise.
+    let accepted: bool8 = match {
+        source == 0u32 || target == 0u32 -> false,
+        !delta.present -> false,
+        _ -> |db|::push_in_place::<Arc>(@mutable graph.arcs, Arc { source: source, target: target, weight: delta.value, premise: premise })
+    };
+    accepted
+}
+
+public machine connect(
+    graph: @mutable OrderGraph,
+    forms: @|affine|::NormalForms,
+    left: |affine|::Form,
+    right: |affine|::Form,
+    strict: bool8,
+    equality: bool8,
+    premise: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let first: u32 = vertex(graph, forms, left);
+    let second: u32 = vertex(graph, forms, right);
+    let delta: |linear|::OptionalI64 = minimum_offset(left.constant, right.constant, strict);
+    let reverse: |linear|::OptionalI64 = minimum_offset(right.constant, left.constant, false);
+    edge(graph, first, second, delta, premise) && (!equality || edge(graph, second, first, reverse, premise))
+}
+
+machine initialize(
+    paths: @mutable [Path],
+    source: u32
+) -> bool8 {
+    let index: u64 = source as u64;
+    let ok: bool8 = match index > 0u64 && index < paths.length {
+        true -> {
+            paths[index] = Path { reached: true, .. };
+            true
+        },
+        false -> false
+    };
+    ok
+}
+
+machine relax(
+    paths: @mutable [Path],
+    arc: Arc,
+    handle: u64
+) -> bool8 {
+    let source: u64 = arc.source as u64;
+    let target: u64 = arc.target as u64;
+    let changed: bool8 = match source < paths.length && target < paths.length && paths[source].reached {
+        false -> false,
+        true -> {
+            let through: |linear|::OptionalI64 = |linear|::checked_add_i64(paths[source].distance, arc.weight);
+            match through.present && (!paths[target].reached || through.value > paths[target].distance) {
+                false -> false,
+                true -> {
+                    paths[target] = Path { reached: true, distance: through.value, predecessor: handle };
+                    true
+                }
+            }
+        }
+    };
+    changed
+}
+
+machine relax_arcs(
+    paths: @mutable [Path],
+    arcs: @[Arc],
+    position: u64,
+    changed: u32
+) -> u32
+    requires position <= arcs.length
+    terminates by arcs.length - position
+{
+    let progress: bool8 = position < arcs.length && relax(paths, arcs[position], position + 1u64);
+    let witness: u32 = match progress && position < arcs.length {
+        true -> arcs[position].premise,
+        false -> changed
+    };
+    transition {
+        position == arcs.length -> witness,
+        _ -> relax_arcs(paths, arcs, position + 1u64, witness)
+    }
+}
+
+// No simple path uses as many edges as there are vertices. An improvement
+// in the last round witnesses an inconsistent cycle reachable from source.
+machine longest(
+    paths: @mutable [Path],
+    arcs: @[Arc],
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let improved: u32 = match remaining > 0u64 {
+        true -> relax_arcs(paths, arcs, 0u64, 0u32),
+        false -> 0u32
+    };
+    transition {
+        improved == 0u32 || remaining == 0u64 -> 0u32,
+        remaining == 1u64 -> improved,
+        _ -> longest(paths, arcs, remaining - 1u64)
+    }
+}
+
+public machine distance(
+    graph: @mutable OrderGraph,
+    source: u32,
+    target: u32
+) -> Result
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<Path>(@mutable graph.paths);
+    let count: u64 = graph.vertices.length;
+    let ready: bool8 = source != 0u32 && target != 0u32 && (target as u64) <= count && |db|::resize_zeroed_in_place::<Path>(@mutable graph.paths, count +| 1u64)
+        && initialize(|db|::as_mut_slice::<Path>(@mutable graph.paths), source);
+    let cycle: bool8 = ready && longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), |db|::as_slice::<Arc>(@graph.arcs), count) != 0u32;
+    let rows: @[Path] = |db|::as_slice::<Path>(@graph.paths);
+    let result_path: Path = match ready && (target as u64) < rows.length {
+        true -> rows[target as u64],
+        false -> Path { .. }
+    };
+    Result {
+        known: result_path.reached,
+        distance: result_path.distance,
+        contradiction: cycle
+    }
+}
+
+public machine proves(
+    graph: @mutable OrderGraph,
+    forms: @|affine|::NormalForms,
+    left: |affine|::Form,
+    right: |affine|::Form,
+    strict: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let source: u32 = vertex(graph, forms, left);
+    let target: u32 = vertex(graph, forms, right);
+    let threshold: |linear|::OptionalI64 = minimum_offset(left.constant, right.constant, strict);
+    let result_path: Result = distance(graph, source, target);
+    threshold.present && result_path.known && result_path.distance >= threshold.value
+}
+
+// Connect an implicit zero source to every vertex. A strict cycle can
+// contradict the scope even when it shares no term with the open goal.
+public machine inconsistent_orders(
+    graph: @mutable OrderGraph
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<Path>(@mutable graph.paths);
+    let count: u64 = graph.vertices.length;
+    let initialized: bool8 = count > 0u64 && graph.arcs.length > 0u64 && |db|::resize_fill_in_place::<Path>(
+        @mutable graph.paths,
+        count +| 1u64,
+        Path { reached: true, .. }
+    );
+    let witness: u32 = match initialized {
+        true -> longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), |db|::as_slice::<Arc>(@graph.arcs), count),
+        false -> 0u32
+    };
+    witness
+}

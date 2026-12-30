@@ -1,12 +1,10 @@
 // Resolve record fields and fixed arrays by their admitted identities.
 // Shared by Build receiver reads and Layout schema writes.
+use host/bindings/scalar_fields.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/places.omg;
-use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
 data Member [copy] {
     identity: u64;
@@ -84,25 +82,15 @@ machine unsigned_array(
     array: Array
 ) -> u64 {
     let index: u64 = |catalog|::structural_type_position(records, array.element);
-    let outcome: u64 = match {
-        index >= records.length -> 0,
-        records[index].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
-            0,
-        _ -> {
-            let end: u64 = records[index].payload_end;
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: records[index].header.shape.offset };
-            match {
-                end > semantic.length || reader.offset >= end -> 0,
-                _ -> {
-                    let item: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
-                    match item.status == |codec|::CODEC_OK && reader.offset == end && item.value.tag == |places|::SCALAR_INTEGER && item.value.sub_tag == |places|::INT_WIRE_UNSIGNED
-                            && item.value.width_bits == width {
-                        true -> array.identity,
-                        false -> 0
-                    }
-                }
-            }
-        }
+    let expected: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: width,
+        ..
     };
-    outcome
+    let matches: bool8 = |scalar_fields|::primitive_matches(semantic, records, index, expected);
+    transition matches {
+        true -> array.identity,
+        false -> 0
+    }
 }

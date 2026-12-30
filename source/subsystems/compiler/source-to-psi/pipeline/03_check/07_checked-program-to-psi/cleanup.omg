@@ -1,6 +1,7 @@
 // Normal returns settle live affine subtrees in reverse establishment
 // order. Operation results precede the parameters that were live on entry.
 use {psi_wire_block_wire}/block_wire.omg;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -473,7 +474,7 @@ public machine index_transfers(
                             }
                         }
                     },
-                    row.op_tag == |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
+                    row.op_tag == |block_wire|::OP_STORE_STRUCTURAL_FIELD && row.disposition == |storage_ops|::DISPOSITION_VACANT -> {
                         let destination_place: u64 = row.id_a;
                         let path_first: u64 = row.first_a as u64;
                         let path_count: u64 = row.count_a as u64;

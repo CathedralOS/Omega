@@ -841,7 +841,7 @@ machine emit_const_bool_op(
                 id: state.next_op_id,
                 result: |scalar_body|::ScalarValue {
                     id: state.next_value_id,
-                    scalar_type: |value_bindings|::unpack_scalar_type(2u16)
+                    scalar_type: |scalar_body|::boolean_storage_type(8)
                 },
                 kind: |scalar_body|::BOOLEAN_CONSTANT,
                 constant: instruction.imm_u64,
@@ -849,7 +849,7 @@ machine emit_const_bool_op(
             };
             workspace.input.op_count = target_slot + 1u64;
             |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
-            |arenas_mod|::set_val_types(arenas, inst_slot, 2u16);
+            |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_BOOL));
             advance_op_and_value(state, true, true);
         }
     };
@@ -1944,10 +1944,7 @@ machine emit_store_cell_place(
         },
         _ -> {
             workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
-                op_tag: match projected_cell {
-                    true -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
-                    false -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
-                },
+                op_tag: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
                 result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
                 id_a: cell_place_id,
                 id_b: stored_value,
@@ -2729,7 +2726,7 @@ machine emit_comparison_op(
                                 id: state.next_op_id,
                                 result: |scalar_body|::ScalarValue {
                                     id: state.next_value_id,
-                                    scalar_type: |value_bindings|::unpack_scalar_type(2u16)
+                                    scalar_type: |scalar_body|::boolean_storage_type(8)
                                 },
                                 kind: scalar_kind,
                                 constant: instruction.imm_u64,
@@ -2745,7 +2742,7 @@ machine emit_comparison_op(
                             };
                             workspace.input.op_count = target_slot + 1u64;
                             |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
-                            |arenas_mod|::set_val_types(arenas, inst_slot, 2u16);
+                            |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_BOOL));
                             advance_op_and_value(state, true, true);
                         }
                     }

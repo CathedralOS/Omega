@@ -1,7 +1,6 @@
 // Positive and fail-closed negative twin unit tests for `discharge/substitution.omg`
 // directly on `W1-1` `SymbolicPropArena` + `WaveCheckTables`.
 
-use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
@@ -39,7 +38,7 @@ machine intern_u64_int_type(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: |scalars|::INT_CARRIER_FIXED, sign: |int_carrier|::SIGN_UNSIGNED, bits: 64u16 })
+    |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: |scalars|::INT_CARRIER_FIXED, sign: 0u8, bits: 64u16 })
 }
 
 machine intern_u64_scalar_type(
@@ -52,7 +51,7 @@ machine intern_u64_scalar_type(
         |sa|::ScalarTypeRow {
             kind: |scalars|::SCALAR_TYPE_INTEGER,
             int_carrier: |scalars|::INT_CARRIER_FIXED,
-            int_sign: |int_carrier|::SIGN_UNSIGNED,
+            int_sign: 0u8,
             float_format: 0u8,
             int_bits: 64u16,
             callable_contract_id: 0u64

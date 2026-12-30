@@ -533,7 +533,7 @@ pub(super) fn lower_program(
                 });
             if !admits_zero {
                 let carrier = match cell {
-                    semantic_vocabulary::AtomicCellType::Boolean => "bool".to_owned(),
+                    semantic_vocabulary::AtomicCellType::Boolean => "bool8".to_owned(),
                     semantic_vocabulary::AtomicCellType::Integer(integer) => {
                         let prefix = match integer.sign() {
                             semantic_vocabulary::IntegerSign::Signed => 'i',

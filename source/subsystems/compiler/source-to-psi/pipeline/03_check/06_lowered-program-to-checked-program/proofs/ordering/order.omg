@@ -14,10 +14,9 @@
 // Every loop uses strict tail-call `match` and ZII `DynamicBuffer<T>` stacks
 // (zero fixed capacity arrays, zero `MAX_*`, zero non-tail recursion, fail closed on overflow/unknown tags).
 
-use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -266,7 +265,7 @@ public machine int_type_carrier_interval(
 ) -> CarrierInterval
     reaches none
 {
-    let is_fixed_or_addr: bool8 = row.carrier == |sc|::INT_CARRIER_FIXED || row.carrier == |sc|::INT_CARRIER_ADDRESS;
+    let is_fixed_or_addr: bool8 = row.carrier == |lp_val|::INT_CARRIER_FIXED || (row.carrier == |lp_val|::INT_CARRIER_ADDRESS && row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED);
     let valid_width: bool8 = is_fixed_or_addr && row.bits >= 1u16 && row.bits <= 64u16;
     let outcome: CarrierInterval = match !valid_width {
         true -> CarrierInterval {
@@ -277,7 +276,7 @@ public machine int_type_carrier_interval(
                 upper: 0i128
             },
         false ->
-            match row.sign == |ic|::SIGN_UNSIGNED {
+            match row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED {
                 true -> {
                     let bound: OptI128 = pow2_u64_i128(row.bits);
                     match bound.present && bound.value >= 1i128 {
@@ -298,7 +297,7 @@ public machine int_type_carrier_interval(
                     }
                 },
                 false ->
-                    match row.sign == |ic|::SIGN_SIGNED {
+                    match row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED {
                         true -> {
                             let half: OptI128 = pow2_u64_i128(row.bits - 1u16);
                             match half.present && half.value >= 1i128 && half.value <= 170141183460469231731687303715884105727i128 {
@@ -348,7 +347,7 @@ public machine scalar_int_type_row(
             match {
                 node.kind == |st|::SCALAR_KIND_VALUE -> {
                     let st_row: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, node.b);
-                    match st_row.found && st_row.row.kind == |sc|::SCALAR_TYPE_INTEGER {
+                    match st_row.found && st_row.row.kind == |lp_val|::SCALAR_TYPE_INTEGER {
                         true ->
                             |sa|::IntTypeLookup {
                                 found: true,

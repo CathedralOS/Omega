@@ -47,7 +47,7 @@ public machine scalar_literal(
                 false -> missing
             }
         },
-        operation.tag == |scalar|::BOOLEAN_CONSTANT && result_type == |places|::SCALAR_BOOLEAN -> {
+        operation.tag == |scalar|::BOOLEAN_CONSTANT && result_type == |places|::SCALAR_BOOLEAN_BITS -> {
             let boolean: |wire|::ReadBoolResult = |wire|::read_bool(@mutable reader, @semantic[..operation.payload_end]);
             match boolean.status == |codec|::CODEC_OK && reader.offset == operation.payload_end {
                 true ->

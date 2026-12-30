@@ -217,7 +217,7 @@ public machine instantiation_resolve_scalar_type(
 ) -> |model|::ScalarTypeLookup {
     let missing: |model|::ScalarTypeLookup = |model|::ScalarTypeLookup {
         present: false,
-        scalar_type: |terms_and_equality|::scalar_type_boolean()
+        scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH)
     };
     let outcome: |model|::ScalarTypeLookup = match scalar_type.kind == |model|::SCALAR_KIND_INTEGER && scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER {
         false -> |model|::ScalarTypeLookup { present: true, scalar_type: scalar_type },
@@ -423,7 +423,7 @@ machine transport_resolve_integer_type(
         true -> resolved,
         false -> |model|::ScalarTypeLookup {
                 present: false,
-                scalar_type: |terms_and_equality|::scalar_type_boolean()
+                scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH)
             }
     };
     outcome

@@ -1,0 +1,2601 @@
+// Exercise proof decisions through arena handles and scoped premises.
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as descriptors;
+use {lowered_program_names}/proofs/obligations.omg;
+use {lowered_program_names}/proofs/knowledge.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as wave;
+use splitting.omg;
+use structural.omg;
+use closed.omg;
+use reach.omg;
+use {lowered_program_names}/values/values.omg as origins;
+use transport.omg;
+use translation.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/known.omg;
+use fact_tables.omg as tables;
+
+public trait ArenaTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine new_arena(
+) -> |arena|::SymbolicPropArena
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let storage: |arena|::SymbolicPropArena = match |arena|::symbolic_arena_create() {
+        |arena|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arena|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> move created
+    };
+    storage
+}
+
+machine collide(
+    table: @mutable |tables|::DirtyHashTable,
+    remaining: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let ok: bool8 = remaining == 0u32 || |tables|::dirty_insert_if_absent(table, 31u64, remaining, remaining +| 10u32);
+    transition {
+        remaining == 0u32 -> true,
+        !ok -> false,
+        _ -> collide(table, remaining - 1u32)
+    }
+}
+
+public machine touched_slots_do_not_leak_across_rehash_and_reuse()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable table: |tables|::DirtyHashTable = |tables|::create_dirty_table();
+    expect(collide(@mutable table, 48u32));
+    expect(|tables|::dirty_find(@table, 31u64, 48u32) == 58u32);
+    expect(|tables|::dirty_find(@table, 31u64, 1u32) == 11u32);
+    expect(|tables|::dirty_find(@table, 31u64, 49u32) == 0u32);
+    expect(|tables|::dirty_insert_if_absent(@mutable table, 31u64, 1u32, 91u32));
+    expect(|tables|::dirty_find(@table, 31u64, 1u32) == 11u32);
+    expect(|tables|::reset_dirty_table(@mutable table) == 48u64);
+    expect(|tables|::reserve_dirty_table(@mutable table, 2048u64));
+    expect(|tables|::dirty_insert_if_absent(@mutable table, 4095u64, 1u32, 91u32));
+    expect(|tables|::dirty_insert_if_absent(@mutable table, 4095u64, 2u32, 92u32));
+    expect(|tables|::dirty_find(@table, 4095u64, 2u32) == 92u32);
+    expect(|tables|::reset_dirty_table(@mutable table) == 2u64);
+    expect(|tables|::dirty_find(@table, 4095u64, 1u32) == 0u32);
+    expect(|tables|::dirty_find(@table, 4095u64, 2u32) == 0u32);
+    expect(|tables|::reset_dirty_table(@mutable table) == 0u64);
+    |tables|::trim_dirty_table(@mutable table);
+    expect(|db|::capacity::<u32>(@table.slots) <= |tables|::PROVER_RETAINED_MAP_SLOT_TRIM);
+    |tables|::release_dirty_table(move table);
+}
+
+public machine implication_chains_reuse_only_the_current_machine()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable check: |tables|::CheckingScratch = |tables|::create_checking_scratch();
+    let first: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 1u64);
+    let second: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 2u64);
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 3u64);
+    let left: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, first, goal);
+    let right: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, second, goal);
+    let premises: [u32; 2] = [left, right];
+    let none: [u32; 0] = [];
+    expect(|tables|::bounded_structural_fingerprint(@storage, left) != |tables|::bounded_structural_fingerprint(@storage, right));
+    expect(|known|::prepare(@mutable storage, @premises[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(|tables|::index_implications(@storage, @check.context, @mutable check.worker));
+    let head: u32 = |tables|::first_implication(@storage, @check.worker, goal);
+    let tail: u32 = |facts|::get(@check.worker.next_implication, head as u64);
+    expect(|facts|::at(@check.context, head).proposition == left);
+    expect(|facts|::at(@check.context, tail).proposition == right);
+    expect(|tables|::first_implication(@storage, @check.worker, first) == 0u32);
+    expect(|db|::resize_zeroed_in_place::<u32>(@mutable check.worker.next_implication, 17000u64));
+    |tables|::begin_machine(@mutable check);
+    expect(|db|::capacity::<u32>(@check.worker.next_implication) <= |tables|::PROVER_RETAINED_EXACT_TRIM);
+    expect(|known|::prepare(@mutable storage, @none[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(|tables|::index_implications(@storage, @check.context, @mutable check.worker));
+    expect(|tables|::first_implication(@storage, @check.worker, goal) == 0u32);
+    |tables|::finish_wave(move check);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine translated_distance_reuses_the_exposed_definition()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let none: [u32; 0] = [];
+    let length: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 3u32, scalar_type);
+    let capacity: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 4u32, scalar_type);
+    let other: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 5u32, scalar_type);
+    let remaining: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SUBTRACT, length, first, word);
+    let definition: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, capacity, remaining);
+    let premise: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, second, capacity);
+    let sum: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, first, second, word);
+    let same: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, sum, length);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, sum, length);
+    let different: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, sum, other);
+    let assumptions: [u32; 1] = [premise];
+    let axioms: [u32; 1] = [definition];
+    expect(zero != one);
+    expect(|known|::prepare(@mutable storage, @assumptions[..], @axioms[..], @mutable context, @mutable scratch));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, different, |tables|::MODE_FULL));
+    let count: u64 = cache.orders.length;
+    expect(count > 0u64 && cache.inputs.length != 0u64);
+    expect(|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, same, |tables|::MODE_FULL));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, strict, |tables|::MODE_FULL));
+    expect(cache.orders.length == count);
+    expect(|known|::prepare(@mutable storage, @assumptions[..], @none[..], @mutable context, @mutable scratch));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, same, |tables|::MODE_FULL));
+    |translation|::release_order_scratch(move cache);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine math_embedding_agrees_with_exact_but_not_wrapped_arithmetic()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let none: [u32; 0] = [];
+    let first_math: u32 = |arena|::symbolic_arena_intern_math_value(@mutable storage, word, 32001u32);
+    let second_math: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, second);
+    let sum: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, first_math, second_math);
+    let exact: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, second, first, word);
+    let modular: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_WRAPPING_ADD, second, first, word);
+    let embedded: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, exact);
+    let wrapped: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, modular);
+    let positive: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_EQUAL, sum, embedded);
+    let negative: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_EQUAL, sum, wrapped);
+    let successor: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, first, one, word);
+    let increased: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, successor);
+    expect(zero != one);
+    expect(|known|::prepare(@mutable storage, @none[..], @none[..], @mutable context, @mutable scratch));
+    expect(|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, positive, |tables|::MODE_FULL));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, negative, |tables|::MODE_FULL));
+    expect(|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, increased, |tables|::MODE_FULL));
+    |translation|::release_order_scratch(move cache);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine zero_xor_keeps_definition_and_hypothesis_distinct()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let none: [u32; 0] = [];
+    let delta: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 9u32, scalar_type);
+    let expression: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR, first, second, word);
+    let definition: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, expression);
+    let hypothesis: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, zero);
+    let reversed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, zero, delta);
+    let nonzero: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, one);
+    let conclusion: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, second, first);
+    let unrelated: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, first);
+    let equations: [u32; 1] = [definition];
+    expect(|known|::prepare(@mutable storage, @none[..], @equations[..], @mutable context, @mutable scratch));
+    expect(|transport|::equality_from_zero_xor(@storage, @context, hypothesis, conclusion, |tables|::MODE_FULL));
+    expect(|transport|::equality_from_zero_xor(@storage, @context, reversed, conclusion, |tables|::MODE_FULL));
+    expect(!|transport|::equality_from_zero_xor(@storage, @context, hypothesis, conclusion, |tables|::MODE_FLOOR_ONLY));
+    expect(!|transport|::equality_from_zero_xor(@storage, @context, nonzero, conclusion, |tables|::MODE_FULL));
+    expect(!|transport|::equality_from_zero_xor(@storage, @context, hypothesis, unrelated, |tables|::MODE_FULL));
+    expect(|transport|::exact_fact(@storage, @context, conclusion) == 0u32);
+    expect(|known|::prepare(@mutable storage, @equations[..], @none[..], @mutable context, @mutable scratch));
+    expect(|transport|::equality_from_zero_xor(@storage, @context, hypothesis, conclusion, |tables|::MODE_FULL));
+    expect(|known|::prepare(@mutable storage, @none[..], @none[..], @mutable context, @mutable scratch));
+    expect(!|transport|::equality_from_zero_xor(@storage, @context, hypothesis, conclusion, |tables|::MODE_FULL));
+
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine case_coverage_requires_one_root_and_distinct_complete_labels()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    let path: [|arena|::PathSegmentRow; 0] = [];
+    let projection: [|arena|::PathSegmentRow; 1] = [|arena|::PathSegmentRow { kind: 0u8, payload: 4u64 }];
+    let subject: u32 = |arena|::symbolic_arena_intern_case_subject(@mutable storage, 83u64, @path[..]);
+    let other: u32 = |arena|::symbolic_arena_intern_case_subject(@mutable storage, 84u64, @path[..]);
+    let field: u32 = |arena|::symbolic_arena_intern_case_subject(@mutable storage, 83u64, @projection[..]);
+    let first: u32 = |arena|::symbolic_arena_intern_case_membership(@mutable storage, subject, 5u64);
+    let last: u32 = |arena|::symbolic_arena_intern_case_membership(@mutable storage, subject, 4294967301u64);
+    let foreign: u32 = |arena|::symbolic_arena_intern_case_membership(@mutable storage, other, 4294967301u64);
+    let projected: u32 = |arena|::symbolic_arena_intern_case_membership(@mutable storage, field, 5u64);
+    let all: [u32; 2] = [last, first];
+    let some: [u32; 2] = [first, first];
+    let mixed: [u32; 2] = [first, foreign];
+    let cover: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @all[..]);
+    let repeated: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @some[..]);
+    let different: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @mixed[..]);
+    let shape: [u64; 2] = [5u64, 4294967301u64];
+    let mismatched: [u64; 2] = [5u64, 6u64];
+    let single: [u64; 1] = [5u64];
+    expect(|transport|::case_exhaustion(@storage, cover, subject, @shape[..]));
+    expect(|transport|::case_exhaustion(@storage, first, subject, @single[..]));
+    expect(!|transport|::case_exhaustion(@storage, first, subject, @shape[..]));
+    expect(!|transport|::case_exhaustion(@storage, repeated, subject, @shape[..]));
+    expect(!|transport|::case_exhaustion(@storage, different, subject, @shape[..]));
+    expect(!|transport|::case_exhaustion(@storage, cover, subject, @mismatched[..]));
+    expect(projected != 0u32 && !|transport|::case_exhaustion(@storage, projected, field, @single[..]));
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine landed_literal_requires_both_bounds_and_expires_after_the_query()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable check: |tables|::CheckingScratch = |tables|::create_checking_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let none: [u32; 0] = [];
+    let upper: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, one);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, one, first);
+    let expression: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SUBTRACT, first, one, word);
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, expression, zero);
+    let denied: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, second, one);
+    let bounds: [u32; 2] = [lower, upper];
+    let partial: [u32; 1] = [upper];
+    expect(|known|::prepare(@mutable storage, @bounds[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(|transport|::landed_transport(@mutable storage, @check.context, @mutable check.worker, goal, true));
+    expect(check.worker.landings.length == 1u64);
+    expect(!|transport|::landed_transport(@mutable storage, @check.context, @mutable check.worker, denied, true));
+    expect(check.worker.landings.length == 0u64);
+    expect(!|transport|::by_transport_direct(@mutable storage, @check.context, @mutable check.worker.known, goal));
+    expect(|known|::prepare(@mutable storage, @partial[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(!|transport|::landed_transport(@mutable storage, @check.context, @mutable check.worker, goal, true));
+    |tables|::finish_wave(move check);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine strict_order_crosses_equal_terms_and_equal_size_siblings()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let none: [u32; 0] = [];
+    let middle: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 3u32, scalar_type);
+    let other: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 4u32, scalar_type);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, middle);
+    let upper: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, middle, second);
+    let unrelated: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, other, second);
+    let target: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, second);
+    let reverse: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, second, first);
+    let positive: [u32; 2] = [lower, upper];
+    let negative: [u32; 2] = [lower, unrelated];
+    expect(zero != one);
+    expect(|known|::prepare(@mutable storage, @positive[..], @none[..], @mutable context, @mutable scratch));
+    expect(|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, target, |tables|::MODE_FULL));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, reverse, |tables|::MODE_FULL));
+    expect(|known|::prepare(@mutable storage, @negative[..], @none[..], @mutable context, @mutable scratch));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, target, |tables|::MODE_FULL));
+    |translation|::release_order_scratch(move cache);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine product_and_remainder_interval_obligations()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let none: [u32; 0] = [];
+    let four: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 4u64, false);
+    let five: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 5u64, false);
+    let twenty: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 20u64, false);
+    let left: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, five);
+    let right: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, second, four);
+    let product: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY, first, second, word);
+    let remainder: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_REMAINDER, first, five, word);
+    let good_product: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, product, twenty);
+    let bad_product: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, product, twenty);
+    let good_remainder: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, remainder, five);
+    let bad_remainder: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, remainder, zero);
+    let bounds: [u32; 2] = [left, right];
+    expect(one != zero);
+    expect(|known|::prepare(@mutable storage, @bounds[..], @none[..], @mutable context, @mutable scratch));
+    expect(|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, good_product, |tables|::MODE_FULL));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, bad_product, |tables|::MODE_FULL));
+    expect(|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, good_remainder, |tables|::MODE_FULL));
+    expect(!|translation|::translated_fact_order(@mutable storage, @context, @mutable scratch, @mutable cache, bad_remainder, |tables|::MODE_FULL));
+    |translation|::release_order_scratch(move cache);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine unsigned_policy_and_signed_product_extrema()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let byte: |arena|::IntTypeRow = |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 8u16, .. };
+    let signed: |arena|::IntTypeRow = |arena|::IntTypeRow {
+        carrier: |terms|::FIXED,
+        bits: 8u16,
+        sign: |terms|::SIGNED,
+        ..
+    };
+    let range: |translation|::IntegerAffineBound = |translation|::carrier_bound(byte);
+    let one: |terms|::Literal = |terms|::Literal { valid: true, magnitude: 1u64, .. };
+    let increment: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound { lower: one, upper: one, .. };
+    let modular: |translation|::IntegerAffineBound = |translation|::image(|kinds|::SCALAR_KIND_WRAPPING_ADD, byte, byte, range, increment);
+    let saturated: |translation|::IntegerAffineBound = |translation|::image(|kinds|::SCALAR_KIND_SATURATING_ADD, byte, byte, range, increment);
+    expect(!modular.within_carrier && !modular.lower.valid && !modular.upper.valid);
+    expect(saturated.lower.valid && saturated.lower.magnitude == 1u64 && saturated.upper.valid && saturated.upper.magnitude == 255u64);
+    let negative: |terms|::Literal = |terms|::Literal { valid: true, negative: true, magnitude: 3u64, .. };
+    let two: |terms|::Literal = |terms|::Literal { valid: true, magnitude: 2u64, .. };
+    let mixed: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound { lower: negative, upper: two, .. };
+    let product: |translation|::IntegerAffineBound = |translation|::image(|kinds|::SCALAR_KIND_EXACT_MULTIPLY, signed, signed, mixed, mixed);
+    let divided: |translation|::IntegerAffineBound = |translation|::image(|kinds|::SCALAR_KIND_EXACT_DIVIDE, signed, signed, mixed, mixed);
+    expect(product.lower.valid && product.lower.negative && product.lower.magnitude == 6u64);
+    expect(product.upper.valid && !product.upper.negative && product.upper.magnitude == 9u64);
+    expect(!divided.lower.valid && !divided.upper.valid);
+}
+
+public machine low_bit_mask_needs_an_unexposed_input()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    mutable adapter: |reach|::ReachScratch = |reach|::create_reach_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 8u16,
+            ..
+        }
+    );
+    let byte: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 8u16,.. });
+    let input: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 1u32, scalar_type);
+    let output: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 0u64, false);
+    let three: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 3u64, false);
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, zero, output);
+    let rows: [|origins|::ValueRow; 1] = [|origins|::ValueRow { origin: |origins|::ValueOrigin { kind: |origins|::ORIGIN_MACHINE_PARAMETER,.. },.. }];
+    let none: [u32; 0] = [];
+    let missing: [u32; 1] = [1u32];
+    let both: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, input, output);
+    let masked: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND, input, three, byte);
+    let definition: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, output, masked);
+    let equations: [u32; 1] = [definition];
+    expect(|known|::prepare(@mutable storage, @none[..], @equations[..], @mutable context, @mutable scratch));
+    expect(!|reach|::beyond_rules(@mutable storage, @context, @mutable scratch, @mutable cache, @rows[..], goal, @none[..], @mutable adapter));
+    expect(adapter.values.length == 2u64);
+    expect(|reach|::beyond_rules(@mutable storage, @context, @mutable scratch, @mutable cache, @rows[..], both, @none[..], @mutable adapter));
+    expect(|reach|::beyond_rules(@mutable storage, @context, @mutable scratch, @mutable cache, @rows[..], goal, @missing[..], @mutable adapter));
+    expect(|reach|::beyond_rules(@mutable storage, @context, @mutable scratch, @mutable cache, @rows[..], 0u32, @none[..], @mutable adapter));
+    |reach|::release_reach_scratch(move adapter);
+    |translation|::release_order_scratch(move cache);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine reach_follows_definitions_but_never_promotes_an_alternative()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    mutable adapter: |reach|::ReachScratch = |reach|::create_reach_scratch();
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 8u16,
+            ..
+        }
+    );
+    let byte: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 8u16,.. });
+    let input: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 1u32, scalar_type);
+    let output: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 0u64, false);
+    let three: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 3u64, false);
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, zero, output);
+    let rows: [|origins|::ValueRow; 1] = [|origins|::ValueRow { origin: |origins|::ValueOrigin { kind: |origins|::ORIGIN_MACHINE_PARAMETER,.. },.. }];
+    let none: [u32; 0] = [];
+    let missing: [u32; 1] = [1u32];
+    let xor_term: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR, input, three, byte);
+    let definition: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, output, xor_term);
+    let atom: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 18u64);
+    let children: [u32; 2] = [definition, atom];
+    let conjunction: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @children[..]);
+    let disjunction: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @children[..]);
+    let unconditional: [u32; 1] = [conjunction];
+    let alternative: [u32; 1] = [disjunction];
+    expect(|known|::prepare(@mutable storage, @unconditional[..], @none[..], @mutable context, @mutable scratch));
+    expect(|reach|::beyond_rules(@mutable storage, @context, @mutable scratch, @mutable cache, @rows[..], goal, @none[..], @mutable adapter));
+    expect(|known|::prepare(@mutable storage, @alternative[..], @none[..], @mutable context, @mutable scratch));
+    expect(!|reach|::beyond_rules(@mutable storage, @context, @mutable scratch, @mutable cache, @rows[..], goal, @missing[..], @mutable adapter));
+    |reach|::release_reach_scratch(move adapter);
+    |translation|::release_order_scratch(move cache);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine closed_ieee_values_keep_nan_and_negative_zero_distinct()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    let nan: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x7FF8_0000_0000_0001u64);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0u64);
+    let negative_zero: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x8000_0000_0000_0000u64);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x3FF0_0000_0000_0000u64);
+    let nan_equality: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, |terms|::BINARY64 as u16, nan, nan);
+    let zero_equality: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(
+        @mutable storage,
+        |kinds|::FLOAT_CMP_EQUAL,
+        |terms|::BINARY64 as u16,
+        zero,
+        negative_zero
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let integer: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let rounded: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 16777217u64, false);
+    let exact: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, one, word);
+    let lost_sign: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, negative_zero, word);
+    let converted: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: word,
+            source_term_id: one,
+            result_term_id: integer
+        }
+    );
+    let narrow: u32 = |arena|::symbolic_arena_intern_int_float_exact(@mutable storage, rounded, |terms|::BINARY32 as u16);
+    let precise: u32 = |arena|::symbolic_arena_intern_int_float_exact(@mutable storage, rounded, |terms|::BINARY64 as u16);
+    expect(|closed|::judgment(@storage, nan_equality) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, zero_equality) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, exact) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, lost_sign) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, converted) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, narrow) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, precise) == |terms|::HOLDS);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine structural_candidates_preserve_premise_obligations()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable check: |tables|::CheckingScratch = |tables|::create_checking_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    let none: [u32; 0] = [];
+    let empty_shape: [u64; 0] = [];
+    let first: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 1u64);
+    let second: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 2u64);
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 3u64);
+    let left: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, first, goal);
+    let right: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, second, goal);
+    let parts: [u32; 2] = [first, second];
+    let conjunction: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @parts[..]);
+    let disjunction: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @parts[..]);
+    let premises: [u32; 2] = [left, right];
+    expect(|known|::prepare(@mutable storage, @premises[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(|tables|::index_implications(@storage, @check.context, @mutable check.worker));
+    let head: |structural|::Implication = |structural|::by_implication(@mutable storage, @check.context, @check.worker, goal, 0u32);
+    let tail: |structural|::Implication = |structural|::by_implication(@mutable storage, @check.context, @check.worker, goal, head.source);
+    expect(head.premise == first && tail.premise == second);
+    expect(|structural|::by_implication(@mutable storage, @check.context, @check.worker, first, 0u32).source == 0u32);
+    let direct: |structural|::Decision = |structural|::prove_direct(
+        @mutable storage,
+        @check.context,
+        @mutable check.worker,
+        @mutable cache,
+        goal,
+        |tables|::MODE_FULL,
+        0u32,
+        @empty_shape[..]
+    );
+    expect(direct.status == |structural|::OPEN);
+    expect(|structural|::prove_direct(
+        @mutable storage,
+        @check.context,
+        @mutable check.worker,
+        @mutable cache,
+        conjunction,
+        |tables|::MODE_FULL,
+        0u32,
+        @empty_shape[..]
+    ).status == |structural|::ALL_PARTS);
+    expect(|structural|::prove_direct(
+        @mutable storage,
+        @check.context,
+        @mutable check.worker,
+        @mutable cache,
+        disjunction,
+        |tables|::MODE_FULL,
+        0u32,
+        @empty_shape[..]
+    ).status == |structural|::ONE_PART);
+    expect(|structural|::prove_direct(
+        @mutable storage,
+        @check.context,
+        @mutable check.worker,
+        @mutable cache,
+        0u32,
+        |tables|::MODE_FULL,
+        0u32,
+        @empty_shape[..]
+    ).status == |structural|::INVALID_GOAL);
+    |translation|::release_order_scratch(move cache);
+    |tables|::finish_wave(move check);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine explicit_contradiction_expires_with_its_premises()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable check: |tables|::CheckingScratch = |tables|::create_checking_scratch();
+    mutable cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+    let none: [u32; 0] = [];
+    let empty_shape: [u64; 0] = [];
+    let first: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 1u64);
+    let second: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 2u64);
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 3u64);
+    let falsehood: u32 = |arena|::symbolic_arena_intern_falsehood(@mutable storage);
+    let negated: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, first, falsehood);
+    let positive: [u32; 2] = [first, negated];
+    let open: [u32; 2] = [second, negated];
+    expect(|known|::prepare(@mutable storage, @positive[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(|structural|::contradiction(@mutable storage, @check.context, @mutable check.worker, @mutable cache, falsehood) > 0u32);
+    expect(|known|::prepare(@mutable storage, @open[..], @none[..], @mutable check.context, @mutable check.worker.known));
+    expect(|structural|::contradiction(@mutable storage, @check.context, @mutable check.worker, @mutable cache, falsehood) == 0u32);
+    expect(|structural|::direct_arm_refutation(@mutable storage, @check.context, @mutable check.worker, @mutable cache, first, falsehood, true));
+    expect(!|structural|::direct_arm_refutation(@mutable storage, @check.context, @mutable check.worker, @mutable cache, second, falsehood, true));
+    expect(|structural|::prove_direct(
+        @mutable storage,
+        @check.context,
+        @mutable check.worker,
+        @mutable cache,
+        goal,
+        |tables|::MODE_FULL,
+        0u32,
+        @empty_shape[..]
+    ).status == |structural|::OPEN);
+    |translation|::release_order_scratch(move cache);
+    |tables|::finish_wave(move check);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine inline_value_bits_cover_boundaries_spill_and_sparse_ids()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable left: |splitting|::InlineValueBits = |splitting|::create_value_bits();
+    mutable right: |splitting|::InlineValueBits = |splitting|::create_value_bits();
+    expect(|splitting|::reset_value_bits(@mutable left, 100u64, 1024u64));
+    expect(|splitting|::reset_value_bits(@mutable right, 100u64, 1024u64));
+    expect(left.spill.length == 0u64 && right.spill.length == 0u64);
+    expect(|splitting|::insert_value(@mutable left, 1123u64));
+    expect(left.used_lo == 15u64 && left.used_hi == 16u64);
+    expect(|splitting|::insert_value(@mutable right, 100u64));
+    expect(!|splitting|::intersects(@left, @right));
+    expect(|splitting|::insert_value(@mutable right, 1123u64));
+    expect(!|splitting|::insert_value(@mutable left, 1123u64));
+    expect(left.valid && |splitting|::intersection_count(@left, @right) == 1u64);
+    expect(|splitting|::insert_value(@mutable left, 1u64));
+    expect(|splitting|::insert_value(@mutable right, 1u64));
+    expect(|splitting|::intersection_count(@left, @right) == 2u64);
+    |splitting|::clear_value_bits(@mutable left);
+    expect(!|splitting|::contains_value(@left, 1u64) && !|splitting|::contains_value(@left, 1123u64));
+    expect(|splitting|::reset_value_bits(@mutable left, 100u64, 1025u64));
+    expect(|splitting|::reset_value_bits(@mutable right, 100u64, 1025u64));
+    expect(left.spill.length == 17u64 && right.spill.length == 17u64);
+    expect(|splitting|::insert_value(@mutable left, 1124u64));
+    expect(|splitting|::insert_value(@mutable right, 1124u64));
+    expect(left.used_lo == 16u64 && left.used_hi == 17u64 && |splitting|::intersects(@left, @right));
+    expect(|splitting|::insert_value(@mutable left, 4294967295u64));
+    expect(|splitting|::insert_value(@mutable right, 4294967295u64));
+    expect(|splitting|::intersection_count(@left, @right) == 2u64);
+    |splitting|::clear_value_bits(@mutable right);
+    expect(!|splitting|::intersects(@left, @right));
+    expect(|splitting|::reset_value_bits(@mutable left, 1u64, 20000u64));
+    expect(!|splitting|::contains_value(@left, 1025u64));
+    expect(|splitting|::insert_value(@mutable left, 20000u64));
+    expect(|splitting|::contains_value(@left, 20000u64));
+    |splitting|::release_value_bits(move left);
+    |splitting|::release_value_bits(move right);
+}
+
+public machine unit_propagation_needs_every_other_arm_refuted()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let first: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 1u64);
+    let second: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 2u64);
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 3u64);
+    let parts: [u32; 2] = [first, second];
+    let conjunction: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @parts[..]);
+    let disjunction: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @parts[..]);
+    let bottom: u32 = |arena|::symbolic_arena_intern_falsehood(@mutable storage);
+    let not_first: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, first, bottom);
+    let not_second: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, second, bottom);
+    let undecided: [u32; 1] = [disjunction];
+    let forced: [u32; 2] = [disjunction, not_first];
+    let impossible: [u32; 3] = [disjunction, not_first, not_second];
+    let refusal: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @undecided[..],
+        @none[..],
+        second,
+        options,
+        @cases[..]
+    );
+    expect(refusal.valid && !refusal.proved && !refusal.exhausted);
+    let unit: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @forced[..],
+        @none[..],
+        second,
+        options,
+        @cases[..]
+    );
+    expect(unit.valid && unit.proved && unit.units == 1u64 && unit.batches == 1u64);
+    expect(|facts|::find(@scratch.checking.context, second) == 0u32);
+    expect(scratch.checking.worker.active_cuts.length == 0u64);
+    let unrelated: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @forced[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(unrelated.valid && !unrelated.proved && !unrelated.exhausted && scratch.proofs.length == 0u64);
+    let conflict: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @impossible[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(conflict.valid && conflict.proved && conflict.conflicts == 1u64);
+    let both: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @forced[..],
+        @none[..],
+        conjunction,
+        options,
+        @cases[..]
+    );
+    expect(both.valid && !both.proved && scratch.proofs.length == 0u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine implication_requires_its_whole_premise_and_rejects_cycles()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let first: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 1u64);
+    let second: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 2u64);
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 3u64);
+    let parts: [u32; 2] = [first, second];
+    let conjunction: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @parts[..]);
+    let disjunction: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @parts[..]);
+    let direct: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, conjunction, goal);
+    let cyclic: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, goal, first);
+    let backward: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, first, goal);
+    let accepted: [u32; 3] = [direct, first, second];
+    let missing: [u32; 2] = [direct, first];
+    let loop: [u32; 2] = [cyclic, backward];
+    let all: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @accepted[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(all.valid && all.proved && all.peak_stack >= 3u64 && scratch.proofs.length == 4u64);
+    let partial: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @missing[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(partial.valid && !partial.proved && !partial.exhausted && scratch.proofs.length == 0u64);
+    let cycle: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @loop [..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(cycle.valid && !cycle.proved && !cycle.exhausted && cycle.peak_stack == 2u64);
+    let introduction: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, conjunction, disjunction);
+    let scoped: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        introduction,
+        options,
+        @cases[..]
+    );
+    expect(scoped.valid && scoped.proved && scratch.checking.context.facts.length == 0u64);
+    let invalid: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        0u32,
+        options,
+        @cases[..]
+    );
+    expect(!invalid.valid && !invalid.proved && scratch.proofs.length == 0u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine branch_rewind_prevents_facts_and_proofs_crossing_siblings()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let two: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 2u64, false);
+    let left: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, one);
+    let right: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, two);
+    let parts: [u32; 2] = [left, right];
+    let either: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @parts[..]);
+    let known: [u32; 1] = [either];
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, two);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, two);
+    let success: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @known[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(success.valid && success.proved && success.branches == 2u64);
+    expect(|facts|::find(@scratch.checking.context, left) == 0u32 && |facts|::find(@scratch.checking.context, right) == 0u32);
+    let refusal: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, strict, options, @cases[..]);
+    expect(refusal.valid && !refusal.proved && refusal.branches == 2u64 && !refusal.exhausted);
+    mutable limit: |splitting|::SearchOptions = options;
+    limit.steps = 4u64;
+    let cutoff: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, goal, limit, @cases[..]);
+    expect(cutoff.valid && !cutoff.proved && cutoff.exhausted);
+    expect(|facts|::find(@scratch.checking.context, left) == 0u32 && scratch.proofs.length == 0u64);
+    limit = options;
+    limit.combinations = 1u64;
+    let short: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, goal, limit, @cases[..]);
+    expect(short.valid && short.exhausted && !short.proved && scratch.stack.length == 0u64);
+    let fresh: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, goal, options, @cases[..]);
+    expect(fresh.valid && fresh.proved && !fresh.exhausted);
+    |splitting|::trim_search_scratch(@mutable scratch);
+    expect(scratch.proofs.length == 0u64 && scratch.checking.context.facts.length == 0u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine only_a_positive_cycle_closes_an_unrelated_goal()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let third: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 150u32, scalar_type);
+    let earlier: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, second);
+    let later: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, second, third);
+    let equal_allowed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, third, first);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, third, first);
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 55u64);
+    let impossible: [u32; 3] = [earlier, later, strict];
+    let possible: [u32; 3] = [earlier, later, equal_allowed];
+    let proof: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @impossible[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(proof.valid && proof.proved && proof.conflicts == 1u64);
+    let open: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @possible[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(open.valid && !open.proved && open.conflicts == 0u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine boolean_exhaustion_must_prove_every_consequent()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let boolean: u32 = |arena|::symbolic_arena_intern_scalar_type(@mutable storage, |arena|::ScalarTypeRow { kind: |terms|::BOOLEAN, int_bits: 1u16,.. });
+    let value: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 19u32, boolean);
+    let yes: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let no: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, false);
+    let taken: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, value, yes);
+    let missed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, value, no);
+    let first: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 1u64);
+    let second: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 2u64);
+    let positive: [u32; 2] = [first, taken];
+    let negative: [u32; 2] = [second, missed];
+    let left: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @positive[..]);
+    let right: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @negative[..]);
+    let branches: [u32; 2] = [left, right];
+    let goal: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @branches[..]);
+    let both: [u32; 2] = [first, second];
+    let missing: [u32; 1] = [second];
+    let complete: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @both[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(complete.valid && complete.proved && complete.branches == 2u64);
+    let partial: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @missing[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(partial.valid && !partial.proved && !partial.exhausted);
+    expect(|facts|::find(@scratch.checking.context, missed) == 0u32 && |facts|::find(@scratch.checking.context, taken) == 0u32);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine scoped_zero_xor_proves_only_the_corresponding_implication()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let delta: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 9u32, scalar_type);
+    let expression: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR, first, second, word);
+    let definition: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, expression);
+    let hypothesis: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, zero);
+    let nonzero: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, delta, one);
+    let conclusion: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, second, first);
+    let equations: [u32; 1] = [definition];
+    let accepted: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, hypothesis, conclusion);
+    let rejected: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, nonzero, conclusion);
+    let proof: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @equations[..],
+        accepted,
+        options,
+        @cases[..]
+    );
+    expect(proof.valid && proof.proved && proof.peak_stack == 1u64);
+    mutable floor: |splitting|::SearchOptions = options;
+    floor.mode = |tables|::MODE_FLOOR_ONLY;
+    let restricted: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @equations[..],
+        accepted,
+        floor,
+        @cases[..]
+    );
+    expect(restricted.valid && !restricted.proved);
+    let wrong_condition: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @equations[..],
+        rejected,
+        options,
+        @cases[..]
+    );
+    expect(wrong_condition.valid && !wrong_condition.proved);
+    let missing_definition: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        accepted,
+        options,
+        @cases[..]
+    );
+    expect(missing_definition.valid && !missing_definition.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+machine unit_pairs(
+    storage: @mutable |arena|::SymbolicPropArena,
+    facts: @mutable |db|::DynamicBuffer<u32>,
+    bottom: u32,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let stored: bool8 = match remaining > 0u64 {
+        false -> false,
+        true -> {
+            let first: u32 = |arena|::symbolic_arena_intern_atom(storage, remaining *| 2u64);
+            let second: u32 = |arena|::symbolic_arena_intern_atom(storage, remaining *| 2u64 +| 1u64);
+            let members: [u32; 2] = [first, second];
+            let choice: u32 = |arena|::symbolic_arena_intern_disjunction(storage, @members[..]);
+            let negative: u32 = |arena|::symbolic_arena_intern_implication(storage, first, bottom);
+            choice != 0u32 && negative != 0u32 && |db|::push_in_place::<u32>(facts, choice) && |db|::push_in_place::<u32>(facts, negative)
+        }
+    };
+    transition {
+        remaining == 0u64 -> true,
+        !stored -> false,
+        _ -> unit_pairs(storage, facts, bottom, remaining - 1u64)
+    }
+}
+
+public machine seventeenth_unit_opens_a_second_batch()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    mutable premises: |db|::DynamicBuffer<u32> = |facts|::empty::<u32>();
+    let bottom: u32 = |arena|::symbolic_arena_intern_falsehood(@mutable storage);
+    expect(unit_pairs(@mutable storage, @mutable premises, bottom, 17u64));
+    let goal: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 3u64);
+    let all: @[u32] = |db|::as_slice::<u32>(@premises);
+    expect(all.length == 34u64);
+    let proved: |splitting|::SearchResult = |splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, all, @none[..], goal, options, @cases[..]);
+    expect(proved.valid && proved.proved && proved.units == 17u64 && proved.batches == 2u64 && proved.peak_stack == 3u64);
+    expect(scratch.proofs.length == 18u64 && scratch.checking.context.facts.length == 34u64);
+    let missing: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @all[..33u64],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(missing.valid && !missing.proved && missing.units == 16u64 && missing.batches == 1u64);
+    expect(scratch.proofs.length == 0u64 && |facts|::find(@scratch.checking.context, goal) == 0u32);
+    |db|::release::<u32>(move premises);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine wave_search_uses_only_selected_knowledge()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    mutable tables: |wave|::WaveCheckTables = match |wave|::wave_check_tables_create() {
+        |wave|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |wave|::WaveCheckTablesCreateOutcome::Ok { tables as prepared } -> move prepared
+    };
+    let selected: u32 = |arena|::symbolic_arena_intern_atom(@mutable tables.body_props, 1u64);
+    let hidden: u32 = |arena|::symbolic_arena_intern_atom(@mutable tables.body_props, 2u64);
+    let none: [u32; 0] = [];
+    let point: |obligations|::ProgramPoint = |obligations|::ProgramPoint { .. };
+    let assumption: |origins|::Justification = |origins|::Justification { kind: |origins|::JUST_ENTRY_REQUIREMENT, .. };
+    let first: u32 = |knowledge|::knowledge_table_push(@mutable tables.knowledge, selected, point, assumption, @none[..]);
+    let second: u32 = |knowledge|::knowledge_table_push(@mutable tables.knowledge, hidden, point, assumption, @none[..]);
+    let live: [u32; 1] = [first];
+    let invalid: [u32; 2] = [second, 0u32];
+    expect(first != 0u32 && second != 0u32);
+    let both: [u32; 2] = [first, second];
+    let positive: |splitting|::SearchResult = |splitting|::prove_wave(@mutable tables, @mutable scratch, @both[..], hidden, options, @cases[..]);
+    expect(positive.valid && positive.proved && !scratch.subjects.domain_ready);
+    let missing: |splitting|::SearchResult = |splitting|::prove_wave(@mutable tables, @mutable scratch, @live[..], hidden, options, @cases[..]);
+    expect(missing.valid && !missing.proved && scratch.proofs.length == 0u64 && !scratch.subjects.domain_ready);
+    let failure: |splitting|::SearchResult = |splitting|::prove_wave(@mutable tables, @mutable scratch, @invalid[..], selected, options, @cases[..]);
+    expect(!failure.valid && !failure.proved && scratch.proofs.length == 0u64);
+    |splitting|::release_search_scratch(move scratch);
+    |wave|::wave_check_tables_release(move tables);
+}
+
+public machine one_cut_covers_both_open_conjuncts()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let two: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 2u64, false);
+    let left: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, one);
+    let right: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, two);
+    let parts: [u32; 2] = [left, right];
+    let either: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @parts[..]);
+    let known: [u32; 1] = [either];
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, two);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, two);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, one, first);
+    let valid: [u32; 2] = [goal, lower];
+    let invalid: [u32; 2] = [lower, strict];
+    let both: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @valid[..]);
+    let missing: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @invalid[..]);
+    mutable budget: |splitting|::SearchOptions = options;
+    budget.combinations = 2u64;
+    let accepted: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @known[..],
+        @none[..],
+        both,
+        budget,
+        @cases[..]
+    );
+    expect(accepted.valid && accepted.proved && accepted.branches == 2u64 && accepted.shared_splits == 1u64);
+    let proof: @[|splitting|::ProofStep] = |db|::as_slice::<|splitting|::ProofStep>(@scratch.proofs);
+    expect(proof.length > 0u64 && proof[proof.length - 1u64].rule == |structural|::SPLIT && proof[proof.length - 1u64].goal == both && proof[proof.length - 1u64].source == either);
+    let refused: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, missing, budget, @cases[..]);
+    expect(refused.valid && !refused.proved && scratch.proofs.length == 0u64);
+    expect(scratch.checking.worker.active_cuts.length == 0u64 && scratch.checking.context.disjunctions.length == 1u64);
+    let repeated: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, both, budget, @cases[..]);
+    expect(repeated.proved && repeated.shared_splits == 1u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine conversion_graphs_distinguish_exactness_truncation_and_saturation()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    let byte: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::FIXED,
+            bits: 8u16,
+            sign: |terms|::SIGNED,
+            ..
+        }
+    );
+    let wide: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 128u16,.. });
+    let negative_infinity: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0xFFF0_0000_0000_0000u64);
+    let positive_infinity: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x7FF0_0000_0000_0000u64);
+    let nan: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x7FF8_0000_0000_0001u64);
+    let fraction: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x3FF8_0000_0000_0000u64);
+    let power: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x43F0_0000_0000_0000u64);
+    let minus_zero: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x8000_0000_0000_0000u64);
+    let least: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 128u64, true);
+    let highest: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 127u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 1u64, false);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 0u64, false);
+    let high_words: [u64; 2] = [0u64, 1u64];
+    let next_words: [u64; 2] = [1u64, 1u64];
+    let full_words: [u64; 2] = [0xFFFF_FFFF_FFFF_FFFFu64, 0xFFFF_FFFF_FFFF_FFFFu64];
+    let large: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, wide, false, @high_words[..]);
+    let large_plus_one: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, wide, false, @next_words[..]);
+    let ceiling: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, wide, false, @full_words[..]);
+    let lossy: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, fraction, byte);
+    let lossless: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, power, wide);
+    let representable: u32 = |arena|::symbolic_arena_intern_int_float_exact(@mutable storage, large, |terms|::BINARY64 as u16);
+    let rounded: u32 = |arena|::symbolic_arena_intern_int_float_exact(@mutable storage, large_plus_one, |terms|::BINARY64 as u16);
+    let truncated: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: fraction,
+            result_term_id: one
+        }
+    );
+    let wrong: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: fraction,
+            result_term_id: zero
+        }
+    );
+    let over: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: positive_infinity,
+            result_term_id: highest
+        }
+    );
+    let clamp: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 3u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: positive_infinity,
+            result_term_id: highest
+        }
+    );
+    let under: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 3u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: negative_infinity,
+            result_term_id: least
+        }
+    );
+    let wrong_bound: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 3u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: negative_infinity,
+            result_term_id: highest
+        }
+    );
+    let unordered: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 3u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: nan,
+            result_term_id: zero
+        }
+    );
+    let signed_zero: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: byte,
+            source_term_id: minus_zero,
+            result_term_id: zero
+        }
+    );
+    let high: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: wide,
+            source_term_id: power,
+            result_term_id: large
+        }
+    );
+    let wrong_high: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: wide,
+            source_term_id: power,
+            result_term_id: large_plus_one
+        }
+    );
+    let clamp_wide: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 3u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: wide,
+            source_term_id: positive_infinity,
+            result_term_id: ceiling
+        }
+    );
+    let wrong_kind: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 99u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: wide,
+            source_term_id: power,
+            result_term_id: large
+        }
+    );
+    expect(|closed|::judgment(@storage, lossy) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, lossless) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, representable) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, rounded) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, truncated) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, wrong) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, over) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, clamp) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, under) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, wrong_bound) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, unordered) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, signed_zero) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, high) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, wrong_high) == |terms|::REFUTED);
+    expect(|closed|::judgment(@storage, clamp_wide) == |terms|::HOLDS);
+    expect(|closed|::judgment(@storage, wrong_kind) == |terms|::UNKNOWN);
+    let big: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 256u16,.. });
+    let huge_words: [u64; 3] = [0u64, 0u64, 1u64];
+    let huge: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, big, false, @huge_words[..]);
+    let power128: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x47F0_0000_0000_0000u64);
+    let unsupported: u32 = |arena|::symbolic_arena_intern_int_float_exact(@mutable storage, huge, |terms|::BINARY64 as u16);
+    let noncompact: u32 = |arena|::symbolic_arena_intern_float_conversion(
+        @mutable storage,
+        |arena|::FloatConversionRow {
+            conversion_kind: 2u8,
+            float_format: |terms|::BINARY64,
+            int_type_id: big,
+            source_term_id: power128,
+            result_term_id: huge
+        }
+    );
+    expect(|closed|::judgment(@storage, unsupported) == |terms|::UNKNOWN);
+    expect(|closed|::judgment(@storage, noncompact) == |terms|::UNKNOWN);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine a_bound_cut_checks_both_sides_of_the_endpoint()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let two: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 2u64, false);
+    let value: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, first);
+    let limit: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 2u64, false);
+    let bounded: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, value, limit);
+    let given: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, two);
+    let below: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, two);
+    let other: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, two, first);
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, one);
+    let if_below: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, below, goal);
+    let at_limit: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, other, goal);
+    let complete: [u32; 4] = [bounded, given, if_below, at_limit];
+    let incomplete: [u32; 3] = [bounded, given, if_below];
+    let yes: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @complete[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(yes.valid && yes.proved && yes.branches >= 2u64);
+    let no: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @incomplete[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(no.valid && !no.proved && no.branches != 0u64 && scratch.proofs.length == 0u64);
+    mutable floor: |splitting|::SearchOptions = options;
+    floor.mode = |tables|::MODE_FLOOR_ONLY;
+    let restricted: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @complete[..],
+        @none[..],
+        goal,
+        floor,
+        @cases[..]
+    );
+    expect(restricted.valid && !restricted.proved && restricted.branches == 0u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine stage_five_carrier_endpoints_preserve_width_and_sign()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let value_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |descriptors|::SCALAR_TYPE_INTEGER,
+            int_carrier: |descriptors|::INT_CARRIER_FIXED,
+            int_bits: 128u16,
+            int_sign: 0u8,
+            ..
+        }
+    );
+    let integer: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |descriptors|::INT_CARRIER_FIXED,
+            bits: 128u16,
+            sign: 0u8
+        }
+    );
+    let subject: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 19u32, value_type);
+    let negative_limbs: [u64; 2] = [0u64, 0x8000_0000_0000_0000u64];
+    let unsigned_limbs: [u64; 2] = [0xFFFF_FFFF_FFFF_FFFFu64, 0xFFFF_FFFF_FFFF_FFFFu64];
+    let smaller_limbs: [u64; 2] = [0xFFFF_FFFF_FFFF_FFFEu64, 0xFFFF_FFFF_FFFF_FFFFu64];
+    let largest: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, integer, false, @unsigned_limbs[..]);
+    let smaller: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, integer, false, @smaller_limbs[..]);
+    let upper: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, subject, largest);
+    let too_tight: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, subject, smaller);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, subject, smaller);
+    let assumption: [u32; 1] = [strict];
+    let signed_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |descriptors|::SCALAR_TYPE_INTEGER,
+            int_carrier: |descriptors|::INT_CARRIER_FIXED,
+            int_bits: 128u16,
+            int_sign: 1u8,
+            ..
+        }
+    );
+    let signed: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |descriptors|::INT_CARRIER_FIXED,
+            bits: 128u16,
+            sign: 1u8
+        }
+    );
+    let other: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 23u32, signed_type);
+    let least: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, signed, true, @negative_limbs[..]);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, least, other);
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, signed, 0u64, false);
+    let not_signed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, zero, other);
+    mutable floor: |splitting|::SearchOptions = options;
+    floor.mode = |tables|::MODE_FLOOR_ONLY;
+    let maximum: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        upper,
+        floor,
+        @cases[..]
+    );
+    let minimum: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        lower,
+        floor,
+        @cases[..]
+    );
+    let overreach: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        too_tight,
+        floor,
+        @cases[..]
+    );
+    let different_sign: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        not_signed,
+        floor,
+        @cases[..]
+    );
+    let weaker: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @assumption[..],
+        @none[..],
+        too_tight,
+        floor,
+        @cases[..]
+    );
+    expect(maximum.proved && minimum.proved && weaker.proved);
+    expect(overreach.valid && !overreach.proved && different_sign.valid && !different_sign.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine scalar_order_requires_matched_carriers()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let narrow: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 8u16,.. });
+    let wide: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let invalid: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, narrow, 1u64, false);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, wide, 1u64, false);
+    let unknown: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, invalid, 1u64, false);
+    let equal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, second);
+    let mixed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, second);
+    let malformed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, unknown, unknown);
+    let premise: [u32; 1] = [mixed];
+    let embedded_first: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, first);
+    let embedded_second: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, second);
+    let goal: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_EQUAL, embedded_first, embedded_second);
+    let lifted: u32 = |translation|::lift_integer_relation(@mutable storage, mixed);
+    let accepted: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    let mismatched: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        mixed,
+        options,
+        @cases[..]
+    );
+    let identity: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        equal,
+        options,
+        @cases[..]
+    );
+    let wrong_premise: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @premise[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    let bad_tag: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        malformed,
+        options,
+        @cases[..]
+    );
+    expect(accepted.valid && accepted.proved && lifted == 0u32);
+    expect(!mismatched.valid && !mismatched.proved && !identity.valid && !identity.proved);
+    expect(!wrong_premise.valid && !wrong_premise.proved && !bad_tag.valid && !bad_tag.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine float_bits_preserve_negative_zero_and_nan_payloads()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let negative_zero: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY64, 0x8000_0000_0000_0000u64);
+    let nan: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x7FC0_0001u64);
+    let bits: u32 = |arena|::symbolic_arena_intern_scalar_unary(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS,
+        negative_zero,
+        |terms|::BINARY64 as u32,
+        0u32
+    );
+    let payload: u32 = |arena|::symbolic_arena_intern_scalar_unary(@mutable storage, |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS, nan, |terms|::BINARY32 as u32, 0u32);
+    let wrong: u32 = |arena|::symbolic_arena_intern_scalar_unary(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS,
+        negative_zero,
+        |terms|::BINARY32 as u32,
+        0u32
+    );
+    let wide: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let narrow: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 32u16,.. });
+    let zero: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, wide, 0u64, false);
+    let sign: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, wide, 0x8000_0000_0000_0000u64, false);
+    let raw: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, narrow, 0x7FC0_0001u64, false);
+    let retained: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, bits, sign);
+    let exact: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, payload, raw);
+    let lost: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, bits, zero);
+    let malformed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, wrong, wrong);
+    let negative: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        retained,
+        options,
+        @cases[..]
+    );
+    let positive: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        exact,
+        options,
+        @cases[..]
+    );
+    let refusal: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        lost,
+        options,
+        @cases[..]
+    );
+    let rejected: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        malformed,
+        options,
+        @cases[..]
+    );
+    expect(negative.valid && negative.proved && positive.valid && positive.proved);
+    expect(refusal.valid && !refusal.proved && !rejected.valid && !rejected.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+machine seed_split_domain(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scalar_type: u32,
+    one: u32,
+    members: @mutable [u32],
+    remaining: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let subject: u32 = match remaining == 0u32 {
+        true -> 0u32,
+        false -> |arena|::symbolic_arena_intern_scalar_value(storage, remaining, scalar_type)
+    };
+    let position: u64 = remaining as u64;
+    let valid: bool8 = match position != 0u64 && position <= members.length {
+        true -> {
+            let fact: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, subject, one);
+            members[position - 1u64] = fact;
+            fact != 0u32
+        },
+        false -> subject != 0u32
+    };
+    transition {
+        remaining == 0u32 -> true,
+        !valid -> false,
+        _ -> seed_split_domain(storage, scalar_type, one, members, remaining - 1u32)
+    }
+}
+
+public machine split_relevance_reaches_the_seventeenth_word()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let subject: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 1025u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let two: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 2u64, false);
+    let selected: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, subject, one);
+    let alternative: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, subject, two);
+    mutable extra: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    expect(seed_split_domain(@mutable storage, scalar_type, one, @mutable extra[..], 1024u32));
+    let other_values: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @extra[..]);
+    let parts: [u32; 2] = [selected, other_values];
+    let first: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @parts[..]);
+    let arms: [u32; 2] = [first, alternative];
+    let split: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @arms[..]);
+    let premise: [u32; 1] = [split];
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, subject, two);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, subject, two);
+    let success: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @premise[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(success.valid && success.proved && success.branches == 2u64);
+    expect(scratch.subjects.members.length == 1025u64 && scratch.subjects.candidate.bits.spill.length == 17u64);
+    let refusal: |splitting|::SearchResult = |splitting|::prove_prepared(@mutable storage, @mutable scratch, strict, options, @cases[..]);
+    expect(refusal.valid && !refusal.proved && !refusal.exhausted && refusal.branches == 2u64);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine unit_reuse_tracks_values_and_expires_at_branch_exit()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+
+    let two: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 2u64, false);
+    let first_one: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, one);
+    let first_two: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, first, two);
+    let second_one: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, second, one);
+    let second_two: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, second, two);
+    let order: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, two);
+    let gate: u32 = |arena|::symbolic_arena_intern_atom(@mutable storage, 73u64);
+    let bottom: u32 = |arena|::symbolic_arena_intern_falsehood(@mutable storage);
+    let denied: u32 = |arena|::symbolic_arena_intern_implication(@mutable storage, gate, bottom);
+    let first_arms: [u32; 2] = [first_one, first_two];
+    let second_arms: [u32; 2] = [second_one, second_two];
+    let guarded: [u32; 2] = [gate, order];
+    let choice: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @first_arms[..]);
+    let unrelated: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @second_arms[..]);
+    let boundary: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @guarded[..]);
+    let forced: [u32; 4] = [choice, unrelated, boundary, denied];
+    let open: [u32; 3] = [choice, unrelated, boundary];
+    let success: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @forced[..],
+        @none[..],
+        first_one,
+        options,
+        @cases[..]
+    );
+    expect(success.valid && success.proved && success.batches == 2u64 && success.units == 2u64);
+    expect(success.branches == 0u64 && success.reused_probes != 0u64);
+    expect(scratch.unit_changes.length == 0u64 && |facts|::find(@scratch.checking.context, first_one) == 0u32);
+    let independent: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @forced[..],
+        @none[..],
+        second_one,
+        options,
+        @cases[..]
+    );
+    let undecided: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @open[..],
+        @none[..],
+        first_one,
+        options,
+        @cases[..]
+    );
+    expect(independent.valid && !independent.proved && !independent.exhausted);
+    expect(undecided.valid && !undecided.proved && !undecided.exhausted);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine floor_propagates_orders_and_product_bounds()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32001u32, scalar_type);
+    let second: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32017u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+
+    let middle: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 7u32, scalar_type);
+    let end: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 8u32, scalar_type);
+    let entry: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, first, middle);
+    let exit_edge: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, middle, end);
+    let next: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, first, one, word);
+    let weak: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, next, end);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, next, end);
+    let chain: [u32; 2] = [entry, exit_edge];
+    let five: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 5u64, false);
+    let twenty_five: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 25u64, false);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, first, five);
+    let upper: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, second, five);
+    let product: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_MULTIPLY, first, second, word);
+    let limit: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, product, twenty_five);
+    let below: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, product, twenty_five);
+    let bounds: [u32; 2] = [lower, upper];
+    mutable floor: |splitting|::SearchOptions = options;
+    floor.mode = |tables|::MODE_FLOOR_ONLY;
+    let path: |splitting|::SearchResult = |splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @chain[..], @none[..], weak, floor, @cases[..]);
+    let gap: |splitting|::SearchResult = |splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @chain[..], @none[..], strict, floor, @cases[..]);
+    let maximum: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @bounds[..],
+        @none[..],
+        limit,
+        floor,
+        @cases[..]
+    );
+    let too_strong: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @bounds[..],
+        @none[..],
+        below,
+        floor,
+        @cases[..]
+    );
+    expect(path.valid && path.proved && gap.valid && !gap.proved);
+    expect(maximum.valid && maximum.proved && too_strong.valid && !too_strong.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine ieee_paths_need_matching_premises_and_a_nonempty_chain()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow { kind: |terms|::FLOAT, float_format: |terms|::BINARY32, .. }
+    );
+    let format: u16 = |terms|::BINARY32 as u16;
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 31u32, scalar_type);
+    let middle: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 32u32, scalar_type);
+    let last: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 33u32, scalar_type);
+    let weak: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_OR_EQUAL, format, first, middle);
+    let strict: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_THAN, format, middle, last);
+    let back: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_OR_EQUAL, format, middle, first);
+    let equal: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, middle);
+    let next: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, middle, last);
+    let goal: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_THAN, format, first, last);
+    let identity: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, last);
+    let reflexive: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, first);
+    let not_less: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_NOT_LESS_THAN, format, first, last);
+    let wrong_format: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, |terms|::BINARY64 as u16, first, first);
+    let bottom: u32 = |arena|::symbolic_arena_intern_falsehood(@mutable storage);
+    let path: [u32; 2] = [weak, strict];
+    let contradict: [u32; 3] = [weak, strict, not_less];
+    let cycle: [u32; 2] = [weak, back];
+    let matching: [u32; 2] = [equal, next];
+    let order: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @path[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    let conflict: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @contradict[..],
+        @none[..],
+        bottom,
+        options,
+        @cases[..]
+    );
+    let possible: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @path[..],
+        @none[..],
+        bottom,
+        options,
+        @cases[..]
+    );
+    let same: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @matching[..],
+        @none[..],
+        identity,
+        options,
+        @cases[..]
+    );
+    let different: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @cycle[..],
+        @none[..],
+        equal,
+        options,
+        @cases[..]
+    );
+    let unordered: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        reflexive,
+        options,
+        @cases[..]
+    );
+    let mismatch: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        wrong_format,
+        options,
+        @cases[..]
+    );
+    expect(order.valid && order.proved && same.valid && same.proved);
+    expect(conflict.proved && possible.valid && !possible.proved);
+    expect(different.valid && !different.proved && unordered.valid && !unordered.proved);
+    expect(!mismatch.valid && !mismatch.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine ieee_literal_bridges_exclude_nan_and_preserve_signed_zero()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow { kind: |terms|::FLOAT, float_format: |terms|::BINARY32, .. }
+    );
+    let format: u16 = |terms|::BINARY32 as u16;
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 31u32, scalar_type);
+    let last: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 33u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x3F80_0000u64);
+    let positive: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0u64);
+    let negative: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x8000_0000u64);
+    let nan: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x7FC0_0001u64);
+    let zero: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, negative);
+    let other_zero: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, last, positive);
+    let large: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_OR_EQUAL, format, one, last);
+    let goal: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_THAN, format, first, last);
+    let same_zero: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, last);
+    let unknown: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_OR_EQUAL, format, first, nan);
+    let path: [u32; 2] = [zero, large];
+    let zeros: [u32; 2] = [zero, other_zero];
+    let live: |splitting|::SearchResult = |splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @path[..], @none[..], goal, options, @cases[..]);
+    let equal: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @zeros[..],
+        @none[..],
+        same_zero,
+        options,
+        @cases[..]
+    );
+    let wrong: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @zeros[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    let unordered: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @zeros[..],
+        @none[..],
+        unknown,
+        options,
+        @cases[..]
+    );
+    expect(live.proved && equal.proved);
+    expect(wrong.valid && !wrong.proved && unordered.valid && !unordered.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine cast_transport_needs_a_finite_nonzero_ieee_equality()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow { kind: |terms|::FLOAT, float_format: |terms|::BINARY32, .. }
+    );
+    let format: u16 = |terms|::BINARY32 as u16;
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 31u32, scalar_type);
+    let last: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 33u32, scalar_type);
+    let one: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x3F80_0000u64);
+    let negative: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x8000_0000u64);
+    let target: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow { carrier: |terms|::FIXED, sign: |terms|::SIGNED, bits: 8u16 }
+    );
+    let exact: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, first, target);
+    let fraction: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x3FC0_0000u64);
+    let fixed: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, one);
+    let maybe_zero: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, negative);
+    let partial: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, fraction, first);
+    let other: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, fraction, last);
+    let different: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_NOT_EQUAL, format, first, last);
+    let integral: [u32; 1] = [fixed];
+    let uncertain: [u32; 1] = [maybe_zero];
+    let nonintegral: [u32; 1] = [partial];
+    let both: [u32; 2] = [fixed, other];
+    let positive_cast: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @integral[..],
+        @none[..],
+        exact,
+        options,
+        @cases[..]
+    );
+    let signed_zero: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @uncertain[..],
+        @none[..],
+        exact,
+        options,
+        @cases[..]
+    );
+    let rejected: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @nonintegral[..],
+        @none[..],
+        exact,
+        options,
+        @cases[..]
+    );
+    let apart: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @both[..],
+        @none[..],
+        different,
+        options,
+        @cases[..]
+    );
+    let open: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @integral[..],
+        @none[..],
+        different,
+        options,
+        @cases[..]
+    );
+    expect(positive_cast.valid && positive_cast.proved);
+    expect(rejected.valid && !rejected.proved && signed_zero.valid && !signed_zero.proved);
+    expect(apart.valid && apart.proved && open.valid && !open.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine exact_float_cast_implies_the_specific_converter_bounds()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let scalar_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow { kind: |terms|::FLOAT, float_format: |terms|::BINARY32, .. }
+    );
+    let format: u16 = |terms|::BINARY32 as u16;
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 31u32, scalar_type);
+    let target: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow { carrier: |terms|::FIXED, sign: |terms|::SIGNED, bits: 8u16 }
+    );
+    let exact: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, first, target);
+    let large_target: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow { carrier: |terms|::FIXED, sign: |terms|::SIGNED, bits: 32u16 }
+    );
+    let large_cast: u32 = |arena|::symbolic_arena_intern_float_int_exact(@mutable storage, first, large_target);
+    let upper: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0x4300_0000u64);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0xC301_0000u64);
+    let rounded: u32 = |arena|::symbolic_arena_intern_scalar_float_literal(@mutable storage, |terms|::BINARY32, 0xCF00_0000u64);
+    let ordered: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_EQUAL, format, first, first);
+    let ceiling: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_THAN, format, first, upper);
+    let floor: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_THAN, format, lower, first);
+    let weak: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_OR_EQUAL, format, rounded, first);
+    let strict: u32 = |arena|::symbolic_arena_intern_float_scalars_cmp(@mutable storage, |kinds|::FLOAT_CMP_LESS_THAN, format, rounded, first);
+    let small: [u32; 1] = [exact];
+    let wide: [u32; 1] = [large_cast];
+    let parts: [u32; 3] = [ordered, ceiling, floor];
+    let conditions: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @parts[..]);
+    let expected: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @small[..],
+        @none[..],
+        conditions,
+        options,
+        @cases[..]
+    );
+    let minimum: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @wide[..],
+        @none[..],
+        weak,
+        options,
+        @cases[..]
+    );
+    let excessive: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @wide[..],
+        @none[..],
+        strict,
+        options,
+        @cases[..]
+    );
+    let unrelated: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @wide[..],
+        @none[..],
+        ceiling,
+        options,
+        @cases[..]
+    );
+    expect(expected.valid && expected.proved && minimum.valid && minimum.proved);
+    expect(excessive.valid && !excessive.proved && unrelated.valid && !unrelated.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine shift_count_carriers_and_wide_results_are_independent()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 128u16,.. });
+    let byte: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 8u16,.. });
+    let types: u32 = |arena|::symbolic_arena_intern_int_type_pair(@mutable storage, word, byte);
+    let inverse: u32 = |arena|::symbolic_arena_intern_int_type_pair(@mutable storage, byte, word);
+    let first: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 1u64, false);
+    let count: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, byte, 80u64, false);
+    let power: [u64; 2] = [0u64, 65536u64];
+    let expected: u32 = |arena|::symbolic_arena_intern_scalar_wide_int(@mutable storage, word, false, @power[..]);
+    let shifted: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT, first, count, types);
+    let switched: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT, first, count, inverse);
+    let reverse: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SHIFT_RIGHT, shifted, count, types);
+    let goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, shifted, expected);
+    let original: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, reverse, first);
+    let false_goal: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, shifted, first);
+    let malformed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, switched, switched);
+    expect(|terms|::carrier(@storage, shifted).integer.bits == 128u16);
+    let correct: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    let round_trip: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        original,
+        options,
+        @cases[..]
+    );
+    let wrong: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        false_goal,
+        options,
+        @cases[..]
+    );
+    let invalid: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        malformed,
+        options,
+        @cases[..]
+    );
+    expect(correct.valid && correct.proved && round_trip.valid && round_trip.proved);
+    expect(wrong.valid && !wrong.proved && !invalid.valid && !invalid.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine mixed_comparison_guard_lifts_values_and_keeps_polarity()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let byte: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 8u16,.. });
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let byte_type: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 8u16,
+            ..
+        }
+    );
+    let value: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 15u32, byte_type);
+    let maximum: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 21u64, false);
+    let comparison: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_LESS_THAN, value, maximum, byte);
+    let yes: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let no: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, false);
+    let smaller: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, comparison, yes);
+    let larger: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, comparison, no);
+    let number: u32 = |arena|::symbolic_arena_intern_math_value(@mutable storage, byte, 15u32);
+    let limit: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 21u64, false);
+    let goal: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_THAN, number, limit);
+    let opposite: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, limit, number);
+    let positive: [u32; 1] = [smaller];
+    let negative: [u32; 1] = [larger];
+    let held: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @positive[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    let missed: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @negative[..],
+        @none[..],
+        opposite,
+        options,
+        @cases[..]
+    );
+    let rejected: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @negative[..],
+        @none[..],
+        goal,
+        options,
+        @cases[..]
+    );
+    expect(held.valid && held.proved && missed.valid && missed.proved);
+    expect(rejected.valid && !rejected.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine typed_boolean_keys_include_storage_width()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let packed_type: u32 = |arena|::symbolic_arena_intern_scalar_type(@mutable storage, |arena|::ScalarTypeRow { kind: |terms|::BOOLEAN, int_bits: 1u16,.. });
+    let word_type: u32 = |arena|::symbolic_arena_intern_scalar_type(@mutable storage, |arena|::ScalarTypeRow { kind: |terms|::BOOLEAN, int_bits: 32u16,.. });
+    let packed_flag: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 17u32, packed_type);
+    let word_flag: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 17u32, word_type);
+    let yes: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let packed_true: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, packed_flag, yes);
+    let word_true: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, word_flag, yes);
+    let mixed: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, packed_flag, word_flag);
+    let premises: [u32; 1] = [packed_true];
+    let options: |splitting|::SearchOptions = |splitting|::default_options();
+    expect(|tables|::bounded_structural_fingerprint(@storage, packed_true) != |tables|::bounded_structural_fingerprint(@storage, word_true));
+    let matching: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @premises[..],
+        @none[..],
+        packed_true,
+        options,
+        @cases[..]
+    );
+    expect(matching.valid && matching.proved);
+    let other: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @premises[..],
+        @none[..],
+        word_true,
+        options,
+        @cases[..]
+    );
+    expect(!other.proved);
+    let refused: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        mixed,
+        options,
+        @cases[..]
+    );
+    expect(!refused.valid && !refused.proved);
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}

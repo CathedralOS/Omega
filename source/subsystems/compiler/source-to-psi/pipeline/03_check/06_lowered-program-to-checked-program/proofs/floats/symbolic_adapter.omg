@@ -6,6 +6,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use float_integer.omg;
 use float_meaning.omg;
 use ieee_float_order.omg;
@@ -112,16 +113,21 @@ public machine symbolic_bind_float_term(
                                         true -> |sa|::symbolic_arena_get_float_lit(arena, cold_lk.row.primary_id),
                                         false -> |sa|::FloatLitLookup {
                                                 found: false,
-                                                row: |sa|::FloatLitRow { format: 0u8, bits: 0u64 }
+                                                row: |sa|::FloatLitRow { format: |lp_val|::IEEE_FMT_NONE, bits: 0u64 }
                                             }
                                     };
-                                    match lit_lookup.found {
+                                    let valid_fmt: bool8 = lit_lookup.found && (lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY32 || lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY64);
+                                    match valid_fmt {
                                         false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: term_count },
                                         true -> {
                                             term_ids[term_count] = term_id;
-                                            term_infos[term_count] = |ieee_float_order|::FloatTermInfo {
-                                                kind: |ieee_float_order|::TERM_F64_LIT,
-                                                f64_bits: lit_lookup.row.bits
+                                            term_infos[term_count] = match lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY64 {
+                                                true ->
+                                                    |ieee_float_order|::FloatTermInfo {
+                                                        kind: |ieee_float_order|::TERM_F64_LIT,
+                                                        f64_bits: lit_lookup.row.bits
+                                                    },
+                                                false -> |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 }
                                             };
                                             FloatTermBindResult {
                                                 ok: true,
@@ -194,7 +200,8 @@ machine extract_float_facts_step(
                             ),
                         true -> {
                             let mapped_cmp: u8 = symbolic_map_float_cmp(prop_lookup.node.sub_kind);
-                            match mapped_cmp == FLOAT_CMP_INVALID || fact_count >= out_facts.length {
+                            let format_ok: bool8 = prop_lookup.node.flags == (|lp_val|::IEEE_FMT_BINARY32 as u16) || prop_lookup.node.flags == (|lp_val|::IEEE_FMT_BINARY64 as u16);
+                            match mapped_cmp == FLOAT_CMP_INVALID || !format_ok || fact_count >= out_facts.length {
                                 true -> FloatFactsExtractResult { ok: false, term_count: term_count, fact_count: fact_count },
                                 false -> {
                                     let left_bind: FloatTermBindResult = symbolic_bind_float_term(arena, prop_lookup.node.a, term_ids, term_infos, term_count);
@@ -287,17 +294,24 @@ machine scalar_is_nonzero_finite_f64(
                 true -> |sa|::symbolic_arena_get_float_lit(arena, cold_lk.row.primary_id),
                 false -> |sa|::FloatLitLookup {
                         found: false,
-                        row: |sa|::FloatLitRow { format: 0u8, bits: 0u64 }
+                        row: |sa|::FloatLitRow { format: |lp_val|::IEEE_FMT_NONE, bits: 0u64 }
                     }
             };
-            match lit_lookup.found {
-                false -> false,
-                true -> {
+            match {
+                !lit_lookup.found -> false,
+                lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY64 -> {
                     let bits: u64 = lit_lookup.row.bits;
                     let is_nan_or_inf: bool8 = (bits & |ieee_float_order|::F64_EXP_MASK) == |ieee_float_order|::F64_EXP_MASK;
                     let is_zero: bool8 = |ieee_float_order|::is_f64_zero(bits);
                     !is_nan_or_inf && !is_zero
-                }
+                },
+                lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY32 -> {
+                    let bits: u64 = lit_lookup.row.bits;
+                    let is_nan_or_inf: bool8 = (bits & 2139095040u64) == 2139095040u64;
+                    let is_zero: bool8 = (bits & 2147483647u64) == 0u64;
+                    bits <= 4294967295u64 && !is_nan_or_inf && !is_zero
+                },
+                _ -> false
             }
         }
     };

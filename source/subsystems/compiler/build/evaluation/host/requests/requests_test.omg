@@ -2,7 +2,6 @@ use activation_handles.omg;
 use registrations.omg;
 use workspace_catalogs.omg;
 use dependency_options.omg;
-use requests.omg;
 
 public trait BuildHostRequestsTests {
     machine run()
@@ -641,26 +640,22 @@ public machine test_workspace_catalogs_and_dependency_options()
         && scratch.output_programs[0u64].offset == 222u64 && scratch.output_remaps[0u64].from_span.offset == 333u64);
 }
 
-public machine test_wired_all_host_requests_entrypoints()
+public machine test_activation_prefixes_and_empty_request_tables()
     satisfies BuildHostRequestsTests::run
     crashes? Trap
 {
-    // 1. activation_handles.omg
     mutable handles: |activation_handles|::ActivationHandles;
-    expect(|requests|::host_req_activation_prefix(handles, 0u8) != |requests|::host_req_activation_prefix(handles, 1u8));
+    expect(|activation_handles|::activation_prefix(handles, 0u8) != |activation_handles|::activation_prefix(handles, 1u8));
 
-    // 2. dependency_options.omg (fail-closed empty services)
     let empty_services: [|dependency_options|::ServiceNode; 0] = [];
-    expect(|requests|::host_req_lookup_service_slot(@empty_services[..], 0u64, 1u32) == |dependency_options|::NO_PRIOR_SET);
+    expect(|dependency_options|::lookup_service_slot(@empty_services[..], 0u64, 1u32) == |dependency_options|::NO_PRIOR_SET);
 
-    // 3. registrations.omg (fail-closed empty registrations)
     mutable registration_state: |registrations|::Registrations;
     let empty_issued: [|registrations|::Registration; 0] = [];
-    expect(|requests|::host_req_lookup_registration(@registration_state, @empty_issued[..], 1u64, 2u64) in |registrations|::Lookup::Unknown);
+    expect(|registrations|::lookup(@registration_state, @empty_issued[..], 1u64, 2u64) in |registrations|::Lookup::Unknown);
 
-    // 4. workspace_catalogs.omg (fail-closed empty members)
     let empty_members: [|workspace_catalogs|::WorkspaceMemberEntry; 0] = [];
-    expect(|requests|::host_req_lookup_snapshot_index(@empty_members[..], 0u64, 1u64, 2u64) == |workspace_catalogs|::NO_PRIOR_MEMBER);
+    expect(|workspace_catalogs|::lookup_snapshot_index(@empty_members[..], 0u64, 1u64, 2u64) == |workspace_catalogs|::NO_PRIOR_MEMBER);
 }
 
 public machine test_delegated_programs_remap_and_filesystem_scope()

@@ -1,0 +1,1455 @@
+// Stage 06 streaming multi-wave symbolic discharge coordinator (`discharge.omg`).
+//
+// Ports `source-rust/.../06_lowered-program-to-checked-program/src/discharge/discharge.rs`
+// onto Omega's streaming wave architecture (`P1-6` / `P1-8A`):
+// - `SymbolicDischargeSession [linear]`: owns all Tier-1 cross-wave accumulators
+//   and recycled Tier-2 per-machine scratch arenas cleanly with `create`/`release`.
+// - `check_wave_symbolic`: checks one streaming wave (`wave_start .. wave_limit`)
+//   driving `machine::check_machine_symbolic`, populating `verdict_bridge` Bucket B/C
+//   while strictly keeping `verdict.admitted = false` mid-stream!
+// - `finish_waves_symbolic`: executes Tier-1 global cross-wave checks (ZERO body IR
+//   retention!):
+//     1) Cross-wave `CheckedCall` publication (`bridge_write_checked_calls`).
+//     2) Cross-wave transitive unsafe-atom fixed-point propagation & declared ceiling
+//        verification (`bridge_write_machine_unsafe_atoms` — fails closed on excess!).
+//     3) Cross-wave call-graph SCC termination check (fails closed on unranked
+//        inter-machine recursion cycles with `CHECK_REFUSAL_UNRANKED_CYCLE`!).
+//     4) Cross-wave crash-ceiling consistency check across call edges.
+//     5) Canonical `VerdictSummary` assembly & admission seal (`bridge_finish_waves`).
+//
+// Hard invariants: ZERO `MAX_*`/`CANONICAL_MAX_*`/`TIER_*`, ZERO fixed scratch arrays,
+// ZERO `Unsafe`, ZERO fail-open wildcards, strict tail-call `transition`, `0` warnings.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {stage06_effects_check}/fx_control.omg as fx_ctrl;
+use {stage06_effects_check}/gs_regime.omg as gs_reg;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_verdict}/symbolic_scratch.omg as sym_scratch;
+use {stage06_verdict_checks}/verdict.omg as s6_verdict;
+use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use goals_symbolic.omg as goals;
+use ledger.omg;
+use loan_phase.omg;
+use machine.omg as mach;
+use preparation.omg as prep;
+use semantic_facts.omg as sem_facts;
+use verification_symbolic.omg as verify;
+
+public const WAVE_CHECK_OK: u8 = 0u8;
+public const WAVE_CHECK_ERR_INVALID_POLICY: u8 = 1u8;
+public const WAVE_CHECK_ERR_FRAMING: u8 = 2u8;
+public const WAVE_CHECK_ERR_MACHINE_REFUSED: u8 = 3u8;
+public const WAVE_CHECK_ERR_ALLOC: u8 = 4u8;
+
+public const FINISH_OK: u8 = 0u8;
+public const FINISH_ERR_INCOMPLETE_WAVES: u8 = 1u8;
+public const FINISH_ERR_UNSAFE_ATOM_EXCESS: u8 = 2u8;
+public const FINISH_ERR_UNRANKED_CALL_CYCLE: u8 = 3u8;
+public const FINISH_ERR_UNCOVERED_CALL_CRASH: u8 = 4u8;
+public const FINISH_ERR_PRIOR_REFUSAL: u8 = 5u8;
+public const FINISH_ERR_ALLOC: u8 = 6u8;
+
+// ============================================================================
+// `SymbolicDischargeSession [linear]` & Outcomes
+// ============================================================================
+
+public data WaveCheckOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    refusal_kind: u8;
+    machines_checked: u64;
+    discharged_obligations: u32;
+    failed_machine_id: u32;
+    failed_minted_status: u8;
+    trail_proved_total: u64;
+    escalated_proved_total: u64;
+}
+
+public data FinishWavesOutcome [copy] {
+    admitted: bool8;
+    status: u8;
+    refusal_kind: u8;
+    summary: |s6_verdict|::VerdictSummary;
+    failed_machine_slot: u32;
+}
+
+public data SymbolicDischargeSession [linear] {
+    symbolic_scratch: |sym_scratch|::SymbolicCheckScratch;
+    prepared: |prep|::MachinePreparedScratch;
+    loan_scratch: |loan_phase|::LoanPhaseScratch;
+    prover_pool: |prover|::ProverScratchPool;
+    verify_scratch: |verify|::BatchVerifyScratch;
+    discharge_scratch: |goals|::DischargeScratch;
+    ledger_batch: |ledger|::SymbolicLedgerBatch;
+    semantic_facts: |sem_facts|::MachineSemanticFactsBuffer;
+    discharged_rows: |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>;
+    dfs_stack: |dynamic_buffer|::DynamicBuffer<|mach|::DomDfsFrame>;
+    fx_pool: |fx_ctrl|::FxDynStatePool;
+    gs_scratch: |gs_reg|::GsDynamicScratch;
+    // Reusable Tier-1 global call-graph DFS scratch (allocated lazily in `finish_waves`).
+    call_graph_color: |dynamic_buffer|::DynamicBuffer<u8>;
+    call_graph_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_cursor: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_stack_node: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_stack_edge: |dynamic_buffer|::DynamicBuffer<u32>;
+    // Cross-wave verdict accumulators.
+    had_failure: bool8;
+    primary_failure_machine: u64;
+    primary_failure_reason: u8;
+    total_formations: u64;
+    total_violations: u64;
+    total_unproved: u64;
+    total_unestablished: u64;
+    total_conflicts: u64;
+    total_exceeded: u64;
+    total_trail_proved: u64;
+    total_escalated_proved: u64;
+}
+
+public data SymbolicDischargeSessionCreateOutcome {
+    case Ok(session: SymbolicDischargeSession);
+    case Failed;
+}
+
+data SessionGlobalScratch [linear] {
+    discharged_rows: |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>;
+    dfs_stack: |dynamic_buffer|::DynamicBuffer<|mach|::DomDfsFrame>;
+    call_graph_color: |dynamic_buffer|::DynamicBuffer<u8>;
+    call_graph_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_cursor: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_stack_node: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_graph_stack_edge: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data SessionGlobalScratchOutcome {
+    case Ok(bufs: SessionGlobalScratch);
+    case Failed;
+}
+
+machine release_global_scratch(
+    bufs: SessionGlobalScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        discharged_rows,
+        dfs_stack,
+        call_graph_color,
+        call_graph_offsets,
+        call_graph_targets,
+        call_graph_cursor,
+        call_graph_stack_node,
+        call_graph_stack_edge
+    } = move bufs;
+    |dynamic_buffer|::release::<u32>(move call_graph_stack_edge);
+    |dynamic_buffer|::release::<u32>(move call_graph_stack_node);
+    |dynamic_buffer|::release::<u32>(move call_graph_cursor);
+    |dynamic_buffer|::release::<u32>(move call_graph_targets);
+    |dynamic_buffer|::release::<u32>(move call_graph_offsets);
+    |dynamic_buffer|::release::<u8>(move call_graph_color);
+    |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+}
+
+machine alloc_global_scratch(
+) -> SessionGlobalScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SessionGlobalScratchOutcome = match |dynamic_buffer|::allocate::<|sem_facts|::DischargedObligationRecord>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|sem_facts|::DischargedObligationRecord>::Failed -> SessionGlobalScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|sem_facts|::DischargedObligationRecord>::Ok { buffer as discharged_rows } ->
+            match |dynamic_buffer|::allocate::<|mach|::DomDfsFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|mach|::DomDfsFrame>::Failed -> {
+                    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                    SessionGlobalScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|mach|::DomDfsFrame>::Ok { buffer as dfs_stack } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                            |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                            |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                            SessionGlobalScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as call_graph_color } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move call_graph_color);
+                                    |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                                    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                                    SessionGlobalScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as call_graph_offsets } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move call_graph_offsets);
+                                            |dynamic_buffer|::release::<u8>(move call_graph_color);
+                                            |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                                            |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                                            SessionGlobalScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as call_graph_targets } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                    |dynamic_buffer|::release::<u32>(move call_graph_targets);
+                                                    |dynamic_buffer|::release::<u32>(move call_graph_offsets);
+                                                    |dynamic_buffer|::release::<u8>(move call_graph_color);
+                                                    |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                                                    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                                                    SessionGlobalScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as call_graph_cursor } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move call_graph_cursor);
+                                                            |dynamic_buffer|::release::<u32>(move call_graph_targets);
+                                                            |dynamic_buffer|::release::<u32>(move call_graph_offsets);
+                                                            |dynamic_buffer|::release::<u8>(move call_graph_color);
+                                                            |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                                                            |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                                                            SessionGlobalScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as call_graph_stack_node } ->
+                                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move call_graph_stack_node);
+                                                                    |dynamic_buffer|::release::<u32>(move call_graph_cursor);
+                                                                    |dynamic_buffer|::release::<u32>(move call_graph_targets);
+                                                                    |dynamic_buffer|::release::<u32>(move call_graph_offsets);
+                                                                    |dynamic_buffer|::release::<u8>(move call_graph_color);
+                                                                    |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                                                                    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                                                                    SessionGlobalScratchOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as call_graph_stack_edge } ->
+                                                                    SessionGlobalScratchOutcome::Ok {
+                                                                        bufs: SessionGlobalScratch {
+                                                                            discharged_rows: move discharged_rows,
+                                                                            dfs_stack: move dfs_stack,
+                                                                            call_graph_color: move call_graph_color,
+                                                                            call_graph_offsets: move call_graph_offsets,
+                                                                            call_graph_targets: move call_graph_targets,
+                                                                            call_graph_cursor: move call_graph_cursor,
+                                                                            call_graph_stack_node: move call_graph_stack_node,
+                                                                            call_graph_stack_edge: move call_graph_stack_edge
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_discharge_session_create(
+) -> SymbolicDischargeSessionCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicDischargeSessionCreateOutcome = match |sym_scratch|::symbolic_check_scratch_create() {
+        |sym_scratch|::SymbolicCheckScratchCreateOutcome::Failed -> SymbolicDischargeSessionCreateOutcome::Failed,
+        |sym_scratch|::SymbolicCheckScratchCreateOutcome::Ok { scratch as symbolic_scratch } ->
+            match |prep|::machine_prepared_scratch_create() {
+                |prep|::MachinePreparedScratchCreateOutcome::Failed -> {
+                    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                    SymbolicDischargeSessionCreateOutcome::Failed
+                },
+                |prep|::MachinePreparedScratchCreateOutcome::Ok { scratch as prepared } ->
+                    match |loan_phase|::loan_phase_scratch_create() {
+                        |loan_phase|::LoanPhaseScratchCreateOutcome::Failed -> {
+                            |prep|::machine_prepared_scratch_release(move prepared);
+                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                            SymbolicDischargeSessionCreateOutcome::Failed
+                        },
+                        |loan_phase|::LoanPhaseScratchCreateOutcome::Ok { scratch as loan_scratch } ->
+                            match |prover|::prover_pool_create() {
+                                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                    |prep|::machine_prepared_scratch_release(move prepared);
+                                    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                    SymbolicDischargeSessionCreateOutcome::Failed
+                                },
+                                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as prover_pool } ->
+                                    match |verify|::batch_verify_scratch_create() {
+                                        |verify|::BatchVerifyScratchCreateOutcome::Failed -> {
+                                            |prover|::prover_pool_release(move prover_pool);
+                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                            |prep|::machine_prepared_scratch_release(move prepared);
+                                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                            SymbolicDischargeSessionCreateOutcome::Failed
+                                        },
+                                        |verify|::BatchVerifyScratchCreateOutcome::Ok { scratch as verify_scratch } ->
+                                            match |goals|::discharge_scratch_create() {
+                                                |goals|::DischargeScratchCreateOutcome::Failed -> {
+                                                    |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                    |prover|::prover_pool_release(move prover_pool);
+                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                    |prep|::machine_prepared_scratch_release(move prepared);
+                                                    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                    SymbolicDischargeSessionCreateOutcome::Failed
+                                                },
+                                                |goals|::DischargeScratchCreateOutcome::Ok { scratch as discharge_scratch } ->
+                                                    match |ledger|::symbolic_ledger_batch_create() {
+                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                                            |goals|::discharge_scratch_release(move discharge_scratch);
+                                                            |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                            |prover|::prover_pool_release(move prover_pool);
+                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                            |prep|::machine_prepared_scratch_release(move prepared);
+                                                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                            SymbolicDischargeSessionCreateOutcome::Failed
+                                                        },
+                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as ledger_batch } ->
+                                                            match |sem_facts|::semantic_facts_buffer_create() {
+                                                                |sem_facts|::MachineSemanticFactsBufferCreateOutcome::Failed -> {
+                                                                    |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+                                                                    |goals|::discharge_scratch_release(move discharge_scratch);
+                                                                    |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                                    |prover|::prover_pool_release(move prover_pool);
+                                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                                    |prep|::machine_prepared_scratch_release(move prepared);
+                                                                    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                                    SymbolicDischargeSessionCreateOutcome::Failed
+                                                                },
+                                                                |sem_facts|::MachineSemanticFactsBufferCreateOutcome::Ok { buffer as semantic_facts } ->
+                                                                    match |fx_ctrl|::fx_dyn_state_pool_create() {
+                                                                        |fx_ctrl|::FxDynStatePoolCreateOutcome::Failed -> {
+                                                                            |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
+                                                                            |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+                                                                            |goals|::discharge_scratch_release(move discharge_scratch);
+                                                                            |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                                            |prover|::prover_pool_release(move prover_pool);
+                                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                                            |prep|::machine_prepared_scratch_release(move prepared);
+                                                                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                                            SymbolicDischargeSessionCreateOutcome::Failed
+                                                                        },
+                                                                        |fx_ctrl|::FxDynStatePoolCreateOutcome::Ok { pool as fx_pool } ->
+                                                                            match |gs_reg|::gs_dynamic_scratch_create() {
+                                                                                |gs_reg|::GsDynamicScratchCreateOutcome::Failed -> {
+                                                                                    |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
+                                                                                    |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
+                                                                                    |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+                                                                                    |goals|::discharge_scratch_release(move discharge_scratch);
+                                                                                    |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                                                    |prover|::prover_pool_release(move prover_pool);
+                                                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                                                    |prep|::machine_prepared_scratch_release(move prepared);
+                                                                                    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                                                    SymbolicDischargeSessionCreateOutcome::Failed
+                                                                                },
+                                                                                |gs_reg|::GsDynamicScratchCreateOutcome::Ok { scratch as gs_scratch } ->
+                                                                                    match alloc_global_scratch() {
+                                                                                        SessionGlobalScratchOutcome::Failed -> {
+                                                                                            |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
+                                                                                            |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
+                                                                                            |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
+                                                                                            |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+                                                                                            |goals|::discharge_scratch_release(move discharge_scratch);
+                                                                                            |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                                                            |prover|::prover_pool_release(move prover_pool);
+                                                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                                                            |prep|::machine_prepared_scratch_release(move prepared);
+                                                                                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                                                            SymbolicDischargeSessionCreateOutcome::Failed
+                                                                                        },
+                                                                                        SessionGlobalScratchOutcome::Ok { bufs as global_bufs } -> {
+                                                                                            let {
+                                                                                                discharged_rows,
+                                                                                                dfs_stack,
+                                                                                                call_graph_color,
+                                                                                                call_graph_offsets,
+                                                                                                call_graph_targets,
+                                                                                                call_graph_cursor,
+                                                                                                call_graph_stack_node,
+                                                                                                call_graph_stack_edge
+                                                                                            } = move global_bufs;
+                                                                                            SymbolicDischargeSessionCreateOutcome::Ok {
+                                                                                                session: SymbolicDischargeSession {
+                                                                                                    symbolic_scratch: move symbolic_scratch,
+                                                                                                    prepared: move prepared,
+                                                                                                    loan_scratch: move loan_scratch,
+                                                                                                    prover_pool: move prover_pool,
+                                                                                                    verify_scratch: move verify_scratch,
+                                                                                                    discharge_scratch: move discharge_scratch,
+                                                                                                    ledger_batch: move ledger_batch,
+                                                                                                    semantic_facts: move semantic_facts,
+                                                                                                    discharged_rows: move discharged_rows,
+                                                                                                    dfs_stack: move dfs_stack,
+                                                                                                    fx_pool: move fx_pool,
+                                                                                                    gs_scratch: move gs_scratch,
+                                                                                                    call_graph_color: move call_graph_color,
+                                                                                                    call_graph_offsets: move call_graph_offsets,
+                                                                                                    call_graph_targets: move call_graph_targets,
+                                                                                                    call_graph_cursor: move call_graph_cursor,
+                                                                                                    call_graph_stack_node: move call_graph_stack_node,
+                                                                                                    call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                                    had_failure: false,
+                                                                                                    primary_failure_machine: 0u64,
+                                                                                                    primary_failure_reason: |s6_verdict|::REASON_VIOLATION,
+                                                                                                    total_formations: 0u64,
+                                                                                                    total_violations: 0u64,
+                                                                                                    total_unproved: 0u64,
+                                                                                                    total_unestablished: 0u64,
+                                                                                                    total_conflicts: 0u64,
+                                                                                                    total_exceeded: 0u64,
+                                                                                                    total_trail_proved: 0u64,
+                                                                                                    total_escalated_proved: 0u64
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_discharge_session_release(
+    session: SymbolicDischargeSession
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        symbolic_scratch,
+        prepared,
+        loan_scratch,
+        prover_pool,
+        verify_scratch,
+        discharge_scratch,
+        ledger_batch,
+        semantic_facts,
+        discharged_rows,
+        dfs_stack,
+        fx_pool,
+        gs_scratch,
+        call_graph_color,
+        call_graph_offsets,
+        call_graph_targets,
+        call_graph_cursor,
+        call_graph_stack_node,
+        call_graph_stack_edge,
+        had_failure as _,
+        primary_failure_machine as _,
+        primary_failure_reason as _,
+        total_formations as _,
+        total_violations as _,
+        total_unproved as _,
+        total_unestablished as _,
+        total_conflicts as _,
+        total_exceeded as _,
+        total_trail_proved as _,
+        total_escalated_proved as _
+    } = move session;
+    release_global_scratch(SessionGlobalScratch {
+        discharged_rows: move discharged_rows,
+        dfs_stack: move dfs_stack,
+        call_graph_color: move call_graph_color,
+        call_graph_offsets: move call_graph_offsets,
+        call_graph_targets: move call_graph_targets,
+        call_graph_cursor: move call_graph_cursor,
+        call_graph_stack_node: move call_graph_stack_node,
+        call_graph_stack_edge: move call_graph_stack_edge
+    });
+    |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
+    |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
+    |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
+    |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+    |goals|::discharge_scratch_release(move discharge_scratch);
+    |verify|::batch_verify_scratch_release(move verify_scratch);
+    |prover|::prover_pool_release(move prover_pool);
+    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+    |prep|::machine_prepared_scratch_release(move prepared);
+    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+}
+
+// ============================================================================
+// Streaming Wave Coordinator (`check_wave_symbolic`)
+// ============================================================================
+
+machine record_session_failure(
+    session: @mutable SymbolicDischargeSession,
+    machine_id: u32,
+    m_out: |mach|::MachineCheckOutcome
+)
+    reaches none
+{
+    match !session.had_failure {
+        true -> {
+            session.had_failure = true;
+            session.primary_failure_machine = machine_id as u64;
+            session.primary_failure_reason = match {
+                m_out.conflicts_count > 0u64 -> |s6_verdict|::REASON_CONFLICT,
+                m_out.unestablished_count > 0u64 -> |s6_verdict|::REASON_UNESTABLISHED,
+                _ -> |s6_verdict|::REASON_VIOLATION
+            };
+        },
+        false -> {}
+    };
+    session.total_violations = session.total_violations +| m_out.violations_count;
+    session.total_unproved = session.total_unproved +| m_out.unproved_count;
+    session.total_unestablished = session.total_unestablished +| m_out.unestablished_count;
+    session.total_conflicts = session.total_conflicts +| m_out.conflicts_count;
+    session.total_exceeded = session.total_exceeded +| m_out.exceeded_count;
+}
+
+machine count_wave_instructions(
+    program: @|lp_ir|::LoweredProgram,
+    wave_start: u64,
+    wave_limit: u64
+) -> u64
+    reaches none
+{
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let clamped_limit: u64 = match wave_limit <= machines.length {
+        true -> wave_limit,
+        false -> machines.length
+    };
+    let clamped_start: u64 = match wave_start <= clamped_limit {
+        true -> wave_start,
+        false -> clamped_limit
+    };
+    sum_machines(machines, blocks, clamped_start, clamped_limit, 0u64)
+
+    machine sum_blocks(
+        blocks: @[|lp_ir|::LoweredBlock],
+        block_start: u64,
+        block_count: u64,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= block_count
+        reaches none
+        terminates by block_count - cursor
+    {
+        let outcome: u64 = match cursor == block_count {
+            true -> acc,
+            false -> {
+                let gidx: u64 = block_start +| cursor;
+                let next_acc: u64 = match gidx < blocks.length {
+                    true -> acc +| (blocks[gidx].inst_count as u64),
+                    false -> acc
+                };
+                sum_blocks(blocks, block_start, block_count, cursor + 1u64, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine sum_machines(
+        machines: @[|lp_ir|::LoweredMachine],
+        blocks: @[|lp_ir|::LoweredBlock],
+        cursor: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= limit && limit <= machines.length
+        reaches none
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor == limit {
+            true -> acc,
+            false -> {
+                let m: |lp_ir|::LoweredMachine = machines[cursor];
+                let next_acc: u64 = sum_blocks(blocks, m.block_start as u64, m.block_count as u64, 0u64, acc);
+                sum_machines(machines, blocks, cursor + 1u64, limit, next_acc)
+            }
+        };
+        outcome
+    }
+}
+
+public machine check_wave_symbolic(
+    program: @mutable |lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    index_expansion_terms: u64,
+    wave_start: u64,
+    wave_limit: u64,
+    policy: |mach|::MachineCheckPolicy,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> WaveCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_machines: u64 = program.machine_count as u64;
+    let init_ok: bool8 = match !session.symbolic_scratch.cross_wave.used {
+        false -> true,
+        true -> {
+            |cverdict|::init_checked_verdict(verdict);
+            let prep_atoms: bool8 = |bridge|::bridge_prepare_machine_unsafe_atoms(verdict, total_machines);
+            let began_session: bool8 = |sym_scratch|::symbolic_check_scratch_begin_session(
+                @mutable session.symbolic_scratch,
+                total_machines,
+                index_expansion_terms
+            );
+            prep_atoms && began_session
+        }
+    };
+    let policy_valid: bool8 = index_expansion_terms > 0u64 && session.symbolic_scratch.cross_wave.proof_index_expansion_terms == index_expansion_terms;
+    let framing_valid: bool8 = init_ok && session.symbolic_scratch.cross_wave.active && total_machines == session.symbolic_scratch.cross_wave.wave_count
+        && total_machines <= |dynamic_buffer|::len::<|lp_ir|::LoweredMachine>(@program.machines) && wave_start == session.symbolic_scratch.cross_wave.next_machine
+        && wave_start == (verdict.checked_machine_count as u64) && wave_start <= wave_limit && wave_limit <= total_machines && (wave_start < wave_limit
+        || total_machines == 0u64) && wave_start == (program.wave_start as u64) && wave_limit == (program.wave_end as u64);
+
+    let outcome: WaveCheckOutcome = match {
+        !policy_valid -> {
+            |bridge|::bridge_record_symbolic_refusal(
+                verdict,
+                |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                |cverdict|::RefusalEvidence::Unknown
+            );
+            session.had_failure = true;
+            session.total_violations = session.total_violations +| 1u64;
+            WaveCheckOutcome {
+                ok: false,
+                status: WAVE_CHECK_ERR_INVALID_POLICY,
+                refusal_kind: |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                machines_checked: 0u64,
+                discharged_obligations: 0u32,
+                failed_machine_id: 0u32,
+                failed_minted_status: 0u8,
+                trail_proved_total: 0u64,
+                escalated_proved_total: 0u64
+            }
+        },
+        !framing_valid -> {
+            |bridge|::bridge_record_symbolic_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32, |cverdict|::RefusalEvidence::Unknown);
+            session.had_failure = true;
+            session.total_violations = session.total_violations +| 1u64;
+            WaveCheckOutcome {
+                ok: false,
+                status: WAVE_CHECK_ERR_FRAMING,
+                refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                machines_checked: 0u64,
+                discharged_obligations: 0u32,
+                failed_machine_id: 0u32,
+                failed_minted_status: 0u8,
+                trail_proved_total: 0u64,
+                escalated_proved_total: 0u64
+            }
+        },
+        !|bridge|::bridge_begin_wave(verdict, session.symbolic_scratch.cross_wave.next_instruction, count_wave_instructions(program, wave_start, wave_limit)) -> {
+            session.had_failure = true;
+            session.total_violations = session.total_violations +| 1u64;
+            WaveCheckOutcome {
+                ok: false,
+                status: WAVE_CHECK_ERR_ALLOC,
+                refusal_kind: verdict.refusal.kind,
+                machines_checked: 0u64,
+                discharged_obligations: 0u32,
+                failed_machine_id: 0u32,
+                failed_minted_status: 0u8,
+                trail_proved_total: 0u64,
+                escalated_proved_total: 0u64
+            }
+        },
+        _ -> check_wave_loop(program, session, policy, verdict, wave_start, wave_limit, wave_start, 0u32, 0u32, 0u32, 0u64, 0u64)
+    };
+    outcome
+
+    machine check_wave_loop(
+        program: @mutable |lp_ir|::LoweredProgram,
+        session: @mutable SymbolicDischargeSession,
+        policy: |mach|::MachineCheckPolicy,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        wave_start: u64,
+        wave_limit: u64,
+        cursor: u64,
+        wave_blocks: u32,
+        wave_insts: u32,
+        wave_discharged: u32,
+        wave_trail: u64,
+        wave_escalated: u64
+    ) -> WaveCheckOutcome
+        requires wave_start <= cursor && cursor <= wave_limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by wave_limit - cursor
+    {
+        let res: WaveCheckOutcome = match cursor == wave_limit {
+            true -> {
+                let committed: bool8 = |bridge|::bridge_commit_wave_machines(
+                    verdict,
+                    |prep|::u64_to_u32_clamped(wave_limit),
+                    wave_blocks,
+                    wave_insts,
+                    wave_discharged,
+                    0u64
+                );
+                let advanced: bool8 = |sym_scratch|::symbolic_check_scratch_advance_wave(@mutable session.symbolic_scratch, wave_limit, wave_insts as u64);
+                session.total_trail_proved = session.total_trail_proved +| wave_trail;
+                session.total_escalated_proved = session.total_escalated_proved +| wave_escalated;
+                match committed && advanced {
+                    true ->
+                        WaveCheckOutcome {
+                            ok: true,
+                            status: WAVE_CHECK_OK,
+                            refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+                            machines_checked: wave_limit - wave_start,
+                            discharged_obligations: wave_discharged,
+                            failed_machine_id: 0u32,
+                            failed_minted_status: 0u8,
+                            trail_proved_total: wave_trail,
+                            escalated_proved_total: wave_escalated
+                        },
+                    false -> {
+                        session.had_failure = true;
+                        WaveCheckOutcome {
+                            ok: false,
+                            status: WAVE_CHECK_ERR_FRAMING,
+                            refusal_kind: verdict.refusal.kind,
+                            machines_checked: wave_limit - wave_start,
+                            discharged_obligations: wave_discharged,
+                            failed_machine_id: 0u32,
+                            failed_minted_status: 0u8,
+                            trail_proved_total: wave_trail,
+                            escalated_proved_total: wave_escalated
+                        }
+                    }
+                }
+            },
+            false -> {
+                let m_out: |mach|::MachineCheckOutcome = |mach|::check_machine_symbolic(
+                    program,
+                    cursor,
+                    policy,
+                    @mutable session.prepared,
+                    @mutable session.loan_scratch,
+                    @mutable session.prover_pool,
+                    @mutable session.verify_scratch,
+                    @mutable session.discharge_scratch,
+                    @mutable session.ledger_batch,
+                    @mutable session.symbolic_scratch,
+                    @mutable session.semantic_facts,
+                    @mutable session.discharged_rows,
+                    @mutable session.dfs_stack,
+                    @mutable session.fx_pool,
+                    @mutable session.gs_scratch,
+                    verdict
+                );
+                match !m_out.ok {
+                    true -> {
+                        record_session_failure(session, m_out.machine_id, m_out);
+                        _ = |bridge|::bridge_commit_wave_machines(
+                            verdict,
+                            |prep|::u64_to_u32_clamped(cursor),
+                            wave_blocks,
+                            wave_insts,
+                            wave_discharged,
+                            m_out.unproved_count
+                        );
+                        WaveCheckOutcome {
+                            ok: false,
+                            status: WAVE_CHECK_ERR_MACHINE_REFUSED,
+                            refusal_kind: m_out.refusal_kind,
+                            machines_checked: cursor - wave_start,
+                            discharged_obligations: wave_discharged,
+                            failed_machine_id: m_out.machine_id,
+                            failed_minted_status: m_out.minted_status,
+                            trail_proved_total: wave_trail,
+                            escalated_proved_total: wave_escalated
+                        }
+                    },
+                    false ->
+                        check_wave_loop(
+                            program,
+                            session,
+                            policy,
+                            verdict,
+                            wave_start,
+                            wave_limit,
+                            cursor + 1u64,
+                            wave_blocks +| m_out.block_count,
+                            wave_insts +| m_out.inst_count,
+                            wave_discharged +| m_out.discharged_count,
+                            wave_trail +| m_out.trail_proved_count,
+                            wave_escalated +| m_out.escalated_proved_count
+                        )
+                }
+            }
+        };
+        res
+    }
+}
+
+// ============================================================================
+// Tier-1 Global Cross-Wave Checks (`finish_waves_symbolic`)
+// ============================================================================
+
+data GlobalUnsafeCheckResult [copy] {
+    ok: bool8;
+    failed_slot: u32;
+}
+
+// Fixed-point propagation of transitive unsafe atoms over cross-wave `CheckedCall`
+// edges + enforcement against every machine's declared `reaches_ceiling_id`.
+machine propagate_and_verify_cross_wave_unsafe_atoms(
+    summaries: @mutable [|sym_scratch|::MachineCrossWaveSummary],
+    calls: @[|cverdict|::CheckedCall],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> GlobalUnsafeCheckResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machine_count: u64 = summaries.length;
+    propagate_passes(summaries, calls, machine_count +| 1u64);
+    verify_and_write_all(summaries, verdict, 0u64)
+
+    machine one_edge_pass(
+        summaries: @mutable [|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        cursor: u64,
+        changed: bool8
+    ) -> bool8
+        requires cursor <= calls.length
+        reaches none
+        terminates by calls.length - cursor
+    {
+        let outcome: bool8 = match cursor == calls.length {
+            true -> changed,
+            false -> {
+                let edge: |cverdict|::CheckedCall = calls[cursor];
+                let caller_idx: u64 = edge.caller_slot as u64;
+                let callee_idx: u64 = edge.callee_slot as u64;
+                let step_changed: bool8 = match caller_idx < summaries.length && callee_idx < summaries.length {
+                    false -> false,
+                    true -> {
+                        let caller_row: |sym_scratch|::MachineCrossWaveSummary = summaries[caller_idx];
+                        let callee_row: |sym_scratch|::MachineCrossWaveSummary = summaries[callee_idx];
+                        let merged: u8 = caller_row.transitive_unsafe_atoms | callee_row.transitive_unsafe_atoms;
+                        match merged != caller_row.transitive_unsafe_atoms {
+                            true -> {
+                                summaries[caller_idx] = |sym_scratch|::MachineCrossWaveSummary {
+                                    direct_unsafe_atoms: caller_row.direct_unsafe_atoms,
+                                    transitive_unsafe_atoms: merged,
+                                    termination_kind: caller_row.termination_kind,
+                                    checked: caller_row.checked,
+                                    crashes_mask: caller_row.crashes_mask,
+                                    reaches_ceiling_id: caller_row.reaches_ceiling_id
+                                };
+                                true
+                            },
+                            false -> false
+                        }
+                    }
+                };
+                one_edge_pass(summaries, calls, cursor + 1u64, changed || step_changed)
+            }
+        };
+        outcome
+    }
+
+    machine propagate_passes(
+        summaries: @mutable [|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        remaining: u64
+    )
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false ->
+                match one_edge_pass(summaries, calls, 0u64, false) {
+                    false -> {},
+                    true -> propagate_passes(summaries, calls, remaining - 1u64)
+                }
+        };
+    }
+
+    machine verify_and_write_all(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        slot: u64
+    ) -> GlobalUnsafeCheckResult
+        requires slot <= summaries.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by summaries.length - slot
+    {
+        let outcome: GlobalUnsafeCheckResult = match slot == summaries.length {
+            true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+            false -> {
+                let row: |sym_scratch|::MachineCrossWaveSummary = summaries[slot];
+                let declared_ceiling: u8 = (row.reaches_ceiling_id & 255u32) as u8;
+                let excess: u8 = row.transitive_unsafe_atoms & (declared_ceiling ^ 255u8);
+                match excess != 0u8 {
+                    true -> GlobalUnsafeCheckResult { ok: false, failed_slot: |prep|::u64_to_u32_clamped(slot) },
+                    false ->
+                        match !|bridge|::bridge_write_machine_unsafe_atoms(verdict, slot, row.direct_unsafe_atoms, row.transitive_unsafe_atoms) {
+                            true -> GlobalUnsafeCheckResult { ok: false, failed_slot: |prep|::u64_to_u32_clamped(slot) },
+                            false -> verify_and_write_all(summaries, verdict, slot + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Verifies that no unranked recursive call cycle exists among terminating machines
+// (`termination_kind == TERM_SUMMARY_MUST_TERMINATE`) unless covered by a ranked `progress_edges` entry.
+machine check_cross_wave_call_cycles(
+    summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+    calls: @[|cverdict|::CheckedCall],
+    progress_edges: @[|sym_scratch|::RankedProgressRecord],
+    color_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    targets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    stack_node: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    stack_edge: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> GlobalUnsafeCheckResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let n_machines: u64 = summaries.length;
+    let outcome: GlobalUnsafeCheckResult = match n_machines == 0u64 || calls.length == 0u64 {
+        true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+        false -> {
+            let cap_edges: u64 = calls.length;
+            let alloc_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(color_buf, n_machines, 0u8) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+                offsets_buf,
+                n_machines +| 1u64,
+                0u32
+            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(targets_buf, cap_edges, 0u32) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+                cursor_buf,
+                n_machines,
+                0u32
+            );
+            |dynamic_buffer|::clear::<u32>(stack_node);
+            |dynamic_buffer|::clear::<u32>(stack_edge);
+            match !alloc_ok {
+                true -> GlobalUnsafeCheckResult { ok: false, failed_slot: 0u32 },
+                false -> {
+                    let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(offsets_buf);
+                    let cur_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(cursor_buf);
+                    let tgt_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(targets_buf);
+                    match n_machines < off_mut.length && n_machines <= cur_mut.length && cap_edges <= tgt_mut.length {
+                        false -> GlobalUnsafeCheckResult { ok: false, failed_slot: 0u32 },
+                        true -> {
+                            count_unranked_edges(summaries, calls, progress_edges, n_machines, off_mut, 0u64);
+                            prefix_sum_u32(n_machines, off_mut, cur_mut, 0u64, 0u32);
+                            scatter_unranked_edges(summaries, calls, progress_edges, n_machines, cur_mut, tgt_mut, 0u64);
+                            let off_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(offsets_buf);
+                            let tgt_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(targets_buf);
+                            let col_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(color_buf);
+                            match n_machines <= col_mut.length && n_machines < off_ro.length {
+                                false -> GlobalUnsafeCheckResult { ok: false, failed_slot: 0u32 },
+                                true -> dfs_all_roots(n_machines, off_ro, tgt_ro, col_mut, stack_node, stack_edge, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine edge_is_ranked(
+        progress_edges: @[|sym_scratch|::RankedProgressRecord],
+        caller_slot: u32,
+        callee_slot: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= progress_edges.length
+        reaches none
+        terminates by progress_edges.length - cursor
+    {
+        let found: bool8 = match cursor == progress_edges.length {
+            true -> false,
+            false -> {
+                let rec: |sym_scratch|::RankedProgressRecord = progress_edges[cursor];
+                match rec.caller_id == caller_slot && rec.callee_id == callee_slot {
+                    true -> true,
+                    false -> edge_is_ranked(progress_edges, caller_slot, callee_slot, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine edge_requires_termination(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        progress_edges: @[|sym_scratch|::RankedProgressRecord],
+        caller_slot: u32,
+        callee_slot: u32
+    ) -> bool8
+        reaches none
+    {
+        let ok_bounds: bool8 = (caller_slot as u64) < summaries.length && (callee_slot as u64) < summaries.length;
+        let outcome: bool8 = match !ok_bounds {
+            true -> false,
+            false ->
+                summaries[caller_slot as u64].termination_kind == |mach|::TERM_SUMMARY_MUST_TERMINATE && summaries[callee_slot as u64].termination_kind == |mach|::TERM_SUMMARY_MUST_TERMINATE
+                    && !edge_is_ranked(progress_edges, caller_slot, callee_slot, 0u64)
+        };
+        outcome
+    }
+
+    machine count_unranked_edges(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        progress_edges: @[|sym_scratch|::RankedProgressRecord],
+        n_machines: u64,
+        offsets: @mutable [u32],
+        cursor: u64
+    )
+        requires cursor <= calls.length && n_machines < offsets.length
+        reaches none
+        terminates by calls.length - cursor
+    {
+        match cursor == calls.length {
+            true -> {},
+            false -> {
+                let edge: |cverdict|::CheckedCall = calls[cursor];
+                match (edge.caller_slot as u64) < n_machines && edge_requires_termination(summaries, progress_edges, edge.caller_slot, edge.callee_slot) {
+                    true -> {
+                        let next_slot: u64 = (edge.caller_slot as u64) + 1u64;
+                        offsets[next_slot] = offsets[next_slot] +| 1u32;
+                    },
+                    false -> {}
+                };
+                count_unranked_edges(summaries, calls, progress_edges, n_machines, offsets, cursor + 1u64)
+            }
+        };
+    }
+
+    machine prefix_sum_u32(
+        n_machines: u64,
+        offsets: @mutable [u32],
+        cursors: @mutable [u32],
+        slot: u64,
+        running: u32
+    )
+        requires n_machines < offsets.length && n_machines <= cursors.length && slot <= n_machines
+        reaches none
+        terminates by n_machines - slot
+    {
+        match slot == n_machines {
+            true -> {
+                offsets[n_machines] = running;
+            },
+            false -> {
+                let next_running: u32 = running +| offsets[slot + 1u64];
+                offsets[slot] = running;
+                cursors[slot] = running;
+                prefix_sum_u32(n_machines, offsets, cursors, slot + 1u64, next_running)
+            }
+        };
+    }
+
+    machine scatter_unranked_edges(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        progress_edges: @[|sym_scratch|::RankedProgressRecord],
+        n_machines: u64,
+        cursors: @mutable [u32],
+        targets: @mutable [u32],
+        cursor: u64
+    )
+        requires cursor <= calls.length && n_machines <= cursors.length
+        reaches none
+        terminates by calls.length - cursor
+    {
+        match cursor == calls.length {
+            true -> {},
+            false -> {
+                let edge: |cverdict|::CheckedCall = calls[cursor];
+                match (edge.caller_slot as u64) < n_machines && edge_requires_termination(summaries, progress_edges, edge.caller_slot, edge.callee_slot) {
+                    true -> {
+                        let pos: u64 = cursors[edge.caller_slot as u64] as u64;
+                        match pos < targets.length {
+                            true -> {
+                                targets[pos] = edge.callee_slot;
+                                cursors[edge.caller_slot as u64] = |prep|::u64_to_u32_clamped(pos +| 1u64);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_unranked_edges(summaries, calls, progress_edges, n_machines, cursors, targets, cursor + 1u64)
+            }
+        };
+    }
+
+    machine dfs_from_root(
+        n_machines: u64,
+        offsets: @[u32],
+        targets: @[u32],
+        colors: @mutable [u8],
+        stack_node: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        stack_edge: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining: u64
+    ) -> GlobalUnsafeCheckResult
+        requires n_machines <= colors.length && n_machines < offsets.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let depth: u64 = |dynamic_buffer|::len::<u32>(stack_node);
+        let outcome: GlobalUnsafeCheckResult = match depth == 0u64 || remaining == 0u64 {
+            true -> GlobalUnsafeCheckResult { ok: depth == 0u64, failed_slot: 0u32 },
+            false -> {
+                let top: u64 = depth - 1u64;
+                let sn_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(stack_node);
+                let se_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(stack_edge);
+                match top >= sn_ro.length || top >= se_ro.length {
+                    true -> GlobalUnsafeCheckResult { ok: false, failed_slot: 0u32 },
+                    false -> {
+                        let node: u32 = sn_ro[top];
+                        let e_idx: u32 = se_ro[top];
+                        match (node as u64) >= n_machines {
+                            true -> GlobalUnsafeCheckResult { ok: false, failed_slot: node },
+                            false -> {
+                                let e_end: u32 = offsets[(node as u64) + 1u64];
+                                match e_idx < e_end && (e_idx as u64) < targets.length {
+                                    false -> {
+                                        colors[node as u64] = 2u8;
+                                        |dynamic_buffer|::truncate::<u32>(stack_node, top);
+                                        |dynamic_buffer|::truncate::<u32>(stack_edge, top);
+                                        dfs_from_root(n_machines, offsets, targets, colors, stack_node, stack_edge, remaining - 1u64)
+                                    },
+                                    true -> {
+                                        let se_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(stack_edge);
+                                        se_mut[top] = e_idx +| 1u32;
+                                        let next_node: u32 = targets[e_idx as u64];
+                                        match (next_node as u64) >= n_machines {
+                                            true -> dfs_from_root(n_machines, offsets, targets, colors, stack_node, stack_edge, remaining - 1u64),
+                                            false -> {
+                                                let next_color: u8 = colors[next_node as u64];
+                                                match next_color {
+                                                    1u8 -> GlobalUnsafeCheckResult { ok: false, failed_slot: next_node },
+                                                    2u8 -> dfs_from_root(n_machines, offsets, targets, colors, stack_node, stack_edge, remaining - 1u64),
+                                                    _ -> {
+                                                        colors[next_node as u64] = 1u8;
+                                                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(stack_node, next_node) && |dynamic_buffer|::push_in_place::<u32>(
+                                                            stack_edge,
+                                                            offsets[next_node as u64]
+                                                        );
+                                                        match !pushed {
+                                                            true -> GlobalUnsafeCheckResult { ok: false, failed_slot: next_node },
+                                                            false ->
+                                                                dfs_from_root(n_machines, offsets, targets, colors, stack_node, stack_edge, remaining - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dfs_all_roots(
+        n_machines: u64,
+        offsets: @[u32],
+        targets: @[u32],
+        colors: @mutable [u8],
+        stack_node: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        stack_edge: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        slot: u64
+    ) -> GlobalUnsafeCheckResult
+        requires n_machines <= colors.length && n_machines < offsets.length && slot <= n_machines
+        reaches |virtual_memory|::OsPageMemory
+        terminates by n_machines - slot
+    {
+        let outcome: GlobalUnsafeCheckResult = match slot == n_machines {
+            true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+            false ->
+                match colors[slot] != 0u8 {
+                    true -> dfs_all_roots(n_machines, offsets, targets, colors, stack_node, stack_edge, slot + 1u64),
+                    false -> {
+                        colors[slot] = 1u8;
+                        |dynamic_buffer|::clear::<u32>(stack_node);
+                        |dynamic_buffer|::clear::<u32>(stack_edge);
+                        let slot_u32: u32 = |prep|::u64_to_u32_clamped(slot);
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(stack_node, slot_u32) && |dynamic_buffer|::push_in_place::<u32>(
+                            stack_edge,
+                            offsets[slot]
+                        );
+                        match !pushed {
+                            true -> GlobalUnsafeCheckResult { ok: false, failed_slot: slot_u32 },
+                            false -> {
+                                let budget: u64 = (n_machines +| targets.length) *| 4u64 +| 8u64;
+                                let sub: GlobalUnsafeCheckResult = dfs_from_root(n_machines, offsets, targets, colors, stack_node, stack_edge, budget);
+                                match !sub.ok {
+                                    true -> sub,
+                                    false -> dfs_all_roots(n_machines, offsets, targets, colors, stack_node, stack_edge, slot + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Verifies cross-wave crash-ceiling coverage across caller -> callee edges.
+machine check_cross_wave_crash_ceilings(
+    summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+    calls: @[|cverdict|::CheckedCall],
+    cursor: u64
+) -> GlobalUnsafeCheckResult
+    requires cursor <= calls.length
+    reaches none
+    terminates by calls.length - cursor
+{
+    let outcome: GlobalUnsafeCheckResult = match cursor == calls.length {
+        true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+        false -> {
+            let edge: |cverdict|::CheckedCall = calls[cursor];
+            let caller_idx: u64 = edge.caller_slot as u64;
+            let callee_idx: u64 = edge.callee_slot as u64;
+            let ok_edge: bool8 = match caller_idx < summaries.length && callee_idx < summaries.length {
+                false -> false,
+                true -> {
+                    let caller_mask: u32 = summaries[caller_idx].crashes_mask;
+                    let callee_mask: u32 = summaries[callee_idx].crashes_mask;
+                    (callee_mask & (caller_mask ^ 4294967295u32)) == 0u32
+                }
+            };
+            match !ok_edge {
+                true -> GlobalUnsafeCheckResult { ok: false, failed_slot: edge.caller_slot },
+                false -> check_cross_wave_crash_ceilings(summaries, calls, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine finish_waves_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> FinishWavesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_machines: u64 = program.machine_count as u64;
+    let waves_done: bool8 = |sym_scratch|::symbolic_check_scratch_end_waves(@mutable session.symbolic_scratch) && session.symbolic_scratch.cross_wave.wave_count == total_machines
+        && (verdict.checked_machine_count as u64) == total_machines;
+    let outcome: FinishWavesOutcome = match !waves_done || session.had_failure || !|cverdict|::is_ok(verdict) {
+        true -> {
+            let st: u8 = match !waves_done {
+                true -> FINISH_ERR_INCOMPLETE_WAVES,
+                false -> FINISH_ERR_PRIOR_REFUSAL
+            };
+            let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                outcome: |s6_verdict|::VERDICT_REJECTED,
+                primary_reason: session.primary_failure_reason,
+                primary_machine: session.primary_failure_machine,
+                formations_count: session.total_formations,
+                violations_count: match session.total_violations == 0u64 && !waves_done {
+                    true -> 1u64,
+                    false -> session.total_violations
+                },
+                unproved_count: session.total_unproved,
+                unestablished_count: session.total_unestablished,
+                conflicts_count: session.total_conflicts,
+                exceeded_count: session.total_exceeded
+            };
+            let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, summary);
+            FinishWavesOutcome {
+                admitted: sealed,
+                status: st,
+                refusal_kind: verdict.refusal.kind,
+                summary: summary,
+                failed_machine_slot: |prep|::u64_to_u32_clamped(session.primary_failure_machine)
+            }
+        },
+        false -> {
+            // 1. Write cross-wave `CheckedCall` edges (Bucket B).
+            let calls_ro: @[|cverdict|::CheckedCall] = |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls);
+            let calls_written: bool8 = |bridge|::bridge_write_checked_calls(verdict, calls_ro, calls_ro.length);
+            // 2. Transitive unsafe-atom propagation + declared ceiling enforcement (Bucket B).
+            let unsafe_res: GlobalUnsafeCheckResult = match !calls_written {
+                true -> GlobalUnsafeCheckResult { ok: false, failed_slot: 0u32 },
+                false ->
+                    propagate_and_verify_cross_wave_unsafe_atoms(
+                        |dynamic_buffer|::as_mut_slice::<|sym_scratch|::MachineCrossWaveSummary>(@mutable session.symbolic_scratch.cross_wave.machine_summaries),
+                        |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
+                        verdict
+                    )
+            };
+            match !calls_written || !unsafe_res.ok {
+                true -> {
+                    let ref_kind: u8 = match !calls_written {
+                        true -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+                        false -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
+                    };
+                    |bridge|::bridge_record_symbolic_refusal(verdict, ref_kind, unsafe_res.failed_slot, 0u32, 0u32, 0u32, |cverdict|::RefusalEvidence::Unknown);
+                    let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                        outcome: |s6_verdict|::VERDICT_REJECTED,
+                        primary_reason: |s6_verdict|::REASON_VIOLATION,
+                        primary_machine: unsafe_res.failed_slot as u64,
+                        formations_count: 0u64,
+                        violations_count: 1u64,
+                        unproved_count: 0u64,
+                        unestablished_count: 0u64,
+                        conflicts_count: 0u64,
+                        exceeded_count: 1u64
+                    };
+                    let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, summary);
+                    FinishWavesOutcome {
+                        admitted: sealed,
+                        status: match !calls_written {
+                            true -> FINISH_ERR_ALLOC,
+                            false -> FINISH_ERR_UNSAFE_ATOM_EXCESS
+                        },
+                        refusal_kind: verdict.refusal.kind,
+                        summary: summary,
+                        failed_machine_slot: unsafe_res.failed_slot
+                    }
+                },
+                false -> {
+                    // 3. Cross-wave call-graph SCC termination check.
+                    let cycle_res: GlobalUnsafeCheckResult = check_cross_wave_call_cycles(
+                        |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@session.symbolic_scratch.cross_wave.machine_summaries),
+                        |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
+                        |dynamic_buffer|::as_slice::<|sym_scratch|::RankedProgressRecord>(@session.symbolic_scratch.cross_wave.progress_edges),
+                        @mutable session.call_graph_color,
+                        @mutable session.call_graph_offsets,
+                        @mutable session.call_graph_targets,
+                        @mutable session.call_graph_cursor,
+                        @mutable session.call_graph_stack_node,
+                        @mutable session.call_graph_stack_edge
+                    );
+                    match !cycle_res.ok {
+                        true -> {
+                            |bridge|::bridge_record_symbolic_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                                cycle_res.failed_slot,
+                                0u32,
+                                0u32,
+                                0u32,
+                                |cverdict|::RefusalEvidence::Unknown
+                            );
+                            let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                outcome: |s6_verdict|::VERDICT_REJECTED,
+                                primary_reason: |s6_verdict|::REASON_VIOLATION,
+                                primary_machine: cycle_res.failed_slot as u64,
+                                formations_count: 0u64,
+                                violations_count: 0u64,
+                                unproved_count: 0u64,
+                                unestablished_count: 0u64,
+                                conflicts_count: 0u64,
+                                exceeded_count: 1u64
+                            };
+                            let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, summary);
+                            FinishWavesOutcome {
+                                admitted: sealed,
+                                status: FINISH_ERR_UNRANKED_CALL_CYCLE,
+                                refusal_kind: verdict.refusal.kind,
+                                summary: summary,
+                                failed_machine_slot: cycle_res.failed_slot
+                            }
+                        },
+                        false -> {
+                            // 4. Cross-wave crash-ceiling propagation check.
+                            let crash_res: GlobalUnsafeCheckResult = check_cross_wave_crash_ceilings(
+                                |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@session.symbolic_scratch.cross_wave.machine_summaries),
+                                |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
+                                0u64
+                            );
+                            match !crash_res.ok {
+                                true -> {
+                                    |bridge|::bridge_record_symbolic_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        crash_res.failed_slot,
+                                        0u32,
+                                        0u32,
+                                        0u32,
+                                        |cverdict|::RefusalEvidence::Unknown
+                                    );
+                                    let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                        outcome: |s6_verdict|::VERDICT_REJECTED,
+                                        primary_reason: |s6_verdict|::REASON_VIOLATION,
+                                        primary_machine: crash_res.failed_slot as u64,
+                                        formations_count: 0u64,
+                                        violations_count: 1u64,
+                                        unproved_count: 0u64,
+                                        unestablished_count: 0u64,
+                                        conflicts_count: 0u64,
+                                        exceeded_count: 1u64
+                                    };
+                                    let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, summary);
+                                    FinishWavesOutcome {
+                                        admitted: sealed,
+                                        status: FINISH_ERR_UNCOVERED_CALL_CRASH,
+                                        refusal_kind: verdict.refusal.kind,
+                                        summary: summary,
+                                        failed_machine_slot: crash_res.failed_slot
+                                    }
+                                },
+                                false -> {
+                                    // 5. All waves + global Tier-1 checks clean -> seal `VERDICT_ACCEPTED`!
+                                    let accepted: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                        outcome: |s6_verdict|::VERDICT_ACCEPTED,
+                                        primary_reason: |s6_verdict|::REASON_UNSUPPORTED,
+                                        primary_machine: 0u64,
+                                        formations_count: 0u64,
+                                        violations_count: 0u64,
+                                        unproved_count: 0u64,
+                                        unestablished_count: 0u64,
+                                        conflicts_count: 0u64,
+                                        exceeded_count: 0u64
+                                    };
+                                    let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, accepted);
+                                    FinishWavesOutcome {
+                                        admitted: sealed,
+                                        status: match sealed {
+                                            true -> FINISH_OK,
+                                            false -> FINISH_ERR_INCOMPLETE_WAVES
+                                        },
+                                        refusal_kind: verdict.refusal.kind,
+                                        summary: accepted,
+                                        failed_machine_slot: 0u32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Single-wave convenience coordinator running `check_wave_symbolic` + `finish_waves_symbolic`.
+public machine check_program_symbolic(
+    program: @mutable |lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    index_expansion_terms: u64,
+    policy: |mach|::MachineCheckPolicy,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> FinishWavesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_machines: u64 = program.machine_count as u64;
+    _ = check_wave_symbolic(program, session, index_expansion_terms, 0u64, total_machines, policy, verdict);
+    finish_waves_symbolic(program, session, verdict)
+}

@@ -146,6 +146,26 @@ pub(crate) fn listed_tags(marker: &str) -> Vec<u8> {
     marked_tables(marker).concat()
 }
 
+#[test]
+fn omega_checks_every_assigned_operation_tag() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/subsystems/compiler/psi/artifact/wire/codecs/machines/block_wire/block_wire_test.omg"
+    ));
+    let (_, declaration) = source.split_once("let assigned: [u8;").unwrap();
+    let (_, values) = declaration.split_once("= [").unwrap();
+    let (values, _) = values.split_once(']').unwrap();
+    let assigned: Vec<u8> = values
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.parse().unwrap())
+        .collect();
+    let mut expected = listed_tags("operation-tags");
+    expected.sort_unstable();
+    assert_eq!(assigned, expected);
+}
+
 fn page_markers() -> Vec<&'static str> {
     let mut markers: Vec<&str> = ENCODING_PAGE
         .lines()
@@ -278,6 +298,16 @@ fn tag_tables() -> Vec<TagTable> {
         table("operation-tags", &["OperationKind"], |reader| {
             refusal(block_wire::decode_operation_kind(reader))
         }),
+        table("direct-call-kind-tags", &["DirectCallKind"], |reader| {
+            refusal(block_wire::decode_operation_kind(reader))
+        })
+        .after(&[&[33]]),
+        table(
+            "structural-store-mode-tags",
+            &["StructuralStoreMode"],
+            |reader| refusal(block_wire::decode_operation_kind(reader)),
+        )
+        .after(&[&[78]]),
         table("operation-result-tags", &["OperationResult"], |reader| {
             refusal(block_wire::decode_operation(reader))
         })
@@ -364,6 +394,11 @@ fn tag_tables() -> Vec<TagTable> {
             |reader| refusal(structural_type_wire::decode_structural_type(reader)),
         )
         .after(&[structural_type_head]),
+        table(
+            "authored-field-storage-tags",
+            &["AuthoredFieldStorage"],
+            |reader| refusal(structural_type_wire::decode_authored_field_storage(reader)),
+        ),
         table(
             "byte-sequence-carrier-tags",
             &["ByteSequenceCarrier"],
@@ -693,7 +728,7 @@ fn observation_refusal<T>(result: Result<T, crate::ObservationProfileError>) -> 
 
 #[test]
 fn semantic_envelope_row_matches_the_codec() {
-    assert_vocabulary_envelope("semantic module", r"`PSITERM\0`", crate::FORMAT_MARKER);
+    assert_vocabulary_envelope("semantic module", r"`PSITERM\0`", crate::WIRE_FORMAT_MARKER);
 }
 
 #[test]
@@ -765,4 +800,78 @@ fn every_marked_tag_table_is_checked_or_explained() {
             "`{marker}` is listed as unchecked but the page has no such table"
         );
     }
+}
+
+#[test]
+fn format_332_retired_tags_fail_closed() {
+    use crate::block_wire;
+    use crate::module_wire::{float_meaning_wire, suspension_wire};
+    use crate::structural_wire::{
+        structural_field_wire, structural_place_wire, structural_type_wire,
+    };
+    use crate::term_wire::scalar_term_wire;
+
+    for retired_op in [
+        34u8, 38, 39, 41, 50, 75, 81, 89, 90, 92, 102, 106, 108, 111, 116, 118, 126, 131, 157, 158,
+    ] {
+        assert_eq!(
+            refusal(block_wire::decode_operation_kind(&mut Reader::new(&[
+                retired_op
+            ]))),
+            Some(("OperationKind", retired_op)),
+            "retired operation opcode {retired_op} must fail closed"
+        );
+    }
+
+    let structural_type_head: Vec<u8> =
+        [&[0u8][..], &ID, &[0; 4], &[0; 4], &[0; 4], &[1], &[0]].concat();
+    for retired_shape in [12u8, 17, 18, 23] {
+        let mut bytes = structural_type_head.clone();
+        bytes.push(retired_shape);
+        assert_eq!(
+            refusal(structural_type_wire::decode_structural_type(
+                &mut Reader::new(&bytes)
+            )),
+            Some(("StructuralTypeShape", retired_shape)),
+            "retired structural type shape {retired_shape} must fail closed"
+        );
+    }
+
+    assert_eq!(
+        refusal(structural_type_wire::decode_authored_field_storage(
+            &mut Reader::new(&[2])
+        )),
+        Some(("AuthoredFieldStorage", 2))
+    );
+    for retired_field in [7u8, 11] {
+        assert_eq!(
+            refusal(structural_field_wire::decode_structural_field_type(
+                &mut Reader::new(&[retired_field])
+            )),
+            Some(("StructuralFieldType", retired_field))
+        );
+    }
+    assert_eq!(
+        refusal(structural_place_wire::decode_structural_place_kind(
+            &mut Reader::new(&[7])
+        )),
+        Some(("StructuralPlaceKind", 7))
+    );
+    for retired_term in [42u8, 43, 44, 47] {
+        let bytes = [&ONE[..], &[retired_term]].concat();
+        assert_eq!(
+            refusal(scalar_term_wire::decode_scalar_term(&mut Reader::new(
+                &bytes
+            ))),
+            Some(("ScalarTerm", retired_term))
+        );
+    }
+    assert_eq!(
+        refusal(float_meaning_wire::Source::read(&mut Reader::new(&[1]))),
+        Some(("FloatMeaningSource", 1))
+    );
+    assert_eq!(
+        refusal(suspension_wire::CallTarget::read(&mut Reader::new(&[5]))),
+        Some(("TerminalSuspensionCallTarget", 5))
+    );
 }

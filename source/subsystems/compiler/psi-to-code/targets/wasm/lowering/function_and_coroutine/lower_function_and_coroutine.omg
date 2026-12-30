@@ -277,7 +277,7 @@ public machine compute_atomic_scalar_geometry(
         is_64_bit: false,
         is_signed: false
     };
-    let outcome: AtomicScalarGeometry = match scalar_kind == SCALAR_BOOLEAN {
+    let outcome: AtomicScalarGeometry = match scalar_kind == SCALAR_BOOLEAN && int_bit_width == 8u64 {
         true -> AtomicScalarGeometry {
                 byte_size: 1u8,
                 align_log2: 0u32,

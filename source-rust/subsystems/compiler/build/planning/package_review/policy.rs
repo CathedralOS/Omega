@@ -1153,7 +1153,7 @@ pub(super) fn project(
                             }
                         }
                         Some(
-                            terminal_psi::ExternalReach::InstructionService(..)
+                            terminal_psi::ExternalReach::InstructionService(_)
                             | terminal_psi::ExternalReach::ComputedCall,
                         )
                         | None => {}
@@ -2023,7 +2023,7 @@ fn shortest_callable_path(
                 }
                 Some((
                     _,
-                    terminal_psi::ExternalReach::InstructionService(..)
+                    terminal_psi::ExternalReach::InstructionService(_)
                     | terminal_psi::ExternalReach::ComputedCall,
                 ))
                 | None => {}

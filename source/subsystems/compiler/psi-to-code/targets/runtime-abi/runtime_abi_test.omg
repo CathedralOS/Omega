@@ -27,7 +27,7 @@ public data RuntimeAbiTestBufs {
     hasher: |blake3|::Hasher;
     wire: [u8; 512];
     reencode: [u8; 512];
-    expected: [u8; 105];
+    expected: [u8; 107];
     short_payload: [u8; 47];
     dec_layouts: [|borrowed_storage|::NativeBorrowedStorageLayout; 4];
     dec_fields: [|borrowed_storage|::NativeBorrowedStorageField; 8];
@@ -216,8 +216,9 @@ public machine test_scalar_storage_codec_exhaustive(
     require_true(a64.some && |scalar_reference|::scalar_storage_codec_eq(a64.value, |scalar_reference|::codec_address(8u8)));
     require_true(!|scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_address(128u16)).some);
 
-    let cb_res: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_boolean());
-    require_true(cb_res.some && |scalar_reference|::scalar_storage_codec_eq(cb_res.value, |scalar_reference|::codec_boolean()));
+    check_boolean_widths(1u16);
+    require_true(!|scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_boolean(0u16)).some);
+    require_true(!|scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_boolean(65u16)).some);
     let f32_res: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_float(|scalars|::IEEE_FMT_BINARY32));
     require_true(f32_res.some && |scalar_reference|::scalar_storage_codec_eq(f32_res.value, |scalar_reference|::codec_ieee_float(|scalars|::IEEE_FMT_BINARY32)));
     let f64_res: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_float(|scalars|::IEEE_FMT_BINARY64));
@@ -237,18 +238,41 @@ public machine test_scalar_storage_codec_exhaustive(
     require_true(!|scalar_reference|::scalar_storage_codec_encode(|scalar_reference|::codec_callable(18446744073709551615u64)).some);
 
     let admitted: u64 = count_admitted(0u64, 0u64);
-    require_true(admitted == 21u64);
+    require_true(admitted == 20u64);
     require_true(!|scalar_reference|::scalar_storage_codec_decode(0u64).some);
     require_true(!|scalar_reference|::scalar_storage_codec_decode(9u64).some);
     require_true(!|scalar_reference|::scalar_storage_codec_decode(768u64).some);
     require_true(!|scalar_reference|::scalar_storage_codec_decode(18446744073709551615u64).some);
 
-    let bool_enc: |scalar_reference|::OptU64 = |scalar_reference|::scalar_storage_codec_encode(|scalar_reference|::codec_boolean());
-    require_true(bool_enc.some && bool_enc.value == 1025u64);
+    require_true(!|scalar_reference|::scalar_storage_codec_decode(1025u64).some);
+    require_true(!|scalar_reference|::scalar_storage_codec_decode((9u64 << 12u64) | 1025u64).some);
+    require_true(!|scalar_reference|::scalar_storage_codec_decode((65u64 << 12u64) | 1033u64).some);
 
     let lay4: |scalar_reference|::ScalarReferenceLayout = |scalar_reference|::scalar_reference_layout_for_pointer_width(4u32);
     require_true(lay4.address_byte_offset == 0u32 && lay4.address_byte_size == 4u32 && lay4.codec_byte_offset == 8u32 && lay4.codec_byte_size == 8u32
         && lay4.byte_size == 16u32 && lay4.alignment == 8u16);
+
+    machine check_boolean_widths(
+        bits: u16
+    )
+        crashes? Trap
+        requires bits >= 1u16 && bits <= 65u16
+        terminates by 65u16 - bits
+    {
+        match bits <= 64u16 {
+            true -> {
+                let codec: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_from_scalar(|borrowed_storage|::scalar_boolean(bits));
+                require_true(codec.some && codec.value.boolean_bits == bits);
+                let bytes: u64 = ((bits as u64) + 7u64) / 8u64;
+                let encoded: |scalar_reference|::OptU64 = |scalar_reference|::scalar_storage_codec_encode(codec.value);
+                require_true(encoded.some && encoded.value == (((bits as u64) << 12u64) | 1024u64 | bytes));
+                let decoded: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_decode(encoded.value);
+                require_true(decoded.some && |scalar_reference|::scalar_storage_codec_eq(codec.value, decoded.value));
+                check_boolean_widths(bits + 1u16)
+            },
+            false -> {}
+        };
+    }
 
     machine check_int_widths(
         sign: u8,
@@ -566,7 +590,7 @@ public machine test_borrowed_storage_canonical_bytes_and_roundtrip(
     crashes? Trap
 {
     let layouts: [|borrowed_storage|::NativeBorrowedStorageLayout; 1] = [|borrowed_storage|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 1u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];
-    let fields: [|borrowed_storage|::NativeBorrowedStorageField; 1] = [|borrowed_storage|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |borrowed_storage|::scalar_boolean(), stored_scalar: |borrowed_storage|::scalar_fixed_int(|integer_carrier|::SIGN_UNSIGNED, 13u16) }];
+    let fields: [|borrowed_storage|::NativeBorrowedStorageField; 1] = [|borrowed_storage|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |borrowed_storage|::scalar_boolean(8u16), stored_scalar: |borrowed_storage|::scalar_fixed_int(|integer_carrier|::SIGN_UNSIGNED, 13u16) }];
     let empty_discs: [|borrowed_storage|::NativeBorrowedStorageDiscriminator; 0] = [];
     let empty_cases: [|borrowed_storage|::NativeStorageCaseTag; 0] = [];
     let empty_opaques: [|borrowed_storage|::NativeBorrowedStorageOpaqueRegion; 0] = [];
@@ -585,20 +609,19 @@ public machine test_borrowed_storage_canonical_bytes_and_roundtrip(
         @mutable bufs.wire[..]
     );
     require_true(sealed.error == |borrowed_storage|::BS_ERR_OK);
-    require_true(!sealed.explicit_widths);
 
-    let hdr: [u8; 33] = "omega.native-borrowed-storage.v1\0";
+    let hdr: [u8; 33] = "omega.native-borrowed-storage.v2\0";
     let w_h: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable bufs.expected[..], 0u64, @hdr[..]);
     require_true(w_h.ok && w_h.next_pos == 33u64);
-    let tail: [u8; 72] = [
+    let tail: [u8; 74] = [
         1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8, 4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 2u8, 1u8, 2u8, 13u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 5u8, 8u8, 0u8, 2u8, 1u8, 2u8, 13u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let w_t: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable bufs.expected[..], 33u64, @tail[..]);
-    require_true(w_t.ok && w_t.next_pos == 105u64);
-    require_true(sealed.written == 105u64);
-    require_true(bytes_eq(@bufs.wire[0..105], @bufs.expected[..]));
+    require_true(w_t.ok && w_t.next_pos == 107u64);
+    require_true(sealed.written == 107u64);
+    require_true(bytes_eq(@bufs.wire[0..107], @bufs.expected[..]));
 
     let expected_hash: [u8; 32] = |borrowed_storage|::blake3_hash_slice(@mutable bufs.hasher, @bufs.expected[..]);
     require_true(digest32_eq(sealed.identity, expected_hash));
@@ -674,7 +697,7 @@ public machine test_borrowed_storage_canonical_bytes_and_roundtrip(
     ).error == |borrowed_storage|::BS_ERR_INVALID_ALIGNMENT);
 }
 
-public machine test_borrowed_storage_full_truncation_and_v2(
+public machine test_borrowed_storage_truncation_and_discriminator_widths(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -687,7 +710,7 @@ public machine test_borrowed_storage_full_truncation_and_v2(
         |borrowed_storage|::NativeStoragePathStep { tag: |borrowed_storage|::PATH_SEG_REFERENT, value: 0u64 }
     ];
     mutable reps: [|borrowed_storage|::NativeStorageRepetition; 1] = [|borrowed_storage|::NativeStorageRepetition { path_position: 1u64, length: 3u64, byte_stride: 8u32 }];
-    let fields: [|borrowed_storage|::NativeBorrowedStorageField; 1] = [|borrowed_storage|::NativeBorrowedStorageField { path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, byte_offset: 0u32, logical_scalar: |borrowed_storage|::scalar_boolean(), stored_scalar: |borrowed_storage|::scalar_boolean() }];
+    let fields: [|borrowed_storage|::NativeBorrowedStorageField; 1] = [|borrowed_storage|::NativeBorrowedStorageField { path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, byte_offset: 0u32, logical_scalar: |borrowed_storage|::scalar_boolean(8u16), stored_scalar: |borrowed_storage|::scalar_boolean(8u16) }];
     mutable cases: [|borrowed_storage|::NativeStorageCaseTag; 1] = [|borrowed_storage|::NativeStorageCaseTag { present: true, case_id: 3u64, native_tag: 4294967294u64 }];
     mutable discs: [|borrowed_storage|::NativeBorrowedStorageDiscriminator; 1] = [|borrowed_storage|::NativeBorrowedStorageDiscriminator { present: true, path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, cases_start: 0u64, cases_len: 1u64, structural_type: 4u64, byte_offset: 4u32, tag_byte_size: 4u8 }];
     mutable opaques: [|borrowed_storage|::NativeBorrowedStorageOpaqueRegion; 1] = [|borrowed_storage|::NativeBorrowedStorageOpaqueRegion { path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, byte_offset: 8u32, byte_size: 8u32 }];
@@ -792,7 +815,7 @@ public machine test_borrowed_storage_full_truncation_and_v2(
     ).error == |borrowed_storage|::BS_ERR_TAG_EXCEEDS_WIDTH);
 
     cases[0].native_tag = 42u64;
-    let s_v2_1: |borrowed_storage|::SealResult = |borrowed_storage|::seal_borrowed_storage_layouts(
+    let narrow: |borrowed_storage|::SealResult = |borrowed_storage|::seal_borrowed_storage_layouts(
         @mutable bufs.hasher,
         @layouts[..],
         @fields[..],
@@ -803,12 +826,12 @@ public machine test_borrowed_storage_full_truncation_and_v2(
         @reps[..],
         @mutable bufs.wire[..]
     );
-    require_true(s_v2_1.error == |borrowed_storage|::BS_ERR_OK && s_v2_1.explicit_widths);
-    verify_decode_matches(bufs, s_v2_1.written, s_v2_1.identity);
+    require_true(narrow.error == |borrowed_storage|::BS_ERR_OK);
+    verify_decode_matches(bufs, narrow.written, narrow.identity);
 
     discs[0].tag_byte_size = 8u8;
     cases[0].native_tag = 9223372036854775815u64;
-    let s_v2_8: |borrowed_storage|::SealResult = |borrowed_storage|::seal_borrowed_storage_layouts(
+    let wide: |borrowed_storage|::SealResult = |borrowed_storage|::seal_borrowed_storage_layouts(
         @mutable bufs.hasher,
         @layouts[..],
         @fields[..],
@@ -819,10 +842,10 @@ public machine test_borrowed_storage_full_truncation_and_v2(
         @reps[..],
         @mutable bufs.wire[..]
     );
-    require_true(s_v2_8.error == |borrowed_storage|::BS_ERR_OK && s_v2_8.explicit_widths);
-    verify_decode_matches(bufs, s_v2_8.written, s_v2_8.identity);
+    require_true(wide.error == |borrowed_storage|::BS_ERR_OK);
+    verify_decode_matches(bufs, wide.written, wide.identity);
 
-    let two_fields: [|borrowed_storage|::NativeBorrowedStorageField; 1] = [|borrowed_storage|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |borrowed_storage|::scalar_boolean(), stored_scalar: |borrowed_storage|::scalar_fixed_int(|integer_carrier|::SIGN_UNSIGNED, 13u16) }];
+    let two_fields: [|borrowed_storage|::NativeBorrowedStorageField; 1] = [|borrowed_storage|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |borrowed_storage|::scalar_boolean(8u16), stored_scalar: |borrowed_storage|::scalar_fixed_int(|integer_carrier|::SIGN_UNSIGNED, 13u16) }];
     let two_layouts: [|borrowed_storage|::NativeBorrowedStorageLayout; 2] = [
         |borrowed_storage|::NativeBorrowedStorageLayout {
             structural_type: 1u64,
@@ -908,8 +931,8 @@ public machine test_borrowed_storage_full_truncation_and_v2(
             rep_start: 0u64,
             rep_len: 0u64,
             byte_offset: 0u32,
-            logical_scalar: |borrowed_storage|::scalar_boolean(),
-            stored_scalar: |borrowed_storage|::scalar_boolean()
+            logical_scalar: |borrowed_storage|::scalar_boolean(8u16),
+            stored_scalar: |borrowed_storage|::scalar_boolean(8u16)
         },
         |borrowed_storage|::NativeBorrowedStorageField {
             path_start: 1u64,
@@ -917,8 +940,8 @@ public machine test_borrowed_storage_full_truncation_and_v2(
             rep_start: 0u64,
             rep_len: 0u64,
             byte_offset: 1u32,
-            logical_scalar: |borrowed_storage|::scalar_boolean(),
-            stored_scalar: |borrowed_storage|::scalar_boolean()
+            logical_scalar: |borrowed_storage|::scalar_boolean(8u16),
+            stored_scalar: |borrowed_storage|::scalar_boolean(8u16)
         },
         |borrowed_storage|::NativeBorrowedStorageField {
             path_start: 2u64,
@@ -926,8 +949,8 @@ public machine test_borrowed_storage_full_truncation_and_v2(
             rep_start: 0u64,
             rep_len: 0u64,
             byte_offset: 2u32,
-            logical_scalar: |borrowed_storage|::scalar_boolean(),
-            stored_scalar: |borrowed_storage|::scalar_boolean()
+            logical_scalar: |borrowed_storage|::scalar_boolean(8u16),
+            stored_scalar: |borrowed_storage|::scalar_boolean(8u16)
         }
     ];
     let multi_disc: [|borrowed_storage|::NativeBorrowedStorageDiscriminator; 1] = [|borrowed_storage|::NativeBorrowedStorageDiscriminator { present: true, path_start: 0u64, path_len: 1u64, rep_start: 0u64, rep_len: 0u64, cases_start: 0u64, cases_len: 3u64, structural_type: 20u64, byte_offset: 4u32, tag_byte_size: 4u8 }];
@@ -1009,8 +1032,8 @@ public machine test_borrowed_storage_full_truncation_and_v2(
             rep_start: 0u64,
             rep_len: 0u64,
             byte_offset: 0u32,
-            logical_scalar: |borrowed_storage|::scalar_boolean(),
-            stored_scalar: |borrowed_storage|::scalar_boolean()
+            logical_scalar: |borrowed_storage|::scalar_boolean(8u16),
+            stored_scalar: |borrowed_storage|::scalar_boolean(8u16)
         },
         |borrowed_storage|::NativeBorrowedStorageField {
             path_start: 1u64,
@@ -1018,8 +1041,8 @@ public machine test_borrowed_storage_full_truncation_and_v2(
             rep_start: 0u64,
             rep_len: 0u64,
             byte_offset: 1u32,
-            logical_scalar: |borrowed_storage|::scalar_boolean(),
-            stored_scalar: |borrowed_storage|::scalar_boolean()
+            logical_scalar: |borrowed_storage|::scalar_boolean(8u16),
+            stored_scalar: |borrowed_storage|::scalar_boolean(8u16)
         }
     ];
     let reference_dup_layout: [|borrowed_storage|::NativeBorrowedStorageLayout; 1] = [|borrowed_storage|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 2u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];

@@ -1358,7 +1358,6 @@ mod correspondence_and_obligation_tests {
             proof_result: TerminalMachineResult::Unit,
             entry_claim_paths: Vec::new(),
             result_claim_paths: Vec::new(),
-            result_reference_regions: Vec::new(),
             proof: MachineContract::empty(ContractId::new(1).unwrap()),
             evidence_contract: Vec::new(),
             envelope: TerminalCallableEnvelope {

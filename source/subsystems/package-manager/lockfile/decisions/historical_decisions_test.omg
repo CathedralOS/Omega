@@ -1,6 +1,5 @@
 use historical_decisions.omg;
 use text_codec.omg;
-use decisions.omg;
 
 public trait HistoricalDecisionsTests {
     machine run()
@@ -458,17 +457,17 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
     ));
 }
 
-public machine test_wired_decisions_entrypoints()
+public machine test_digit_counts_and_decision_errors()
     satisfies HistoricalDecisionsTests::run
     crashes? Trap
 {
-    assert_true(|decisions|::decisions_decimal_digit_count(0u64) == 1u64);
-    assert_true(|decisions|::decisions_decimal_digit_count(12345u64) == 5u64);
+    assert_true(|historical_decisions|::decimal_digit_count(0u64) == 1u64);
+    assert_true(|historical_decisions|::decimal_digit_count(12345u64) == 5u64);
     assert_true(slices_equal(
-        |decisions|::decisions_error_message(|historical_decisions|::ERR_NON_CANONICAL_DECISIONS),
+        |text_codec|::error_message(|historical_decisions|::ERR_NON_CANONICAL_DECISIONS),
         "historical policy repeats or misorders decisions"
     ));
-    assert_true(|decisions|::decisions_error_message(999u64).length > 0u64);
+    assert_true(|text_codec|::error_message(999u64).length > 0u64);
 }
 
 machine fill_sorted_decisions_40_loop(
@@ -515,7 +514,7 @@ public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
     fill_sorted_decisions_40_loop(@mutable decs[..], 40u64, 0u64);
     let limits: |historical_decisions|::PolicyLimits = |historical_decisions|::PolicyLimits { maximum_bytes: 65536u64, maximum_decisions: 128u64 };
 
-    let length_result: |historical_decisions|::LengthCheckOutcome = |decisions|::decisions_canonical_text_length_in_slice(
+    let length_result: |historical_decisions|::LengthCheckOutcome = |historical_decisions|::canonical_text_length_in_slice(
         100u64,
         100u64,
         true,
@@ -527,7 +526,7 @@ public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
     assert_true(length_result.status == |historical_decisions|::DEC_OK);
     assert_true(length_result.canonical_bytes == 3605u64);
 
-    let capacity_result: |historical_decisions|::CapturePolicyOutcome = |decisions|::decisions_capture_policy_decisions_in_slice(
+    let capacity_result: |historical_decisions|::CapturePolicyOutcome = |historical_decisions|::capture_policy_decisions_in_slice(
         100u64,
         100u64,
         200u64,
@@ -542,7 +541,7 @@ public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
     assert_true(capacity_result.canonical_bytes == 3605u64);
     assert_true(capacity_result.text_allocations == 0u64);
 
-    let rec_result: |historical_decisions|::RecoveryOutcome = |decisions|::decisions_recover_decisions_framing_in_slice(
+    let rec_result: |historical_decisions|::RecoveryOutcome = |historical_decisions|::recover_decisions_framing_in_slice(
         3605u64,
         |historical_decisions|::POLICY_VERSION_V2,
         100u64,
@@ -560,12 +559,12 @@ public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
 
     // Non-canonical duplicate at index 35 fails closed
     decs[35u64] = decs[34u64];
-    assert_true(|decisions|::decisions_canonical_text_length_in_slice(100u64, 100u64, true, @decs[..], 40u64, limits).status == |historical_decisions|::ERR_NON_CANONICAL_DECISIONS);
+    assert_true(|historical_decisions|::canonical_text_length_in_slice(100u64, 100u64, true, @decs[..], 40u64, limits).status == |historical_decisions|::ERR_NON_CANONICAL_DECISIONS);
 
     // Full u64 decimal range (20 digits, u64::MAX) accepted; u64::MAX + 1 refused
-    let max_u64: |historical_decisions|::DecimalParseOutcome = |decisions|::decisions_parse_canonical_decimal_slice("18446744073709551615");
+    let max_u64: |historical_decisions|::DecimalParseOutcome = |historical_decisions|::parse_canonical_decimal_slice("18446744073709551615");
     assert_true(max_u64.status == |historical_decisions|::DEC_OK && max_u64.value == 18446744073709551615u64);
-    let ovf_u64: |historical_decisions|::DecimalParseOutcome = |decisions|::decisions_parse_canonical_decimal_slice("18446744073709551616");
+    let ovf_u64: |historical_decisions|::DecimalParseOutcome = |historical_decisions|::parse_canonical_decimal_slice("18446744073709551616");
     assert_true(ovf_u64.status == |historical_decisions|::ERR_INVALID_FRAMING);
 }
 

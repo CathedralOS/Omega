@@ -19,8 +19,6 @@ public const ERR_ATOMIC_INVALID_RESIDENT: u32 = 9u32;
 public const ERR_ARRAY_EXTENT_RIGID_PARAM: u32 = 10u32;
 public const ERR_TARGET_SUM_STORAGE: u32 = 11u32;
 public const ERR_REQUIRES_NON_RECORD_SUM: u32 = 12u32;
-public const ERR_RECORD_WRAPPER_INNER: u32 = 13u32;
-public const ERR_EMPTY_REQUIRES_CLAUSES: u32 = 14u32;
 public const ERR_BORROWING_OPAQUE_ZERO_LIFETIMES: u32 = 15u32;
 public const ERR_INVALID_BOOLEAN: u32 = 17u32;
 public const ERR_ZERO_IDENTITY: u32 = 18u32;
@@ -34,17 +32,13 @@ public const TAG_PRIMITIVE_SCALAR: u8 = 6u8;
 public const TAG_REFERENCE: u8 = 7u8;
 public const TAG_ELEMENT_VIEW: u8 = 8u8;
 public const TAG_RECORD_AUTHORED: u8 = 10u8;
-public const TAG_PRIMITIVE_RESTRICTED: u8 = 12u8;
 public const TAG_RECORD_TARGET_LAYOUT: u8 = 13u8;
 public const TAG_RECORD_ACCESS_VIEW: u8 = 14u8;
 public const TAG_RECORD_ACCESSOR: u8 = 15u8;
 public const TAG_ATOMIC_CELL: u8 = 16u8;
-public const TAG_RECORD_WITH_REQUIRES: u8 = 17u8;
-public const TAG_SUM_WITH_REQUIRES: u8 = 18u8;
 public const TAG_OPAQUE: u8 = 19u8;
 public const TAG_BORROWING_OPAQUE: u8 = 21u8;
 public const TAG_TARGET_SUM: u8 = 22u8;
-public const TAG_TARGET_SUM_WITH_REQUIRES: u8 = 23u8;
 public const TAG_FINITE_FAMILY: u8 = 24u8;
 public const TAG_TYPE_PARAMETER: u8 = 255u8;
 
@@ -54,7 +48,6 @@ public const EXTENT_PARAMETER: u8 = 2u8;
 
 public const FIELD_STORAGE_NONE: u8 = 0u8;
 public const FIELD_STORAGE_SCALAR_PLAIN: u8 = 1u8;
-public const FIELD_STORAGE_SCALAR_STORED: u8 = 2u8;
 public const FIELD_STORAGE_REPEATED: u8 = 3u8;
 public const FIELD_STORAGE_DIRECT: u8 = 4u8;
 public const FIELD_STORAGE_FRAGMENTED: u8 = 6u8;
@@ -117,6 +110,7 @@ public data BitFragmentRec [copy] {
 public data FieldStorageDecoded [copy] {
     status: u8;
     tag: u8;
+    has_stored_scalar: bool8;
     byte_offset: u64;
     element_stride: u64;
     stored_scalar: |places|::ScalarTypeWire;
@@ -185,6 +179,12 @@ public machine is_ordinary_record_storage_tag(
     tag == TAG_RECORD_PACKED || tag == TAG_RECORD_AUTHORED || tag == TAG_RECORD_TARGET_LAYOUT || tag == TAG_RECORD_ACCESS_VIEW || tag == TAG_RECORD_ACCESSOR
 }
 
+public machine carries_requires_tail(
+    tag: u8
+) -> bool8 {
+    is_ordinary_record_storage_tag(tag) || tag == TAG_SUM || tag == TAG_TARGET_SUM
+}
+
 public machine validate_multiplicity_tag(
     tag: u8
 ) -> u32 {
@@ -213,8 +213,8 @@ public machine validate_encodable_shape(
     target_sum_has_target_storage: bool8
 ) -> u32 {
     let known_shape: bool8 = is_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
-        || shape_tag == TAG_MIXED || shape_tag == TAG_PRIMITIVE_SCALAR || shape_tag == TAG_REFERENCE || shape_tag == TAG_ELEMENT_VIEW || shape_tag == TAG_PRIMITIVE_RESTRICTED
-        || shape_tag == TAG_ATOMIC_CELL || shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE || shape_tag == TAG_TARGET_SUM;
+        || shape_tag == TAG_MIXED || shape_tag == TAG_PRIMITIVE_SCALAR || shape_tag == TAG_REFERENCE || shape_tag == TAG_ELEMENT_VIEW || shape_tag == TAG_ATOMIC_CELL
+        || shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE || shape_tag == TAG_TARGET_SUM;
     let outcome: u32 = match {
         shape_tag == TAG_TYPE_PARAMETER -> ERR_TYPE_PARAMETER_UNSERIALIZABLE,
         !known_shape -> ERR_INVALID_SHAPE_TAG,
@@ -455,68 +455,26 @@ public machine decode_shape_header(
         false -> {
             let tag: u8 = buffer[offset];
             let next: u64 = offset + 1u64;
-            let declares_requires: bool8 = tag == TAG_RECORD_WITH_REQUIRES || tag == TAG_SUM_WITH_REQUIRES || tag == TAG_TARGET_SUM_WITH_REQUIRES;
-            match tag == TAG_RECORD_WITH_REQUIRES {
-                true ->
-                    match next >= buffer.length {
-                        true -> ShapeHeaderDecoded {
-                                code: ERR_UNEXPECTED_END,
-                                shape_tag: 0u8,
-                                declares_requires: true,
-                                offset: offset
-                            },
-                        false -> {
-                            let inner: u8 = buffer[next];
-                            match is_ordinary_record_storage_tag(inner) {
-                                false -> ShapeHeaderDecoded {
-                                        code: ERR_RECORD_WRAPPER_INNER,
-                                        shape_tag: inner,
-                                        declares_requires: true,
-                                        offset: offset
-                                    },
-                                true -> ShapeHeaderDecoded {
-                                        code: OK,
-                                        shape_tag: inner,
-                                        declares_requires: true,
-                                        offset: next + 1u64
-                                    }
-                            }
-                        }
+            let valid_tag: bool8 = is_record_storage_tag(tag) || tag == TAG_FIXED_ARRAY || tag == TAG_SUM || tag == TAG_BYTE_SEQUENCE || tag == TAG_MIXED
+                || tag == TAG_PRIMITIVE_SCALAR || tag == TAG_REFERENCE || tag == TAG_ELEMENT_VIEW || tag == TAG_ATOMIC_CELL || tag == TAG_OPAQUE
+                || tag == TAG_BORROWING_OPAQUE || tag == TAG_TARGET_SUM;
+            match valid_tag {
+                false -> ShapeHeaderDecoded {
+                        code: ERR_INVALID_SHAPE_TAG,
+                        shape_tag: tag,
+                        declares_requires: false,
+                        offset: offset
                     },
-                false -> {
-                    let valid_tag: bool8 = is_record_storage_tag(tag) || tag == TAG_FIXED_ARRAY || tag == TAG_SUM || tag == TAG_SUM_WITH_REQUIRES
-                        || tag == TAG_BYTE_SEQUENCE || tag == TAG_MIXED || tag == TAG_PRIMITIVE_SCALAR || tag == TAG_REFERENCE || tag == TAG_ELEMENT_VIEW
-                        || tag == TAG_PRIMITIVE_RESTRICTED || tag == TAG_ATOMIC_CELL || tag == TAG_OPAQUE || tag == TAG_BORROWING_OPAQUE || tag == TAG_TARGET_SUM
-                        || tag == TAG_TARGET_SUM_WITH_REQUIRES;
-                    match valid_tag {
-                        false -> ShapeHeaderDecoded {
-                                code: ERR_INVALID_SHAPE_TAG,
-                                shape_tag: tag,
-                                declares_requires: false,
-                                offset: offset
-                            },
-                        true -> ShapeHeaderDecoded {
-                                code: OK,
-                                shape_tag: tag,
-                                declares_requires: declares_requires,
-                                offset: next
-                            }
+                true -> ShapeHeaderDecoded {
+                        code: OK,
+                        shape_tag: tag,
+                        declares_requires: false,
+                        offset: next
                     }
-                }
             }
         }
     };
     outcome
-}
-
-public machine validate_requires_tail(
-    declares_requires: bool8,
-    clause_count: u64
-) -> u32 {
-    transition declares_requires && clause_count == 0u64 {
-        true -> ERR_EMPTY_REQUIRES_CLAUSES,
-        false -> OK
-    }
 }
 
 public machine validate_borrowing_opaque_lifetimes(
@@ -540,7 +498,8 @@ public machine encode_authored_field_storage(
     frags: @[BitFragmentRec]
 ) -> u8 {
     let outcome: u8 = match {
-        tag != FIELD_STORAGE_FRAGMENTED && tag > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
+        tag != FIELD_STORAGE_NONE && tag != FIELD_STORAGE_SCALAR_PLAIN && tag != FIELD_STORAGE_REPEATED && tag != FIELD_STORAGE_DIRECT && tag != FIELD_STORAGE_FRAGMENTED ->
+            |codec|::CODEC_ERR_INVALID_TAG,
         tag == FIELD_STORAGE_FRAGMENTED && frags.length == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         |wire|::write_u8(writer, buffer, tag) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
@@ -553,12 +512,16 @@ public machine encode_authored_field_storage(
         },
         |wire|::write_u64(writer, buffer, byte_offset) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_REPEATED -> |wire|::write_u64(writer, buffer, element_stride),
-        _ -> {
-            match tag == FIELD_STORAGE_SCALAR_STORED {
+        tag == FIELD_STORAGE_SCALAR_PLAIN -> {
+            let has_scalar: bool8 = stored_scalar.tag != 0u8;
+            let flag_status: u8 = |wire|::write_bool(writer, buffer, has_scalar);
+            match flag_status == |codec|::CODEC_OK && has_scalar {
                 true -> |places|::encode_scalar_type_wire(writer, buffer, stored_scalar),
-                false -> |codec|::CODEC_OK
+                false -> flag_status
             }
-        }
+        },
+        tag == FIELD_STORAGE_DIRECT -> |codec|::CODEC_OK,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     outcome
 }
@@ -629,8 +592,9 @@ machine read_storage(
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
         tag.value == FIELD_STORAGE_FRAGMENTED -> read_fragments(reader, buffer, output),
-        tag.value > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> read_offset_storage(reader, buffer, tag.value, output)
+        tag.value == FIELD_STORAGE_SCALAR_PLAIN || tag.value == FIELD_STORAGE_REPEATED || tag.value == FIELD_STORAGE_DIRECT ->
+            read_offset_storage(reader, buffer, tag.value, output),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
 
@@ -644,10 +608,18 @@ machine read_offset_storage(
     output.byte_offset = at.value;
     let outcome: u8 = match {
         at.status != |codec|::CODEC_OK -> at.status,
-        tag == FIELD_STORAGE_SCALAR_STORED -> {
-            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buffer);
-            output.stored_scalar = scalar.value;
-            scalar.status
+        tag == FIELD_STORAGE_SCALAR_PLAIN -> {
+            let has_scalar: |wire|::ReadBoolResult = |wire|::read_bool(reader, buffer);
+            output.has_stored_scalar = has_scalar.value;
+            match {
+                has_scalar.status != |codec|::CODEC_OK -> has_scalar.status,
+                has_scalar.value -> {
+                    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buffer);
+                    output.stored_scalar = scalar.value;
+                    scalar.status
+                },
+                _ -> has_scalar.status
+            }
         },
         _ -> {
             match tag == FIELD_STORAGE_REPEATED {
@@ -888,16 +860,20 @@ public machine encode_fixed_array_literal_shape(
     }
 }
 
-// Encodes `TAG_PRIMITIVE_SCALAR` (`6`) + `ScalarTypeWire`.
+// Encodes `TAG_PRIMITIVE_SCALAR` (`6`) + `ScalarTypeWire` + `false` (no restriction).
 public machine encode_primitive_scalar_shape(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
     scalar: |places|::ScalarTypeWire
 ) -> u8 {
     let tag_primitive_scalar_write_status: u8 = |wire|::write_u8(writer, bytes, TAG_PRIMITIVE_SCALAR);
-    transition tag_primitive_scalar_write_status == |codec|::CODEC_OK {
+    let scalar_write_status: u8 = match tag_primitive_scalar_write_status == |codec|::CODEC_OK {
         true -> |places|::encode_scalar_type_wire(writer, bytes, scalar),
         false -> tag_primitive_scalar_write_status
+    };
+    transition scalar_write_status == |codec|::CODEC_OK {
+        true -> |wire|::write_bool(writer, bytes, false),
+        false -> scalar_write_status
     }
 }
 

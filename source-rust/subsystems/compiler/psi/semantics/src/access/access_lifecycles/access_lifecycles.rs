@@ -556,13 +556,6 @@ fn validate_storage_with(
     else {
         return Err("placement extent lost linear custody or distinct geometry fields");
     };
-    match plan.operation {
-        TerminalAccessLifecycleOperation::View => {
-            if storage.vacant.is_some() || storage.resident.is_some() {
-                return Err("borrowed placement cannot declare owned content qualification roles");
-            }
-        }
-    }
     if !module
         .types
         .structural_domains

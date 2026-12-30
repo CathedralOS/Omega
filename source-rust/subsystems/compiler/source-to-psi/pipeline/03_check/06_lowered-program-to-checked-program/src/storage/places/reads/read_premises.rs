@@ -662,7 +662,6 @@ impl<'a> Storage<'a> {
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }
@@ -1172,7 +1171,6 @@ impl<'a> Storage<'a> {
                 | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());

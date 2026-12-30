@@ -69,13 +69,9 @@ impl TerminalExecution<'_> {
             .find(|plan| {
                 plan.storage.carrier == value.structural_type
                     && value.qualifications.contains(&plan.storage.granted)
-                    && plan
-                        .storage
-                        .vacant
-                        .is_some_and(|vacant| value.qualifications.contains(&vacant))
             })
             .map(|plan| &plan.storage)
-            .ok_or("provider storage handback requires the returned Granted/Vacant extent")?;
+            .ok_or("provider storage handback requires the returned Granted extent")?;
         if crate::engine::custody::has_live_loan(self.reference_referents.as_map(), &value) {
             return Err("provider storage handback retains a live loan".into());
         }
@@ -355,13 +351,14 @@ impl TerminalExecution<'_> {
             .next()
             .ok_or("provider storage has no retained extent roles")?;
         if roles.any(|other| {
-        other.base != storage.base
-            || other.length != storage.length
-            || other.granted != storage.granted
-            || matches!((other.vacant, storage.vacant), (Some(left), Some(right)) if left != right)
-    }) {
-        return Err("internal compiler error: provider storage has conflicting size roles".into());
-    }
+            other.base != storage.base
+                || other.length != storage.length
+                || other.granted != storage.granted
+        }) {
+            return Err(
+                "internal compiler error: provider storage has conflicting size roles".into(),
+            );
+        }
         let (declared, _) = terminal_psi::StructuralPathQualification::select(
             &parameter.qualifications,
             &parameter.projected_qualifications,

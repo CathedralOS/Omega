@@ -806,11 +806,10 @@ pub fn validate_boundary(
         "attachment or service owner"
     );
     require!(
-        boundary.result_reference_regions.is_empty()
-            && boundary
-                .result_lifetimes
-                .as_ref()
-                .is_some_and(|groups| groups.is_empty()),
+        boundary
+            .result_lifetimes
+            .as_ref()
+            .is_some_and(|groups| groups.is_empty()),
         "result lifetime declaration"
     );
     require!(
@@ -928,7 +927,6 @@ pub fn populate_canonical_boundary(
             scalar_type: expected_result,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::default(),
         });
-    boundary.result_reference_regions.clear();
     boundary.result_lifetimes = Some(Vec::new());
     boundary.crash_routes = expected_crashes;
     boundary.scalar_requires = expected_requires;

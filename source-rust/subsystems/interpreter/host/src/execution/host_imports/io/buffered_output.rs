@@ -260,7 +260,6 @@ mod tests {
                 structural_parameters: vec![],
                 result: BoundaryMachineResult::Unit,
                 normal_qualifications: vec![],
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
             },
             OutputKind::Byte,

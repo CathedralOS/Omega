@@ -171,7 +171,7 @@ machine write_sample_task_demand(
     |support|::put_u32(writer, buffer, 1u32);
     |support|::put_bool(writer, buffer, false);
     |support|::put_u8(writer, buffer, |tail_catalog|::TASK_VALUE_SCALAR);
-    |support|::put_u8(writer, buffer, |places|::SCALAR_BOOLEAN);
+    |support|::put_bool8_scalar_type(writer, buffer);
     |support|::put_u32(writer, buffer, 2u32);
     |support|::put_bool(writer, buffer, false);
     |support|::put_u8(writer, buffer, |tail_catalog|::TASK_VALUE_STRUCTURAL);
@@ -205,7 +205,7 @@ machine write_sample_task_demand(
             |support|::put_u32(writer, buffer, entry_index);
             |support|::put_u32(writer, buffer, 1u32);
             |support|::put_u8(writer, buffer, |tail_catalog|::TASK_VALUE_SCALAR);
-            |support|::put_u8(writer, buffer, |places|::SCALAR_BOOLEAN);
+            |support|::put_bool8_scalar_type(writer, buffer);
             |support|::put_u32(writer, buffer, 5u32);
             |support|::put_u32(writer, buffer, 1u32);
             |support|::put_u32(writer, buffer, 1u32);

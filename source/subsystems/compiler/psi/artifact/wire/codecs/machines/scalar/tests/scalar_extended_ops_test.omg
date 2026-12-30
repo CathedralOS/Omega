@@ -158,7 +158,7 @@ public machine test_cpu_supports_integer_bit_op_and_atomic_fence_twins()
     satisfies ScalarExtendedOpsTests::run
     crashes? Trap
 {
-    let bool_type: |body|::ScalarType = |body|::boolean_type();
+    let bool_type: |body|::ScalarType = |body|::boolean_storage_type(8);
     let u64_type: |body|::ScalarType = |body|::unsigned_type(64u16);
     let u32_type: |body|::ScalarType = |body|::unsigned_type(32u16);
     let unknown_type: |body|::ScalarType = |body|::unknown_type();
@@ -352,8 +352,9 @@ public machine test_atomic_access_and_restricted_twins()
     let empty_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { .. };
 
     // Positive twin 1: OP_ATOMIC_ACCESS Load with SEG_RUNTIME_INDEX path (idx=5, obl=77), ordering=Receive(2).
-    // Wire: place(8) + path_len=1(4) + SEG_RUNTIME_INDEX(1) + idx(8) + obl(8) + TAG_EVENT_LOAD(1) + ORD_RECEIVE(1) = 31 bytes.
-    mutable load_wire: [u8; 31];
+    // Wire: place(8) + path_len=1(4) + SEG_RUNTIME_INDEX(1) + idx(8) + obl(8) + TAG_EVENT_LOAD(1) + ORD_RECEIVE(1) + None(1) = 32 bytes.
+    mutable load_wire: [u8; 32];
+    load_wire[31u64] = 0u8;
     put_u64_le(@mutable load_wire[..], 0u64, 1u64);
     put_u32_le(@mutable load_wire[..], 8u64, 1u32);
     load_wire[12u64] = |places|::SEG_RUNTIME_INDEX;
@@ -373,7 +374,7 @@ public machine test_atomic_access_and_restricted_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 31u64 && load_op.left == 1u64 && load_op.obligation == 0u64);
+    |support|::require_true(cursor_pos.offset == 32u64 && load_op.left == 1u64 && load_op.obligation == 0u64);
     let rt_load: |body|::RuntimeIndex = |body|::get_runtime_index(@decode_store.runtime_indices, @decode_store.runtime_rows[..], load_op.runtime_index_slot);
     |support|::require_true(rt_load.value == 5u64 && rt_load.obligation == 77u64);
 
@@ -386,20 +387,21 @@ public machine test_atomic_access_and_restricted_twins()
     load_wire[29u64] = 7u8;
     |support|::require_operands_from_start(false, @load_wire[..], @mutable decode_store, @mutable load_op, empty_site, @mutable locals, @empty_produced, true);
 
-    // Positive twin 2: OP_ATOMIC_ACCESS_RESTRICTED Store with resident_obl=91 + path obl=77.
-    // Wire: resident_obl(8) + place(8) + path_len=1(4) + SEG_RUNTIME_INDEX(1) + idx(8) + obl(8) + TAG_EVENT_STORE(1) + val(8) + ORD_PUBLISH(1) = 47 bytes.
-    mutable store_wire: [u8; 47];
-    put_u64_le(@mutable store_wire[..], 0u64, 91u64);
-    put_u64_le(@mutable store_wire[..], 8u64, 1u64);
-    put_u32_le(@mutable store_wire[..], 16u64, 1u32);
-    store_wire[20u64] = |places|::SEG_RUNTIME_INDEX;
-    put_u64_le(@mutable store_wire[..], 21u64, 6u64);
-    put_u64_le(@mutable store_wire[..], 29u64, 77u64);
-    store_wire[37u64] = |atomic_ops|::TAG_EVENT_STORE;
-    put_u64_le(@mutable store_wire[..], 38u64, 4u64);
-    store_wire[46u64] = |atomic_ops|::TAG_ORD_PUBLISH;
+    // Positive twin 2: OP_ATOMIC_ACCESS Store with resident_obl=91 + path obl=77.
+    // Wire: place(8) + path_len=1(4) + SEG_RUNTIME_INDEX(1) + idx(8) + obl(8) + TAG_EVENT_STORE(1) + val(8) + ORD_PUBLISH(1) + Some(resident_obl)(9) = 48 bytes.
+    mutable store_wire: [u8; 48];
+    store_wire[39u64] = 1u8;
+    put_u64_le(@mutable store_wire[..], 40u64, 91u64);
+    put_u64_le(@mutable store_wire[..], 0u64, 1u64);
+    put_u32_le(@mutable store_wire[..], 8u64, 1u32);
+    store_wire[12u64] = |places|::SEG_RUNTIME_INDEX;
+    put_u64_le(@mutable store_wire[..], 13u64, 6u64);
+    put_u64_le(@mutable store_wire[..], 21u64, 77u64);
+    store_wire[29u64] = |atomic_ops|::TAG_EVENT_STORE;
+    put_u64_le(@mutable store_wire[..], 30u64, 4u64);
+    store_wire[38u64] = |atomic_ops|::TAG_ORD_PUBLISH;
     cursor_pos.offset = 0u64;
-    mutable store_op: |body|::ScalarOperation = |support|::unit_operation(|blocks|::OP_ATOMIC_ACCESS_RESTRICTED);
+    mutable store_op: |body|::ScalarOperation = |support|::unit_operation(|blocks|::OP_ATOMIC_ACCESS);
     |support|::require_true(|support|::read_operands_at(
         @store_wire[..],
         @mutable cursor_pos,
@@ -410,24 +412,24 @@ public machine test_atomic_access_and_restricted_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 47u64 && store_op.obligation == 91u64 && store_op.left == 1u64 && store_op.right == 4u64);
+    |support|::require_true(cursor_pos.offset == 48u64 && store_op.obligation == 91u64 && store_op.left == 1u64 && store_op.right == 4u64);
     let rt_store: |body|::RuntimeIndex = |body|::get_runtime_index(@decode_store.runtime_indices, @decode_store.runtime_rows[..], store_op.runtime_index_slot);
     |support|::require_true(rt_store.obligation == 77u64);
 
     // Negative twins for Store & Restricted:
     // (a) Store with Receive(2) fails closed.
-    store_wire[46u64] = |atomic_ops|::TAG_ORD_RECEIVE;
+    store_wire[38u64] = |atomic_ops|::TAG_ORD_RECEIVE;
     |support|::require_operands_from_start(false, @store_wire[..], @mutable decode_store, @mutable store_op, empty_site, @mutable locals, @empty_produced, true);
-    store_wire[46u64] = |atomic_ops|::TAG_ORD_PUBLISH;
+    store_wire[38u64] = |atomic_ops|::TAG_ORD_PUBLISH;
     // (b) Restricted with zero resident obligation fails closed.
-    put_u64_le(@mutable store_wire[..], 0u64, 0u64);
+    put_u64_le(@mutable store_wire[..], 40u64, 0u64);
     |support|::require_operands_from_start(false, @store_wire[..], @mutable decode_store, @mutable store_op, empty_site, @mutable locals, @empty_produced, true);
     // (c) Restricted with duplicate resident obligation == path obligation fails closed.
-    put_u64_le(@mutable store_wire[..], 0u64, 77u64);
+    put_u64_le(@mutable store_wire[..], 40u64, 77u64);
     |support|::require_operands_from_start(false, @store_wire[..], @mutable decode_store, @mutable store_op, empty_site, @mutable locals, @empty_produced, true);
-    put_u64_le(@mutable store_wire[..], 0u64, 91u64);
+    put_u64_le(@mutable store_wire[..], 40u64, 91u64);
     // (d) Scalar result on Store fails closed.
-    mutable scalar_store: |body|::ScalarOperation = |support|::typed_operation(2u64, 21u64, u64_type, |blocks|::OP_ATOMIC_ACCESS_RESTRICTED);
+    mutable scalar_store: |body|::ScalarOperation = |support|::typed_operation(2u64, 21u64, u64_type, |blocks|::OP_ATOMIC_ACCESS);
     |support|::require_operands_from_start(
         false,
         @store_wire[..],
@@ -439,13 +441,14 @@ public machine test_atomic_access_and_restricted_twins()
         true
     );
     // (e) Restricted on Load fails closed.
-    mutable restr_load: [u8; 22];
-    put_u64_le(@mutable restr_load[..], 0u64, 91u64);
-    put_u64_le(@mutable restr_load[..], 8u64, 1u64);
-    put_u32_le(@mutable restr_load[..], 16u64, 0u32);
-    restr_load[20u64] = |atomic_ops|::TAG_EVENT_LOAD;
-    restr_load[21u64] = |atomic_ops|::TAG_ORD_RECEIVE;
-    mutable restr_load_op: |body|::ScalarOperation = |support|::typed_operation(3u64, 22u64, u64_type, |blocks|::OP_ATOMIC_ACCESS_RESTRICTED);
+    mutable restr_load: [u8; 23];
+    restr_load[14u64] = 1u8;
+    put_u64_le(@mutable restr_load[..], 15u64, 91u64);
+    put_u64_le(@mutable restr_load[..], 0u64, 1u64);
+    put_u32_le(@mutable restr_load[..], 8u64, 0u32);
+    restr_load[12u64] = |atomic_ops|::TAG_EVENT_LOAD;
+    restr_load[13u64] = |atomic_ops|::TAG_ORD_RECEIVE;
+    mutable restr_load_op: |body|::ScalarOperation = |support|::typed_operation(3u64, 22u64, u64_type, |blocks|::OP_ATOMIC_ACCESS);
     |support|::require_operands_from_start(
         false,
         @restr_load[..],
@@ -458,8 +461,9 @@ public machine test_atomic_access_and_restricted_twins()
     );
 
     // Positive twin 3: CompareExchange (scalar result) + negative illegal failure ordering.
-    // Wire: place(8) + path_len=0(4) + TAG_EVENT_COMPARE_EXCHANGE(1) + exp(8) + rep(8) + succ(1) + fail(1) = 31 bytes.
-    mutable cas_wire: [u8; 31];
+    // Wire: place(8) + path_len=0(4) + TAG_EVENT_COMPARE_EXCHANGE(1) + exp(8) + rep(8) + succ(1) + fail(1) + None(1) = 32 bytes.
+    mutable cas_wire: [u8; 32];
+    cas_wire[31u64] = 0u8;
     put_u64_le(@mutable cas_wire[..], 0u64, 1u64);
     put_u32_le(@mutable cas_wire[..], 8u64, 0u32);
     cas_wire[12u64] = |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE;
@@ -479,13 +483,14 @@ public machine test_atomic_access_and_restricted_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 31u64 && cas_op.right == 4u64 && cas_op.constant_high == 5u64);
+    |support|::require_true(cursor_pos.offset == 32u64 && cas_op.right == 4u64 && cas_op.constant_high == 5u64);
     cas_wire[30u64] = |atomic_ops|::TAG_ORD_PUBLISH;
     |support|::require_operands_from_start(false, @cas_wire[..], @mutable decode_store, @mutable cas_op, empty_site, @mutable locals, @empty_produced, true);
 
     // Positive twin 4: CompareExchangeOnce (structural result slot 2, canonical custody).
-    // Wire: place(8) + path_len=0(4) + TAG_EVENT_COMPARE_EXCHANGE_ONCE(1) + exp(8) + rep(8) + succ(1) + fail(1) + attempt(1) + obs(1) + outcome(1) = 34 bytes.
-    mutable once_wire: [u8; 34];
+    // Wire: place(8) + path_len=0(4) + TAG_EVENT_COMPARE_EXCHANGE_ONCE(1) + exp(8) + rep(8) + succ(1) + fail(1) + attempt(1) + obs(1) + outcome(1) + None(1) = 35 bytes.
+    mutable once_wire: [u8; 35];
+    once_wire[34u64] = 0u8;
     put_u64_le(@mutable once_wire[..], 0u64, 1u64);
     put_u32_le(@mutable once_wire[..], 8u64, 0u32);
     once_wire[12u64] = |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE_ONCE;
@@ -510,7 +515,7 @@ public machine test_atomic_access_and_restricted_twins()
         @once_prod,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 34u64 && locals.slots[1u64].live);
+    |support|::require_true(cursor_pos.offset == 35u64 && locals.slots[1u64].live);
     // Negative twin: non-canonical custody (NonObserving + CompareExchangeOnce) fails closed.
     once_wire[14u64] = |atomic_ops|::TAG_OBSERVATION_NON_OBSERVING;
     init_pending_place(@mutable locals, 3u64, 6u64, 20u64, |tags|::MULTIPLICITY_UNRESTRICTED, false, 0u64);
@@ -677,7 +682,8 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
     let empty_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { .. };
 
     // OP_BORROW_AT (145) positive + negative twins.
-    mutable addr_wire: [u8; 8];
+    mutable addr_wire: [u8; 9];
+    addr_wire[8u64] = 0u8;
     put_u64_le(@mutable addr_wire[..], 0u64, 11u64);
     init_pending_place(@mutable locals, 3u64, 1u64, 41u64, |tags|::MULTIPLICITY_AFFINE, false, 40u64);
     let ref_prod: |results|::DecodeOperationResult = |support|::decoded_result(3u64, 41u64, |tags|::MULTIPLICITY_AFFINE);
@@ -693,7 +699,7 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         @ref_prod,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 8u64 && borrow_op.left == 3u64 && borrow_op.right == 11u64 && locals.slots[2u64].live);
+    |support|::require_true(cursor_pos.offset == 9u64 && borrow_op.left == 3u64 && borrow_op.right == 11u64 && locals.slots[2u64].live);
     // Negative: zero address fails closed; byte_view result on OP_BORROW_AT fails closed.
     put_u64_le(@mutable addr_wire[..], 0u64, 0u64);
     init_pending_place(@mutable locals, 4u64, 2u64, 41u64, |tags|::MULTIPLICITY_AFFINE, false, 40u64);
@@ -704,14 +710,15 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
     // Clear prior open_reference loan from BorrowAt before testing BorrowAtBoundedSlice.
     locals.open_reference = 0u64;
 
-    // OP_BORROW_AT_BOUNDED_SLICE (158) positive + negative twins.
-    mutable slice_wire: [u8; 16];
+    // OP_BORROW_AT (158) positive + negative twins.
+    mutable slice_wire: [u8; 17];
+    slice_wire[8u64] = 1u8;
     put_u64_le(@mutable slice_wire[..], 0u64, 11u64);
-    put_u64_le(@mutable slice_wire[..], 8u64, 12u64);
+    put_u64_le(@mutable slice_wire[..], 9u64, 12u64);
     init_pending_place(@mutable locals, 5u64, 3u64, 42u64, |tags|::MULTIPLICITY_AFFINE, true, 0u64);
     let slice_prod: |results|::DecodeOperationResult = |support|::decoded_result(5u64, 42u64, |tags|::MULTIPLICITY_AFFINE);
     cursor_pos.offset = 0u64;
-    mutable bslice_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |body|::OP_BORROW_AT_BOUNDED_SLICE);
+    mutable bslice_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |body|::OP_BORROW_AT);
     |support|::require_true(|support|::read_operands_at(
         @slice_wire[..],
         @mutable cursor_pos,
@@ -722,12 +729,12 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         @slice_prod,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 16u64 && bslice_op.right == 11u64 && bslice_op.constant == 12u64 && locals.slots[4u64].live);
+    |support|::require_true(cursor_pos.offset == 17u64 && bslice_op.right == 11u64 && bslice_op.constant == 12u64 && locals.slots[4u64].live);
     // Negative: zero count fails closed.
-    put_u64_le(@mutable slice_wire[..], 8u64, 0u64);
+    put_u64_le(@mutable slice_wire[..], 9u64, 0u64);
     init_pending_place(@mutable locals, 6u64, 4u64, 42u64, |tags|::MULTIPLICITY_AFFINE, true, 0u64);
     let slice_prod6: |results|::DecodeOperationResult = |support|::decoded_result(6u64, 42u64, |tags|::MULTIPLICITY_AFFINE);
-    mutable bad_bslice: |body|::ScalarOperation = |support|::kind_operation(4u64, |body|::OP_BORROW_AT_BOUNDED_SLICE);
+    mutable bad_bslice: |body|::ScalarOperation = |support|::kind_operation(4u64, |body|::OP_BORROW_AT);
     |support|::require_operands_from_start(false, @slice_wire[..], @mutable decode_store, @mutable bad_bslice, empty_site, @mutable locals, @slice_prod6, true);
 
     // Clear prior open_views loan from BorrowAtBoundedSlice before testing subsequent structural ops.
@@ -819,7 +826,7 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
     mutable bad_case: |body|::ScalarOperation = |support|::kind_operation(8u64, |structural|::OP_STRUCTURAL_CASE_LEAF_COPY);
     |support|::require_operands_from_start(false, @case_wire[..], @mutable decode_store, @mutable bad_case, empty_site, @mutable locals, @prod10, true);
 
-    // OP_RELEASE_REFERENCE_PROJECTED (108): nonempty path with SEG_RUNTIME_INDEX passes; empty path fails closed.
+    // OP_RELEASE_REFERENCE (108): nonempty path with SEG_RUNTIME_INDEX passes; empty path fails closed.
     mutable rel_wire: [u8; 29];
     put_u64_le(@mutable rel_wire[..], 0u64, 1u64);
     put_u32_le(@mutable rel_wire[..], 8u64, 1u32);
@@ -827,7 +834,8 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
     put_u64_le(@mutable rel_wire[..], 13u64, 3u64);
     put_u64_le(@mutable rel_wire[..], 21u64, 66u64);
     cursor_pos.offset = 0u64;
-    mutable rel_op: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_RELEASE_REFERENCE_PROJECTED);
+    mutable rel_op: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_RELEASE_REFERENCE);
+    rel_op.projected = true;
     |support|::require_true(|support|::read_operands_at(
         @rel_wire[..],
         @mutable cursor_pos,
@@ -846,7 +854,7 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
     put_u32_le(@mutable empty_rel[..], 8u64, 0u32);
     |support|::require_operands_from_start(false, @empty_rel[..], @mutable decode_store, @mutable rel_op, empty_site, @mutable locals, @empty_produced, true);
 
-    // OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED (75): place 1 scalar field 1 -> value 15 + obligation 55.
+    // Field store with an explicit range obligation: place 1 scalar field 1 -> value 15 + obligation 55.
     locals.keys[0u64] = |homes|::direct_field(1u64);
     locals.keys[0u64].written = true;
     locals.scalars[0u64] = |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, width_bits: 64u16, .. };
@@ -861,14 +869,15 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         next: 1u64,
         ..
     };
-    mutable ranged_wire: [u8; 36];
+    mutable ranged_wire: [u8; 37];
     put_u64_le(@mutable ranged_wire[..], 0u64, 1u64);
     put_u32_le(@mutable ranged_wire[..], 8u64, 0u32);
     put_u64_le(@mutable ranged_wire[..], 12u64, 1u64);
     put_u64_le(@mutable ranged_wire[..], 20u64, 15u64);
-    put_u64_le(@mutable ranged_wire[..], 28u64, 55u64);
+    ranged_wire[28u64] = 1u8;
+    put_u64_le(@mutable ranged_wire[..], 29u64, 55u64);
     cursor_pos.offset = 0u64;
-    mutable ranged_op: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED);
+    mutable ranged_op: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE);
     |support|::require_true(|support|::read_operands_at(
         @ranged_wire[..],
         @mutable cursor_pos,
@@ -879,10 +888,11 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 36u64 && ranged_op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && ranged_op.right == 15u64
-        && ranged_op.store_obligation == 55u64);
+    |support|::require_true(cursor_pos.offset == 37u64 && ranged_op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ranged_op.has_range_obligation
+        && ranged_op.right == 15u64 && ranged_op.store_obligation == 55u64);
     // Negative: zero obligation fails closed; truncated wire fails closed.
-    put_u64_le(@mutable ranged_wire[..], 28u64, 0u64);
+    ranged_op = |support|::unit_operation(|structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE);
+    put_u64_le(@mutable ranged_wire[..], 29u64, 0u64);
     |support|::require_operands_from_start(
         false,
         @ranged_wire[..],
@@ -893,9 +903,10 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         @empty_produced,
         true
     );
+    ranged_op = |support|::unit_operation(|structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE);
     |support|::require_operands_from_start(
         false,
-        @ranged_wire[0u64..28u64],
+        @ranged_wire[0u64..29u64],
         @mutable decode_store,
         @mutable ranged_op,
         empty_site,
@@ -904,8 +915,8 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         true
     );
 
-    // OP_STORE_STRUCTURAL_FIELD_STREAMING (157): leading opcode 157u8 at offset 0, cursor starts at 1.
-    // Wire: opcode(1) + dest(8) + path_len=0(4) + field=0(8) + src_arg(13) = 34 bytes.
+    // StoreStructuralField (78) carries streaming mode 2 before the destination.
+    // Wire: opcode(1) + mode(1) + dest(8) + path_len=0(4) + field=0(8) + src_arg(13) = 35 bytes.
     mutable stream_locals: |homes|::Locals;
     init_live_place(@mutable stream_locals, 1u64, 50u64, |tags|::MULTIPLICITY_UNRESTRICTED);
     init_live_place(@mutable stream_locals, 2u64, 50u64, |tags|::MULTIPLICITY_UNRESTRICTED);
@@ -919,14 +930,16 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
     stream_locals.scalars[1u64] = |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, width_bits: 64u16, .. };
     stream_locals.slots[1u64].first = 1u64;
     stream_locals.total = 2u64;
-    mutable stream_wire: [u8; 34];
-    stream_wire[0u64] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING;
-    put_u64_le(@mutable stream_wire[..], 1u64, 1u64);
-    put_u32_le(@mutable stream_wire[..], 9u64, 0u32);
-    put_u64_le(@mutable stream_wire[..], 13u64, 0u64);
-    write_empty_arg(@mutable stream_wire[..], 21u64, 2u64, |tags|::ACCESS_OWNED);
+    mutable stream_wire: [u8; 35];
+    stream_wire[0u64] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
+    stream_wire[1u64] = |blocks|::STORE_MODE_STREAMING;
+    put_u64_le(@mutable stream_wire[..], 2u64, 1u64);
+    put_u32_le(@mutable stream_wire[..], 10u64, 0u32);
+    put_u64_le(@mutable stream_wire[..], 14u64, 0u64);
+    write_empty_arg(@mutable stream_wire[..], 22u64, 2u64, |tags|::ACCESS_OWNED);
     cursor_pos.offset = 1u64;
-    mutable stream_op: |body|::ScalarOperation = |support|::unit_operation(|storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING);
+    mutable stream_op: |body|::ScalarOperation = |support|::unit_operation(|storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    stream_op.disposition = 1u8;
     |support|::require_true(|support|::read_operands_at(
         @stream_wire[..],
         @mutable cursor_pos,
@@ -937,7 +950,7 @@ public machine test_borrow_at_decompose_and_structural_storage_ops_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 34u64 && stream_op.left == 1u64 && stream_op.right == 2u64);
+    |support|::require_true(cursor_pos.offset == 35u64 && stream_op.left == 1u64 && stream_op.right == 2u64);
     // Negative: cursor at offset 0 (no opcode byte before cursor) fails closed.
     |support|::require_operands_from_start(
         false,
@@ -968,11 +981,12 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
     let empty_site: |body|::CallSite = |body|::CallSite { .. };
     let empty_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { .. };
 
-    // OP_REGISTER_ACCESS_PLAIN (126): CpuNop (0x0509) passes decode AND valid_scalar_operation!
-    mutable nop_wire: [u8; 2];
-    put_u16_le(@mutable nop_wire[..], 0u64, |register_ops|::TAG_CPU_NOP);
+    // Register access without a service: CpuNop (0x0509) passes decode AND valid_scalar_operation!
+    mutable nop_wire: [u8; 3];
+    nop_wire[0u64] = 0u8;
+    put_u16_le(@mutable nop_wire[..], 1u64, |register_ops|::TAG_CPU_NOP);
     mutable cursor_pos: |cursor|::Cursor;
-    mutable nop_op: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED);
+    mutable nop_op: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_SERVICE);
     nop_op.id = 1u64;
     |support|::require_true(|support|::read_operands_at(
         @nop_wire[..],
@@ -984,13 +998,14 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 2u64 && |body|::cpu_nop(@nop_op) && |leaf_checks|::valid_scalar_operation(@nop_op, unknown_type, unknown_type));
+    |support|::require_true(cursor_pos.offset == 3u64 && |body|::cpu_nop(@nop_op) && |leaf_checks|::valid_scalar_operation(@nop_op, unknown_type, unknown_type));
 
-    // OP_REGISTER_ACCESS_PLAIN (126): RDTSC (0x0303) -> u64; PrefetchRead (0x0507) -> live place.
-    mutable rdtsc_wire: [u8; 2];
-    put_u16_le(@mutable rdtsc_wire[..], 0u64, |register_ops|::TAG_RDTSC);
+    // Register access without a service: RDTSC (0x0303) -> u64; PrefetchRead (0x0507) -> live place.
+    mutable rdtsc_wire: [u8; 3];
+    rdtsc_wire[0u64] = 0u8;
+    put_u16_le(@mutable rdtsc_wire[..], 1u64, |register_ops|::TAG_RDTSC);
     cursor_pos.offset = 0u64;
-    mutable rdtsc_op: |body|::ScalarOperation = |support|::typed_operation(1u64, 30u64, u64_type, |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED);
+    mutable rdtsc_op: |body|::ScalarOperation = |support|::typed_operation(1u64, 30u64, u64_type, |register_ops|::OP_REGISTER_ACCESS_SERVICE);
     |support|::require_true(|support|::read_operands_at(
         @rdtsc_wire[..],
         @mutable cursor_pos,
@@ -1003,7 +1018,7 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
     ));
     |support|::require_true(|leaf_checks|::valid_scalar_operation(@rdtsc_op, unknown_type, unknown_type));
     // Negative: RDTSC with Unit or u32 result fails closed.
-    mutable bad_rdtsc_unit: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED);
+    mutable bad_rdtsc_unit: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_SERVICE);
     |support|::require_operands_from_start(
         false,
         @rdtsc_wire[..],
@@ -1014,7 +1029,7 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
         @empty_produced,
         true
     );
-    mutable bad_rdtsc_u32: |body|::ScalarOperation = |support|::typed_operation(2u64, 31u64, u32_type, |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED);
+    mutable bad_rdtsc_u32: |body|::ScalarOperation = |support|::typed_operation(2u64, 31u64, u32_type, |register_ops|::OP_REGISTER_ACCESS_SERVICE);
     |support|::require_operands_from_start(
         false,
         @rdtsc_wire[..],
@@ -1026,11 +1041,12 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
         true
     );
 
-    mutable prefetch_wire: [u8; 10];
-    put_u16_le(@mutable prefetch_wire[..], 0u64, |register_ops|::TAG_PREFETCH_READ);
-    put_u64_le(@mutable prefetch_wire[..], 2u64, 1u64);
+    mutable prefetch_wire: [u8; 11];
+    prefetch_wire[0u64] = 0u8;
+    put_u16_le(@mutable prefetch_wire[..], 1u64, |register_ops|::TAG_PREFETCH_READ);
+    put_u64_le(@mutable prefetch_wire[..], 3u64, 1u64);
     cursor_pos.offset = 0u64;
-    mutable prefetch_op: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED);
+    mutable prefetch_op: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_SERVICE);
     |support|::require_true(|support|::read_operands_at(
         @prefetch_wire[..],
         @mutable cursor_pos,
@@ -1044,10 +1060,11 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
     |support|::require_true(prefetch_op.constant_high == 1u64 && |leaf_checks|::valid_scalar_operation(@prefetch_op, unknown_type, unknown_type));
 
     // OP_REGISTER_ACCESS_SERVICE (121): PortRead (u16 -> u8), MsrEntryWrite (u32 + target machine -> Unit).
-    mutable port_wire: [u8; 18];
-    put_u64_le(@mutable port_wire[..], 0u64, 7u64);
-    put_u16_le(@mutable port_wire[..], 8u64, |register_ops|::TAG_PORT_READ);
-    put_u64_le(@mutable port_wire[..], 10u64, 4u64);
+    mutable port_wire: [u8; 19];
+    port_wire[0u64] = 1u8;
+    put_u64_le(@mutable port_wire[..], 1u64, 7u64);
+    put_u16_le(@mutable port_wire[..], 9u64, |register_ops|::TAG_PORT_READ);
+    put_u64_le(@mutable port_wire[..], 11u64, 4u64);
     cursor_pos.offset = 0u64;
     mutable port_op: |body|::ScalarOperation = |support|::typed_operation(3u64, 32u64, u8_type, |register_ops|::OP_REGISTER_ACCESS_SERVICE);
     |support|::require_true(|support|::read_operands_at(
@@ -1063,11 +1080,12 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
     |support|::require_true(|leaf_checks|::valid_scalar_operation(@port_op, u16_type, unknown_type));
     |support|::require_false(|leaf_checks|::valid_scalar_operation(@port_op, u32_type, unknown_type));
 
-    mutable msr_entry_wire: [u8; 26];
-    put_u64_le(@mutable msr_entry_wire[..], 0u64, 7u64);
-    put_u16_le(@mutable msr_entry_wire[..], 8u64, |register_ops|::TAG_MSR_ENTRY_WRITE);
-    put_u64_le(@mutable msr_entry_wire[..], 10u64, 5u64);
-    put_u64_le(@mutable msr_entry_wire[..], 18u64, 42u64);
+    mutable msr_entry_wire: [u8; 27];
+    msr_entry_wire[0u64] = 1u8;
+    put_u64_le(@mutable msr_entry_wire[..], 1u64, 7u64);
+    put_u16_le(@mutable msr_entry_wire[..], 9u64, |register_ops|::TAG_MSR_ENTRY_WRITE);
+    put_u64_le(@mutable msr_entry_wire[..], 11u64, 5u64);
+    put_u64_le(@mutable msr_entry_wire[..], 19u64, 42u64);
     cursor_pos.offset = 0u64;
     mutable msr_op: |body|::ScalarOperation = |support|::unit_operation(|register_ops|::OP_REGISTER_ACCESS_SERVICE);
     |support|::require_true(|support|::read_operands_at(
@@ -1083,11 +1101,12 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
     |support|::require_true(msr_op.left == 5u64 && msr_op.callee == 42u64 && |leaf_checks|::valid_scalar_operation(@msr_op, u32_type, unknown_type));
 
     // Negative: authority mismatch (CpuNop on 121) & descriptor-table tag 0x0600 on 121 fail closed.
-    mutable bad_svc: [u8; 10];
-    put_u64_le(@mutable bad_svc[..], 0u64, 7u64);
-    put_u16_le(@mutable bad_svc[..], 8u64, |register_ops|::TAG_CPU_NOP);
+    mutable bad_svc: [u8; 11];
+    bad_svc[0u64] = 1u8;
+    put_u64_le(@mutable bad_svc[..], 1u64, 7u64);
+    put_u16_le(@mutable bad_svc[..], 9u64, |register_ops|::TAG_CPU_NOP);
     |support|::require_operands_from_start(false, @bad_svc[..], @mutable decode_store, @mutable msr_op, empty_site, @mutable locals, @empty_produced, true);
-    put_u16_le(@mutable bad_svc[..], 8u64, |register_ops|::TAG_GDT_STORE);
+    put_u16_le(@mutable bad_svc[..], 9u64, |register_ops|::TAG_GDT_STORE);
     |support|::require_operands_from_start(false, @bad_svc[..], @mutable decode_store, @mutable msr_op, empty_site, @mutable locals, @empty_produced, true);
 
     // Hardware descriptor ops: 133 (GDT), 154 (FxState), 134 (ActivateTaskRegister), 135 (ReadTaskRegister),
@@ -1432,7 +1451,8 @@ public machine test_resident_slice_length_requires_the_runtime_count()
         operations[1] = operations[0];
         operations[1].result.id = 5;
         operations[1].constant = 0;
-        operations[2] = |support|::kind_operation(41, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+        operations[2] = |support|::kind_operation(41, |structural|::OP_DIRECT_CALL);
+        operations[2].call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
         operations[2].argument_start = 3;
         mutable position: |cursor|::Cursor;
         |support|::require_true(size <= wire.length && |support|::read_operands_at(
@@ -1447,28 +1467,29 @@ public machine test_resident_slice_length_requires_the_runtime_count()
         ));
 
         // Clause 1, Equal(Field(1, [2]), ByteSequenceLength(3)).
-        mutable clause: [u8; 62];
+        mutable clause: [u8; 63];
         clause[0] = 1;
         clause[8] = 1;
         clause[12] = 4;
         clause[13] = 1;
         clause[17] = 35;
-        clause[18] = 1;
-        clause[26] = 1;
-        clause[30] = |paths|::SEG_FIELD;
-        clause[31] = 2;
-        clause[39] = 2;
-        clause[40] = 64;
-        clause[42] = 1;
-        clause[46] = 36;
-        clause[47] = 3;
-        clause[59] = 2;
-        clause[60] = 64;
+        clause[18] = 2; // Current field observation.
+        clause[19] = 1;
+        clause[27] = 1;
+        clause[31] = |paths|::SEG_FIELD;
+        clause[32] = 2;
+        clause[40] = 2;
+        clause[41] = 64;
+        clause[43] = 1;
+        clause[47] = 36;
+        clause[48] = 3;
+        clause[60] = 2;
+        clause[61] = 64;
         |support|::require_true(verified(@locals, @store, @operations[..], @clause[..]));
         // A claim matching only the fifth (witness) operand is insufficient.
-        clause[31] = 1;
+        clause[32] = 1;
         |support|::require_true(!verified(@locals, @store, @operations[..], @clause[..]));
-        clause[31] = 2;
+        clause[32] = 2;
         operations[0].kind = |body|::INTEGER_CONSTANT;
         |support|::require_true(!verified(@locals, @store, @operations[..], @clause[..]));
         operations[0].kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
@@ -1569,7 +1590,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
         ..
     };
     let shared_produced: |results|::DecodeOperationResult = |support|::decoded_result(3u64, 60u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    mutable shared_op: |body|::ScalarOperation = |support|::kind_operation(41u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    mutable shared_op: |body|::ScalarOperation = |support|::kind_operation(41u64, |structural|::OP_DIRECT_CALL);
+    shared_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     cursor_pos.offset = 0u64;
     |support|::require_true(|support|::read_operands_at(
         @wire[..shared_len],
@@ -1581,9 +1603,9 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
         @shared_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == shared_len && shared_op.kind == |body|::SCALAR_CALL && shared_op.callee == 0u64 && shared_op.argument_count == 5u64
-        && shared_op.record_arguments.count == 1u16 && |homes|::is_open_view(@locals, 3u64) && locals.slots[2u64].origin == 1u64 && locals.slots[2u64].from_call
-        && locals.slots[2u64].view_subrange);
+    |support|::require_true(cursor_pos.offset == shared_len && (shared_op.kind == |body|::DIRECT_CALL && shared_op.call_kind == |body|::CALL_STRUCTURAL_WITH_SCALARS)
+        && shared_op.callee == 0u64 && shared_op.argument_count == 5u64 && shared_op.record_arguments.count == 1u16 && |homes|::is_open_view(@locals, 3u64)
+        && locals.slots[2u64].origin == 1u64 && locals.slots[2u64].from_call && locals.slots[2u64].view_subrange);
     |support|::require_true(|homes|::open_view_aliases(@locals, 1u64, false) && !|homes|::open_view_aliases(@locals, 1u64, true));
 
     // Positive 2: a second concurrent shared borrow_slice on the same owner succeeds.
@@ -1596,7 +1618,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
         ..
     };
     let second_shared_produced: |results|::DecodeOperationResult = |support|::decoded_result(4u64, 60u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    mutable second_shared_op: |body|::ScalarOperation = |support|::kind_operation(42u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    mutable second_shared_op: |body|::ScalarOperation = |support|::kind_operation(42u64, |structural|::OP_DIRECT_CALL);
+    second_shared_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     cursor_pos.offset = 0u64;
     |support|::require_true(|support|::read_operands_at(
         @wire[..shared_len],
@@ -1621,7 +1644,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
         ..
     };
     let mut_produced: |results|::DecodeOperationResult = |support|::decoded_result(5u64, 61u64, |tags|::MULTIPLICITY_AFFINE);
-    mutable conflict_mut_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    mutable conflict_mut_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |structural|::OP_DIRECT_CALL);
+    conflict_mut_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     |support|::require_operands_from_start(
         false,
         @wire[..mut_len],
@@ -1639,7 +1663,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     |support|::require_true(|homes|::finish_reference(@mutable locals, 4u64, false));
     |support|::require_true(!|homes|::has_open_views(@locals));
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 5u64, 6u64, 43u64, 61u64, true);
-    mutable ok_mut_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    mutable ok_mut_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |structural|::OP_DIRECT_CALL);
+    ok_mut_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     cursor_pos.offset = 0u64;
     |support|::require_true(|support|::read_operands_at(
         @wire[..mut_len],
@@ -1651,8 +1676,12 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
         @mut_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == mut_len && ok_mut_op.kind == |body|::SCALAR_CALL && |homes|::is_open_view(@locals, 5u64) && locals.slots[4u64].origin == 1u64
-        && locals.slots[4u64].view_mutable && |homes|::open_view_aliases(@locals, 1u64, true));
+    |support|::require_true(cursor_pos.offset == mut_len && (ok_mut_op.kind == |body|::DIRECT_CALL && ok_mut_op.call_kind == |body|::CALL_STRUCTURAL_WITH_SCALARS)
+        && |homes|::is_open_view(@locals, 5u64) && locals.slots[4u64].origin == 1u64 && locals.slots[4u64].view_mutable && |homes|::open_view_aliases(
+        @locals,
+        1u64,
+        true
+    ));
     |support|::require_true(|homes|::finish_reference(@mutable locals, 5u64, false));
     |support|::require_true(!|homes|::has_open_views(@locals));
 
@@ -1676,7 +1705,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
         ..
     };
     let mut_in_produced: |results|::DecodeOperationResult = |support|::decoded_result(6u64, 61u64, |tags|::MULTIPLICITY_AFFINE);
-    mutable mut_in_op: |body|::ScalarOperation = |support|::kind_operation(44u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    mutable mut_in_op: |body|::ScalarOperation = |support|::kind_operation(44u64, |structural|::OP_DIRECT_CALL);
+    mut_in_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     cursor_pos.offset = 0u64;
     |support|::require_true(|support|::read_operands_at(
         @wire[..mut_in_len],
@@ -1698,7 +1728,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     // Negative 2: non-CORE_RESIDENT boundary calls (Import, CoreEach, wrong CoreResident op, provider callee) fail closed.
     let shared_neg_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 1u32, 1u64, |tags|::ACCESS_SHARED_BORROW, 0u64, 0u8);
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
-    mutable neg_op: |body|::ScalarOperation = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    mutable neg_op: |body|::ScalarOperation = |support|::kind_operation(45u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let import_site: |body|::CallSite = |body|::CallSite {
         boundary: 701u64,
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
@@ -1718,7 +1749,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
-    neg_op = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(45u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let each_site: |body|::CallSite = |body|::CallSite {
         boundary: 701u64,
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
@@ -1738,7 +1770,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
-    neg_op = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(45u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let wrong_resident_site: |body|::CallSite = |body|::CallSite {
         boundary: 701u64,
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
@@ -1758,7 +1791,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
-    neg_op = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(45u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let provider_boundary_site: |body|::CallSite = |body|::CallSite {
         boundary: 701u64,
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
@@ -1779,7 +1813,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
 
     // Negative 3: mutability mismatch (BORROW_SLICE -> mutable view, BORROW_SLICE_MUT -> shared view) fails closed.
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 5u64, 6u64, 46u64, 61u64, true);
-    neg_op = |support|::kind_operation(46u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(46u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let mismatch_shared_to_mut_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 1u32, 1u64, |tags|::ACCESS_MUTABLE_BORROW, 0u64, 0u8);
     let mismatch_shared_site: |body|::CallSite = |body|::CallSite {
         boundary: 701u64,
@@ -1800,7 +1835,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 47u64, 60u64, false);
-    neg_op = |support|::kind_operation(47u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(47u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let mismatch_mut_site: |body|::CallSite = |body|::CallSite {
         boundary: 702u64,
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 47u64 },
@@ -1822,7 +1858,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
 
     // Negative 4: wrong scalar arity (4 instead of 5), wrong witness access (MutableBorrow on active), or 0 structural args fails closed.
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
-    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let bad_arity_site: |body|::CallSite = |body|::CallSite {
         boundary: 701u64,
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 48u64 },
@@ -1843,7 +1880,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
-    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let bad_active_access_len: u64 = write_boundary_slice_call_wire(
         @mutable wire[..],
         701u64,
@@ -1866,7 +1904,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
-    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let zero_record_args_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 0u32, 0u64, 0u8, 0u64, 0u8);
     |support|::require_operands_from_start(
         false,
@@ -1880,7 +1919,8 @@ public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_clos
     );
 
     init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
-    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_DIRECT_CALL);
+    neg_op.call_kind = |body|::CALL_STRUCTURAL_WITH_SCALARS;
     let three_record_args_len: u64 = write_boundary_slice_call_wire(
         @mutable wire[..],
         701u64,

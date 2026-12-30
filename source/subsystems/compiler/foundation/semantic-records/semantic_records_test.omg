@@ -1223,7 +1223,7 @@ machine check_storage_records()
         kind: |scalars|::SCALAR_TYPE_BOOLEAN,
         int_carrier: 0u8,
         int_sign: 0u8,
-        int_bits: 0u16,
+        int_bits: 8u16,
         float_format: 0u8,
         callable_contract_id: 0u64
     };
@@ -1253,6 +1253,15 @@ machine check_storage_records()
     };
     let bool_cell: |storage_records|::OptAtomicCellType = |storage_records|::atomic_cell_from_scalar(bool_scalar);
     require_true(bool_cell.some);
+    mutable encoded: [u8; 3];
+    let identity: |codec_bytes|::WriteResult = |scalars|::encode_scalar_type_identity(bool_scalar, @mutable encoded[..], 0);
+    require_true(identity.ok && identity.next_pos == 3 && encoded[0] == 5 && encoded[1] == 8 && encoded[2] == 0);
+    mutable narrow: |scalars|::ScalarTypeDesc = bool_scalar;
+    narrow.int_bits = 1;
+    require_true(!|storage_records|::atomic_cell_from_scalar(narrow).some);
+    require_true(|scalars|::encode_scalar_type_identity(narrow, @mutable encoded[..], 0).ok && encoded[1] == 1);
+    narrow.int_bits = 0;
+    require_true(!|scalars|::encode_scalar_type_identity(narrow, @mutable encoded[..], 0).ok);
     require_true(|storage_records|::atomic_cell_is_supported(bool_cell.cell));
     require_true(!|storage_records|::atomic_cell_has_bounds(bool_cell.cell));
     let u32_cell: |storage_records|::OptAtomicCellType = |storage_records|::atomic_cell_from_scalar(u32_scalar);
@@ -2810,7 +2819,7 @@ machine check_scalar_address_models()
         kind: |scalars|::SCALAR_TYPE_BOOLEAN,
         int_carrier: 0u8,
         int_sign: 0u8,
-        int_bits: 0u16,
+        int_bits: 8u16,
         float_format: 0u8,
         callable_contract_id: 0u64
     };

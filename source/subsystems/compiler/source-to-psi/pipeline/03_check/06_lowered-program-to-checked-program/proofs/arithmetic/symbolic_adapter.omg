@@ -7,6 +7,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_ordering}/premise_order.omg as ord_po;
 use linear.omg as lin;
 use ranges.omg as rng;
@@ -71,9 +72,10 @@ machine map_int_carrier_to_linear(
         true -> |lin|::CARRIER_NON_LINEAR,
         false ->
             match {
-                lk.row.carrier == 1u8 -> |lin|::CARRIER_ADDRESS,
-                lk.row.sign != 0u8 -> |lin|::CARRIER_SIGNED_COMPUTATIONAL,
-                _ -> |lin|::CARRIER_UNSIGNED_COMPUTATIONAL
+                lk.row.carrier == |lp_val|::INT_CARRIER_ADDRESS && lk.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED -> |lin|::CARRIER_ADDRESS,
+                lk.row.carrier == |lp_val|::INT_CARRIER_FIXED && lk.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED -> |lin|::CARRIER_SIGNED_COMPUTATIONAL,
+                lk.row.carrier == |lp_val|::INT_CARRIER_FIXED && lk.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED -> |lin|::CARRIER_UNSIGNED_COMPUTATIONAL,
+                _ -> |lin|::CARRIER_NON_LINEAR
             }
     };
     outcome
@@ -99,13 +101,16 @@ machine map_scalar_carrier_to_linear(
     reaches none
 {
     let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
-    let outcome: u8 = match !lk.found || lk.row.kind != 1u8 {
+    let outcome: u8 = match !lk.found || lk.row.kind != |lp_val|::SCALAR_TYPE_INTEGER {
         true -> |lin|::CARRIER_NON_LINEAR,
         false ->
             match {
-                lk.row.int_carrier == 1u8 -> |lin|::CARRIER_ADDRESS,
-                lk.row.int_sign != 0u8 -> |lin|::CARRIER_SIGNED_COMPUTATIONAL,
-                _ -> |lin|::CARRIER_UNSIGNED_COMPUTATIONAL
+                lk.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS && lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED -> |lin|::CARRIER_ADDRESS,
+                lk.row.int_carrier == |lp_val|::INT_CARRIER_FIXED && lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED ->
+                    |lin|::CARRIER_SIGNED_COMPUTATIONAL,
+                lk.row.int_carrier == |lp_val|::INT_CARRIER_FIXED && lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED ->
+                    |lin|::CARRIER_UNSIGNED_COMPUTATIONAL,
+                _ -> |lin|::CARRIER_NON_LINEAR
             }
     };
     outcome
@@ -118,7 +123,7 @@ machine scalar_type_bits_u64(
     reaches none
 {
     let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
-    transition lk.found && lk.row.kind == 1u8 {
+    transition lk.found && lk.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && (lk.row.int_carrier == |lp_val|::INT_CARRIER_FIXED || lk.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS) {
         true -> lk.row.int_bits as u64,
         false -> 0u64
     }
@@ -535,18 +540,20 @@ machine scalar_type_to_order_carrier(
     reaches none
 {
     let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
-    let outcome: u64 = match !lk.found || lk.row.kind != 1u8 {
+    let carrier_valid: bool8 = lk.found && lk.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && (lk.row.int_carrier == |lp_val|::INT_CARRIER_FIXED
+        || (lk.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS && lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED));
+    let outcome: u64 = match !carrier_valid {
         true -> |ord_po|::CARRIER_NONE,
         false ->
             match {
-                lk.row.int_sign != 0u8 && lk.row.int_bits == 8u16 -> |ord_po|::CARRIER_I8,
-                lk.row.int_sign != 0u8 && lk.row.int_bits == 16u16 -> |ord_po|::CARRIER_I16,
-                lk.row.int_sign != 0u8 && lk.row.int_bits == 32u16 -> |ord_po|::CARRIER_I32,
-                lk.row.int_sign != 0u8 && lk.row.int_bits == 64u16 -> |ord_po|::CARRIER_I64,
-                lk.row.int_sign == 0u8 && lk.row.int_bits == 8u16 -> |ord_po|::CARRIER_U8,
-                lk.row.int_sign == 0u8 && lk.row.int_bits == 16u16 -> |ord_po|::CARRIER_U16,
-                lk.row.int_sign == 0u8 && lk.row.int_bits == 32u16 -> |ord_po|::CARRIER_U32,
-                lk.row.int_sign == 0u8 && lk.row.int_bits == 64u16 -> |ord_po|::CARRIER_U64,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && lk.row.int_bits == 8u16 -> |ord_po|::CARRIER_I8,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && lk.row.int_bits == 16u16 -> |ord_po|::CARRIER_I16,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && lk.row.int_bits == 32u16 -> |ord_po|::CARRIER_I32,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && lk.row.int_bits == 64u16 -> |ord_po|::CARRIER_I64,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && lk.row.int_bits == 8u16 -> |ord_po|::CARRIER_U8,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && lk.row.int_bits == 16u16 -> |ord_po|::CARRIER_U16,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && lk.row.int_bits == 32u16 -> |ord_po|::CARRIER_U32,
+                lk.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && lk.row.int_bits == 64u16 -> |ord_po|::CARRIER_U64,
                 _ -> |ord_po|::CARRIER_NONE
             }
     };
@@ -826,7 +833,7 @@ public machine symbolic_check_saturating_cancellation(
                                 false ->
                                     |rng|::prove_guarded_saturating_cancellation(|rng|::SatCancelQuery {
                                         goal_is_eq_or_le: true,
-                                        carrier_is_unsigned: ty_lk.row.sign == 0u8,
+                                        carrier_is_unsigned: ty_lk.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                                         outer_is_sat_add: outer_sat_add,
                                         outer_is_sat_sub: outer_sat_sub,
                                         inner_is_sat_add: inner_lk.node.kind == |st|::SCALAR_KIND_SATURATING_ADD,

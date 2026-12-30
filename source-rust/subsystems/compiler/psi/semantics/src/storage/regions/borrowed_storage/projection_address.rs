@@ -111,6 +111,7 @@ impl Projection {
 
     /// The selected address within an admitted invocation's region is unknown,
     /// while the typed path named by the public header is retained in full.
+    #[cfg(test)]
     pub(crate) fn declared_reference_region(path: &[StructuralPathSegment]) -> Self {
         Self {
             descriptor: DescriptorPrefix::Closed(path.to_vec()),

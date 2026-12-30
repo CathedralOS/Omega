@@ -1,8 +1,0 @@
-use core_artifact_store_test.omg as castest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "compiler_build_inputs_core_artifact_store" };
-    _ = builder.tests.group::<|castest|::CoreArtifactStoreTests::run>();
-}

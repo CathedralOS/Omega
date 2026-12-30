@@ -373,7 +373,7 @@ impl<'host> NativeImport<'host> {
                         "native reference result differs from its exact reference contract".into(),
                     ));
                 }
-                if declaration.result_reference_regions.is_empty() && capture_candidate.is_none() {
+                if capture_candidate.is_none() {
                     // Logical input debts do not locate the provider's bytes.
                     // A complete safe result frontier supplies its exact shared
                     // reference permission, including when it has input anchors.
@@ -403,14 +403,6 @@ impl<'host> NativeImport<'host> {
                         scalar_order,
                     }
                 } else {
-                    if declaration.result_reference_regions.iter().any(|region| {
-                        !region.path.is_empty() || region.access != access
-                            || !matches!(region.origin, terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index }
-                                if declaration.structural_parameters.get(argument_index as usize).is_some_and(|parameter|
-                                    matches!(parameter.access, StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow)))
-                    }) {
-                        return Err(missing("native reference result lacks exact captured-input pointer custody".into()));
-                    }
                     StorageCodec::admit(program, layouts, referent)
                         .map_err(|error| missing(error.reason))?;
                     ResultCodec::Reference { referent, access }

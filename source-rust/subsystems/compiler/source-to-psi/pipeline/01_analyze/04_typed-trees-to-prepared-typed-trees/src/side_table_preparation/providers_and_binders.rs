@@ -417,6 +417,13 @@ impl<'input> ResolvedTraits<'input> {
             .and_then(|subject| typed.type_pool.row(subject))
             .filter(|row| row.kind == TypeKind::Data)
             .map_or(symbol.raw(), |row| row.data_first);
+        self.data_definition(subject_symbol)
+    }
+
+    fn data_definition(
+        &self,
+        subject_symbol: u32,
+    ) -> Option<&'input syntax_trees::item::DataDefinition> {
         let [(_, item)] = self.declarations.data_items_for_symbol(subject_symbol) else {
             return None;
         };
@@ -705,10 +712,21 @@ pub(super) fn seed_reflection_visitor_specializations(
         resolved,
         declarations: index,
     };
-    let Some(subject_data) = explicit_static_arguments
-        .first()
-        .and_then(|argument| traits.subject_data(typed, argument))
-    else {
+    // A forwarded subject names the helper's type parameter in syntax.
+    // Its applied call argument supplies both the declaration and the
+    // concrete payload substitutions for this specialization.
+    let subject_row = subject_type
+        .and_then(TypeId::new)
+        .and_then(|subject| typed.type_pool.row(subject));
+    let declaration = match subject_row {
+        Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
+            traits.data_definition(row.data_first)
+        }
+        _ => explicit_static_arguments
+            .first()
+            .and_then(|argument| traits.subject_data(typed, argument)),
+    };
+    let Some(subject_data) = declaration else {
         return false;
     };
     let members = syntax.items.data_members(subject_data.members);
@@ -719,9 +737,7 @@ pub(super) fn seed_reflection_visitor_specializations(
     {
         return false;
     }
-    let subject_arguments = subject_type
-        .and_then(TypeId::new)
-        .and_then(|subject| typed.type_pool.row(subject))
+    let subject_arguments = subject_row
         .filter(|row| row.kind == TypeKind::GenericInstance)
         .map_or(&[][..], |row| {
             typed

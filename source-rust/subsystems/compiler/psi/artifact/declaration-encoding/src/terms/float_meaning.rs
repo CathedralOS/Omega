@@ -15,16 +15,14 @@ use terminal_psi::{
     DirectBlockFloatParameter, DirectCallFloatResult, DirectMachineFloatParameter,
     DirectMachineFloatResult, DirectOperationFloatResult, DirectStructuralFloatLeaf,
     FloatMeaningEqualityProposition, FloatMeaningProjection, FloatMeaningProjectionOperation,
-    FloatMeaningSource, FloatProjectionContractIdentity, FloatProjectionInput,
-    FloatProjectionInputId, FloatSemanticApplication, FloatSemanticApplicationOperand,
-    FloatSemanticContractIdentity, ProofOnlyValueType, ProofPropositionId, ProofValueDeclaration,
-    ProofValueId,
+    FloatMeaningSource, FloatProjectionContractIdentity, FloatSemanticApplication,
+    FloatSemanticApplicationOperand, FloatSemanticContractIdentity, ProofOnlyValueType,
+    ProofPropositionId, ProofValueDeclaration, ProofValueId,
 };
 
 u32_newtypes! {
     Value: ProofValueId;
     Proposition: ProofPropositionId;
-    InputId: FloatProjectionInputId;
 }
 
 use numerics::float_semantics::FloatSemanticOperationIdentity;
@@ -123,6 +121,15 @@ mod float_conversion_identity_tests {
             assert!(SemanticOperation::read(&mut Reader::new(&bytes)).is_err());
         }
     }
+
+    #[test]
+    fn float_meaning_source_rejects_retired_transitional_input_tag() {
+        let bytes = [1u8, 0, 0, 0, 0, 1];
+        assert!(matches!(
+            Source::read(&mut Reader::new(&bytes)),
+            Err(CodecError::InvalidTag("FloatMeaningSource", 1))
+        ));
+    }
 }
 
 pub struct Format;
@@ -154,7 +161,6 @@ wire_record! {
         contract: ProjectionContract,
     }
     Declaration: ProofValueDeclaration { id: Value, value_type: ValueType }
-    Input: FloatProjectionInput { id: InputId, format: Format }
     MachineParameter: DirectMachineFloatParameter { owner: Id, parameter: Id, format: Format }
     MachineResult: DirectMachineFloatResult { owner: Id, result: Id, format: Format }
     OperationResult: DirectOperationFloatResult {
@@ -196,7 +202,6 @@ wire_enum! {
         1 => FloatMeaning,
     }
     Source: FloatMeaningSource, "FloatMeaningSource" {
-        1 => TransitionalInput(input: Input),
         2 => ExactBinary32Literal(bits: U32),
         3 => ExactBinary64Literal(bits: U64),
         4 => DirectMachineParameter(parameter: MachineParameter),

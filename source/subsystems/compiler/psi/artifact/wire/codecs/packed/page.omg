@@ -491,7 +491,7 @@ machine expand_readonly(
     outcome
 }
 
-// Decodes only the first `output.length` bytes of a compressed Format 330 page
+// Decodes only the first `output.length` bytes of a compressed Format 332 page
 // into `output` using a read-only interval decoder, stopping as soon as
 // `output.length` bytes are produced (no full-page allocation or dictionary).
 public machine decode_prefix_bytes(

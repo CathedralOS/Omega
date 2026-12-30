@@ -471,12 +471,15 @@ pub(crate) fn lower<'a>(
                 else {
                     return Err(LoweringError::ValueTypeMismatch(value));
                 };
-                Ok(KnownScalar::BooleanRuntime(expression))
+                let ScalarType::BooleanBits(width) =
+                    super::scalar_sources::source(value, function, live)?.scalar_type()
+                else {
+                    return Err(LoweringError::ValueTypeMismatch(value));
+                };
+                Ok((value, width, KnownScalar::BooleanRuntime(expression)))
             };
             let known = equal_boolean(
-                *left,
                 operand(*left)?,
-                *right,
                 operand(*right)?,
                 *psi_operation,
                 *result,

@@ -113,7 +113,7 @@ machine encode(
                         false -> 0
                     };
                     |fields|::FieldType::Scalar {
-                        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+                        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8, .. }
                     }
                 },
                 _ -> {
@@ -211,7 +211,7 @@ machine stage(
     field_value.records[3].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
     field_value.records[3].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
     field_value.records[3].header.shape.offset = field_value.writer.offset;
-    let boolean: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. };
+    let boolean: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8, .. };
     |imports|::check(|places|::encode_scalar_type_wire(@mutable field_value.writer, @mutable field_value.bytes[..], boolean) == |codec|::CODEC_OK);
     field_value.records[3].payload_end = field_value.writer.offset;
     |imports|::publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 0);

@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 // Positive and negative twin tests for `PSIDBG\0\0` verification and the
 // semantic verifier wrappers in `psi/verify/semantic_aspects.omg`.
 
@@ -118,9 +120,19 @@ machine copy_prefix(
 machine verify_debug_envelope_via_psiart(
     artifact_bytes: @[u8]
 ) -> u8 {
+    mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
     mutable workspace: |verify|::VerificationState;
     let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    let result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(artifact_bytes, @policy, @mutable workspace);
+    let result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+        artifact_bytes,
+        @policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
+        @mutable workspace
+    );
     transition result {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason),
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> 0u8

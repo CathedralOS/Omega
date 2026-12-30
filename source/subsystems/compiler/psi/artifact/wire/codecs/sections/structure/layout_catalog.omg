@@ -25,7 +25,6 @@ public const TARGET_LAYOUT_ABI_OVERLAY: u16 = 6u16;
 
 public const FIELD_STORAGE_ABSENT: u8 = 0u8;
 public const FIELD_STORAGE_SCALAR_PLAIN: u8 = 1u8;
-public const FIELD_STORAGE_SCALAR_STORED: u8 = 2u8;
 public const FIELD_STORAGE_REPEATED: u8 = 3u8;
 public const FIELD_STORAGE_DIRECT: u8 = 4u8;
 public const FIELD_STORAGE_FRAGMENTED: u8 = 6u8;
@@ -627,7 +626,7 @@ machine record_fields(
                 match {
                     selected.status != |codec|::CODEC_OK || selected.value != application || application == 0 ->
                         RecordFields { valid: false, offset: 0, count: 0 },
-                    tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> RecordFields { valid: true, offset: 0, count: 0 },
+                    tag == |types|::TAG_TARGET_SUM -> RecordFields { valid: true, offset: 0, count: 0 },
                     tag != |types|::TAG_RECORD_TARGET_LAYOUT -> RecordFields { valid: false, offset: 0, count: 0 },
                     _ -> {
                         let offset: u64 = |structural|::record_fields_start(bytes, record);

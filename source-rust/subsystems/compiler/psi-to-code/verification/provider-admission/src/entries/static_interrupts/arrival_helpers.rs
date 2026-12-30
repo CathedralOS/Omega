@@ -1366,7 +1366,6 @@ mod tests {
                         projected_qualifications: Vec::new(),
                     },
                 ),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: Some(vec![terminal_psi::DeclaredResultLifetime {
                     inputs: vec![terminal_psi::BoundaryLifetimeDependency::Referent {
                         argument_index: 0,

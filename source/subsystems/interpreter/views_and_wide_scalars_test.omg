@@ -133,9 +133,9 @@ machine scalar_f32_wire(
 machine scalar_bool_wire(
 ) -> |places|::ScalarTypeWire {
     |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
+        tag: |places|::SCALAR_BOOLEAN_BITS,
         sub_tag: 0u8,
-        width_bits: 0u16,
+        width_bits: 8u16,
         contract_id: 0u64
     }
 }
@@ -361,7 +361,7 @@ machine run_test_borrow_scalar_storage_view_mutable_and_offset_cell_twins(
         qualifications: 0u64,
         ..
     };
-    require_ok(is_cont(|struct_ops|::read_scalar_reference(@mutable r_read1, @semantic[..], @rows[..13], vm, loan1, true, res1)));
+    require_ok(is_cont(|struct_ops|::read_scalar_reference(@mutable r_read1, @semantic[..], @rows[..13], vm, loan1, res1)));
     require_ok(|storage|::frame_get_scalar(vm, 50u64).val.lo == 0x11223344u64);
 
     // Write 0xaabbccdd to high 32 bits through mutable offset scalar reference
@@ -383,7 +383,7 @@ machine run_test_borrow_scalar_storage_view_mutable_and_offset_cell_twins(
         qualifications: 0u64,
         ..
     };
-    require_ok(is_cont(|struct_ops|::read_scalar_reference(@mutable r_read2, @semantic[..], @rows[..13], vm, loan2, true, res2)));
+    require_ok(is_cont(|struct_ops|::read_scalar_reference(@mutable r_read2, @semantic[..], @rows[..13], vm, loan2, res2)));
     require_ok(|storage|::frame_get_scalar(vm, 52u64).val.lo == 0xaabbu64);
 
     // Positive 3: Full-cell mutable u64 <-> @mutable i64 bitcast write (-2i64 -> 0xfffffffffffffffe)
@@ -416,7 +416,7 @@ machine run_test_borrow_scalar_storage_view_mutable_and_offset_cell_twins(
         qualifications: 0u64,
         ..
     };
-    require_ok(is_malformed_code(|struct_ops|::read_scalar_reference(@mutable r_read_wo, @semantic[..], @rows[..13], vm, loan_wo, true, res_f32), 52u8));
+    require_ok(is_malformed_code(|struct_ops|::read_scalar_reference(@mutable r_read_wo, @semantic[..], @rows[..13], vm, loan_wo, res_f32), 52u8));
     // Writing 1.0f32 through write-only scalar reference initializes the underlying u32 cell
     require_ok(|storage|::frame_set_scalar(vm, 55u64, |scalar_values|::float32_val(0x3f800000u32)));
     let store_p4: u64 = encode_referent_store_payload(@mutable writer, @mutable semantic[..], 13u64, 55u64);
@@ -580,7 +580,6 @@ machine run_test_borrow_scalar_storage_view_non_home_backings_twins(
         @rows[..7],
         vm,
         |storage|::frame_get_place(vm, 10u64).binding,
-        true,
         res_u32
     )));
     require_ok(|storage|::frame_get_scalar(vm, 50u64).val.lo == 0x12345678u64);
@@ -622,7 +621,6 @@ machine run_test_borrow_scalar_storage_view_non_home_backings_twins(
         @rows[..7],
         vm,
         |storage|::frame_get_place(vm, 13u64).binding,
-        true,
         res_u16
     )));
     require_ok(|storage|::frame_get_scalar(vm, 52u64).val.lo == 0x1234u64);
@@ -638,7 +636,6 @@ machine run_test_borrow_scalar_storage_view_non_home_backings_twins(
         @rows[..7],
         vm,
         |storage|::frame_get_place(vm, 14u64).binding,
-        true,
         res_u32
     )));
     require_ok(|storage|::frame_get_scalar(vm, 50u64).val.lo == 0x89abcdefu64);
@@ -720,9 +717,6 @@ machine encode_elem_read_op(
     crashes? Trap
 {
     let start: u64 = writer.offset;
-    // ElementViewRead (descriptor mode): 0u64 + descriptor_count=1u32 + StructuralArgument + index_id + len_id + obl_id [+ projected path]
-    require_ok(|wire|::write_u64(writer, semantic, 0u64) == 0u8);
-    require_ok(|wire|::write_u32(writer, semantic, 1u32) == 0u8);
     require_ok(|wire|::write_id(writer, semantic, view_place) == 0u8);
     require_ok(|wire|::write_u8(writer, semantic, |tags|::ACCESS_SHARED_BORROW) == 0u8);
     require_ok(|wire|::write_u32(writer, semantic, 0u32) == 0u8);
@@ -735,7 +729,9 @@ machine encode_elem_read_op(
             require_ok(|wire|::write_u8(writer, semantic, |places|::SEG_FIELD) == 0u8);
             require_ok(|wire|::write_u32(writer, semantic, field_identity) == 0u8);
         },
-        false -> {}
+        false -> {
+            require_ok(|wire|::write_u32(writer, semantic, 0u32) == 0u8);
+        }
     };
     start
 }
@@ -868,11 +864,11 @@ machine run_test_reinterpreted_element_views_non_home_and_composite_twins(
     // Read element 0 -> 0x04030201, element 1 -> 0x08070605
     let rd0: u64 = encode_elem_read_op(@mutable writer, @mutable semantic[..], 10u64, 1u64, 3u64, false, 0u32);
     mutable rr0: |wire|::WireReader = |wire|::WireReader { offset: rd0 };
-    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr0, @semantic[..], @rows[..6], vm, false, true, 50u64, scalar_u32_wire())));
+    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr0, @semantic[..], @rows[..6], vm, true, 50u64, scalar_u32_wire())));
     require_ok(|storage|::frame_get_scalar(vm, 50u64).val.lo == 0x04030201u64);
     let rd1: u64 = encode_elem_read_op(@mutable writer, @mutable semantic[..], 10u64, 2u64, 3u64, false, 0u32);
     mutable rr1: |wire|::WireReader = |wire|::WireReader { offset: rd1 };
-    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr1, @semantic[..], @rows[..6], vm, false, true, 51u64, scalar_u32_wire())));
+    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr1, @semantic[..], @rows[..6], vm, true, 51u64, scalar_u32_wire())));
     require_ok(|storage|::frame_get_scalar(vm, 51u64).val.lo == 0x08070605u64);
 
     // Negative twin 1: Mutable ByteRepresentation over immutable PLACE_BYTES_SEMANTIC fails closed (Malformed 142)
@@ -947,7 +943,7 @@ machine run_test_reinterpreted_element_views_non_home_and_composite_twins(
     // Read view[1].b (field identity 2, bytes [8..10) = 0x4433)
     let rd_rec: u64 = encode_elem_read_op(@mutable writer, @mutable semantic[..], 14u64, 2u64, 3u64, true, 2u32);
     mutable rr_rec: |wire|::WireReader = |wire|::WireReader { offset: rd_rec };
-    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr_rec, @semantic[..], @rows[..6], vm, true, true, 53u64, scalar_u16_wire())));
+    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr_rec, @semantic[..], @rows[..6], vm, true, 53u64, scalar_u16_wire())));
     require_ok(|storage|::frame_get_scalar(vm, 53u64).val.lo == 0x4433u64);
     // Write view[1].a (field identity 1, bytes [6..8)) = 0x7766
     require_ok(|storage|::frame_set_scalar(vm, 54u64, |scalar_values|::normalize_int(|places|::INT_WIRE_UNSIGNED, 16u16, 0x7766u64, 0u64)));
@@ -972,7 +968,7 @@ machine run_test_reinterpreted_element_views_non_home_and_composite_twins(
     )));
     let rd_i8: u64 = encode_elem_read_op(@mutable writer, @mutable semantic[..], 15u64, 1u64, 5u64, false, 0u32);
     mutable rr_i8: |wire|::WireReader = |wire|::WireReader { offset: rd_i8 };
-    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr_i8, @semantic[..], @rows[..6], vm, false, true, 55u64, scalar_i8_wire())));
+    require_ok(is_cont(|elem_ops|::exec_elem_view_read(@mutable rr_i8, @semantic[..], @rows[..6], vm, true, 55u64, scalar_i8_wire())));
     // Byte 0 is 0xaa = -86i8 (two's-complement sign-extended in 128-bit ScalarVal)
     require_ok(|scalar_values|::scalar_to_i64(|storage|::frame_get_scalar(vm, 55u64).val) == -86i64);
 
@@ -996,7 +992,7 @@ machine run_test_reinterpreted_element_views_non_home_and_composite_twins(
     // Negative twin 4: Out-of-bounds element index (index 2 on len 2) fails closed (Malformed 196)
     let rd_oob: u64 = encode_elem_read_op(@mutable writer, @mutable semantic[..], 10u64, 3u64, 3u64, false, 0u32);
     mutable rr_oob: |wire|::WireReader = |wire|::WireReader { offset: rd_oob };
-    require_ok(is_malformed_code(|elem_ops|::exec_elem_view_read(@mutable rr_oob, @semantic[..], @rows[..6], vm, false, true, 56u64, scalar_u32_wire()), 196u8));
+    require_ok(is_malformed_code(|elem_ops|::exec_elem_view_read(@mutable rr_oob, @semantic[..], @rows[..6], vm, true, 56u64, scalar_u32_wire()), 196u8));
 
     // Negative twin 5: Writing into read-only PLACE_BYTES_SEMANTIC reinterpreted view fails closed (Malformed)
     let wr_ro: u64 = encode_elem_write_op(@mutable writer, @mutable semantic[..], 10u64, false, 0u32, 1u64, 52u64, 3u64);

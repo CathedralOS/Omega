@@ -1,4 +1,3 @@
-use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/records/record_requirements.omg as requirements;
@@ -325,12 +324,12 @@ public machine runtime_projection(
     identity: bool8
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
-    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected;
     mutable index: |scalar|::RuntimeIndex;
     let form: IndexForm = select_axes(projection, last, field, identity, @mutable index);
     let outcome: bool8 = match {
         form in IndexForm::Invalid || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
-        !store && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> false,
+        !store && !(operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             let primitive: bool8 = projection.len == 0 && form in IndexForm::Element;
@@ -351,7 +350,7 @@ public machine runtime_projection(
                 false -> |field_layout|::local_field_type(layout, place, position)
             };
             let first: u64 = home.first +| position;
-            let restricted: bool8 = operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+            let restricted: bool8 = store && bytes.length > 8u64 && reader.offset < bytes.length - 8u64 && bytes[reader.offset + 8u64] == 1u8;
             let receiving: u8 = match restricted && form in IndexForm::Element && place <= layout.first.length && home.first == layout.first[place - 1] as u64
                     && first < layout.field_keys.length {
                 true -> layout.field_keys[first].byte_predicates,
@@ -397,7 +396,7 @@ public machine read_scalar_projection(
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
     rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
-    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+    let store: bool8 = (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected);
     let observe: bool8 = |scalar|::storage_observation(operation.kind);
     let address: bool8 = operation.kind == |structural|::OP_STORAGE_ADDRESS;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
@@ -412,7 +411,7 @@ public machine read_scalar_projection(
             };
             access.status == |err|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW && |scalar|::same_type(operation.result.scalar_type, expected)
         },
-        false -> store || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        false -> store || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected)
     };
     mutable path: |local_records|::FieldPath;
     mutable projection: |places|::StructuralPathList;
@@ -498,7 +497,8 @@ public machine read_scalar_projection(
                 true -> {
                     match store {
                         true -> {
-                            operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+                            operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+                            operation.projected = true;
                         },
                         false -> {}
                     };

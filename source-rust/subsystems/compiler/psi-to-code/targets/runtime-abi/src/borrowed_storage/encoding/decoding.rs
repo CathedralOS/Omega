@@ -9,15 +9,13 @@ pub(super) fn decode(
 ) -> Result<NativeBorrowedStorageLayouts, BorrowedStorageEncodingError> {
     let mut cursor = Cursor { bytes };
     let roster_error = |reason| BorrowedStorageEncodingError { layout: 0, reason };
-    let explicit_widths = match cursor.take(ORDINARY.len()).map_err(roster_error)? {
-        header if header == ORDINARY => false,
-        header if header == EXPLICIT_TAG_WIDTHS => true,
-        _ => return Err(roster_error("unknown layout encoding")),
-    };
+    if cursor.take(LAYOUT_DOMAIN.len()).map_err(roster_error)? != LAYOUT_DOMAIN {
+        return Err(roster_error("unknown layout encoding"));
+    }
     let mut layout_index = 0;
     let layouts = cursor
         .list(38, |cursor| {
-            let layout = decode_layout(cursor, explicit_widths)?;
+            let layout = decode_layout(cursor)?;
             layout_index += 1;
             Ok(layout)
         })
@@ -28,9 +26,7 @@ pub(super) fn decode(
     if !cursor.bytes.is_empty() {
         return Err(roster_error("trailing layout bytes"));
     }
-    // Re-sealing enforces every geometric and uniqueness invariant, and comparing
-    // canonical bytes rejects noncanonical inputs (such as a v2 header when all
-    // discriminator tags are 4 bytes).
+    // Check geometry and uniqueness, then require the canonical encoding.
     let sealed = NativeBorrowedStorageLayouts::seal(layouts)?;
     if sealed.canonical_bytes() != bytes {
         return Err(roster_error("noncanonical layout encoding"));
@@ -130,9 +126,8 @@ impl<'a> Cursor<'a> {
 
     fn scalar(&mut self) -> Result<ScalarType, &'static str> {
         match self.byte()? {
-            1 => Ok(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            )),
+            5 => ScalarType::boolean_storage_type(u64::from(u16::from_le_bytes(self.array()?)))
+                .ok_or("invalid Boolean width"),
             2 => {
                 let carrier = self.byte()?;
                 let sign = match self.byte()? {
@@ -161,14 +156,11 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn decode_layout(
-    cursor: &mut Cursor<'_>,
-    explicit_widths: bool,
-) -> Result<NativeBorrowedStorageLayout, &'static str> {
+fn decode_layout(cursor: &mut Cursor<'_>) -> Result<NativeBorrowedStorageLayout, &'static str> {
     let structural_type = cursor.id(StructuralTypeId::new)?;
     let byte_size = cursor.u32()?;
     let alignment = u16::from_le_bytes(cursor.array()?);
-    let fields = cursor.list(22, |cursor| {
+    let fields = cursor.list(24, |cursor| {
         Ok((
             cursor.path()?,
             cursor.repetitions()?,
@@ -177,12 +169,12 @@ fn decode_layout(
             cursor.scalar()?,
         ))
     })?;
-    let discriminators = cursor.list(36, |cursor| {
+    let discriminators = cursor.list(37, |cursor| {
         let path = cursor.path()?;
         let repeats = cursor.repetitions()?;
         let owner = cursor.id(StructuralTypeId::new)?;
         let offset = cursor.u32()?;
-        let width = if explicit_widths { cursor.byte()? } else { 4 };
+        let width = cursor.byte()?;
         if !(1..=8).contains(&width) {
             return Err("invalid discriminator width");
         }

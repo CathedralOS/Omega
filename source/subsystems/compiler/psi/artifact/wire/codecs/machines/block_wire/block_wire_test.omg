@@ -21,22 +21,42 @@ machine assert_true(
     }
 }
 
+machine check_operation_tags(
+    assigned: @[u8],
+    tag: u64,
+    index: u64
+)
+    requires tag <= 256 && index <= assigned.length
+    terminates by 256 - tag
+    crashes? Trap
+{
+    let expected: bool8 = index < assigned.length && assigned[index] as u64 == tag;
+    match tag < 256 {
+        true -> assert_true(|block_wire|::is_assigned_operation_tag(tag as u8) == expected),
+        false -> assert_true(index == assigned.length)
+    };
+    transition {
+        tag == 256 -> {},
+        expected -> check_operation_tags(assigned, tag + 1, index + 1),
+        _ -> check_operation_tags(assigned, tag + 1, index)
+    }
+}
+
 public machine test_operation_prefix_and_opcode_catalog()
     satisfies BlockWireTests::run
     crashes? Trap
 {
     mutable buffer: [u8; 64];
 
-    // Assigned vs unassigned opcodes (tags 71 and 72 explicitly rejected).
-    assert_true(|block_wire|::is_assigned_operation_tag(1u8));
-    assert_true(|block_wire|::is_assigned_operation_tag(125u8));
-    assert_true(|block_wire|::is_assigned_operation_tag(157u8));
-    assert_true(!|block_wire|::is_assigned_operation_tag(0u8));
-    assert_true(!|block_wire|::is_assigned_operation_tag(71u8));
-    assert_true(!|block_wire|::is_assigned_operation_tag(72u8));
-    assert_true(|block_wire|::is_assigned_operation_tag(|block_wire|::OP_BORROW_AT_BOUNDED_SLICE));
-    assert_true(|block_wire|::is_assigned_operation_tag(|block_wire|::OP_CPU_SUPPORTS));
-    assert_true(!|block_wire|::is_assigned_operation_tag(160u8));
+    assert_true(|block_wire|::OP_ELEMENT_VIEW_READ == 160u8);
+    // The Rust specification test checks this list against encoding.md.
+    let assigned: [u8; 117] = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 37, 40, 42, 43, 44,
+        45, 46, 47, 58, 59, 60, 62, 64, 65, 66, 68, 69, 70, 77, 78, 79, 83, 84, 85, 86, 91, 93, 94, 95, 96, 97, 98, 99, 100, 101, 103, 104, 105, 107, 112, 113,
+        114, 115, 117, 119, 120, 121, 122, 123, 124, 125, 127, 128, 129, 130, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
+        148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 160
+    ];
+    check_operation_tags(@assigned[..], 0, 0);
 
     // OperationRow prefix with static reach binding and required contract round-trips.
     let pref: |block_wire|::OperationPrefix = |block_wire|::OperationPrefix {
@@ -160,9 +180,6 @@ public machine test_paired_opcodes_transform_payload_and_block_header()
 {
     mutable buffer: [u8; 64];
 
-    // Paired optional-obligation opcodes.
-    assert_true(|block_wire|::select_paired_opcode(|block_wire|::OP_SCALAR_FIELD_STORE_PLAIN, |block_wire|::OP_SCALAR_FIELD_STORE_RANGED, false) == 46u8);
-    assert_true(|block_wire|::select_paired_opcode(|block_wire|::OP_SCALAR_FIELD_STORE_PLAIN, |block_wire|::OP_SCALAR_FIELD_STORE_RANGED, true) == 75u8);
     _ = |block_wire|::write_u64_le(@mutable buffer[..], 0u64, 55u64);
     let p_ok: |block_wire|::PairedObligationResult = |block_wire|::decode_paired_tail_obligation(@buffer[..], 0u64, true);
     assert_true(p_ok.code == |block_wire|::OK && p_ok.has_obligation && p_ok.obligation_id == 55u64 && p_ok.offset == 8u64);
@@ -244,7 +261,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
         structural_type: 10u64,
         multiplicity: |tags|::MULTIPLICITY_AFFINE
     };
-    // 1 tag + 37 base + 16 (1 est) + (8 claim + 4 len + 1 seg + 4 field_idx = 17) = 71 bytes.
+    // 1 tag + 37 base + 12 (1 est: 8 domain + 4 route) + (8 claim + 4 len + 1 seg + 4 field_idx = 17) = 67 bytes.
     let wr: |block_wire|::WireCursor = |block_wire|::encode_structural_operation_result(
         @mutable buffer[..],
         wp.offset,
@@ -255,7 +272,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
         @ests[..],
         @claims[..]
     );
-    assert_true(wr.code == |block_wire|::OK && wr.offset == 126u64 && buffer[55u64] == |block_wire|::TAG_OP_RESULT_STRUCTURAL);
+    assert_true(wr.code == |block_wire|::OK && wr.offset == 122u64 && buffer[55u64] == |block_wire|::TAG_OP_RESULT_STRUCTURAL);
 
     // 3. Negative twins: invalid multiplicity/access, zero ID, forbidden AllElements in claim path, truncated buffer.
     let bad_access: |block_wire|::BlockStructuralParamHeader = |block_wire|::BlockStructuralParamHeader {

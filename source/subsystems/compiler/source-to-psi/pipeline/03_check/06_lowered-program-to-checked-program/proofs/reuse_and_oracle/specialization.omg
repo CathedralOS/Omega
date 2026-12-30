@@ -107,7 +107,7 @@ machine match_structural_type_parameter(
                         false ->
                             |model|::TypeArgument {
                                 kind: |model|::TYPE_ARG_STRUCTURAL,
-                                scalar_type: |terms_and_equality|::scalar_type_boolean(),
+                                scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
                                 has_storage: true,
                                 storage_type_id: mine.type_id
                             }
@@ -480,7 +480,7 @@ public machine instantiation_unify_proposition_slice(
                     let policy: |model|::TransportPolicy = |model|::TransportPolicy {
                         mode: |model|::TRANSPORT_MODE_INSTANTIATION,
                         override_scalar_type: false,
-                        forced_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+                        forced_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
                         assumption_index_offset: 0u64,
                         axiom_index_offset: 0u64,
                         witness_formal_count: 0u64,
@@ -1677,8 +1677,8 @@ machine closed_scalars_matches_symbol_step(
                 && !candidate.is_value && |terms_and_equality|::scalar_types_equal(candidate.scalar_type, after.scalar_type) && |terms_and_equality|::integer_literals_equal(
                 candidate.integer_value,
                 after.integer_value
-            )) || (after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_BOOLEAN && !candidate.is_value && candidate.scalar_type.kind == |model|::SCALAR_KIND_BOOLEAN
-                && candidate.boolean_value == after.boolean_value);
+            )) || (after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_BOOLEAN && !candidate.is_value && candidate.scalar_type.kind == |model|::SCALAR_KIND_BOOLEAN_BITS
+                && candidate.scalar_type.fixed_bits >= 1u64 && candidate.scalar_type.fixed_bits <= |model|::MAXIMUM_FIXED_INTEGER_WIDTH && candidate.boolean_value == after.boolean_value);
             match symbol_matches && operand_matches {
                 true -> true,
                 false -> closed_scalars_matches_symbol_step(closed_scalars, symbol_id, after, scalar_index + 1u64)

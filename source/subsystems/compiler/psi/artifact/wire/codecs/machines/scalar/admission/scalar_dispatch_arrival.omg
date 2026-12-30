@@ -190,13 +190,12 @@ machine checked_sites(
                     operations.length *| 2 +| 1,
                 runtime.value != 0 && runtime_obligation == 0 -> operations.length *| 2 +| 1,
                 (runtime.outer_value != 0) != (runtime_outer_obligation != 0) -> operations.length *| 2 +| 1,
-                scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && (scalar_operation.store_obligation != 0) != (scalar_operation.store_predicates != 0) ->
+                !scalar_operation.has_range_obligation && (scalar_operation.store_obligation != 0) != (scalar_operation.store_predicates != 0) ->
                     operations.length *| 2 +| 1,
-                scalar_operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && scalar_operation.store_obligation == 0 ->
+                scalar_operation.has_range_obligation && scalar_operation.store_obligation == 0 -> operations.length *| 2 +| 1,
+                scalar_operation.store_obligation != 0 && (scalar_operation.obligation != 0 || (scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !(scalar_operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && scalar_operation.projected))) ->
                     operations.length *| 2 +| 1,
-                scalar_operation.store_obligation != 0 && (scalar_operation.obligation != 0 || (scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && scalar_operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)) ->
-                    operations.length *| 2 +| 1,
-                scalar_operation.obligation != 0 && !|leaf_checks|::native_checked_integer(scalar_operation.kind) && scalar_operation.kind != |blocks|::OP_ATOMIC_ACCESS_RESTRICTED ->
+                scalar_operation.obligation != 0 && !|leaf_checks|::native_checked_integer(scalar_operation.kind) && scalar_operation.kind != |blocks|::OP_ATOMIC_ACCESS ->
                     operations.length *| 2 +| 1,
                 primary != 0 && has_prior_obligation(runtime_index_pool, runtime_indices, operations, index, primary) -> operations.length *| 2 +| 1,
                 runtime_obligation != 0 && (runtime_obligation == primary || has_prior_obligation(runtime_index_pool, runtime_indices, operations, index, runtime_obligation)) ->
@@ -1257,7 +1256,7 @@ machine view_source(
                 // Element writes modify the referent, never its descriptor.
                 operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE || operation.kind == |structural|::OP_BYTE_SEQUENCE_WRITE || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
                     place,
-                operation.left != 0 && operation.left != place && (operation.kind == |structural|::OP_RELEASE_REFERENCE || operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || operation.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) ->
+                operation.left != 0 && operation.left != place && (operation.kind == |structural|::OP_RELEASE_REFERENCE || operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || operation.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) ->
                     place,
                 |range_evidence|::unchanged_in_place(table, record_rows, runtime_indices, record_results, operations, end - 1, end, place, 1) -> place,
                 _ -> 0

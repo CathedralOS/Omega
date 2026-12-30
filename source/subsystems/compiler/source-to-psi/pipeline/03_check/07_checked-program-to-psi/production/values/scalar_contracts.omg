@@ -1,4 +1,7 @@
 use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/block_state.omg;
+use production/storage_types.omg as storage;
+use {lowered_program_names}/lowered_types.omg as types;
 use production/publication/values/value_bindings.omg;
 use production/machines/machine_order.omg;
 // Translate Stage 05/06 scalar parameter entry ranges, parameter comparisons,
@@ -928,7 +931,7 @@ machine op_in_codec_guarantee_fragment(
         // A forward call can supply interval evidence only if its own
         // edges are representable. The codec still checks the entire
         // call graph and rejects circular or unsatisfied evidence.
-        operation.kind == |scalar|::SCALAR_CALL -> {
+        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) -> {
             let callee: u64 = |machine_order|::original(numbering, operation.callee);
             match {
                 operation.callee != 0 && operation.callee <= input.machines.length && input.machines[operation.callee - 1].block_count != 0 ->
@@ -946,7 +949,8 @@ machine op_in_codec_guarantee_fragment(
                         |ranges|::StructuralRule::Unsupported ->
                             struct_tag == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || struct_tag == |structural|::OP_SCALAR_STRUCTURAL_FIELD
                                 || struct_tag == |structural|::OP_BYTE_SEQUENCE_LENGTH || struct_tag == |structural|::OP_BYTE_SEQUENCE_READ || struct_tag == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
-                                || struct_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR || struct_tag == |structural|::OP_CALL_STRUCTURAL || struct_tag == |structural|::OP_INTEGER_BIT_OP,
+                                || (struct_tag == |structural|::OP_DIRECT_CALL && (input.struct_ops[operation.constant].call_kind == |scalar|::CALL_STRUCTURAL_SCALAR
+                                || input.struct_ops[operation.constant].call_kind == |scalar|::CALL_STRUCTURAL)) || struct_tag == |structural|::OP_INTEGER_BIT_OP,
                         |ranges|::StructuralRule::Remainder -> !positive_lower,
                         |ranges|::StructuralRule::Add -> true,
                         |ranges|::StructuralRule::Subtract -> true,
@@ -1151,7 +1155,8 @@ machine boolean_result(
                     match {
                         producer.result.id != result || !|scalar|::is_boolean(producer.result.scalar_type) -> false,
                         producer.kind == |scalar|::BOOLEAN_CONSTANT -> producer.constant == expected,
-                        producer.kind != |scalar|::SCALAR_CALL || callee == 0 || called_slot >= machine_slot -> false,
+                        !(producer.kind == |scalar|::DIRECT_CALL && producer.call_kind != |scalar|::CALL_UNIT) || callee == 0 || called_slot >= machine_slot ->
+                            false,
                         called_slot >= program.machine_meta.length || called_slot >= program.machine_meta.length -> false,
                         !(|lowered_program|::guarantee_at(program, called_slot) in |lowered_program|::ScalarGuarantee::Other) -> false,
                         _ ->
@@ -1545,11 +1550,10 @@ machine direct_call_graph_reaches(
             false -> {
                 let operation: |scalar|::ScalarOperation = input.ops[slot];
                 let callee_id: u64 = match {
-                    operation.kind == |scalar|::SCALAR_CALL || operation.kind == |scalar|::UNIT_CALL -> operation.callee,
+                    operation.kind == |scalar|::DIRECT_CALL -> operation.callee,
                     operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
                         let struct_op: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
-                        match struct_op.op_tag == |structural|::OP_CALL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_UNIT || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL
-                                || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS {
+                        match struct_op.op_tag == |structural|::OP_DIRECT_CALL {
                             true -> struct_op.id_a,
                             false -> 0u64
                         }
@@ -1994,7 +1998,7 @@ machine eval_block_ops_exact(
                     let computed: |ranges|::ScalarInterval = match {
                         operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
                             let struct_op: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
-                            match struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR {
+                            match (struct_op.op_tag == |structural|::OP_DIRECT_CALL && struct_op.call_kind == |scalar|::CALL_STRUCTURAL_SCALAR) {
                                 true ->
                                     eval_callee_interval(
                                         input,
@@ -2022,7 +2026,7 @@ machine eval_block_ops_exact(
                                 }
                             }
                         },
-                        operation.kind == |scalar|::SCALAR_CALL ->
+                        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) ->
                             eval_callee_interval(
                                 input,
                                 bfs_visited,
@@ -3647,6 +3651,48 @@ public machine declare_place_requirements(
     outcome
 }
 
+// DomainTest has no owner or type of its own. The checked machine indexes
+// both the contract span and its carrier, even when publication reorders it.
+machine valid_result_exclusions(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    machine_slot: u64,
+    spec: |codec|::PublishedMachineSpec,
+    published_id: u64,
+    result_id: u64,
+    carrier: |scalar|::ScalarType,
+    first: u64,
+    count: u64
+) -> bool8 {
+    let type_id: u32 = |lowered_program|::machines_at(program, machine_slot).return_type;
+    let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
+    let tests: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(program);
+    verdict.initialized && |block_state|::checked_wave(program, verdict) && !|checked|::has_sparse_overflow(verdict) && machine_slot >= (program.wave_start as u64)
+        && machine_slot < program.machines.length && spec.id == published_id && result_id != 0u64 && spec.result.id == result_id && |scalar|::same_type(
+        spec.result.scalar_type,
+        carrier
+    ) && range.valid && type_id != |types|::TYPE_UNTYPED_INT && |storage|::unwrap_policy_integer(@program.types, type_id) == type_id && |scalar|::same_type(
+        |storage|::scalar_type_for_type_id(@program.types, type_id),
+        carrier
+    ) && first < tests.length && count <= tests.length - first && valid_tests(tests, first, count, range)
+
+    machine valid_tests(
+        tests: @[|lowered_program|::DomainTest],
+        first: u64,
+        remaining: u64,
+        range: |facts|::CarrierRange
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            first >= tests.length || remaining == 0u64 -> false,
+            tests[first].choice_group != 0u64 || tests[first].value < range.minimum || tests[first].value > range.maximum -> false,
+            remaining == 1u64 -> true,
+            _ -> valid_tests(tests, first + 1u64, remaining - 1u64, range)
+        }
+    }
+}
+
 public machine emit(
     numbering: |machine_order|::Numbering,
     program: @|lowered_program|::LoweredProgram,
@@ -3673,7 +3719,27 @@ public machine emit(
     let first_ens: u64 = input.contract_ensure_count;
     let destination: u64 = |machine_order|::published(numbering, machine_slot +| 1) -| 1;
     let span_fits_u32: bool8 = first_extension <= 4294967295u64 && block_ext_count <= 4294967295u64 && first_place <= 4294967295u64 && place_count <= 4294967295u64;
-    let outcome: EmittedContract = match machine_slot >= program.machine_meta.length || destination >= input.machines.length || !span_fits_u32 {
+    let contract: |lowered_program|::MachineContractRow = |lowered_program|::machine_meta_at(program, machine_slot);
+    let stage06_proved: bool8 = machine_slot < verdict.checked_machine_count as u64 && verdict.unproved_obligations == 0u64 && !contract.residual_ensures;
+    // Validate every exclusion before emitting any independently encodable clause.
+    let exclusions_ok: bool8 = match contract.result_exclusion_count == 0u64 {
+        true -> contract.first_result_exclusion == 0u64,
+        false ->
+            stage06_proved && (contract.guarantee in |lowered_program|::ScalarGuarantee::Other || contract.guarantee in |lowered_program|::ScalarGuarantee::Relation)
+                && destination < input.machines.length && valid_result_exclusions(
+                program,
+                verdict,
+                machine_slot,
+                input.machines[destination],
+                destination +| 1u64,
+                declared_result_id,
+                return_scalar_type,
+                contract.first_result_exclusion,
+                contract.result_exclusion_count
+            )
+    };
+    let outcome: EmittedContract = match machine_slot >= program.machine_meta.length || destination >= input.machines.length || !span_fits_u32
+            || !exclusions_ok {
         true -> invalid,
         false -> {
             mutable candidate_spec: |codec|::PublishedMachineSpec = input.machines[destination];
@@ -3686,12 +3752,8 @@ public machine emit(
             candidate_spec.structural_place_count = place_count as u32;
             let first_requirement: u64 = candidate_spec.first_contract_require as u64;
             let requirement_count: u64 = candidate_spec.contract_require_count as u64;
-            let clause: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, machine_slot);
-            let interval: |lowered_program|::EntryRange = |lowered_program|::result_range_at(program, machine_slot);
-            let stage06_proved: bool8 = machine_slot < verdict.checked_machine_count as u64 && verdict.unproved_obligations == 0u64 && !|lowered_program|::residual_ensures_at(
-                program,
-                machine_slot
-            );
+            let clause: |lowered_program|::ScalarGuarantee = contract.guarantee;
+            let interval: |lowered_program|::EntryRange = contract.result_range;
             let integer_result: bool8 = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
             match clause {
                 // A literal false postcondition is represented by
@@ -4075,7 +4137,7 @@ machine has_result_case_disjunction(
 // Covers Stage-06-proved postcondition classes that the scalar `ScalarContractProp`
 // wire format cannot encode directly (binary equations, boolean/const-set guards,
 // sum bounds, guarded equalities, parameter-vs-parameter comparisons, embed equations,
-// field bounds/identities, and variant exclusions/disjunctions).
+// field bounds/identities, validated scalar exclusions and variant exclusions/disjunctions).
 machine has_non_wire_stage06_postcondition(
     program: @|lowered_program|::LoweredProgram,
     machine_slot: u64
@@ -4085,20 +4147,21 @@ machine has_non_wire_stage06_postcondition(
         true -> (machine_slot + 1u64) as u32,
         false -> 0u32
     };
-    |lowered_program|::result_binary_at(program, machine_slot).left != 0 || |lowered_program|::result_embedding_at(program, machine_slot) != 0u32
-        || has_valid_deref_ensure(program, machine_slot) || has_result_bool_guard(program, machine_slot, 0u64) || has_result_sum_bound(
+    |lowered_program|::machine_meta_at(program, machine_slot).result_exclusion_count != 0u64 || |lowered_program|::result_binary_at(program, machine_slot).left != 0
+        || |lowered_program|::result_embedding_at(program, machine_slot) != 0u32 || has_valid_deref_ensure(program, machine_slot) || has_result_bool_guard(
         program,
         machine_slot,
         0u64
-    ) || has_result_guarded_equality(program, machine_slot, 0u64) || has_ensures_comparison(program, machine_slot, 0u64) || (has_machine_id && has_ensures_guard(
-        program,
-        machine_id,
-        0u64
-    )) || (has_machine_id && has_embed_equation_ensure(program, machine_id, 0u64)) || has_ensures_field_bound(program, machine_slot, 0u64) || has_result_field_identity(
+    ) || has_result_sum_bound(program, machine_slot, 0u64) || has_result_guarded_equality(program, machine_slot, 0u64) || has_ensures_comparison(
         program,
         machine_slot,
         0u64
-    ) || has_result_excluded_variant(program, machine_slot, 0u64) || has_result_case_disjunction(program, machine_slot, 0u64)
+    ) || (has_machine_id && has_ensures_guard(program, machine_id, 0u64)) || (has_machine_id && has_embed_equation_ensure(program, machine_id, 0u64))
+        || has_ensures_field_bound(program, machine_slot, 0u64) || has_result_field_identity(program, machine_slot, 0u64) || has_result_excluded_variant(
+        program,
+        machine_slot,
+        0u64
+    ) || has_result_case_disjunction(program, machine_slot, 0u64)
 
     machine has_valid_deref_ensure(
         program: @|lowered_program|::LoweredProgram,

@@ -111,14 +111,14 @@ pub(crate) fn declarations(
 }
 
 pub(crate) fn check_envelope(
-    module: &terminal_psi::TerminalModule,
+    services: &crate::ceilings::ServiceIndex<'_>,
     site: impl Into<RefusalSite>,
     envelope: &StaticCallableEnvelope,
     signature: Option<&Signature>,
 ) -> Checked<()> {
     let site = site.into();
     if let StaticServiceCeiling::Closed(row) = &envelope.service_reach {
-        crate::ceilings::well_formed_reach(module, site, row)?;
+        crate::ceilings::service_row(services, site, row, true)?;
     }
     if envelope
         .invocations
@@ -143,11 +143,7 @@ pub(crate) fn check_envelope(
     for invocation in &envelope.invocations {
         match invocation {
             terminal_psi::TerminalCallableInvocation::Service(service)
-                if module
-                    .interfaces
-                    .services
-                    .iter()
-                    .all(|declaration| declaration.id != *service) =>
+                if services.get(*service).is_none() =>
             {
                 return Err(fault(
                     site,
@@ -202,7 +198,8 @@ pub(crate) fn check_envelope(
                     "static termination premises contain duplicates",
                 ));
             }
-            if !module
+            if !services
+                .module
                 .types
                 .structural_domains
                 .iter()
@@ -250,6 +247,7 @@ pub(crate) fn requirement_declarations(
     elaboration: &Elaboration,
 ) -> Checked<IdTable<MachineId, Option<&StaticRequirementSchema>>> {
     let module = &elaboration.module;
+    let services = crate::ceilings::ServiceIndex::new(module);
     let mut declarations = elaboration.requirement_ceilings.map(|_, _| None);
     for schema in &elaboration.static_schemas {
         for declaration in &schema.requirements {
@@ -286,7 +284,7 @@ pub(crate) fn requirement_declarations(
             let signature = declaration.signature.as_ref().ok_or_else(|| {
                 fault(id, "abstract requirement instance has no source signature")
             })?;
-            check_envelope(module, id, &declaration.envelope, Some(signature))?;
+            check_envelope(&services, id, &declaration.envelope, Some(signature))?;
             let differs = [
                 (
                     "abstract requirement has a different source declaration",
@@ -1071,6 +1069,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         return Ok(());
     }
     let module = &elaboration.module;
+    let services = crate::ceilings::ServiceIndex::new(module);
     let mut bound = SmallKeySet::default();
     let generic_binders = SmallKeySet::from_slice(&elaboration.generic_binders);
     let mut requirement_machines = arena::IdSet::new();
@@ -1162,7 +1161,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
             // A template requirement's open signature is checked once in its
             // own generic check form; here it contributes only its envelope.
             let Some(signature) = &requirement.signature else {
-                check_envelope(module, site, &requirement.envelope, None)?;
+                check_envelope(&services, site, &requirement.envelope, None)?;
                 continue;
             };
             let context = schema_context(module, site, signature, requirement.abstract_types)?;
@@ -1185,7 +1184,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                     }
                 }
             }
-            check_envelope(module, site, &requirement.envelope, Some(signature))?;
+            check_envelope(&services, site, &requirement.envelope, Some(signature))?;
         }
     }
     // Retain the precise source application for generic callback questions.
@@ -1243,7 +1242,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                 "static conformance lost its exact applied declaration identity",
             ));
         }
-        check_envelope(module, site, &question.envelope, None)?;
+        check_envelope(&services, site, &question.envelope, None)?;
         let (supplied, operations) = match question.implementation {
             StaticImplementation::Machine(id) => {
                 let body = module
@@ -2040,7 +2039,13 @@ mod provider_order_tests {
                 premises: Vec::new(),
             },
         };
-        check_envelope(&module, RefusalSite::Program, &clean, None).unwrap();
+        check_envelope(
+            &crate::ceilings::ServiceIndex::new(&module),
+            RefusalSite::Program,
+            &clean,
+            None,
+        )
+        .unwrap();
 
         // Static progress premises with an unknown domain fail closed.
         let with_unknown_domain = StaticCallableEnvelope {
@@ -2053,8 +2058,13 @@ mod provider_order_tests {
             },
             ..clean.clone()
         };
-        let refused =
-            check_envelope(&module, RefusalSite::Program, &with_unknown_domain, None).unwrap_err();
+        let refused = check_envelope(
+            &crate::ceilings::ServiceIndex::new(&module),
+            RefusalSite::Program,
+            &with_unknown_domain,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
             refused.detail.as_ref(),
@@ -2080,7 +2090,7 @@ mod provider_order_tests {
             },
         );
         check_envelope(
-            &module_with_domain,
+            &crate::ceilings::ServiceIndex::new(&module_with_domain),
             RefusalSite::Program,
             &with_unknown_domain,
             None,
@@ -2104,7 +2114,7 @@ mod provider_order_tests {
             ..clean.clone()
         };
         let refused = check_envelope(
-            &module_with_domain,
+            &crate::ceilings::ServiceIndex::new(&module_with_domain),
             RefusalSite::Program,
             &duplicate_premise,
             None,
@@ -2124,7 +2134,13 @@ mod provider_order_tests {
             ],
             ..clean
         };
-        let refused = check_envelope(&module, RefusalSite::Program, &duplicate, None).unwrap_err();
+        let refused = check_envelope(
+            &crate::ceilings::ServiceIndex::new(&module),
+            RefusalSite::Program,
+            &duplicate,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     }
 
@@ -2243,10 +2259,14 @@ mod provider_order_tests {
         );
         let place_prop = |place: u64| {
             Proposition::Equal(
-                ScalarTerm::boolean_field(
-                    PlaceId::new(place).unwrap(),
-                    StructuralFieldId::new(1).unwrap(),
-                ),
+                ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: PlaceId::new(place).unwrap(),
+                    path: vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                        StructuralFieldId::new(1).unwrap(),
+                    )],
+                    width: semantic_vocabulary::BooleanWidth::BYTE,
+                },
                 ScalarTerm::Boolean(true),
             )
         };

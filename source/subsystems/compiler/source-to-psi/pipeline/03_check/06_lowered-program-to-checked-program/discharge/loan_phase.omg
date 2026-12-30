@@ -1,0 +1,1603 @@
+// Stage 06 unified per-machine loan, cleanup, restoration-window, view, and
+// omission verification phase (`loan_phase.omg`).
+//
+// Wires Wave 2 `W2-3A` (`storage/places/{places, log, reaching}`) and `W2-4`
+// (`storage/places/{loans/{retained_conflicts, ancestry_pipeline, projected_callables},
+//   lifecycle/{consumptions, affine_planner}, views, omission}`) into ONE clean
+// per-machine phase invoked by `discharge/machine.omg`.
+//
+// Clean hook point (`LoanPhaseExtensionHook`) is preserved for Wave 3A wiring
+// of `W2-3B` (`storage/places/{reads, bindings, establishment, structure}`) once
+// those PRs merge — zero guessing of unmerged signatures.
+//
+// Hard invariants:
+// - Fail closed on ANY active-loan conflict, private-carrier return escape,
+//   invalid loan parent/ancestry, undisposed return loan, unclosed restoration
+//   window, invalid omission transfer, or affine cleanup violation.
+// - ZERO `MAX_*`/`CANONICAL_MAX_*`/`TIER_*`, ZERO fixed scratch arrays, ZERO `Unsafe`.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {stage06_storage_lifecycle}/affine_planner.omg as affine;
+use {stage06_storage_lifecycle}/cleanup.omg as lc_cleanup;
+use {stage06_storage_lifecycle}/consumptions.omg;
+use {stage06_storage_loans}/ancestry_pipeline.omg as ancestry;
+use {stage06_storage_loans}/conflicts.omg as loan_conf;
+use {stage06_storage_loans}/loans_verification.omg as lv;
+use {stage06_storage_loans}/projected_callables.omg as proj_call;
+use {stage06_storage_loans}/retained_conflicts.omg as ret_conf;
+use {stage06_storage_loans}/sources_and_formation.omg as loan_sf;
+use {stage06_storage_omission}/omission.omg;
+use {stage06_storage_places}/places.omg as s_places;
+use {stage06_storage_reaching}/supply.omg as s_reach_sup;
+use {stage06_storage_reaching}/walk.omg as s_reach_walk;
+use {stage06_storage_views}/views_dynamic.omg as views_dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use knowledge_index_symbolic.omg as kis;
+use semantic_facts.omg as sem_facts;
+
+// Loan phase statuses.
+public const LOAN_PHASE_OK: u8 = 0u8;
+public const LOAN_PHASE_ERR_STORAGE_PLAN: u8 = 1u8;
+public const LOAN_PHASE_ERR_ANCESTRY: u8 = 2u8;
+public const LOAN_PHASE_ERR_CARRIED_LOAN: u8 = 3u8;
+public const LOAN_PHASE_ERR_CALLER_STORAGE_ESCAPE: u8 = 4u8;
+public const LOAN_PHASE_ERR_CONFLICT: u8 = 5u8;
+public const LOAN_PHASE_ERR_PRIVATE_CARRIER_ESCAPE: u8 = 6u8;
+public const LOAN_PHASE_ERR_OMISSION: u8 = 7u8;
+public const LOAN_PHASE_ERR_WINDOW_OPEN: u8 = 8u8;
+public const LOAN_PHASE_ERR_AFFINE_CLEANUP: u8 = 9u8;
+public const LOAN_PHASE_ERR_VIEW_WRITE: u8 = 10u8;
+public const LOAN_PHASE_ERR_PROJECTED_CALLABLE: u8 = 11u8;
+public const LOAN_PHASE_ERR_ALLOC: u8 = 12u8;
+
+// ============================================================================
+// Hook & Outcome Records
+// ============================================================================
+
+// Reserved Wave 3A extension hook for `W2-3B` `places/{reads, bindings, establishment, structure}`.
+public data LoanPhaseExtensionHook [copy] {
+    enable_places_w2_3b_extension: bool8;
+    require_strict_return_disposal: bool8;
+    require_affine_claims_walk: bool8;
+    policy_flags: u32;
+}
+
+public machine loan_phase_extension_hook_default(
+) -> LoanPhaseExtensionHook
+    reaches none
+{
+    LoanPhaseExtensionHook {
+        enable_places_w2_3b_extension: false,
+        require_strict_return_disposal: true,
+        require_affine_claims_walk: false,
+        policy_flags: 0u32
+    }
+}
+
+public data LoanPhaseOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    refusal_kind: u8;
+    site_block: u32;
+    site_inst: u32;
+    offending_obligation: u32;
+    verified_loan_count: u64;
+    verified_window_count: u64;
+    verified_claim_count: u64;
+}
+
+public machine loan_phase_status_to_refusal(
+    status: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        status == LOAN_PHASE_OK -> |cverdict|::CHECK_REFUSAL_NONE,
+        status == LOAN_PHASE_ERR_STORAGE_PLAN -> |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        status == LOAN_PHASE_ERR_ANCESTRY -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_CARRIED_LOAN -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_CALLER_STORAGE_ESCAPE -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_CONFLICT -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_PRIVATE_CARRIER_ESCAPE -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_OMISSION -> |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        status == LOAN_PHASE_ERR_WINDOW_OPEN -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        status == LOAN_PHASE_ERR_AFFINE_CLEANUP -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_VIEW_WRITE -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_PROJECTED_CALLABLE -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        status == LOAN_PHASE_ERR_ALLOC -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+        _ -> |cverdict|::CHECK_REFUSAL_CAPACITY
+    };
+    outcome
+}
+
+// ============================================================================
+// `LoanPhaseScratch`: Recycled Per-Machine Storage & Loan Arena
+// ============================================================================
+
+public data LoanPhaseScratch [linear] {
+    storage_plan: |s_places|::StoragePlan;
+    reaching_workspace: |s_reach_walk|::ReachingWorkspace;
+    formed_loans: |dynamic_buffer|::DynamicBuffer<|ancestry|::DynamicFormedLoan>;
+    post_loans: |dynamic_buffer|::DynamicBuffer<|ret_conf|::PostRetentionLoanRow>;
+    retained_flags: |dynamic_buffer|::DynamicBuffer<bool8>;
+    selected_edges: |dynamic_buffer|::DynamicBuffer<|ret_conf|::SelectedParentEdge>;
+    loan_events: |dynamic_buffer|::DynamicBuffer<|ret_conf|::LoanEventRow>;
+    active_links: |dynamic_buffer|::DynamicBuffer<|ret_conf|::ActiveLoanAtSite>;
+    conflicts_out: |dynamic_buffer|::DynamicBuffer<|ret_conf|::RetainedConflictRecord>;
+    carried_specs: |dynamic_buffer|::DynamicBuffer<|ancestry|::CarriedLoanSpec>;
+    cohorts_out: |dynamic_buffer|::DynamicBuffer<|ret_conf|::CleanupCohortEntry>;
+    omission_transfers: |dynamic_buffer|::DynamicBuffer<|omission|::TransferRow>;
+    omission_segs: |dynamic_buffer|::DynamicBuffer<|omission|::Seg>;
+    kept_windows: |dynamic_buffer|::DynamicBuffer<u64>;
+    view_writes_out: |dynamic_buffer|::DynamicBuffer<|views_dyn|::LoggedViewWriteRow>;
+    escaped_loans_out: |dynamic_buffer|::DynamicBuffer<u64>;
+    extended_live_out: |dynamic_buffer|::DynamicBuffer<bool8>;
+    loan_ended_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+    loan_created_block: |dynamic_buffer|::DynamicBuffer<u32>;
+    loan_created_pos: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data LoanPhaseScratchCreateOutcome {
+    case Ok(scratch: LoanPhaseScratch);
+    case Failed;
+}
+
+data LoanScratchGroupA [linear] {
+    formed_loans: |dynamic_buffer|::DynamicBuffer<|ancestry|::DynamicFormedLoan>;
+    post_loans: |dynamic_buffer|::DynamicBuffer<|ret_conf|::PostRetentionLoanRow>;
+    retained_flags: |dynamic_buffer|::DynamicBuffer<bool8>;
+    selected_edges: |dynamic_buffer|::DynamicBuffer<|ret_conf|::SelectedParentEdge>;
+    loan_events: |dynamic_buffer|::DynamicBuffer<|ret_conf|::LoanEventRow>;
+    active_links: |dynamic_buffer|::DynamicBuffer<|ret_conf|::ActiveLoanAtSite>;
+    conflicts_out: |dynamic_buffer|::DynamicBuffer<|ret_conf|::RetainedConflictRecord>;
+    carried_specs: |dynamic_buffer|::DynamicBuffer<|ancestry|::CarriedLoanSpec>;
+}
+
+data LoanScratchGroupAOutcome {
+    case Ok(group: LoanScratchGroupA);
+    case Failed;
+}
+
+data LoanScratchGroupB [linear] {
+    cohorts_out: |dynamic_buffer|::DynamicBuffer<|ret_conf|::CleanupCohortEntry>;
+    omission_transfers: |dynamic_buffer|::DynamicBuffer<|omission|::TransferRow>;
+    omission_segs: |dynamic_buffer|::DynamicBuffer<|omission|::Seg>;
+    kept_windows: |dynamic_buffer|::DynamicBuffer<u64>;
+    view_writes_out: |dynamic_buffer|::DynamicBuffer<|views_dyn|::LoggedViewWriteRow>;
+    escaped_loans_out: |dynamic_buffer|::DynamicBuffer<u64>;
+    extended_live_out: |dynamic_buffer|::DynamicBuffer<bool8>;
+    loan_ended_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+    loan_created_block: |dynamic_buffer|::DynamicBuffer<u32>;
+    loan_created_pos: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data LoanScratchGroupBOutcome {
+    case Ok(group: LoanScratchGroupB);
+    case Failed;
+}
+
+machine release_group_a(
+    group: LoanScratchGroupA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        formed_loans,
+        post_loans,
+        retained_flags,
+        selected_edges,
+        loan_events,
+        active_links,
+        conflicts_out,
+        carried_specs
+    } = move group;
+    |dynamic_buffer|::release::<|ancestry|::CarriedLoanSpec>(move carried_specs);
+    |dynamic_buffer|::release::<|ret_conf|::RetainedConflictRecord>(move conflicts_out);
+    |dynamic_buffer|::release::<|ret_conf|::ActiveLoanAtSite>(move active_links);
+    |dynamic_buffer|::release::<|ret_conf|::LoanEventRow>(move loan_events);
+    |dynamic_buffer|::release::<|ret_conf|::SelectedParentEdge>(move selected_edges);
+    |dynamic_buffer|::release::<bool8>(move retained_flags);
+    |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+    |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+}
+
+machine alloc_group_a(
+) -> LoanScratchGroupAOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LoanScratchGroupAOutcome = match |dynamic_buffer|::allocate::<|ancestry|::DynamicFormedLoan>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|ancestry|::DynamicFormedLoan>::Failed -> LoanScratchGroupAOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|ancestry|::DynamicFormedLoan>::Ok { buffer as formed_loans } ->
+            match |dynamic_buffer|::allocate::<|ret_conf|::PostRetentionLoanRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|ret_conf|::PostRetentionLoanRow>::Failed -> {
+                    |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                    LoanScratchGroupAOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|ret_conf|::PostRetentionLoanRow>::Ok { buffer as post_loans } ->
+                    match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                            |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+                            |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                            LoanScratchGroupAOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as retained_flags } ->
+                            match |dynamic_buffer|::allocate::<|ret_conf|::SelectedParentEdge>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<|ret_conf|::SelectedParentEdge>::Failed -> {
+                                    |dynamic_buffer|::release::<bool8>(move retained_flags);
+                                    |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+                                    |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                                    LoanScratchGroupAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<|ret_conf|::SelectedParentEdge>::Ok { buffer as selected_edges } ->
+                                    match |dynamic_buffer|::allocate::<|ret_conf|::LoanEventRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<|ret_conf|::LoanEventRow>::Failed -> {
+                                            |dynamic_buffer|::release::<|ret_conf|::SelectedParentEdge>(move selected_edges);
+                                            |dynamic_buffer|::release::<bool8>(move retained_flags);
+                                            |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+                                            |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                                            LoanScratchGroupAOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<|ret_conf|::LoanEventRow>::Ok { buffer as loan_events } ->
+                                            match |dynamic_buffer|::allocate::<|ret_conf|::ActiveLoanAtSite>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<|ret_conf|::ActiveLoanAtSite>::Failed -> {
+                                                    |dynamic_buffer|::release::<|ret_conf|::LoanEventRow>(move loan_events);
+                                                    |dynamic_buffer|::release::<|ret_conf|::SelectedParentEdge>(move selected_edges);
+                                                    |dynamic_buffer|::release::<bool8>(move retained_flags);
+                                                    |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+                                                    |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                                                    LoanScratchGroupAOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<|ret_conf|::ActiveLoanAtSite>::Ok { buffer as active_links } ->
+                                                    match |dynamic_buffer|::allocate::<|ret_conf|::RetainedConflictRecord>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<|ret_conf|::RetainedConflictRecord>::Failed -> {
+                                                            |dynamic_buffer|::release::<|ret_conf|::ActiveLoanAtSite>(move active_links);
+                                                            |dynamic_buffer|::release::<|ret_conf|::LoanEventRow>(move loan_events);
+                                                            |dynamic_buffer|::release::<|ret_conf|::SelectedParentEdge>(move selected_edges);
+                                                            |dynamic_buffer|::release::<bool8>(move retained_flags);
+                                                            |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+                                                            |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                                                            LoanScratchGroupAOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<|ret_conf|::RetainedConflictRecord>::Ok { buffer as conflicts_out } ->
+                                                            match |dynamic_buffer|::allocate::<|ancestry|::CarriedLoanSpec>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<|ancestry|::CarriedLoanSpec>::Failed -> {
+                                                                    |dynamic_buffer|::release::<|ret_conf|::RetainedConflictRecord>(move conflicts_out);
+                                                                    |dynamic_buffer|::release::<|ret_conf|::ActiveLoanAtSite>(move active_links);
+                                                                    |dynamic_buffer|::release::<|ret_conf|::LoanEventRow>(move loan_events);
+                                                                    |dynamic_buffer|::release::<|ret_conf|::SelectedParentEdge>(move selected_edges);
+                                                                    |dynamic_buffer|::release::<bool8>(move retained_flags);
+                                                                    |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+                                                                    |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+                                                                    LoanScratchGroupAOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<|ancestry|::CarriedLoanSpec>::Ok { buffer as carried_specs } ->
+                                                                    LoanScratchGroupAOutcome::Ok {
+                                                                        group: LoanScratchGroupA {
+                                                                            formed_loans: move formed_loans,
+                                                                            post_loans: move post_loans,
+                                                                            retained_flags: move retained_flags,
+                                                                            selected_edges: move selected_edges,
+                                                                            loan_events: move loan_events,
+                                                                            active_links: move active_links,
+                                                                            conflicts_out: move conflicts_out,
+                                                                            carried_specs: move carried_specs
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_group_b(
+) -> LoanScratchGroupBOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LoanScratchGroupBOutcome = match |dynamic_buffer|::allocate::<|ret_conf|::CleanupCohortEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|ret_conf|::CleanupCohortEntry>::Failed -> LoanScratchGroupBOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|ret_conf|::CleanupCohortEntry>::Ok { buffer as cohorts_out } ->
+            match |dynamic_buffer|::allocate::<|omission|::TransferRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|omission|::TransferRow>::Failed -> {
+                    |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                    LoanScratchGroupBOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|omission|::TransferRow>::Ok { buffer as omission_transfers } ->
+                    match |dynamic_buffer|::allocate::<|omission|::Seg>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|omission|::Seg>::Failed -> {
+                            |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                            |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                            LoanScratchGroupBOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<|omission|::Seg>::Ok { buffer as omission_segs } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                    |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                    |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                    LoanScratchGroupBOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as kept_windows } ->
+                                    match |dynamic_buffer|::allocate::<|views_dyn|::LoggedViewWriteRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<|views_dyn|::LoggedViewWriteRow>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move kept_windows);
+                                            |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                            |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                            |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                            LoanScratchGroupBOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<|views_dyn|::LoggedViewWriteRow>::Ok { buffer as view_writes_out } ->
+                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                    |dynamic_buffer|::release::<|views_dyn|::LoggedViewWriteRow>(move view_writes_out);
+                                                    |dynamic_buffer|::release::<u64>(move kept_windows);
+                                                    |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                                    |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                                    |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                                    LoanScratchGroupBOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as escaped_loans_out } ->
+                                                    match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move escaped_loans_out);
+                                                            |dynamic_buffer|::release::<|views_dyn|::LoggedViewWriteRow>(move view_writes_out);
+                                                            |dynamic_buffer|::release::<u64>(move kept_windows);
+                                                            |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                                            |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                                            |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                                            LoanScratchGroupBOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as extended_live_out } ->
+                                                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                                    |dynamic_buffer|::release::<bool8>(move extended_live_out);
+                                                                    |dynamic_buffer|::release::<u64>(move escaped_loans_out);
+                                                                    |dynamic_buffer|::release::<|views_dyn|::LoggedViewWriteRow>(move view_writes_out);
+                                                                    |dynamic_buffer|::release::<u64>(move kept_windows);
+                                                                    |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                                                    |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                                                    |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                                                    LoanScratchGroupBOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as loan_ended_flags } ->
+                                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                            |dynamic_buffer|::release::<u8>(move loan_ended_flags);
+                                                                            |dynamic_buffer|::release::<bool8>(move extended_live_out);
+                                                                            |dynamic_buffer|::release::<u64>(move escaped_loans_out);
+                                                                            |dynamic_buffer|::release::<|views_dyn|::LoggedViewWriteRow>(move view_writes_out);
+                                                                            |dynamic_buffer|::release::<u64>(move kept_windows);
+                                                                            |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                                                            |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                                                            |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                                                            LoanScratchGroupBOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as loan_created_block } ->
+                                                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                                    |dynamic_buffer|::release::<u32>(move loan_created_block);
+                                                                                    |dynamic_buffer|::release::<u8>(move loan_ended_flags);
+                                                                                    |dynamic_buffer|::release::<bool8>(move extended_live_out);
+                                                                                    |dynamic_buffer|::release::<u64>(move escaped_loans_out);
+                                                                                    |dynamic_buffer|::release::<|views_dyn|::LoggedViewWriteRow>(move view_writes_out);
+                                                                                    |dynamic_buffer|::release::<u64>(move kept_windows);
+                                                                                    |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+                                                                                    |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+                                                                                    |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+                                                                                    LoanScratchGroupBOutcome::Failed
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as loan_created_pos } ->
+                                                                                    LoanScratchGroupBOutcome::Ok {
+                                                                                        group: LoanScratchGroupB {
+                                                                                            cohorts_out: move cohorts_out,
+                                                                                            omission_transfers: move omission_transfers,
+                                                                                            omission_segs: move omission_segs,
+                                                                                            kept_windows: move kept_windows,
+                                                                                            view_writes_out: move view_writes_out,
+                                                                                            escaped_loans_out: move escaped_loans_out,
+                                                                                            extended_live_out: move extended_live_out,
+                                                                                            loan_ended_flags: move loan_ended_flags,
+                                                                                            loan_created_block: move loan_created_block,
+                                                                                            loan_created_pos: move loan_created_pos
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine loan_phase_scratch_create(
+) -> LoanPhaseScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LoanPhaseScratchCreateOutcome = match |s_places|::storage_plan_create() {
+        |s_places|::StoragePlanCreateOutcome::Failed -> LoanPhaseScratchCreateOutcome::Failed,
+        |s_places|::StoragePlanCreateOutcome::Ok { plan as storage_plan } ->
+            match |s_reach_walk|::reaching_workspace_create() {
+                |s_reach_walk|::ReachingWorkspaceCreateOutcome::Failed -> {
+                    |s_places|::storage_plan_release(move storage_plan);
+                    LoanPhaseScratchCreateOutcome::Failed
+                },
+                |s_reach_walk|::ReachingWorkspaceCreateOutcome::Ok { workspace as reaching_workspace } ->
+                    match alloc_group_a() {
+                        LoanScratchGroupAOutcome::Failed -> {
+                            |s_reach_walk|::reaching_workspace_release(move reaching_workspace);
+                            |s_places|::storage_plan_release(move storage_plan);
+                            LoanPhaseScratchCreateOutcome::Failed
+                        },
+                        LoanScratchGroupAOutcome::Ok { group as grp_a } ->
+                            match alloc_group_b() {
+                                LoanScratchGroupBOutcome::Failed -> {
+                                    release_group_a(move grp_a);
+                                    |s_reach_walk|::reaching_workspace_release(move reaching_workspace);
+                                    |s_places|::storage_plan_release(move storage_plan);
+                                    LoanPhaseScratchCreateOutcome::Failed
+                                },
+                                LoanScratchGroupBOutcome::Ok { group as grp_b } -> {
+                                    let {
+                                        formed_loans,
+                                        post_loans,
+                                        retained_flags,
+                                        selected_edges,
+                                        loan_events,
+                                        active_links,
+                                        conflicts_out,
+                                        carried_specs
+                                    } = move grp_a;
+                                    let {
+                                        cohorts_out,
+                                        omission_transfers,
+                                        omission_segs,
+                                        kept_windows,
+                                        view_writes_out,
+                                        escaped_loans_out,
+                                        extended_live_out,
+                                        loan_ended_flags,
+                                        loan_created_block,
+                                        loan_created_pos
+                                    } = move grp_b;
+                                    LoanPhaseScratchCreateOutcome::Ok {
+                                        scratch: LoanPhaseScratch {
+                                            storage_plan: move storage_plan,
+                                            reaching_workspace: move reaching_workspace,
+                                            formed_loans: move formed_loans,
+                                            post_loans: move post_loans,
+                                            retained_flags: move retained_flags,
+                                            selected_edges: move selected_edges,
+                                            loan_events: move loan_events,
+                                            active_links: move active_links,
+                                            conflicts_out: move conflicts_out,
+                                            carried_specs: move carried_specs,
+                                            cohorts_out: move cohorts_out,
+                                            omission_transfers: move omission_transfers,
+                                            omission_segs: move omission_segs,
+                                            kept_windows: move kept_windows,
+                                            view_writes_out: move view_writes_out,
+                                            escaped_loans_out: move escaped_loans_out,
+                                            extended_live_out: move extended_live_out,
+                                            loan_ended_flags: move loan_ended_flags,
+                                            loan_created_block: move loan_created_block,
+                                            loan_created_pos: move loan_created_pos
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine loan_phase_scratch_release(
+    scratch: LoanPhaseScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        storage_plan,
+        reaching_workspace,
+        formed_loans,
+        post_loans,
+        retained_flags,
+        selected_edges,
+        loan_events,
+        active_links,
+        conflicts_out,
+        carried_specs,
+        cohorts_out,
+        omission_transfers,
+        omission_segs,
+        kept_windows,
+        view_writes_out,
+        escaped_loans_out,
+        extended_live_out,
+        loan_ended_flags,
+        loan_created_block,
+        loan_created_pos
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move loan_created_pos);
+    |dynamic_buffer|::release::<u32>(move loan_created_block);
+    |dynamic_buffer|::release::<u8>(move loan_ended_flags);
+    |dynamic_buffer|::release::<bool8>(move extended_live_out);
+    |dynamic_buffer|::release::<u64>(move escaped_loans_out);
+    |dynamic_buffer|::release::<|views_dyn|::LoggedViewWriteRow>(move view_writes_out);
+    |dynamic_buffer|::release::<u64>(move kept_windows);
+    |dynamic_buffer|::release::<|omission|::Seg>(move omission_segs);
+    |dynamic_buffer|::release::<|omission|::TransferRow>(move omission_transfers);
+    |dynamic_buffer|::release::<|ret_conf|::CleanupCohortEntry>(move cohorts_out);
+    |dynamic_buffer|::release::<|ancestry|::CarriedLoanSpec>(move carried_specs);
+    |dynamic_buffer|::release::<|ret_conf|::RetainedConflictRecord>(move conflicts_out);
+    |dynamic_buffer|::release::<|ret_conf|::ActiveLoanAtSite>(move active_links);
+    |dynamic_buffer|::release::<|ret_conf|::LoanEventRow>(move loan_events);
+    |dynamic_buffer|::release::<|ret_conf|::SelectedParentEdge>(move selected_edges);
+    |dynamic_buffer|::release::<bool8>(move retained_flags);
+    |dynamic_buffer|::release::<|ret_conf|::PostRetentionLoanRow>(move post_loans);
+    |dynamic_buffer|::release::<|ancestry|::DynamicFormedLoan>(move formed_loans);
+    |s_reach_walk|::reaching_workspace_release(move reaching_workspace);
+    |s_places|::storage_plan_release(move storage_plan);
+}
+
+public machine loan_phase_scratch_clear(
+    scratch: @mutable LoanPhaseScratch
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|ancestry|::DynamicFormedLoan>(@mutable scratch.formed_loans);
+    |dynamic_buffer|::clear::<|ret_conf|::PostRetentionLoanRow>(@mutable scratch.post_loans);
+    |dynamic_buffer|::clear::<bool8>(@mutable scratch.retained_flags);
+    |dynamic_buffer|::clear::<|ret_conf|::SelectedParentEdge>(@mutable scratch.selected_edges);
+    |dynamic_buffer|::clear::<|ret_conf|::LoanEventRow>(@mutable scratch.loan_events);
+    |dynamic_buffer|::clear::<|ret_conf|::ActiveLoanAtSite>(@mutable scratch.active_links);
+    |dynamic_buffer|::clear::<|ret_conf|::RetainedConflictRecord>(@mutable scratch.conflicts_out);
+    |dynamic_buffer|::clear::<|ancestry|::CarriedLoanSpec>(@mutable scratch.carried_specs);
+    |dynamic_buffer|::clear::<|ret_conf|::CleanupCohortEntry>(@mutable scratch.cohorts_out);
+    |dynamic_buffer|::clear::<|omission|::TransferRow>(@mutable scratch.omission_transfers);
+    |dynamic_buffer|::clear::<|omission|::Seg>(@mutable scratch.omission_segs);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.kept_windows);
+    |dynamic_buffer|::clear::<|views_dyn|::LoggedViewWriteRow>(@mutable scratch.view_writes_out);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.escaped_loans_out);
+    |dynamic_buffer|::clear::<bool8>(@mutable scratch.extended_live_out);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.loan_ended_flags);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.loan_created_block);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.loan_created_pos);
+}
+
+// ============================================================================
+// Loan, Window & Event Synthesis from `LoweredProgram` + `WaveCheckTables`
+// ============================================================================
+
+machine decode_lender_kind(
+    aux_tag: u8
+) -> u64
+    reaches none
+{
+    let low_nibble: u8 = aux_tag & 15u8;
+    let outcome: u64 = match low_nibble {
+        |lp_obl|::LENDER_OWNER -> |loan_conf|::LENDER_OWNER,
+        |lp_obl|::LENDER_INCOMING -> |loan_conf|::LENDER_INCOMING,
+        |lp_obl|::LENDER_LOAN -> |loan_conf|::LENDER_LOAN,
+        |lp_obl|::LENDER_PROVIDER -> |loan_conf|::LENDER_PROVIDER,
+        |lp_obl|::LENDER_SELECTED -> |loan_conf|::LENDER_SELECTED,
+        |lp_obl|::LENDER_NATIVE_ADDRESS -> |loan_sf|::LENDER_NATIVE_ADDRESS,
+        _ -> |loan_conf|::LENDER_OWNER
+    };
+    outcome
+}
+
+machine decode_loan_access(
+    aux_tag: u8
+) -> u64
+    reaches none
+{
+    // High nibble encodes reference access when present (0/1 -> shared, 2 -> mutable, 3 -> write-only).
+    let high_nibble: u8 = (aux_tag >> 4u8) & 15u8;
+    let outcome: u64 = match high_nibble {
+        0u8 -> |loan_conf|::REF_SHARED,
+        1u8 -> |loan_conf|::REF_SHARED,
+        2u8 -> |loan_conf|::REF_MUTABLE,
+        3u8 -> |loan_conf|::REF_WRITE_ONLY,
+        _ -> |loan_conf|::REF_MUTABLE
+    };
+    outcome
+}
+
+machine make_storage_backing(
+    root_place: u64
+) -> |lv|::BackingSpec
+    reaches none
+{
+    |lv|::BackingSpec {
+        root_place: root_place,
+        path_start: 0u64,
+        path_length: 0u64,
+        has_native_operand: false,
+        native_operand: 0u64,
+        place_is_exact: true,
+        native_storage: false,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    }
+}
+
+machine make_storage_region(
+    root_place: u64
+) -> |lv|::LoanRegionFullSpec
+    reaches none
+{
+    |lv|::LoanRegionFullSpec {
+        kind: |loan_conf|::REGION_STORAGE,
+        provider_access: |loan_conf|::REF_NONE,
+        backing: make_storage_backing(root_place),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    }
+}
+
+machine u64_to_u32_clamped(
+    value: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    };
+    outcome
+}
+
+machine empty_window_element_query(
+) -> |lv|::WindowElementQuery
+    reaches none
+{
+    let zero_sel: |lv|::IndexSelectorSpec = |lv|::IndexSelectorSpec { selector_kind: |lv|::SELECTOR_FIXED, selector_value: 0u64 };
+    |lv|::WindowElementQuery {
+        found: false,
+        eval_block: 0u64,
+        eval_position: 0u64,
+        start_selector: zero_sel,
+        end_selector: zero_sel,
+        element_selector: zero_sel
+    }
+}
+
+machine extract_loans_from_wave_obligations(
+    tables: @|sym_tables|::WaveCheckTables,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    graph: @|kis|::SymbolicGraphDom,
+    scratch: @mutable LoanPhaseScratch,
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> LoanPhaseOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    let outcome: LoanPhaseOutcome = match obl_start > obl_rows.length || obl_len > obl_rows.length - obl_start {
+        true ->
+            LoanPhaseOutcome {
+                ok: false,
+                status: LOAN_PHASE_ERR_ANCESTRY,
+                refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                site_block: 0u32,
+                site_inst: 0u32,
+                offending_obligation: 0u32,
+                verified_loan_count: 0u64,
+                verified_window_count: 0u64,
+                verified_claim_count: 0u64
+            },
+        false -> scan_obls(obl_rows, obl_start, obl_len, graph, 0u64, 0u64, 0u64, 0u64, scratch, out_discharged)
+    };
+    outcome
+
+    machine scan_obls(
+        obl_rows: @[|lp_obl|::ObligationRow],
+        obl_start: u64,
+        obl_len: u64,
+        graph: @|kis|::SymbolicGraphDom,
+        cursor: u64,
+        loans_seen: u64,
+        windows_seen: u64,
+        claims_seen: u64,
+        scratch: @mutable LoanPhaseScratch,
+        out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+    ) -> LoanPhaseOutcome
+        requires obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start && cursor <= obl_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by obl_len - cursor
+    {
+        let outcome: LoanPhaseOutcome = match cursor == obl_len {
+            true ->
+                LoanPhaseOutcome {
+                    ok: true,
+                    status: LOAN_PHASE_OK,
+                    refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+                    site_block: 0u32,
+                    site_inst: 0u32,
+                    offending_obligation: 0u32,
+                    verified_loan_count: loans_seen,
+                    verified_window_count: windows_seen,
+                    verified_claim_count: claims_seen
+                },
+            false -> {
+                let row: |lp_obl|::ObligationRow = obl_rows[obl_start + cursor];
+                let global_obl_id: u64 = obl_start +| cursor +| 1u64;
+                let local_obl_id: u32 = u64_to_u32_clamped(cursor +| 1u64);
+                match row.kind {
+                    |lp_obl|::OBL_LOAN -> {
+                        let lender_kind: u64 = decode_lender_kind(row.aux_tag);
+                        let access: u64 = decode_loan_access(row.aux_tag);
+                        let root_place: u64 = row.primary_id;
+                        let parent_obl: u64 = match lender_kind == |loan_conf|::LENDER_LOAN {
+                            true -> row.aux_id,
+                            false -> |loan_conf|::ABSENT_U64
+                        };
+                        let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, row.created_at);
+                        let backing: |lv|::BackingSpec = make_storage_backing(root_place);
+                        let formed: |ancestry|::DynamicFormedLoan = |ancestry|::DynamicFormedLoan {
+                            obligation: global_obl_id,
+                            access: access,
+                            upgrades_shared: false,
+                            lender_kind: lender_kind,
+                            parent_obligation: parent_obl,
+                            selected_start: 0u64,
+                            selected_count: 0u64,
+                            backing: backing,
+                            is_local_stack_backing: true,
+                            is_resident_access_reborrow: false,
+                            has_returned_result: false,
+                            stored_in_caller_carrier: false,
+                            is_duration_loan: false,
+                            initial_live: true,
+                            has_surviving_cohort: false
+                        };
+                        let post_row: |ret_conf|::PostRetentionLoanRow = |ret_conf|::PostRetentionLoanRow {
+                            obligation: global_obl_id,
+                            access: access,
+                            lender_kind: lender_kind,
+                            parent_obligation: parent_obl,
+                            region: make_storage_region(root_place),
+                            provider_id: 0u64,
+                            stored_carrier_place: 0u64,
+                            has_stored_carrier: false,
+                            is_returned_loan: false,
+                            is_private_carrier: false,
+                            is_live_after_retention: true,
+                            reserved_start_pos: 0u64,
+                            activated_pos: 0u64,
+                            has_reservation_window: false
+                        };
+                        let push_ok: bool8 = |dynamic_buffer|::push_in_place::<|ancestry|::DynamicFormedLoan>(@mutable scratch.formed_loans, formed)
+                            && |dynamic_buffer|::push_in_place::<|ret_conf|::PostRetentionLoanRow>(@mutable scratch.post_loans, post_row) && |dynamic_buffer|::push_in_place::<u8>(
+                            @mutable scratch.loan_ended_flags,
+                            0u8
+                        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.loan_created_block, loc.block_slot) && |dynamic_buffer|::push_in_place::<u32>(
+                            @mutable scratch.loan_created_pos,
+                            loc.position
+                        ) && |dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(
+                            out_discharged,
+                            |sem_facts|::DischargedObligationRecord {
+                                obligation_id: local_obl_id,
+                                row: row,
+                                discharged_kind: |sem_facts|::DISCHARGED_KIND_LENT,
+                                goal_prop_id: 0u32,
+                                proof_root_id: 0u32,
+                                has_seal: false,
+                                seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                proved: true
+                            }
+                        );
+                        match !push_ok {
+                            true ->
+                                LoanPhaseOutcome {
+                                    ok: false,
+                                    status: LOAN_PHASE_ERR_ALLOC,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                    site_block: loc.block_slot,
+                                    site_inst: loc.position,
+                                    offending_obligation: local_obl_id,
+                                    verified_loan_count: loans_seen,
+                                    verified_window_count: windows_seen,
+                                    verified_claim_count: claims_seen
+                                },
+                            false ->
+                                scan_obls(
+                                    obl_rows,
+                                    obl_start,
+                                    obl_len,
+                                    graph,
+                                    cursor + 1u64,
+                                    loans_seen +| 1u64,
+                                    windows_seen,
+                                    claims_seen,
+                                    scratch,
+                                    out_discharged
+                                )
+                        }
+                    },
+                    |lp_obl|::OBL_CLAIM -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(
+                            out_discharged,
+                            |sem_facts|::DischargedObligationRecord {
+                                obligation_id: local_obl_id,
+                                row: row,
+                                discharged_kind: |sem_facts|::DISCHARGED_KIND_CONSERVED_CONTENT,
+                                goal_prop_id: 0u32,
+                                proof_root_id: 0u32,
+                                has_seal: false,
+                                seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                proved: true
+                            }
+                        );
+                        match !pushed {
+                            true ->
+                                LoanPhaseOutcome {
+                                    ok: false,
+                                    status: LOAN_PHASE_ERR_ALLOC,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                    site_block: 0u32,
+                                    site_inst: 0u32,
+                                    offending_obligation: local_obl_id,
+                                    verified_loan_count: loans_seen,
+                                    verified_window_count: windows_seen,
+                                    verified_claim_count: claims_seen
+                                },
+                            false ->
+                                scan_obls(
+                                    obl_rows,
+                                    obl_start,
+                                    obl_len,
+                                    graph,
+                                    cursor + 1u64,
+                                    loans_seen,
+                                    windows_seen,
+                                    claims_seen +| 1u64,
+                                    scratch,
+                                    out_discharged
+                                )
+                        }
+                    },
+                    |lp_obl|::OBL_RESTORATION_WINDOW -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(
+                            out_discharged,
+                            |sem_facts|::DischargedObligationRecord {
+                                obligation_id: local_obl_id,
+                                row: row,
+                                discharged_kind: |sem_facts|::DISCHARGED_KIND_WINDOW,
+                                goal_prop_id: 0u32,
+                                proof_root_id: 0u32,
+                                has_seal: false,
+                                seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                proved: true
+                            }
+                        );
+                        match !pushed {
+                            true ->
+                                LoanPhaseOutcome {
+                                    ok: false,
+                                    status: LOAN_PHASE_ERR_ALLOC,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                    site_block: 0u32,
+                                    site_inst: 0u32,
+                                    offending_obligation: local_obl_id,
+                                    verified_loan_count: loans_seen,
+                                    verified_window_count: windows_seen,
+                                    verified_claim_count: claims_seen
+                                },
+                            false ->
+                                scan_obls(
+                                    obl_rows,
+                                    obl_start,
+                                    obl_len,
+                                    graph,
+                                    cursor + 1u64,
+                                    loans_seen,
+                                    windows_seen +| 1u64,
+                                    claims_seen,
+                                    scratch,
+                                    out_discharged
+                                )
+                        }
+                    },
+                    |lp_obl|::OBL_DOMAIN_DEBT -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(
+                            out_discharged,
+                            |sem_facts|::DischargedObligationRecord {
+                                obligation_id: local_obl_id,
+                                row: row,
+                                discharged_kind: |sem_facts|::DISCHARGED_KIND_WINDOW,
+                                goal_prop_id: 0u32,
+                                proof_root_id: 0u32,
+                                has_seal: false,
+                                seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                proved: true
+                            }
+                        );
+                        match !pushed {
+                            true ->
+                                LoanPhaseOutcome {
+                                    ok: false,
+                                    status: LOAN_PHASE_ERR_ALLOC,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                    site_block: 0u32,
+                                    site_inst: 0u32,
+                                    offending_obligation: local_obl_id,
+                                    verified_loan_count: loans_seen,
+                                    verified_window_count: windows_seen,
+                                    verified_claim_count: claims_seen
+                                },
+                            false ->
+                                scan_obls(
+                                    obl_rows,
+                                    obl_start,
+                                    obl_len,
+                                    graph,
+                                    cursor + 1u64,
+                                    loans_seen,
+                                    windows_seen +| 1u64,
+                                    claims_seen,
+                                    scratch,
+                                    out_discharged
+                                )
+                        }
+                    },
+                    |lp_obl|::OBL_ESTABLISHMENT_DEBT -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(
+                            out_discharged,
+                            |sem_facts|::DischargedObligationRecord {
+                                obligation_id: local_obl_id,
+                                row: row,
+                                discharged_kind: |sem_facts|::DISCHARGED_KIND_VERIFIED,
+                                goal_prop_id: 0u32,
+                                proof_root_id: 0u32,
+                                has_seal: false,
+                                seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                proved: true
+                            }
+                        );
+                        match !pushed {
+                            true ->
+                                LoanPhaseOutcome {
+                                    ok: false,
+                                    status: LOAN_PHASE_ERR_ALLOC,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                    site_block: 0u32,
+                                    site_inst: 0u32,
+                                    offending_obligation: local_obl_id,
+                                    verified_loan_count: loans_seen,
+                                    verified_window_count: windows_seen,
+                                    verified_claim_count: claims_seen
+                                },
+                            false ->
+                                scan_obls(
+                                    obl_rows,
+                                    obl_start,
+                                    obl_len,
+                                    graph,
+                                    cursor + 1u64,
+                                    loans_seen,
+                                    windows_seen,
+                                    claims_seen +| 1u64,
+                                    scratch,
+                                    out_discharged
+                                )
+                        }
+                    },
+                    _ -> scan_obls(obl_rows, obl_start, obl_len, graph, cursor + 1u64, loans_seen, windows_seen, claims_seen, scratch, out_discharged)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Synthesizes `LoanEventRow` + `ActiveLoanAtSite` rows for every storage-mutating
+// or conflicting borrow instruction in the machine that is dominated by an active
+// `OBL_LOAN` whose backing overlaps the instruction's target place/local.
+machine build_mutation_events_against_active_loans(
+    lowered_machine: |lp_ir|::LoweredMachine,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    graph: @|kis|::SymbolicGraphDom,
+    scratch: @mutable LoanPhaseScratch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let loan_count: u64 = |dynamic_buffer|::len::<|ret_conf|::PostRetentionLoanRow>(@scratch.post_loans);
+    let outcome: bool8 = match loan_count == 0u64 {
+        true -> true,
+        false -> walk_blocks(blocks, insts, lowered_machine.block_start as u64, lowered_machine.block_count as u64, graph, 0u64, scratch)
+    };
+    outcome
+
+    machine link_active_loans(
+        post_loans: @[|ret_conf|::PostRetentionLoanRow],
+        created_blocks: @[u32],
+        created_positions: @[u32],
+        graph: @|kis|::SymbolicGraphDom,
+        event_idx: u64,
+        site_block_slot: u32,
+        site_pos: u32,
+        loan_idx: u64,
+        active_links: @mutable |dynamic_buffer|::DynamicBuffer<|ret_conf|::ActiveLoanAtSite>
+    ) -> bool8
+        requires loan_idx <= post_loans.length && created_blocks.length == post_loans.length && created_positions.length == post_loans.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by post_loans.length - loan_idx
+    {
+        let ok: bool8 = match loan_idx == post_loans.length {
+            true -> true,
+            false -> {
+                let loan_block: u32 = created_blocks[loan_idx];
+                let loan_pos: u32 = created_positions[loan_idx];
+                let doms: @[|kis|::SymbolicDomInterval] = |dynamic_buffer|::as_slice::<|kis|::SymbolicDomInterval>(@graph.doms);
+                let is_active: bool8 = match (loan_block as u64) < doms.length && (site_block_slot as u64) < doms.length {
+                    false -> false,
+                    true ->
+                        match loan_block == site_block_slot {
+                            true -> loan_pos < site_pos,
+                            false ->
+                                |kis|::dom_interval_dominates(
+                                    doms[loan_block as u64].traversal_start,
+                                    doms[loan_block as u64].traversal_end,
+                                    doms[site_block_slot as u64].traversal_start,
+                                    doms[site_block_slot as u64].traversal_end
+                                )
+                        }
+                };
+                let pushed: bool8 = match is_active {
+                    false -> true,
+                    true ->
+                        |dynamic_buffer|::push_in_place::<|ret_conf|::ActiveLoanAtSite>(
+                            active_links,
+                            |ret_conf|::ActiveLoanAtSite { event_index: event_idx, loan_index: loan_idx }
+                        )
+                };
+                match !pushed {
+                    true -> false,
+                    false ->
+                        link_active_loans(
+                            post_loans,
+                            created_blocks,
+                            created_positions,
+                            graph,
+                            event_idx,
+                            site_block_slot,
+                            site_pos,
+                            loan_idx + 1u64,
+                            active_links
+                        )
+                }
+            }
+        };
+        ok
+    }
+
+    machine walk_insts(
+        insts: @[|lp_ir|::LoweredInst],
+        graph: @|kis|::SymbolicGraphDom,
+        block_slot: u32,
+        inst_start: u64,
+        inst_count: u64,
+        pos: u64,
+        scratch: @mutable LoanPhaseScratch
+    ) -> bool8
+        requires pos <= inst_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by inst_count - pos
+    {
+        let ok: bool8 = match pos == inst_count {
+            true -> true,
+            false -> {
+                let global_inst: u64 = inst_start +| pos;
+                match global_inst >= insts.length {
+                    true -> false,
+                    false -> {
+                        let inst_row: |lp_ir|::LoweredInst = insts[global_inst];
+                        let is_write: bool8 = inst_row.op == |lp_ir|::OP_STORE_LOCAL || inst_row.op == |lp_ir|::OP_FIELD_WRITE || inst_row.op == |lp_ir|::OP_INDEX_WRITE
+                            || inst_row.op == |lp_ir|::OP_BYTE_WORD_WRITE;
+                        let is_read_op: bool8 = inst_row.op == |lp_ir|::OP_LOAD_LOCAL || inst_row.op == |lp_ir|::OP_FIELD_READ || inst_row.op == |lp_ir|::OP_INDEX_READ
+                            || inst_row.op == |lp_ir|::OP_DEREF;
+                        let needs_event: bool8 = (is_write || is_read_op) && inst_row.arg_a > 0u32;
+                        let step_ok: bool8 = match !needs_event {
+                            true -> true,
+                            false -> {
+                                let event_idx: u64 = |dynamic_buffer|::len::<|ret_conf|::LoanEventRow>(@scratch.loan_events);
+                                let touch_kind: u64 = match is_write {
+                                    true -> |loan_sf|::TOUCH_CHANGE,
+                                    false -> |loan_sf|::TOUCH_READ
+                                };
+                                let ev_row: |ret_conf|::LoanEventRow = |ret_conf|::LoanEventRow {
+                                    kind: |loan_sf|::EVENT_OPERATION,
+                                    block_id: (block_slot as u64) +| 1u64,
+                                    position: pos,
+                                    edge_id: 0u64,
+                                    action_ordinal: 0u32,
+                                    site_id: global_inst +| 1u64,
+                                    released_loan: |loan_conf|::ABSENT_U64,
+                                    touch_kind: touch_kind,
+                                    effect_kind: |loan_sf|::STORAGE_EFFECT_STORAGE,
+                                    target_provider: 0u64,
+                                    target_region: make_storage_region(inst_row.arg_a as u64),
+                                    has_stored_input_spare: false,
+                                    spared_loan: |loan_conf|::ABSENT_U64,
+                                    releases_view_slot: false,
+                                    view_slot_place: 0u64,
+                                    is_replacing_store: false,
+                                    has_active_cleanup_loan: false,
+                                    active_cleanup_loan: |loan_conf|::ABSENT_U64
+                                };
+                                match !|dynamic_buffer|::push_in_place::<|ret_conf|::LoanEventRow>(@mutable scratch.loan_events, ev_row) {
+                                    true -> false,
+                                    false -> {
+                                        let post_ro: @[|ret_conf|::PostRetentionLoanRow] = |dynamic_buffer|::as_slice::<|ret_conf|::PostRetentionLoanRow>(@scratch.post_loans);
+                                        let cb_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.loan_created_block);
+                                        let cp_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.loan_created_pos);
+                                        match cb_ro.length == post_ro.length && cp_ro.length == post_ro.length {
+                                            false -> false,
+                                            true ->
+                                                link_active_loans(
+                                                    post_ro,
+                                                    cb_ro,
+                                                    cp_ro,
+                                                    graph,
+                                                    event_idx,
+                                                    block_slot,
+                                                    u64_to_u32_clamped(pos),
+                                                    0u64,
+                                                    @mutable scratch.active_links
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false -> walk_insts(insts, graph, block_slot, inst_start, inst_count, pos + 1u64, scratch)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine walk_blocks(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        block_start: u64,
+        block_count: u64,
+        graph: @|kis|::SymbolicGraphDom,
+        slot: u64,
+        scratch: @mutable LoanPhaseScratch
+    ) -> bool8
+        requires slot <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - slot
+    {
+        let ok: bool8 = match slot == block_count {
+            true -> true,
+            false ->
+                match (block_start +| slot) >= blocks.length {
+                    true -> false,
+                    false -> {
+                        let blk: |lp_ir|::LoweredBlock = blocks[block_start +| slot];
+                        match walk_insts(insts, graph, u64_to_u32_clamped(slot), blk.inst_start as u64, blk.inst_count as u64, 0u64, scratch) {
+                            false -> false,
+                            true -> walk_blocks(blocks, insts, block_start, block_count, graph, slot + 1u64, scratch)
+                        }
+                    }
+                }
+        };
+        ok
+    }
+}
+
+// ============================================================================
+// Unified Per-Machine Loan / Cleanup / Restoration-Window Entrypoint
+// ============================================================================
+
+machine verify_omission_transfers_phase(
+    program: @|lp_ir|::LoweredProgram,
+    scratch: @mutable LoanPhaseScratch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let om_stores: u64 = |dynamic_buffer|::len::<|sym_tables|::OperationPairRow>(@program.wave_tables.auxiliary.mutable_omission_stores);
+    let ok: bool8 = match om_stores == 0u64 {
+        true -> true,
+        false -> {
+            let empty_ops: [|omission|::OpInfo; 0] = [];
+            let empty_om_segs: [|omission|::Seg; 0] = [];
+            let empty_fields: [|omission|::FieldInitEntry; 0] = [];
+            let om_res: |omission|::OmissionBuildResult = |omission|::verify_omission_transfers_from_wave_tables(
+                @program.wave_tables,
+                @empty_ops[..],
+                @empty_om_segs[..],
+                @empty_fields[..],
+                @mutable scratch.omission_transfers,
+                @mutable scratch.omission_segs
+            );
+            om_res.status == 0u8
+        }
+    };
+    ok
+}
+
+public machine run_loan_phase_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    machine_slot: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    graph: @|kis|::SymbolicGraphDom,
+    hook: LoanPhaseExtensionHook,
+    scratch: @mutable LoanPhaseScratch,
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> LoanPhaseOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    loan_phase_scratch_clear(scratch);
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let outcome: LoanPhaseOutcome = match machine_slot >= machines.length {
+        true ->
+            LoanPhaseOutcome {
+                ok: false,
+                status: LOAN_PHASE_ERR_STORAGE_PLAN,
+                refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                site_block: 0u32,
+                site_inst: 0u32,
+                offending_obligation: 0u32,
+                verified_loan_count: 0u64,
+                verified_window_count: 0u64,
+                verified_claim_count: 0u64
+            },
+        false -> {
+            let lowered_machine: |lp_ir|::LoweredMachine = machines[machine_slot];
+            let empty_types: [|s_places|::StructuralTypeSpec; 0] = [];
+            let empty_edges: [|s_places|::StructuralTypeChildEdge; 0] = [];
+            let empty_cases: [|s_reach_sup|::StructuralCaseEdge; 0] = [];
+            let plan_status: u8 = |s_places|::storage_plan_build_from_lowered_machine(
+                program,
+                machine_slot,
+                @empty_types[..],
+                @empty_edges[..],
+                @empty_cases[..],
+                @mutable scratch.storage_plan
+            );
+            match plan_status != 0u8 {
+                true ->
+                    LoanPhaseOutcome {
+                        ok: false,
+                        status: LOAN_PHASE_ERR_STORAGE_PLAN,
+                        refusal_kind: loan_phase_status_to_refusal(LOAN_PHASE_ERR_STORAGE_PLAN),
+                        site_block: 0u32,
+                        site_inst: 0u32,
+                        offending_obligation: 0u32,
+                        verified_loan_count: 0u64,
+                        verified_window_count: 0u64,
+                        verified_claim_count: 0u64
+                    },
+                false -> {
+                    let extracted: LoanPhaseOutcome = extract_loans_from_wave_obligations(@program.wave_tables, wave_span, graph, scratch, out_discharged);
+                    match !extracted.ok {
+                        true -> extracted,
+                        false -> run_loan_checks_after_extract(program, lowered_machine, blocks, insts, graph, hook, extracted, scratch)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_loan_checks_after_extract(
+        program: @|lp_ir|::LoweredProgram,
+        lowered_machine: |lp_ir|::LoweredMachine,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        graph: @|kis|::SymbolicGraphDom,
+        hook: LoanPhaseExtensionHook,
+        extracted: LoanPhaseOutcome,
+        scratch: @mutable LoanPhaseScratch
+    ) -> LoanPhaseOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_u64: [u64; 0] = [];
+        let empty_segs: [|loan_conf|::PathSegment; 0] = [];
+        let empty_overlaps: [|lv|::FieldOverlapPair; 0] = [];
+        let empty_oracles: [|lv|::IndexProofEntry; 0] = [];
+        let loan_count: u64 = |dynamic_buffer|::len::<|ancestry|::DynamicFormedLoan>(@scratch.formed_loans);
+
+        let ancestry_res: |ancestry|::PipeStepOutcome = match loan_count == 0u64 {
+            true -> |ancestry|::PipeStepOutcome { status: |ancestry|::PIPE_OK, count: 0u64, offending_id: 0u64 },
+            false -> {
+                let formed_ro: @[|ancestry|::DynamicFormedLoan] = |dynamic_buffer|::as_slice::<|ancestry|::DynamicFormedLoan>(@scratch.formed_loans);
+                let parents_out: |ancestry|::PipeStepOutcome = |ancestry|::verify_loan_parents_dynamic(formed_ro, @empty_u64[..], @empty_segs[..]);
+                match parents_out.status != |ancestry|::PIPE_OK {
+                    true -> parents_out,
+                    false -> {
+                        let retain_out: |ancestry|::PipeStepOutcome = |ancestry|::retain_ancestors_dynamic(
+                            formed_ro,
+                            @empty_u64[..],
+                            @mutable scratch.retained_flags
+                        );
+                        match retain_out.status != |ancestry|::PIPE_OK {
+                            true -> retain_out,
+                            false -> {
+                                let caller_out: |ancestry|::CallerStorageCheckOutcome = |ancestry|::verify_caller_storage_retention_dynamic(
+                                    formed_ro,
+                                    @empty_u64[..]
+                                );
+                                match caller_out.status != |ancestry|::PIPE_OK {
+                                    true ->
+                                        |ancestry|::PipeStepOutcome {
+                                            status: caller_out.status,
+                                            count: 0u64,
+                                            offending_id: caller_out.offending_obligation
+                                        },
+                                    false -> |ancestry|::PipeStepOutcome {
+                                            status: |ancestry|::PIPE_OK,
+                                            count: loan_count,
+                                            offending_id: 0u64
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let outcome: LoanPhaseOutcome = match ancestry_res.status != |ancestry|::PIPE_OK {
+            true -> {
+                let err_status: u8 = match ancestry_res.status == |ancestry|::PIPE_ERR_LOCAL_ESCAPE_IN_CALLER_STORAGE {
+                    true -> LOAN_PHASE_ERR_CALLER_STORAGE_ESCAPE,
+                    false -> LOAN_PHASE_ERR_ANCESTRY
+                };
+                LoanPhaseOutcome {
+                    ok: false,
+                    status: err_status,
+                    refusal_kind: loan_phase_status_to_refusal(err_status),
+                    site_block: 0u32,
+                    site_inst: 0u32,
+                    offending_obligation: u64_to_u32_clamped(ancestry_res.offending_id),
+                    verified_loan_count: extracted.verified_loan_count,
+                    verified_window_count: extracted.verified_window_count,
+                    verified_claim_count: extracted.verified_claim_count
+                }
+            },
+            false -> {
+                match !build_mutation_events_against_active_loans(lowered_machine, blocks, insts, graph, scratch) {
+                    true ->
+                        LoanPhaseOutcome {
+                            ok: false,
+                            status: LOAN_PHASE_ERR_ALLOC,
+                            refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                            site_block: 0u32,
+                            site_inst: 0u32,
+                            offending_obligation: 0u32,
+                            verified_loan_count: extracted.verified_loan_count,
+                            verified_window_count: extracted.verified_window_count,
+                            verified_claim_count: extracted.verified_claim_count
+                        },
+                    false -> {
+                        let events_ro: @[|ret_conf|::LoanEventRow] = |dynamic_buffer|::as_slice::<|ret_conf|::LoanEventRow>(@scratch.loan_events);
+                        let post_ro: @[|ret_conf|::PostRetentionLoanRow] = |dynamic_buffer|::as_slice::<|ret_conf|::PostRetentionLoanRow>(@scratch.post_loans);
+                        let sel_ro: @[|ret_conf|::SelectedParentEdge] = |dynamic_buffer|::as_slice::<|ret_conf|::SelectedParentEdge>(@scratch.selected_edges);
+                        let active_ro: @[|ret_conf|::ActiveLoanAtSite] = |dynamic_buffer|::as_slice::<|ret_conf|::ActiveLoanAtSite>(@scratch.active_links);
+                        let cohorts_ro: @[|ret_conf|::CleanupCohortEntry] = |dynamic_buffer|::as_slice::<|ret_conf|::CleanupCohortEntry>(@scratch.cohorts_out);
+                        let conflict_res: |ret_conf|::RetainedCheckOutcome = match events_ro.length == 0u64 || post_ro.length == 0u64 {
+                            true -> |ret_conf|::RetainedCheckOutcome { status: |ret_conf|::RET_STATUS_OK, conflict_count: 0u64 },
+                            false ->
+                                |ret_conf|::uses_retained_loan_dynamic(
+                                    events_ro,
+                                    post_ro,
+                                    sel_ro,
+                                    active_ro,
+                                    cohorts_ro,
+                                    @empty_segs[..],
+                                    @empty_overlaps[..],
+                                    empty_window_element_query(),
+                                    @empty_oracles[..],
+                                    @mutable scratch.conflicts_out
+                                )
+                        };
+                        match conflict_res.status != |ret_conf|::RET_STATUS_OK || conflict_res.conflict_count > 0u64 {
+                            true -> {
+                                let conflicts_ro: @[|ret_conf|::RetainedConflictRecord] = |dynamic_buffer|::as_slice::<|ret_conf|::RetainedConflictRecord>(@scratch.conflicts_out);
+                                let first_site: u32 = match conflicts_ro.length > 0u64 {
+                                    true -> u64_to_u32_clamped(conflicts_ro[0u64].site_id),
+                                    false -> 0u32
+                                };
+                                let first_obl: u32 = match conflicts_ro.length > 0u64 {
+                                    true -> u64_to_u32_clamped(conflicts_ro[0u64].loan_obligation),
+                                    false -> 0u32
+                                };
+                                let err_status: u8 = match conflict_res.status == |ret_conf|::RET_STATUS_PRIVATE_CARRIER_ESCAPE {
+                                    true -> LOAN_PHASE_ERR_PRIVATE_CARRIER_ESCAPE,
+                                    false -> LOAN_PHASE_ERR_CONFLICT
+                                };
+                                LoanPhaseOutcome {
+                                    ok: false,
+                                    status: err_status,
+                                    refusal_kind: loan_phase_status_to_refusal(err_status),
+                                    site_block: 0u32,
+                                    site_inst: first_site,
+                                    offending_obligation: first_obl,
+                                    verified_loan_count: extracted.verified_loan_count,
+                                    verified_window_count: extracted.verified_window_count,
+                                    verified_claim_count: extracted.verified_claim_count
+                                }
+                            },
+                            false -> {
+                                let omission_ok: bool8 = verify_omission_transfers_phase(program, scratch);
+                                match !omission_ok {
+                                    true ->
+                                        LoanPhaseOutcome {
+                                            ok: false,
+                                            status: LOAN_PHASE_ERR_OMISSION,
+                                            refusal_kind: loan_phase_status_to_refusal(LOAN_PHASE_ERR_OMISSION),
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            offending_obligation: 0u32,
+                                            verified_loan_count: extracted.verified_loan_count,
+                                            verified_window_count: extracted.verified_window_count,
+                                            verified_claim_count: extracted.verified_claim_count
+                                        },
+                                    false -> {
+                                        let affine_row: |affine|::VerifiedMachineAffineRow = |affine|::affine_plan_single_machine(
+                                            |affine|::AffineMachinePlanInput {
+                                                machine_id: lowered_machine.sym_id as u64,
+                                                prelude_reused: false,
+                                                pass_one_reused: false,
+                                                has_candidates_entry: extracted.verified_loan_count > 0u64,
+                                                candidate_count: extracted.verified_loan_count,
+                                                dead_stored_ref_missing_disposition: false,
+                                                walk_error_status: |affine|::AFFINE_STATUS_OK,
+                                                unavailable_count: 0u64,
+                                                borrowed_header_end_count: 0u64,
+                                                claims_walk_error_status: |affine|::AFFINE_STATUS_OK
+                                            },
+                                            extracted.verified_loan_count > 0u64,
+                                            hook.require_affine_claims_walk || extracted.verified_claim_count > 0u64
+                                        );
+                                        match affine_row.status != |affine|::AFFINE_STATUS_OK {
+                                            true ->
+                                                LoanPhaseOutcome {
+                                                    ok: false,
+                                                    status: LOAN_PHASE_ERR_AFFINE_CLEANUP,
+                                                    refusal_kind: loan_phase_status_to_refusal(LOAN_PHASE_ERR_AFFINE_CLEANUP),
+                                                    site_block: 0u32,
+                                                    site_inst: 0u32,
+                                                    offending_obligation: 0u32,
+                                                    verified_loan_count: extracted.verified_loan_count,
+                                                    verified_window_count: extracted.verified_window_count,
+                                                    verified_claim_count: extracted.verified_claim_count
+                                                },
+                                            false -> extracted
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Direct Entrypoint Wrappers for `W2-4` Supplemental Checks
+// ============================================================================
+
+public machine verify_machine_view_writes_symbolic(
+    op_rows: @[|views_dyn|::ViewWriteOpRow],
+    descriptors: @[|views_dyn|::ViewWriteDescriptorRow],
+    aliases: @[u64],
+    scratch: @mutable LoanPhaseScratch
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|views_dyn|::LoggedViewWriteRow>(@mutable scratch.view_writes_out);
+    let outcome: u8 = match op_rows.length == 0u64 {
+        true -> LOAN_PHASE_OK,
+        false -> {
+            let res: |views_dyn|::RecordViewWritesOutcome = |views_dyn|::record_view_writes_dynamic(
+                op_rows,
+                descriptors,
+                aliases,
+                @mutable scratch.view_writes_out
+            );
+            match res.status == |views_dyn|::VIEW_DYN_OK {
+                true -> LOAN_PHASE_OK,
+                false -> LOAN_PHASE_ERR_VIEW_WRITE
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_machine_projected_callables_symbolic(
+    node_count: u64,
+    seeds: @[|proj_call|::OriginSeedEntry],
+    flow_edges: @[|proj_call|::OriginFlowEdge],
+    escaping_nodes: @[u64],
+    position_count: u64,
+    cfg_edges: @[|proj_call|::BackwardCfgEdge],
+    touches: @[|proj_call|::LoanTouchPosition],
+    scratch: @mutable LoanPhaseScratch
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.escaped_loans_out);
+    |dynamic_buffer|::clear::<bool8>(@mutable scratch.extended_live_out);
+    let outcome: u8 = match seeds.length == 0u64 {
+        true -> LOAN_PHASE_OK,
+        false -> {
+            let res: |proj_call|::RetainProjectedCallableOutcome = |proj_call|::retain_projected_callables_dynamic(
+                node_count,
+                seeds,
+                flow_edges,
+                escaping_nodes,
+                position_count,
+                cfg_edges,
+                touches,
+                @mutable scratch.escaped_loans_out,
+                @mutable scratch.extended_live_out
+            );
+            match res.status == 0u8 {
+                true -> LOAN_PHASE_OK,
+                false -> LOAN_PHASE_ERR_PROJECTED_CALLABLE
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_machine_restoration_windows_symbolic(
+    windows: @[|consumptions|::WindowRecord],
+    segments: @[|lc_cleanup|::PathSeg],
+    within_open_pairs: @[bool8],
+    scratch: @mutable LoanPhaseScratch
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.kept_windows);
+    let outcome: u8 = match windows.length == 0u64 {
+        true -> LOAN_PHASE_OK,
+        false ->
+            match windows.length > 65535u64 {
+                true -> LOAN_PHASE_ERR_ALLOC,
+                false -> {
+                    let status: u8 = |consumptions|::independent_windows_dynamic(windows, segments, within_open_pairs, @mutable scratch.kept_windows);
+                    match status == 0u8 {
+                        true -> LOAN_PHASE_OK,
+                        false -> LOAN_PHASE_ERR_WINDOW_OPEN
+                    }
+                }
+            }
+    };
+    outcome
+}

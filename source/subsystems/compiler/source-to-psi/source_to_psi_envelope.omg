@@ -528,11 +528,6 @@ machine scalar_row(
     };
     let bits: u64 = |typed_syntax_side_table|::type_data_b(pool, carrier) as u64;
     let outcome: |reflection|::ReflectedTypeRow = match {
-        field == |typed_syntax_side_table|::TYPE_BOOL -> |reflection|::ReflectedTypeRow {
-                kind: |reflection|::TYPE_KIND_PRIMITIVE_BOOL,
-                value_bits: 1,
-                ..
-            },
         kind == |typed_syntax_side_table|::TY_KIND_BOOL ->
             |reflection|::ReflectedTypeRow {
                 kind: |reflection|::TYPE_KIND_PRIMITIVE_BOOL,

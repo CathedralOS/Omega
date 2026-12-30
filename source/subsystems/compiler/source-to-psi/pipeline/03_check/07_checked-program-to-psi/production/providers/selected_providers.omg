@@ -56,7 +56,7 @@ machine spelling(
 ) -> @[u8] {
     let carrier_id: u32 = |types|::runtime_carrier(typed, id);
     transition carrier_id {
-        |types|::TYPE_BOOL -> "bool",
+        |types|::TYPE_BOOL -> "bool8",
         |types|::TYPE_U8 -> "u8",
         |types|::TYPE_U16 -> "u16",
         |types|::TYPE_U32 -> "u32",

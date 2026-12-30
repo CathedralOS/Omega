@@ -2212,3 +2212,252 @@ public machine test_returned_truth_dominators_and_phi_conjuncts_twins()
         check_and_release(move program)
     }
 }
+
+// Model remaining(bytes, position) with position <= bytes.length. Keep
+// distinct loads and literals on each edge and store the joined stop.
+data ChunkWindow [copy] {
+    step: u64;
+    reversed: bool8;
+    read_element: bool8;
+    nested: bool8;
+    inclusive: bool8;
+    inverted: bool8;
+    zero_start: bool8;
+    separate_windows: bool8;
+    zero_stop: bool8;
+    wrapping: bool8;
+    change_start: bool8;
+    other_collection: bool8;
+}
+
+public machine test_chunk_window_join()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    let limit: u64 = 4294967295u64;
+    require_ok(chunk_window(limit, ChunkWindow { .. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { nested: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1u64, ChunkWindow { .. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { zero_start: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { separate_windows: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { inclusive: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { inverted: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { step: 2,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(limit, ChunkWindow { step: 4294967296,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, reversed: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, inverted: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(chunk_window(1, ChunkWindow { read_element: true,.. }) == |cverdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine test_chunk_window_join_refusals()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    let limit: u64 = 4294967295u64;
+    let refused: u8 = |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    require_ok(chunk_window(limit, ChunkWindow { zero_stop: true,.. }) == refused);
+    require_ok(chunk_window(limit, ChunkWindow { wrapping: true,.. }) == refused);
+    require_ok(chunk_window(limit, ChunkWindow { change_start: true,.. }) == refused);
+    require_ok(chunk_window(limit, ChunkWindow { other_collection: true,.. }) == refused);
+    let overflow: u8 = |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    require_ok(chunk_window(1, ChunkWindow { step: 3,.. }) == overflow);
+    require_ok(chunk_window(limit, ChunkWindow { step: 4294967297,.. }) == overflow);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, inclusive: true,.. }) == overflow);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, read_element: true,.. }) == refused);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, other_collection: true,.. }) == refused);
+    require_ok(chunk_window(1, ChunkWindow { step: 2, change_start: true,.. }) == refused);
+    require_ok(chunk_window(18446744073709551615u64, ChunkWindow { .. }) == refused);
+}
+
+machine chunk_window(
+    limit: u64,
+    shape: ChunkWindow
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |fixture_types|::seed(@mutable program.types);
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0, 0);
+    let view: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, slice, |lowered_types|::REF_ACCESS_SHARED, 0);
+    |lpir|::init_lowered_program(@mutable program);
+    let integer: u32 = |lowered_types|::TYPE_U64;
+    let bytes: u32 = |lpir|::append_local(@mutable program, 1, view, true, false);
+    let position: u32 = |lpir|::append_local(@mutable program, 2, integer, true, false);
+    let other: u32 = |lpir|::append_local(@mutable program, 3, view, true, false);
+    let stop: u32 = |lpir|::append_local(@mutable program, 4, integer, false, false);
+    let cursor: u32 = |lpir|::append_local(@mutable program, 5, integer, false, true);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let compare: u32 = match shape.nested {
+        true -> |lpir|::append_block(@mutable program),
+        false -> entry
+    };
+    let full: u32 = |lpir|::append_block(@mutable program);
+    let tail: u32 = |lpir|::append_block(@mutable program);
+    let join: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry);
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, view, bytes, 0, 0);
+    let initial: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, integer, position, 0, 0);
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, view, other, 0, 0);
+    match shape.change_start {
+        true -> {
+            _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, integer, cursor, initial, 0);
+        },
+        false -> {}
+    };
+    match shape.nested {
+        true -> {
+            let empty: u32 = |lpir|::append_block(@mutable program);
+            let length: u32 = read_length(@mutable program, entry, view, bytes);
+            let available: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, initial, length, 0);
+            |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, available, 0, compare, empty);
+            |lpir|::begin_block_insts(@mutable program, empty);
+            let zero: u32 = |lpir|::append_inst(@mutable program, empty, |lpir|::OP_CONST_UINT, integer, 0, 0, 0);
+            |lpir|::set_block_terminator(@mutable program, empty, |lpir|::TERM_RETURN, zero, 0, 0, 0);
+            |lpir|::begin_block_insts(@mutable program, compare);
+        },
+        false -> {}
+    };
+    let measured: u32 = match shape.other_collection {
+        true -> other,
+        false -> bytes
+    };
+    let extent: u32 = read_length(@mutable program, compare, view, measured);
+    let offset: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_LOAD_LOCAL, integer, position, 0, 0);
+    let remaining: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_SUB, integer, extent, offset, 0);
+    let threshold: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_CONST_UINT, integer, 0, 0, limit);
+    let comparison: u8 = match {
+        shape.inverted -> |lpir|::OP_LE,
+        shape.inclusive -> |lpir|::OP_GE,
+        _ -> |lpir|::OP_GT
+    };
+    let condition: u32 = match shape.reversed {
+        true -> |lpir|::append_inst(@mutable program, compare, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, threshold, remaining, 0),
+        false -> |lpir|::append_inst(@mutable program, compare, comparison, |lowered_types|::TYPE_BOOL, remaining, threshold, 0)
+    };
+    match shape.inverted {
+        true -> |lpir|::set_block_terminator(@mutable program, compare, |lpir|::TERM_BRANCH, condition, 0, tail, full),
+        false -> |lpir|::set_block_terminator(@mutable program, compare, |lpir|::TERM_BRANCH, condition, 0, full, tail)
+    };
+
+    |lpir|::begin_block_insts(@mutable program, full);
+    let base: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_LOAD_LOCAL, integer, position, 0, 0);
+    let distance: u64 = match shape.step == 0u64 {
+        true -> limit,
+        false -> shape.step
+    };
+    let step: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_CONST_UINT, integer, 0, 0, distance);
+    let policy: u64 = match shape.wrapping {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let sum: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_ADD, integer, base, step, policy);
+    match shape.read_element {
+        true -> {
+            let collection: u32 = |lpir|::append_inst(@mutable program, full, |lpir|::OP_LOAD_LOCAL, view, bytes, 0, 0);
+            _ = |lpir|::append_inst(@mutable program, full, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, collection, sum, 0);
+        },
+        false -> {}
+    };
+    let full_result: u32 = match shape.separate_windows {
+        true -> window_length(@mutable program, full, view, bytes, position, sum, false),
+        false -> sum
+    };
+    |lpir|::set_block_terminator(@mutable program, full, |lpir|::TERM_JUMP, full_result, 0, join, 0);
+
+    |lpir|::begin_block_insts(@mutable program, tail);
+    let end: u32 = match shape.zero_stop {
+        true -> |lpir|::append_inst(@mutable program, tail, |lpir|::OP_CONST_UINT, integer, 0, 0, 0),
+        false -> read_length(@mutable program, tail, view, bytes)
+    };
+    let tail_result: u32 = match shape.separate_windows {
+        true -> window_length(@mutable program, tail, view, bytes, position, end, false),
+        false -> end
+    };
+    |lpir|::set_block_terminator(@mutable program, tail, |lpir|::TERM_JUMP, tail_result, 0, join, 0);
+
+    |lpir|::begin_block_insts(@mutable program, join);
+    let joined: u32 = |lpir|::append_inst(@mutable program, join, |lpir|::OP_BLOCK_PARAM, integer, 0, 0, 0);
+    let result_value: u32 = match shape.separate_windows {
+        true -> joined,
+        false -> {
+            _ = |lpir|::append_inst(@mutable program, join, |lpir|::OP_STORE_LOCAL, integer, stop, joined, 0);
+            let start: u32 = match shape.change_start {
+                true -> {
+                    let changed: u32 = read_length(@mutable program, join, view, bytes);
+                    _ = |lpir|::append_inst(@mutable program, join, |lpir|::OP_STORE_LOCAL, integer, cursor, changed, 0);
+                    cursor
+                },
+                false -> position
+            };
+            let endpoint: u32 = |lpir|::append_inst(@mutable program, join, |lpir|::OP_LOAD_LOCAL, integer, stop, 0, 0);
+            window_length(@mutable program, join, view, bytes, start, endpoint, shape.zero_start)
+        }
+    };
+    |lpir|::set_block_terminator(@mutable program, join, |lpir|::TERM_RETURN, result_value, 0, 0, 0);
+    let count: u32 = program.block_count;
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, integer, |fixture|::frame(0, 3, 5), |fixture|::block_range(0, entry, count)));
+    program.machine_count = 1;
+    require_position(@mutable program, position, bytes);
+    match shape.other_collection {
+        true -> require_position(@mutable program, position, other),
+        false -> {}
+    };
+    check_and_release(move program)
+
+    machine require_position(
+        program: @mutable |lpir|::LoweredProgram,
+        position: u32,
+        bytes: u32
+    )
+        reaches |vm|::OsPageMemory
+    {
+        _ = |lpir|::append_guard(
+            program,
+            |lpir|::EntryGuard {
+                machine_id: 1,
+                carrier: |lowered_types|::TYPE_U64,
+                predicate: |lpir|::ScalarGuard::Ordered {
+                    lower: |lpir|::GuardSubject { local: position, .. },
+                    upper: |lpir|::GuardSubject { local: bytes, is_length: true, .. },
+                    upper_prefix: 0
+                }
+            },
+            0
+        );
+    }
+
+    machine read_length(
+        program: @mutable |lpir|::LoweredProgram,
+        block: u32,
+        view: u32,
+        bytes: u32
+    ) -> u32
+        reaches |vm|::OsPageMemory
+    {
+        let collection: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, view, bytes, 0, 0);
+        |lpir|::append_inst(program, block, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, collection, 0, 0)
+    }
+
+    machine window_length(
+        program: @mutable |lpir|::LoweredProgram,
+        block: u32,
+        view: u32,
+        bytes: u32,
+        position: u32,
+        stop: u32,
+        zero_start: bool8
+    ) -> u32
+        reaches |vm|::OsPageMemory
+    {
+        let collection: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, view, bytes, 0, 0);
+        let start: u32 = match zero_start {
+            true -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 0),
+            false -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, position, 0, 0)
+        };
+        let window: u32 = |lpir|::append_inst(program, block, |lpir|::OP_COLLECTION_WINDOW, view, collection, start, stop as u64);
+        |lpir|::append_inst(program, block, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, window, 0, 0)
+    }
+}

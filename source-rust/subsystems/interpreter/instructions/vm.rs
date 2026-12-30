@@ -862,6 +862,7 @@ pub(crate) struct CompiledBlock {
 
 #[derive(Debug)]
 pub(crate) struct CompiledMachine {
+    block_slots: BlockSlots,
     pub(crate) id: MachineId, // Source machine identity; verified against `module.machines[idx]`.
     pub(crate) entry_block_id: BlockId, // Entry block ID entered on fast call dispatch.
     pub(crate) entry_block_idx: usize, // Verified index of `entry_block_id` in `blocks`.
@@ -885,15 +886,42 @@ impl CompiledMachine {
         machine: &terminal_psi::TerminalMachine,
         id: BlockId,
     ) -> Option<usize> {
-        let block_position = usize::try_from(id.get().checked_sub(1)?).ok()?;
-        if machine
-            .blocks
-            .get(block_position)
-            .is_some_and(|block| block.id == id)
+        self.block_slots
+            .lookup(id)
+            .filter(|&slot| machine.blocks.get(slot).is_some_and(|block| block.id == id))
+    }
+}
+
+#[derive(Debug)]
+enum BlockSlots {
+    Dense(usize),
+    Sparse(arena::FlatFnvMap<u64, usize>),
+}
+
+impl BlockSlots {
+    fn new(machine: &terminal_psi::TerminalMachine) -> Self {
+        let blocks = &machine.blocks;
+        if blocks
+            .iter()
+            .enumerate()
+            .all(|(slot, block)| block.id.get() == slot as u64 + 1)
         {
-            return Some(block_position);
+            return Self::Dense(blocks.len());
         }
-        machine.blocks.iter().position(|block| block.id == id)
+        let mut slots = arena::FlatFnvMap::with_capacity(blocks.len());
+        for (slot, block) in blocks.iter().enumerate() {
+            slots.insert(block.id.get(), slot);
+        }
+        Self::Sparse(slots)
+    }
+
+    fn lookup(&self, id: BlockId) -> Option<usize> {
+        match self {
+            Self::Dense(count) => usize::try_from(id.get().checked_sub(1)?)
+                .ok()
+                .filter(|slot| slot < count),
+            Self::Sparse(slots) => slots.get(id.get()).copied(),
+        }
     }
 }
 

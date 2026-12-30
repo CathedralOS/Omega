@@ -366,10 +366,11 @@ public machine obs_validate_scalar_schema(
     scalar_kind: u8,
     bits: u16
 ) -> u8 {
-    let outcome: u8 = match scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FLOAT {
+    let outcome: u8 = match scalar_kind == OBS_SCALAR_FLOAT {
         true -> OBS_OK,
         false ->
-            match (scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16 && bits <= OBS_MAX_FIXED_INTEGER_BITS {
+            match (scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16
+                    && bits <= OBS_MAX_FIXED_INTEGER_BITS {
                 true -> OBS_OK,
                 false -> OBS_ERR_INVALID_SCALAR_SCHEMA
             }

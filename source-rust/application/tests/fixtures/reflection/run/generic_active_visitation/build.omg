@@ -1,0 +1,8 @@
+use tests.omg;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Package { name: "reflection_visits" };
+    _ = plan.tests.group::<|tests|::Visits::run>();
+}

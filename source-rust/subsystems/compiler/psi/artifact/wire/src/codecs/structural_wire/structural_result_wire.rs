@@ -124,31 +124,17 @@ wire_record! {
         qualifications: Ids,
         projected_qualifications: List<PathQualification, 12>,
         additional_input_qualifications: List<PathQualification, 12>,
-        qualification_establishments: List<Establishment, 16>,
+        qualification_establishments: List<Establishment, 12>,
         claims: List<ClaimBinding, 12>,
     }
-    Establishment: ResultQualificationEstablishment { domain: Id, route: RouteIndex }
+    Establishment: ResultQualificationEstablishment { domain: Id, route: U32 }
     QualificationChange: StructuralQualificationChange {
         machine: Id,
         edge: Id,
         argument_ordinal: U32,
         source: Id,
         destination: Id,
-        establishments: List<Establishment, 16>,
-    }
-}
-
-// @Volatile: Qualification route indices are widened to `u64` on the wire for format stability
-// even though the in-memory index is `u32`, so we range-check on decode.
-struct RouteIndex;
-impl Field<u32> for RouteIndex {
-    fn write(writer: &mut Writer, value: &u32) -> Result<(), CodecError> {
-        writer.u64(u64::from(*value));
-        Ok(())
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<u32, CodecError> {
-        u32::try_from(reader.u64()?)
-            .map_err(|_| CodecError::MalformedStructuralFoundation("route index out of range"))
+        establishments: List<Establishment, 12>,
     }
 }
 
@@ -268,7 +254,7 @@ pub(crate) fn decode_operation_result(
             claims: terminal_psi::ThinList::new(),
         });
     }
-    let qualification_establishments = List::<Establishment, 16>::read(reader)?;
+    let qualification_establishments = List::<Establishment, 12>::read(reader)?;
     let claims = if reader.consume_zeros::<4>() {
         terminal_psi::ThinList::new()
     } else {

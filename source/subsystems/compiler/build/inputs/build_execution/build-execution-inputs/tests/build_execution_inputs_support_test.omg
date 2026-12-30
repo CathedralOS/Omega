@@ -8,29 +8,8 @@ use {compiler_facade_build_inputs}/imports.omg;
 use {compiler_facade_build_inputs}/selection.omg as source_selection;
 use {compiler_foundation}/source-provenance/source_provenance.omg;
 use prelude_sources.omg;
-use restricted_requests.omg;
 use {source_admission}/custody.omg;
 use successor_sources.omg;
-
-data RestrictedRequestCase [copy] {
-    execution_mode: u8;
-    is_private_snapshot: bool8;
-    filesystem_access_kind: u8;
-    has_filesystem_sponsor: bool8;
-    has_eval_sponsor: bool8;
-    artifact_only: bool8;
-    profile_id: u16;
-    has_scope_captured: bool8;
-    scope_captured_id: u64;
-    captured_source_inventory_id: u64;
-}
-
-data RestrictedGrantHarness {
-    read_roots: [|restricted_requests|::FilesystemGrantRootRow; 2];
-    write_roots: [|restricted_requests|::FilesystemGrantRootRow; 1];
-    out_reads: [|restricted_requests|::RestrictedGrantRow; 4];
-    out_writes: [|restricted_requests|::RestrictedGrantRow; 4];
-}
 
 data SelectionScratch {
     active: [bool8; |build_imports|::CATALOG_FILE_COUNT];
@@ -418,30 +397,6 @@ machine is_successor_selected_span(
         |successor_sources|::Selection::Repeated -> false
     };
     matched
-}
-
-machine project_restricted_case(
-    request_case: RestrictedRequestCase,
-    harness: @mutable RestrictedGrantHarness
-) -> |restricted_requests|::RestrictedRequestOutcome {
-    |restricted_requests|::project_restricted_build_request(
-        request_case.execution_mode,
-        request_case.is_private_snapshot,
-        request_case.filesystem_access_kind,
-        request_case.has_filesystem_sponsor,
-        request_case.has_eval_sponsor,
-        request_case.artifact_only,
-        request_case.profile_id,
-        request_case.has_scope_captured,
-        request_case.scope_captured_id,
-        request_case.captured_source_inventory_id,
-        @harness.read_roots[..],
-        harness.read_roots.length,
-        @harness.write_roots[..],
-        harness.write_roots.length,
-        @mutable harness.out_reads[..],
-        @mutable harness.out_writes[..]
-    )
 }
 
 machine select_with_scratch(

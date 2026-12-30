@@ -82,6 +82,9 @@ public machine test_atomic_geometry()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
     crashes? Trap
 {
+    require_true(|lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_BOOLEAN, 8u64, false).byte_size == 1u8);
+    require_true(|lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_BOOLEAN, 0u64, false).byte_size == 0u8);
+    require_true(|lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_BOOLEAN, 16u64, false).byte_size == 0u8);
     let i16_geom: |lower_mod|::AtomicScalarGeometry = |lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_INT, 16u64, true);
     require_true(i16_geom.byte_size == 2u8 && i16_geom.align_log2 == 1u32 && !i16_geom.is_64_bit && i16_geom.is_signed);
 

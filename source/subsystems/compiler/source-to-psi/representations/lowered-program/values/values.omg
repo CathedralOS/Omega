@@ -3,9 +3,36 @@
 // `KnowledgeTable.premises: DynamicBuffer<u32>` via `(premise_start, premise_len)`.
 // Formal value columns live in `contracts_and_math/contracts_and_math.omg`.
 
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
 use proofs/obligations.omg;
 
-// Scalar type tag stand-in for `RigidType::DECLARED_AS` (`ScalarType::Boolean`).
+// Canonical Stage 05 <-> Stage 06 symbolic scalar, integer, and IEEE float tags.
+// Single source of truth shared across `ValueRow.scalar_type`, `ScalarTypeRow`,
+// `IntTypeRow`, `FloatLitRow`, `FloatConversionRow`, and `PROP_NODE_FLOAT_SCALARS`.
+//
+// `SYMBOLIC_INT_SIGN_UNSIGNED` (0u8) and `SYMBOLIC_INT_SIGN_SIGNED` (1u8) follow
+// `typed_syntax_side_table.omg` and Stage 05 lowering (the inverse of wire
+// `integer_carrier::SIGN_*`). Never compare `IntTypeRow.sign` or
+// `ScalarTypeRow.int_sign` against `integer_carrier::SIGN_*`.
+public const SCALAR_TYPE_NONE: u8 = 0u8;
+public const SCALAR_TYPE_BOOLEAN: u8 = |scalar_desc|::SCALAR_TYPE_BOOLEAN;
+public const SCALAR_TYPE_INTEGER: u8 = |scalar_desc|::SCALAR_TYPE_INTEGER;
+public const SCALAR_TYPE_IEEE_FLOAT: u8 = |scalar_desc|::SCALAR_TYPE_IEEE_FLOAT;
+public const SCALAR_TYPE_CALLABLE: u8 = |scalar_desc|::SCALAR_TYPE_CALLABLE;
+
+public const INT_CARRIER_NONE: u8 = 0u8;
+public const INT_CARRIER_FIXED: u8 = |scalar_desc|::INT_CARRIER_FIXED;
+public const INT_CARRIER_ADDRESS: u8 = |scalar_desc|::INT_CARRIER_ADDRESS;
+public const INT_CARRIER_UNBOUNDED: u8 = |scalar_desc|::INT_CARRIER_UNBOUNDED;
+
+public const SYMBOLIC_INT_SIGN_UNSIGNED: u8 = 0u8;
+public const SYMBOLIC_INT_SIGN_SIGNED: u8 = 1u8;
+
+public const IEEE_FMT_NONE: u8 = 0u8;
+public const IEEE_FMT_BINARY32: u8 = |scalar_desc|::IEEE_FMT_BINARY32;
+public const IEEE_FMT_BINARY64: u8 = |scalar_desc|::IEEE_FMT_BINARY64;
+
+// Scalar type tag stand-in for `RigidType::DECLARED_AS` (`ScalarType::BooleanBits(BooleanWidth::BYTE)`).
 public const RIGID_DECLARED_AS_BOOL: u8 = 0u8;
 
 // ValueOrigin kinds (matching `tables/values.rs::ValueOrigin`).

@@ -33,7 +33,6 @@ pub(crate) use psi_callable_encoding::evidence as evidence_wire;
 pub(crate) use psi_declaration_encoding::access::inputs as access_view_wire;
 pub(crate) use psi_declaration_encoding::access::lifecycles as access_lifecycle_wire;
 pub(crate) use psi_declaration_encoding::access::views as access_view_plan_wire;
-pub(crate) use psi_declaration_encoding::dispatch as dynamic_dispatch_wire;
 pub(crate) use psi_declaration_encoding::domains as declaration_wire;
 pub(crate) use psi_declaration_encoding::quotients as quotient_wire;
 pub(crate) use psi_declaration_encoding::terms::float_meaning as float_meaning_wire;
@@ -49,7 +48,7 @@ use super::super::wire_fields::{
     Field, Id, Ids, List, MachineDeclaration, Optional, Referent, StructuralType, U32,
     delegated_fields, wire_record,
 };
-use super::super::{CodecError, FORMAT_MARKER, MAGIC};
+use super::super::{CodecError, MAGIC, WIRE_FORMAT_MARKER};
 use terminal_psi::AssemblyLinearDisposal;
 
 delegated_fields! {
@@ -204,8 +203,8 @@ macro_rules! module_wire_record {
     };
 }
 
-// @Volatile: the field list below defines the published section order for `FORMAT_MARKER`;
-// reordering, inserting, or removing a section requires bumping `FORMAT_MARKER` and updating
+// @Volatile: the field list below defines the published section order for `WIRE_FORMAT_MARKER`;
+// reordering, inserting, or removing a section requires bumping `WIRE_FORMAT_MARKER` and updating
 // `encoding.md`.
 module_wire_record! {
     TerminalModule {
@@ -519,10 +518,10 @@ pub(crate) fn close_types(module: &TerminalModule) -> Result<crate::ClosedTypeCa
     Ok(crate::ClosedTypeCatalog::from_encoded_integers(integers))
 }
 
-/// Pre-encoded Format 330 row bytes for one machine (across `MACHINES`,
+/// Pre-encoded Format 332 row bytes for one machine (across `MACHINES`,
 /// `BLOCKS`, and `OPERATIONS`) plus its collected closed integer types.
 /// Lets callers encode machines out of order in bounded waves and flush them
-/// into [`StreamingFormat330Encoder`] in ascending `MachineId` order.
+/// into [`StreamingModuleEncoder`] in ascending `MachineId` order.
 pub struct EncodedMachineFragment {
     machines: Vec<u8>,
     blocks: Vec<u8>,
@@ -549,11 +548,11 @@ impl EncodedMachineFragment {
     }
 }
 
-/// Streams Format 330 machine, block, and operation columns directly into
+/// Streams Format 332 machine, block, and operation columns directly into
 /// independent `1 MiB` compressed pages without holding the whole uncompressed
 /// module in RAM. Emitted bytes are bit-for-bit identical to whole-module
-/// Format 330 encoding.
-pub struct StreamingFormat330Encoder {
+/// Format 332 encoding.
+pub struct StreamingModuleEncoder {
     expected_machines: usize,
     emitted_machines: usize,
     batch_page_limit: usize,
@@ -562,7 +561,7 @@ pub struct StreamingFormat330Encoder {
     integers: psi_declaration_encoding::EncodedIntegerTypes,
 }
 
-impl StreamingFormat330Encoder {
+impl StreamingModuleEncoder {
     pub fn new(expected_machines: usize) -> Result<Self, CodecError> {
         let mut header = Writer::with_capacity(4);
         header.len("machines", expected_machines)?;
@@ -731,7 +730,7 @@ impl StreamingFormat330Encoder {
         Ok(())
     }
 
-    /// Finishes the canonical Format 330 `PSITERM\0` byte stream by encoding
+    /// Finishes the canonical Format 332 `PSITERM\0` byte stream by encoding
     /// the global `[IDENTITIES, DECLARATIONS, PROOFS]` headers from `module`
     /// (without reading `module.machines`) and flushing all six packed columns
     /// in one parallel wave.
@@ -744,7 +743,7 @@ impl StreamingFormat330Encoder {
         }
         let mut writer = Writer::default();
         writer.bytes(MAGIC);
-        writer.u16(FORMAT_MARKER);
+        writer.u16(WIRE_FORMAT_MARKER);
         Vocabulary::write(&mut writer, &module.vocabulary_marker)?;
         let [
             (identities_bytes, identities_types),
@@ -787,7 +786,7 @@ pub(crate) fn encode_raw_closed(
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
     const STREAM_WAVE_MACHINES: usize = 512;
     let total_machines = module.machines.len();
-    let mut encoder = StreamingFormat330Encoder::new(total_machines)?;
+    let mut encoder = StreamingModuleEncoder::new(total_machines)?;
     for wave in module.machines.chunks(STREAM_WAVE_MACHINES) {
         encoder.push_machines_slice(wave)?;
     }
@@ -795,9 +794,9 @@ pub(crate) fn encode_raw_closed(
     Ok(result)
 }
 
-/// Consumes `module.machines` wave-by-wave into `StreamingFormat330Encoder`,
+/// Consumes `module.machines` wave-by-wave into `StreamingModuleEncoder`,
 /// serializing and freeing each wave's unpacked machine bodies in parallel so
-/// Format 330 publication never retains whole-module bodies.
+/// Format 332 publication never retains whole-module bodies.
 pub(crate) fn encode_raw_closed_consuming(
     mut module: TerminalModule,
 ) -> Result<
@@ -812,7 +811,7 @@ pub(crate) fn encode_raw_closed_consuming(
     const CHUNK_MACHINES: usize = 32;
     let machines = std::mem::take(&mut module.machines);
     let total_machines = machines.len();
-    let mut encoder = StreamingFormat330Encoder::new(total_machines)?;
+    let mut encoder = StreamingModuleEncoder::new(total_machines)?;
     let mut drain = machines.into_iter();
     loop {
         let mut wave_chunks: Vec<Vec<terminal_psi::TerminalMachine>> =
@@ -848,7 +847,7 @@ fn table_reader(bytes: &[u8]) -> Result<Reader<'_>, CodecError> {
         return Err(CodecError::InvalidMagic);
     }
     let format_marker = reader.u16()?;
-    if format_marker != FORMAT_MARKER {
+    if format_marker != WIRE_FORMAT_MARKER {
         return Err(CodecError::UnsupportedFormatMarker(format_marker));
     }
     Vocabulary::read(&mut reader)?;

@@ -555,11 +555,6 @@ operation_rows! {
         FloatResultPolicy { policy: FloatResultPolicy }
         IeeeFloatCompare { comparison: IeeeFloatComparisonOperation, left: ValueId, right: ValueId }
         ScalarRepresentationView { operand: ValueId, landing_obligation: Option<ObligationId> }
-        BooleanStructuralField {
-            source: PlaceId,
-            path: Span32 => canonical_paths,
-            field: StructuralFieldId
-        }
         ScalarStructuralField {
             source: PlaceId,
             path: Span32 => canonical_paths,
@@ -843,7 +838,6 @@ impl RareOp {
                 visit(*source, &[])
             }
             Self::StructuralCaseLeafCopy { source, .. }
-            | Self::BooleanStructuralField { source, .. }
             | Self::ScalarStructuralField { source, .. } => visit(*source, &[]),
             Self::EstablishByteSequenceConcatenation { left, right, .. }
             | Self::ByteSequenceEqual { left, right } => {

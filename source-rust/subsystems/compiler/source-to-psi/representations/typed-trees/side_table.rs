@@ -340,10 +340,7 @@ pub struct TypePool {
     pub rows: Vec<TypeRow>,
     pub arguments: Vec<u32>,
     pub array_extents: Vec<FixedArrayExtent>,
-    // :DerivedIndexInvalidation All `#[record(skip)]` indices in this file compare their
-    // `indexed_*` count against the backing `Vec::len()`. After `record_storage::decode` or
-    // a direct external `push`, the mismatch forces a linear fallback on read and a full
-    // rebuild on the next write.
+    // Pool interning rebuilds these derived indexes on the first write after decode.
     #[record(skip)]
     intern_index: TypeRowIndex,
     #[record(skip)]
@@ -385,7 +382,6 @@ impl TypePool {
     pub fn scalar_name(&self, carrier: TypeId) -> Option<String> {
         let row = self.row(carrier)?;
         match row.kind {
-            TypeKind::Bool if row.is_truth_only_boolean() => Some("bool".into()),
             TypeKind::Bool => row.boolean_width().map(|width| format!("bool{width}")),
             TypeKind::Int if row.data_second > 0 && row.data_third == 0 => {
                 let sign = if row.data_first == 0 { 'u' } else { 'i' };
@@ -1417,6 +1413,9 @@ impl SparseEntryIndex {
         key_of: impl Fn(&T) -> K,
         hash_key: impl Fn(K) -> u32,
     ) {
+        if entries.is_empty() && min_entries == 0 {
+            return;
+        }
         let needed = entries.len().max(min_entries);
         let capacity = needed.saturating_mul(2).next_power_of_two().max(16);
         self.buckets.clear();
@@ -1430,7 +1429,7 @@ impl SparseEntryIndex {
                 let (entry_hash, slot) = self.buckets[bucket];
                 if slot == 0 || (entry_hash == hash && key_of(&entries[(slot - 1) as usize]) == key)
                 {
-                    // Later entries win on duplicate keys, matching reverse-linear fallback.
+                    // Later entries win on duplicate keys.
                     self.buckets[bucket] = (hash, (index as u32) + 1);
                     break;
                 }
@@ -1503,15 +1502,6 @@ impl SparseEntryIndex {
         }
     }
 
-    #[cold]
-    fn find_linear<T, K: Copy + Eq>(
-        entries: &[T],
-        key: K,
-        key_of: impl Fn(&T) -> K,
-    ) -> Option<usize> {
-        entries.iter().rposition(|entry| key_of(entry) == key)
-    }
-
     #[inline]
     fn find<T, K: Copy + Eq>(
         &self,
@@ -1541,8 +1531,7 @@ impl SparseEntryIndex {
                 bucket = (bucket + 1) & mask;
             }
         }
-        // Fallback when `entries` was decoded via `record_storage` or mutated directly.
-        Self::find_linear(entries, key, key_of)
+        None
     }
 }
 
@@ -1562,6 +1551,28 @@ enum ExpressionEntryIndex {
 }
 
 impl ExpressionEntryIndex {
+    fn from_rows<T>(entries: &[T], slot_count: usize, slot_of: impl Fn(&T) -> u32) -> Self {
+        if entries.is_empty() {
+            return Self::Empty;
+        }
+        if entries
+            .iter()
+            .all(|entry| (slot_of(entry) as usize) < slot_count)
+        {
+            let mut slots = vec![0; slot_count];
+            for (position, entry) in entries.iter().enumerate() {
+                slots[slot_of(entry) as usize] = position as u32 + 1;
+            }
+            return Self::Dense {
+                slots,
+                indexed_len: entries.len(),
+            };
+        }
+        let mut sparse = SparseEntryIndex::default();
+        sparse.rebuild(entries, 0, slot_of, hash_u32_key);
+        Self::Sparse(sparse)
+    }
+
     #[inline]
     fn record<T>(
         &mut self,
@@ -1570,6 +1581,12 @@ impl ExpressionEntryIndex {
         slot_count: usize,
         slot_of: impl Fn(&T) -> u32,
     ) {
+        if matches!(self, Self::Empty) && (slot_of(&entry) as usize) < slot_count {
+            *self = Self::Dense {
+                slots: vec![0; slot_count],
+                indexed_len: 0,
+            };
+        }
         if let Self::Dense { slots, indexed_len } = self
             && *indexed_len == entries.len()
             && let Some(cell) = slots.get_mut(slot_of(&entry) as usize)
@@ -1585,45 +1602,6 @@ impl ExpressionEntryIndex {
             } else {
                 entries[(*cell - 1) as usize] = entry;
             }
-            return;
-        }
-        self.record_slow(entries, entry, slot_count, slot_of);
-    }
-
-    #[cold]
-    fn record_slow<T>(
-        &mut self,
-        entries: &mut Vec<T>,
-        entry: T,
-        slot_count: usize,
-        slot_of: impl Fn(&T) -> u32,
-    ) {
-        let new_slot = slot_of(&entry) as usize;
-        if !matches!(self, Self::Sparse(_))
-            && new_slot < slot_count
-            && entries
-                .iter()
-                .all(|existing| (slot_of(existing) as usize) < slot_count)
-        {
-            let mut slots = vec![0u32; slot_count];
-            for (index, existing) in entries.iter().enumerate() {
-                slots[slot_of(existing) as usize] = (index as u32) + 1;
-            }
-            let cell = &mut slots[new_slot];
-            if *cell == 0 {
-                assert!(
-                    entries.len() < u32::MAX as usize,
-                    "sparse typed side-table exceeds u32"
-                );
-                entries.push(entry);
-                *cell = entries.len() as u32;
-            } else {
-                entries[(*cell - 1) as usize] = entry;
-            }
-            *self = Self::Dense {
-                slots,
-                indexed_len: entries.len(),
-            };
             return;
         }
         if !matches!(self, Self::Sparse(_)) {
@@ -1650,9 +1628,7 @@ impl ExpressionEntryIndex {
                 one_based.checked_sub(1).map(|index| index as usize)
             }
             Self::Sparse(sparse) => sparse.find(entries, expression_slot, slot_of, hash_u32_key),
-            Self::Empty | Self::Dense { .. } => {
-                SparseEntryIndex::find_linear(entries, expression_slot, slot_of)
-            }
+            Self::Empty | Self::Dense { .. } => None,
         }
     }
 }
@@ -1684,7 +1660,7 @@ const fn hash_field_application_key(key: (TypeId, u32)) -> u32 {
 /// typing records (`coercions`, `member_fields`, `call_targets`, `field_applications`) are
 /// backed by flat open-addressed `u32` bucket indices for O(1) amortized updates and lookup
 /// with zero `HashMap`/`BTreeMap`.
-#[derive(Debug, Clone, Default, record_storage::Record)]
+#[derive(Debug, Clone, Default)]
 pub struct TypedSideTable {
     /// Unlanded finite decimal operands, sorted by dense expression slot.
     exact_decimals: Vec<(u32, (bignum::BigInt, bignum::BigInt))>,
@@ -1716,21 +1692,68 @@ pub struct TypedSideTable {
     pub field_applications: Vec<FieldApplicationEntry>,
     pub type_refusals: Vec<TypeRefusal>,
     pub metrics: TypedMetrics,
-    #[record(skip)]
     coercions_index: SparseEntryIndex,
-    #[record(skip)]
     member_fields_index: ExpressionEntryIndex,
-    #[record(skip)]
     call_targets_index: ExpressionEntryIndex,
-    #[record(skip)]
     trait_method_calls_index: ExpressionEntryIndex,
-    #[record(skip)]
     applied_call_arguments_index: SparseEntryIndex,
-    #[record(skip)]
     trait_default_calls_index: SparseEntryIndex,
-    #[record(skip)]
     field_applications_index: SparseEntryIndex,
 }
+
+// Keep the record in declaration order. Derived indexes never enter the record.
+macro_rules! typed_table_record {
+    ($($field:ident),+ $(,)?) => {
+        impl record_storage::Record for TypedSideTable {
+            fn write(&self, output: &mut record_storage::RecordWriter) -> Result<(), record_storage::RecordError> {
+                output.record(|output| {
+                    $(self.$field.write(output)?;)+
+                    Ok(())
+                })
+            }
+            fn read<Context>(input: &mut record_storage::RecordReader<'_, Context>) -> Result<Self, record_storage::RecordError> {
+                input.record(|input| {
+                    let mut table = Self {
+                        $($field: record_storage::Record::read(input)?,)+
+                        ..Self::default()
+                    };
+                    table.rebuild_indexes();
+                    Ok(table)
+                })
+            }
+        }
+    };
+}
+typed_table_record!(
+    exact_decimals,
+    builtin_operands,
+    qualifications,
+    type_pool,
+    expr_types,
+    type_ref_types,
+    item_types,
+    local_types,
+    symbol_types,
+    sym_storage_usage,
+    expr_meaning_kinds,
+    expr_result_routes,
+    coercions,
+    member_fields,
+    binding_references,
+    call_targets,
+    carrier_domains,
+    build_only_machines,
+    build_methods,
+    visitor_bindings,
+    trait_method_calls,
+    projected_methods,
+    applied_call_arguments,
+    trait_default_calls,
+    inherited_conformance_defaults,
+    field_applications,
+    type_refusals,
+    metrics
+);
 
 impl PartialEq for TypedSideTable {
     fn eq(&self, other: &Self) -> bool {
@@ -1768,6 +1791,46 @@ impl PartialEq for TypedSideTable {
 impl Eq for TypedSideTable {}
 
 impl TypedSideTable {
+    fn rebuild_indexes(&mut self) {
+        self.coercions_index.rebuild(
+            &self.coercions,
+            0,
+            |entry| entry.expression_slot,
+            hash_u32_key,
+        );
+        self.trait_default_calls_index.rebuild(
+            &self.trait_default_calls,
+            0,
+            |entry| entry.expression_slot,
+            hash_u32_key,
+        );
+        self.applied_call_arguments_index.rebuild(
+            &self.applied_call_arguments,
+            0,
+            |entry| (entry.expression_slot, entry.ordinal),
+            hash_call_argument,
+        );
+        self.field_applications_index.rebuild(
+            &self.field_applications,
+            0,
+            |entry| (entry.receiver_type, entry.field_symbol),
+            hash_field_application_key,
+        );
+        let slots = self.expr_types.len();
+        self.member_fields_index =
+            ExpressionEntryIndex::from_rows(&self.member_fields, slots, |entry| {
+                entry.expression_slot
+            });
+        self.call_targets_index =
+            ExpressionEntryIndex::from_rows(&self.call_targets, slots, |entry| {
+                entry.expression_slot
+            });
+        self.trait_method_calls_index =
+            ExpressionEntryIndex::from_rows(&self.trait_method_calls, slots, |entry| {
+                entry.expression_slot
+            });
+    }
+
     /// Releases expression/local typing tables and their open-addressed indices
     /// once Stage 05 has extracted all machine bodies, keeping `type_pool`,
     /// `qualifications`, and item/type-reference tables intact.
@@ -2486,7 +2549,7 @@ mod intern_index_tests {
     }
 
     #[test]
-    fn sparse_entry_index_grows_preserves_updates_and_recovers_from_duplicate_external_push() {
+    fn sparse_entry_index_grows_preserves_updates_on_duplicate_keys() {
         let mut entries = Vec::new();
         let mut index = SparseEntryIndex::default();
 
@@ -2513,11 +2576,15 @@ mod intern_index_tests {
             None
         );
 
-        // External push with a duplicate key invalidates the index; rebuild must keep the latest entry.
-        entries.push(CallTargetEntry {
-            expression_slot: 1,
-            target_symbol: 9999,
-        });
+        index.record(
+            &mut entries,
+            CallTargetEntry {
+                expression_slot: 1,
+                target_symbol: 9999,
+            },
+            |entry| entry.expression_slot,
+            hash_u32_key,
+        );
         assert_eq!(
             index
                 .find(&entries, 1, |e| e.expression_slot, hash_u32_key)
@@ -2548,7 +2615,7 @@ mod intern_index_tests {
     }
 
     #[test]
-    fn expression_entry_index_uses_dense_slots_and_falls_back_on_out_of_range_or_external_push() {
+    fn expression_entry_index_uses_dense_slots_and_promotes_out_of_range_slots() {
         let mut table = TypedSideTable::from_counts(TypedSideTableCounts {
             expression_count: 64,
             type_reference_count: 0,
@@ -2581,11 +2648,7 @@ mod intern_index_tests {
         assert_eq!(table.call_target_for_expression(999), None);
         assert_eq!(table.member_field_for_expression(9), Some(909));
 
-        // External push with duplicate slot invalidates dense index; next record rebuilds dense.
-        table.call_targets.push(CallTargetEntry {
-            expression_slot: 3,
-            target_symbol: 8888,
-        });
+        table.record_call_target(3, 8888);
         assert_eq!(table.call_target_for_expression(3), Some(8888));
         table.record_call_target(10, 1234);
         assert!(matches!(

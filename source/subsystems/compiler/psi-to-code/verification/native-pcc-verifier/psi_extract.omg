@@ -763,8 +763,7 @@ public machine op_direct_callee(
 ) -> u64
     reaches none
 {
-    let is_direct: bool8 = |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || op.kind == |structural|::OP_CALL_STRUCTURAL
-        || op.kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    let is_direct: bool8 = |scalar|::direct_call(op.kind);
     transition is_direct {
         true -> op.callee,
         false -> 0u64
@@ -808,7 +807,7 @@ public machine op_is_atomic(
 ) -> bool8
     reaches none
 {
-    op.kind == |scalar|::OP_ATOMIC_ACCESS || op.kind == |scalar|::OP_ATOMIC_ACCESS_RESTRICTED || op.kind == |scalar|::OP_ATOMIC_FENCE
+    op.kind == |scalar|::OP_ATOMIC_ACCESS || op.kind == |scalar|::OP_ATOMIC_FENCE
 }
 
 // Scans a single checked machine's field-12 `blocks` byte range `[blocks_start..blocks_end)`

@@ -1079,9 +1079,12 @@ machine write_result_bool_true_row(
         writer,
         bytes,
         SCALAR_VALUE
-    ) == |codec|::CODEC_OK && |wire|::write_id(writer, bytes, result_value_id) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, |places|::SCALAR_BOOLEAN) == |codec|::CODEC_OK
-        && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, SCALAR_BOOL_LIT) == |codec|::CODEC_OK
-        && |wire|::write_bool(writer, bytes, true) == |codec|::CODEC_OK
+    ) == |codec|::CODEC_OK && |wire|::write_id(writer, bytes, result_value_id) == |codec|::CODEC_OK && |wire|::write_u8(
+        writer,
+        bytes,
+        |places|::SCALAR_BOOLEAN_BITS
+    ) == |codec|::CODEC_OK && |wire|::write_u16(writer, bytes, |places|::BOOLEAN_STORAGE_BITS) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, SCALAR_BOOL_LIT) == |codec|::CODEC_OK && |wire|::write_bool(writer, bytes, true) == |codec|::CODEC_OK
 }
 
 machine write_ieee_cmp_val_val_row(

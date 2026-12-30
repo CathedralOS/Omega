@@ -1,4 +1,4 @@
-//! Zero-copy read-only OS file mapping for Format 330 Psi artifacts.
+//! Zero-copy read-only OS file mapping for Format 332 Psi artifacts.
 //! Maps regular files directly into the process address space (`CreateFileMappingW` +
 //! `MapViewOfFile` on Windows, `mmap(PROT_READ, MAP_PRIVATE)` on Unix) so callers
 //! can verify BLAKE3 commitments, read Section 6 proof ledgers, and decode packed

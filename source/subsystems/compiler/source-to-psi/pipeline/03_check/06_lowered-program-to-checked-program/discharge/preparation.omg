@@ -1,0 +1,3007 @@
+// Stage 06 per-machine structure preparation, `StorageUseIndex`, and immediate
+// Tier-2 scratch/table release after machine acceptance.
+//
+// Ports:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/discharge/preparation.rs`
+// - `source-rust/.../06_lowered-program-to-checked-program/src/discharge/machine.rs` (`StorageUseIndex`)
+// - `source-rust/.../06_lowered-program-to-checked-program/src/discharge/discharge.rs` (`release_accepted_machine_tables`)
+//
+// Architecture (`P1-6` / `P1-8A`):
+// - `StorageUseIndex`: inline scan while `uses.length <= 16`, spilling into a
+//   growable power-of-2 open-addressed `DynamicBuffer<u32>` hash table above 16.
+// - `MachinePreparedScratch`: recycled per-machine Tier-2 arena holding CFG CSR,
+//   RPO, Cooper-Harvey-Kennedy dominators, DFS dominance intervals, `SymbolicGraphDom`,
+//   `DominatorTreeCsr`, `SymbolicKnowledgeIndex`, `DominanceRowIndex`, `JoinPlan`,
+//   and `SubstBindings` — immediately cleared and high-water trimmed upon machine
+//   acceptance so Stage 06 resident RSS stays flat across 279 waves.
+// - ZERO `MAX_*`/`CANONICAL_MAX_*`/`TIER_*`, ZERO fixed scratch arrays, ZERO `Unsafe`.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_control_flow_check}/graph.omg as cf_graph;
+use {stage06_joins_scope}/joins.omg;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_verdict}/symbolic_scratch.omg as sym_scratch;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use goals_symbolic.omg as goals;
+use knowledge_index_symbolic.omg as kis;
+use substitution.omg as subst;
+use verification_symbolic.omg as verify;
+
+// Inline-to-hash-table transition threshold matching Rust `StorageUseIndex::INLINE_LIMIT`.
+public const STORAGE_USE_INDEX_INLINE_THRESHOLD: u64 = 16u64;
+public const STORAGE_USE_INDEX_EMPTY_SLOT: u32 = 4294967295u32;
+public const PREP_RETAINED_VEC_TRIM: u64 = 1024u64;
+public const PREP_NO_DOMINATOR: u64 = 18446744073709551615u64;
+
+public machine u64_to_u32_clamped(
+    value: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    };
+    outcome
+}
+
+public machine u64_to_u16_clamped(
+    value: u64
+) -> u16
+    reaches none
+{
+    let outcome: u16 = match value <= 65535u64 {
+        true -> value as u16,
+        false -> 65535u16
+    };
+    outcome
+}
+
+// Construct kinds matching `terminal_check_tables::Construct`.
+public const CONSTRUCT_KIND_MACHINE: u8 = 0u8;
+public const CONSTRUCT_KIND_BLOCK: u8 = 1u8;
+public const CONSTRUCT_KIND_OPERATION: u8 = 2u8;
+public const CONSTRUCT_KIND_EDGE: u8 = 3u8;
+public const CONSTRUCT_KIND_OBLIGATION: u8 = 4u8;
+
+// Storage use verdict statuses.
+public const STORAGE_USE_OK: u8 = 0u8;
+public const STORAGE_USE_ERR_UNPROVED_CASE: u8 = 1u8;
+public const STORAGE_USE_ERR_UNESTABLISHED: u8 = 2u8;
+public const STORAGE_USE_ERR_CONFLICT: u8 = 3u8;
+public const STORAGE_USE_ERR_FOREIGN: u8 = 4u8;
+
+// Machine preparation outcome statuses.
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_INVALID_MACHINE: u8 = 1u8;
+public const PREP_ERR_MISSING_WAVE_SPAN: u8 = 2u8;
+public const PREP_ERR_INVALID_BLOCK_CFG: u8 = 3u8;
+public const PREP_ERR_DOMINATOR_BUILD: u8 = 4u8;
+public const PREP_ERR_KNOWLEDGE_INDEX: u8 = 5u8;
+public const PREP_ERR_JOIN_PLAN: u8 = 6u8;
+public const PREP_ERR_ALLOC: u8 = 7u8;
+
+// ============================================================================
+// `StorageUseIndex`: inline 16 -> growable open-addressed `DynamicBuffer<u32>`
+// ============================================================================
+
+public data ConstructSite [copy] {
+    kind: u8;
+    site_id: u64;
+}
+
+public data StorageUseRow [copy] {
+    at: ConstructSite;
+    verdict_status: u8;
+    detail_code: u32;
+}
+
+public data StorageUseLookup [copy] {
+    found: bool8;
+    index: u64;
+}
+
+public data StorageUseIndex [linear] {
+    slots: |dynamic_buffer|::DynamicBuffer<u32>;
+    unique_count: u64;
+    remaining_scratch: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data StorageUseIndexCreateOutcome {
+    case Ok(index: StorageUseIndex);
+    case Failed;
+}
+
+public machine construct_site_equal(
+    left: ConstructSite,
+    right: ConstructSite
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.site_id == right.site_id
+}
+
+public machine storage_use_index_hash(
+    site: ConstructSite
+) -> u64
+    reaches none
+{
+    let seed: u64 = ((site.kind as u64) *| 11400714819323198485u64) ^ (site.site_id *| 14029467366897019727u64);
+    let mixed: u64 = (seed ^ (seed >> 30u64)) *| 13787848793156543929u64;
+    mixed ^ (mixed >> 31u64)
+}
+
+public machine storage_use_index_create(
+) -> StorageUseIndexCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StorageUseIndexCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> StorageUseIndexCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as slots } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move slots);
+                    StorageUseIndexCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as remaining_scratch } ->
+                    StorageUseIndexCreateOutcome::Ok {
+                        index: StorageUseIndex {
+                            slots: move slots,
+                            unique_count: 0u64,
+                            remaining_scratch: move remaining_scratch
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine storage_use_index_release(
+    index: StorageUseIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { slots, unique_count as _, remaining_scratch } = move index;
+    |dynamic_buffer|::release::<u64>(move remaining_scratch);
+    |dynamic_buffer|::release::<u32>(move slots);
+}
+
+public machine storage_use_index_clear(
+    index: @mutable StorageUseIndex
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u32>(@mutable index.slots);
+    |dynamic_buffer|::clear::<u64>(@mutable index.remaining_scratch);
+    index.unique_count = 0u64;
+}
+
+machine next_pow2_slots(
+    minimum_slots: u64,
+    current_slots: u64,
+    remaining_steps: u64
+) -> u64
+    requires current_slots > 0u64
+    reaches none
+    terminates by remaining_steps
+{
+    let outcome: u64 = match current_slots >= minimum_slots || remaining_steps == 0u64 {
+        true -> current_slots,
+        false ->
+            match current_slots > 1073741824u64 {
+                true -> 2147483648u64,
+                false -> next_pow2_slots(minimum_slots, current_slots *| 2u64, remaining_steps - 1u64)
+            }
+    };
+    outcome
+}
+
+machine probe_find_first(
+    slots: @[u32],
+    uses: @[StorageUseRow],
+    target: ConstructSite,
+    bucket: u64,
+    mask: u64,
+    remaining_probes: u64
+) -> StorageUseLookup
+    requires slots.length > 0u64 && mask == slots.length - 1u64 && bucket < slots.length
+    reaches none
+    terminates by remaining_probes
+{
+    let outcome: StorageUseLookup = match remaining_probes == 0u64 {
+        true -> StorageUseLookup { found: false, index: 0u64 },
+        false -> {
+            let slot_value: u32 = slots[bucket];
+            match slot_value == STORAGE_USE_INDEX_EMPTY_SLOT {
+                true -> StorageUseLookup { found: false, index: 0u64 },
+                false -> {
+                    let use_index: u64 = slot_value as u64;
+                    match use_index < uses.length && construct_site_equal(uses[use_index].at, target) {
+                        true -> StorageUseLookup { found: true, index: use_index },
+                        false -> probe_find_first(slots, uses, target, (bucket +| 1u64) & mask, mask, remaining_probes - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine linear_find_first(
+    uses: @[StorageUseRow],
+    target: ConstructSite,
+    cursor: u64
+) -> StorageUseLookup
+    requires cursor <= uses.length
+    reaches none
+    terminates by uses.length - cursor
+{
+    let outcome: StorageUseLookup = match cursor == uses.length {
+        true -> StorageUseLookup { found: false, index: 0u64 },
+        false ->
+            match construct_site_equal(uses[cursor].at, target) {
+                true -> StorageUseLookup { found: true, index: cursor },
+                false -> linear_find_first(uses, target, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine storage_use_index_find_first(
+    index: @StorageUseIndex,
+    uses: @[StorageUseRow],
+    target: ConstructSite
+) -> StorageUseLookup
+    reaches none
+{
+    let slots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.slots);
+    let outcome: StorageUseLookup = match slots.length == 0u64 {
+        true -> linear_find_first(uses, target, 0u64),
+        false -> {
+            let mask: u64 = slots.length - 1u64;
+            let start_bucket: u64 = storage_use_index_hash(target) & mask;
+            probe_find_first(slots, uses, target, start_bucket, mask, slots.length)
+        }
+    };
+    outcome
+}
+
+machine probe_insert_unique(
+    slots: @mutable [u32],
+    uses: @[StorageUseRow],
+    target: ConstructSite,
+    entry_slot: u32,
+    bucket: u64,
+    mask: u64,
+    remaining_probes: u64
+) -> u8
+    requires slots.length > 0u64 && mask == slots.length - 1u64 && bucket < slots.length
+    reaches none
+    terminates by remaining_probes
+{
+    // Returns: 0 = existing duplicate, 1 = inserted new unique, 2 = table full (error)
+    let outcome: u8 = match remaining_probes == 0u64 {
+        true -> 2u8,
+        false -> {
+            let existing: u32 = slots[bucket];
+            match existing == STORAGE_USE_INDEX_EMPTY_SLOT {
+                true -> {
+                    slots[bucket] = entry_slot;
+                    1u8
+                },
+                false -> {
+                    let existing_index: u64 = existing as u64;
+                    match existing_index < uses.length && construct_site_equal(uses[existing_index].at, target) {
+                        true -> 0u8,
+                        false -> probe_insert_unique(slots, uses, target, entry_slot, (bucket +| 1u64) & mask, mask, remaining_probes - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine storage_use_index_rebuild(
+    index: @mutable StorageUseIndex,
+    uses: @[StorageUseRow]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match uses.length <= STORAGE_USE_INDEX_INLINE_THRESHOLD {
+        true -> {
+            |dynamic_buffer|::clear::<u32>(@mutable index.slots);
+            index.unique_count = 0u64;
+            true
+        },
+        false -> {
+            let min_slots_raw: u64 = uses.length *| 2u64;
+            let min_slots: u64 = match min_slots_raw < 32u64 {
+                true -> 32u64,
+                false -> min_slots_raw
+            };
+            let table_len: u64 = next_pow2_slots(min_slots, 32u64, 64u64);
+            match |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable index.slots, table_len, STORAGE_USE_INDEX_EMPTY_SLOT) {
+                false -> false,
+                true -> {
+                    let rebuild_count: u64 = run_rebuild_slots(@mutable index.slots, table_len, uses);
+                    match rebuild_count == PREP_NO_DOMINATOR {
+                        true -> false,
+                        false -> {
+                            index.unique_count = rebuild_count;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_rebuild_slots(
+        slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        table_len: u64,
+        uses: @[StorageUseRow]
+    ) -> u64
+        reaches none
+    {
+        let slot_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(slots_buf);
+        let res: u64 = match slot_slice.length != table_len || table_len == 0u64 {
+            true -> PREP_NO_DOMINATOR,
+            false -> rebuild_insert_step(slot_slice, uses, 0u64, table_len - 1u64, 0u64)
+        };
+        res
+    }
+
+    machine rebuild_insert_step(
+        slots: @mutable [u32],
+        uses: @[StorageUseRow],
+        cursor: u64,
+        mask: u64,
+        unique_count: u64
+    ) -> u64
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && cursor <= uses.length
+        reaches none
+        terminates by uses.length - cursor
+    {
+        let step_result: u64 = match cursor == uses.length {
+            true -> unique_count,
+            false ->
+                match cursor >= (STORAGE_USE_INDEX_EMPTY_SLOT as u64) {
+                    true -> PREP_NO_DOMINATOR,
+                    false -> {
+                        let target: ConstructSite = uses[cursor].at;
+                        let start_bucket: u64 = storage_use_index_hash(target) & mask;
+                        let insert_code: u8 = probe_insert_unique(slots, uses, target, cursor as u32, start_bucket, mask, slots.length);
+                        match insert_code {
+                            1u8 -> rebuild_insert_step(slots, uses, cursor + 1u64, mask, unique_count +| 1u64),
+                            0u8 -> rebuild_insert_step(slots, uses, cursor + 1u64, mask, unique_count),
+                            _ -> PREP_NO_DOMINATOR
+                        }
+                    }
+                }
+        };
+        step_result
+    }
+}
+
+public machine storage_use_index_record_pushed(
+    index: @mutable StorageUseIndex,
+    uses: @[StorageUseRow],
+    new_slot: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match new_slot >= uses.length || new_slot >= (STORAGE_USE_INDEX_EMPTY_SLOT as u64) {
+        true -> false,
+        false -> {
+            let slots_len: u64 = |dynamic_buffer|::len::<u32>(@index.slots);
+            match slots_len == 0u64 {
+                true ->
+                    match uses.length > STORAGE_USE_INDEX_INLINE_THRESHOLD {
+                        true -> storage_use_index_rebuild(index, uses),
+                        false -> true
+                    },
+                false -> {
+                    let needs_grow: bool8 = ((index.unique_count +| 1u64) *| 10u64) >= (slots_len *| 7u64);
+                    match needs_grow {
+                        true -> storage_use_index_rebuild(index, uses),
+                        false -> {
+                            let target: ConstructSite = uses[new_slot].at;
+                            let slot_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable index.slots);
+                            let mask: u64 = slot_slice.length - 1u64;
+                            let bucket: u64 = storage_use_index_hash(target) & mask;
+                            let insert_code: u8 = probe_insert_unique(slot_slice, uses, target, new_slot as u32, bucket, mask, slot_slice.length);
+                            match insert_code {
+                                0u8 -> true,
+                                1u8 -> {
+                                    index.unique_count = index.unique_count +| 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Each failed case rejects the first still-successful use at its site, preserving
+// earlier refusals even at duplicate sites (1:1 port of Rust `StorageUseIndex::reject_cases`).
+public machine storage_use_index_reject_cases(
+    index: @mutable StorageUseIndex,
+    uses: @mutable [StorageUseRow],
+    failed_sites: @[ConstructSite],
+    detail_code: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match failed_sites.length == 0u64 || uses.length == 0u64 {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable index.remaining_scratch, uses.length, 0u64) {
+                false -> false,
+                true -> {
+                    let slots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.slots);
+                    let remaining: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable index.remaining_scratch);
+                    count_failed_sites(slots, uses, failed_sites, remaining, 0u64);
+                    apply_rejections(slots, uses, remaining, detail_code, 0u64);
+                    true
+                }
+            }
+    };
+    outcome
+
+    machine lookup_with_slots(
+        slots: @[u32],
+        uses: @[StorageUseRow],
+        target: ConstructSite
+    ) -> StorageUseLookup
+        reaches none
+    {
+        let res: StorageUseLookup = match slots.length == 0u64 {
+            true -> linear_find_first(uses, target, 0u64),
+            false -> {
+                let mask: u64 = slots.length - 1u64;
+                probe_find_first(slots, uses, target, storage_use_index_hash(target) & mask, mask, slots.length)
+            }
+        };
+        res
+    }
+
+    machine count_failed_sites(
+        slots: @[u32],
+        uses: @[StorageUseRow],
+        failed_sites: @[ConstructSite],
+        remaining: @mutable [u64],
+        cursor: u64
+    )
+        requires cursor <= failed_sites.length && remaining.length == uses.length
+        reaches none
+        terminates by failed_sites.length - cursor
+    {
+        match cursor == failed_sites.length {
+            true -> {},
+            false -> {
+                let hit: StorageUseLookup = lookup_with_slots(slots, uses, failed_sites[cursor]);
+                match hit.found && hit.index < remaining.length {
+                    true -> {
+                        remaining[hit.index] = remaining[hit.index] +| 1u64;
+                    },
+                    false -> {}
+                };
+                count_failed_sites(slots, uses, failed_sites, remaining, cursor + 1u64)
+            }
+        };
+    }
+
+    machine apply_rejections(
+        slots: @[u32],
+        uses: @mutable [StorageUseRow],
+        remaining: @mutable [u64],
+        detail_code: u32,
+        cursor: u64
+    )
+        requires cursor <= uses.length && remaining.length == uses.length
+        reaches none
+        terminates by uses.length - cursor
+    {
+        match cursor == uses.length {
+            true -> {},
+            false -> {
+                let current_row: StorageUseRow = uses[cursor];
+                match current_row.verdict_status == STORAGE_USE_OK {
+                    true -> {
+                        let hit: StorageUseLookup = lookup_with_slots(slots, uses, current_row.at);
+                        match hit.found && hit.index < remaining.length {
+                            true -> {
+                                let prev_rem: u64 = remaining[hit.index];
+                                match prev_rem > 0u64 {
+                                    true -> {
+                                        remaining[hit.index] = prev_rem - 1u64;
+                                        uses[cursor] = StorageUseRow {
+                                            at: current_row.at,
+                                            verdict_status: STORAGE_USE_ERR_UNPROVED_CASE,
+                                            detail_code: detail_code
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                apply_rejections(slots, uses, remaining, detail_code, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// ============================================================================
+// Span Lookups on `WaveCheckTables` and `SymbolicCatalog`
+// ============================================================================
+
+public data WaveSpanLookup [copy] {
+    found: bool8;
+    span: |sym_tables|::MachineWaveSpan;
+}
+
+public data ContractSpanLookup [copy] {
+    found: bool8;
+    span: |sym_tables|::MachineContractSpan;
+}
+
+public machine empty_machine_wave_span(
+    machine_id: u32
+) -> |sym_tables|::MachineWaveSpan
+    reaches none
+{
+    |sym_tables|::MachineWaveSpan {
+        machine_id: machine_id,
+        value_start: 0u32,
+        value_len: 0u32,
+        knowledge_start: 0u32,
+        knowledge_len: 0u32,
+        place_start: 0u32,
+        place_len: 0u32,
+        obligation_start: 0u32,
+        obligation_len: 0u32,
+        edge_start: 0u32,
+        edge_len: 0u32,
+        invocation_start: 0u32,
+        invocation_len: 0u32,
+        collection_start: 0u32,
+        collection_len: 0u32,
+        aux_flags: 0u32
+    }
+}
+
+public machine empty_machine_contract_span(
+    machine_id: u32
+) -> |sym_tables|::MachineContractSpan
+    reaches none
+{
+    |sym_tables|::MachineContractSpan {
+        machine_id: machine_id,
+        requires_start: 0u32,
+        requires_len: 0u32,
+        ensures_start: 0u32,
+        ensures_len: 0u32,
+        membership_start: 0u32,
+        membership_len: 0u32,
+        rank_start: 0u32,
+        rank_len: 0u32,
+        has_body_law_contract: false
+    }
+}
+
+public machine find_machine_wave_span(
+    tables: @|sym_tables|::WaveCheckTables,
+    machine_id: u32
+) -> WaveSpanLookup
+    reaches none
+{
+    let spans: @[|sym_tables|::MachineWaveSpan] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineWaveSpan>(@tables.machine_spans);
+    scan_spans(spans, machine_id, 0u64)
+
+    machine scan_spans(
+        spans: @[|sym_tables|::MachineWaveSpan],
+        target_id: u32,
+        cursor: u64
+    ) -> WaveSpanLookup
+        requires cursor <= spans.length
+        reaches none
+        terminates by spans.length - cursor
+    {
+        let outcome: WaveSpanLookup = match cursor == spans.length {
+            true -> WaveSpanLookup { found: false, span: empty_machine_wave_span(target_id) },
+            false ->
+                match spans[cursor].machine_id == target_id {
+                    true -> WaveSpanLookup { found: true, span: spans[cursor] },
+                    false -> scan_spans(spans, target_id, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+public machine find_machine_contract_span(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    machine_id: u32
+) -> ContractSpanLookup
+    reaches none
+{
+    let spans: @[|sym_tables|::MachineContractSpan] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineContractSpan>(@catalog.machine_spans);
+    scan_contract_spans(spans, machine_id, 0u64)
+
+    machine scan_contract_spans(
+        spans: @[|sym_tables|::MachineContractSpan],
+        target_id: u32,
+        cursor: u64
+    ) -> ContractSpanLookup
+        requires cursor <= spans.length
+        reaches none
+        terminates by spans.length - cursor
+    {
+        let outcome: ContractSpanLookup = match cursor == spans.length {
+            true -> ContractSpanLookup { found: false, span: empty_machine_contract_span(target_id) },
+            false ->
+                match spans[cursor].machine_id == target_id {
+                    true -> ContractSpanLookup { found: true, span: spans[cursor] },
+                    false -> scan_contract_spans(spans, target_id, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// `MachinePreparedScratch`: Recycled Per-Machine Tier-2 Arena
+// ============================================================================
+
+public data DomWalkFrame [copy] {
+    block_slot: u64;
+    next_child: u64;
+    entered: bool8;
+}
+
+public data PrepareMachineOutcome [copy] {
+    status: u8;
+    machine_id: u32;
+    block_count: u64;
+    entry_slot: u64;
+    op_count: u64;
+    edge_count: u64;
+    has_cyclic_blocks: bool8;
+}
+
+public data MachinePreparedScratch [linear] {
+    graph_dom: |kis|::SymbolicGraphDom;
+    dom_tree: |kis|::DominatorTreeCsr;
+    knowledge_index: |kis|::SymbolicKnowledgeIndex;
+    use_index: StorageUseIndex;
+    storage_uses: |dynamic_buffer|::DynamicBuffer<StorageUseRow>;
+    cfg_edges: |dynamic_buffer|::DynamicBuffer<|cf_graph|::EdgeRow>;
+    succ_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    succ_targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_sources: |dynamic_buffer|::DynamicBuffer<u64>;
+    incoming_edges: |dynamic_buffer|::DynamicBuffer<u64>;
+    succ_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    visited_u8: |dynamic_buffer|::DynamicBuffer<u8>;
+    dfs_stack: |dynamic_buffer|::DynamicBuffer<|cf_graph|::DfsFrame>;
+    rpo_order: |dynamic_buffer|::DynamicBuffer<u64>;
+    rpo_pos: |dynamic_buffer|::DynamicBuffer<u64>;
+    idom_u64: |dynamic_buffer|::DynamicBuffer<u64>;
+    idom_u32: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_start: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_end: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_child_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_child_targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_child_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_walk_stack: |dynamic_buffer|::DynamicBuffer<DomWalkFrame>;
+    cfg_succ_offsets_u32: |dynamic_buffer|::DynamicBuffer<u32>;
+    cfg_succ_targets_u32: |dynamic_buffer|::DynamicBuffer<u32>;
+    assigned_u8: |dynamic_buffer|::DynamicBuffer<u8>;
+    component_buf: |dynamic_buffer|::DynamicBuffer<u64>;
+    pending_u64: |dynamic_buffer|::DynamicBuffer<u64>;
+    block_has_cycle: |dynamic_buffer|::DynamicBuffer<u8>;
+    dom_row_index: |joins|::DominanceRowIndex;
+    join_plan: |joins|::JoinPlan;
+    subst_bindings: |subst|::SubstBindings;
+    invariant_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
+    block_count: u64;
+    entry_slot: u64;
+    op_count: u64;
+    edge_count: u64;
+    has_cyclic_blocks: bool8;
+}
+
+public data MachinePreparedScratchCreateOutcome {
+    case Ok(scratch: MachinePreparedScratch);
+    case Failed;
+}
+
+data PrepBufBlockA [linear] {
+    storage_uses: |dynamic_buffer|::DynamicBuffer<StorageUseRow>;
+    cfg_edges: |dynamic_buffer|::DynamicBuffer<|cf_graph|::EdgeRow>;
+    succ_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    succ_targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_sources: |dynamic_buffer|::DynamicBuffer<u64>;
+    incoming_edges: |dynamic_buffer|::DynamicBuffer<u64>;
+    succ_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data PrepBufBlockAOutcome {
+    case Ok(block: PrepBufBlockA);
+    case Failed;
+}
+
+data PrepBufBlockB [linear] {
+    pred_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    visited_u8: |dynamic_buffer|::DynamicBuffer<u8>;
+    dfs_stack: |dynamic_buffer|::DynamicBuffer<|cf_graph|::DfsFrame>;
+    rpo_order: |dynamic_buffer|::DynamicBuffer<u64>;
+    rpo_pos: |dynamic_buffer|::DynamicBuffer<u64>;
+    idom_u64: |dynamic_buffer|::DynamicBuffer<u64>;
+    idom_u32: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_start: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data PrepBufBlockBOutcome {
+    case Ok(block: PrepBufBlockB);
+    case Failed;
+}
+
+data PrepBufBlockC [linear] {
+    dom_end: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_child_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_child_targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_child_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_walk_stack: |dynamic_buffer|::DynamicBuffer<DomWalkFrame>;
+    cfg_succ_offsets_u32: |dynamic_buffer|::DynamicBuffer<u32>;
+    cfg_succ_targets_u32: |dynamic_buffer|::DynamicBuffer<u32>;
+    assigned_u8: |dynamic_buffer|::DynamicBuffer<u8>;
+    component_buf: |dynamic_buffer|::DynamicBuffer<u64>;
+    pending_u64: |dynamic_buffer|::DynamicBuffer<u64>;
+    block_has_cycle: |dynamic_buffer|::DynamicBuffer<u8>;
+    invariant_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data PrepBufBlockCOutcome {
+    case Ok(block: PrepBufBlockC);
+    case Failed;
+}
+
+machine release_block_a(
+    block: PrepBufBlockA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        storage_uses,
+        cfg_edges,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_sources,
+        incoming_edges,
+        succ_cursor
+    } = move block;
+    |dynamic_buffer|::release::<u64>(move succ_cursor);
+    |dynamic_buffer|::release::<u64>(move incoming_edges);
+    |dynamic_buffer|::release::<u64>(move pred_sources);
+    |dynamic_buffer|::release::<u64>(move pred_offsets);
+    |dynamic_buffer|::release::<u64>(move succ_targets);
+    |dynamic_buffer|::release::<u64>(move succ_offsets);
+    |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+    |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+}
+
+machine release_block_b(
+    block: PrepBufBlockB
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        pred_cursor,
+        visited_u8,
+        dfs_stack,
+        rpo_order,
+        rpo_pos,
+        idom_u64,
+        idom_u32,
+        dom_start
+    } = move block;
+    |dynamic_buffer|::release::<u32>(move dom_start);
+    |dynamic_buffer|::release::<u32>(move idom_u32);
+    |dynamic_buffer|::release::<u64>(move idom_u64);
+    |dynamic_buffer|::release::<u64>(move rpo_pos);
+    |dynamic_buffer|::release::<u64>(move rpo_order);
+    |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+    |dynamic_buffer|::release::<u8>(move visited_u8);
+    |dynamic_buffer|::release::<u64>(move pred_cursor);
+}
+
+machine alloc_block_a(
+) -> PrepBufBlockAOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PrepBufBlockAOutcome = match |dynamic_buffer|::allocate::<StorageUseRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<StorageUseRow>::Failed -> PrepBufBlockAOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<StorageUseRow>::Ok { buffer as storage_uses } ->
+            match |dynamic_buffer|::allocate::<|cf_graph|::EdgeRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|cf_graph|::EdgeRow>::Failed -> {
+                    |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                    PrepBufBlockAOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|cf_graph|::EdgeRow>::Ok { buffer as cfg_edges } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+                            |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                            PrepBufBlockAOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as succ_offsets } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                    |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+                                    |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                                    PrepBufBlockAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as succ_targets } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move succ_targets);
+                                            |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                            |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+                                            |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                                            PrepBufBlockAOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as pred_offsets } ->
+                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move pred_offsets);
+                                                    |dynamic_buffer|::release::<u64>(move succ_targets);
+                                                    |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                                    |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+                                                    |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                                                    PrepBufBlockAOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as pred_sources } ->
+                                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move pred_sources);
+                                                            |dynamic_buffer|::release::<u64>(move pred_offsets);
+                                                            |dynamic_buffer|::release::<u64>(move succ_targets);
+                                                            |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                                            |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+                                                            |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                                                            PrepBufBlockAOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as incoming_edges } ->
+                                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                                    |dynamic_buffer|::release::<u64>(move incoming_edges);
+                                                                    |dynamic_buffer|::release::<u64>(move pred_sources);
+                                                                    |dynamic_buffer|::release::<u64>(move pred_offsets);
+                                                                    |dynamic_buffer|::release::<u64>(move succ_targets);
+                                                                    |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                                                    |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+                                                                    |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+                                                                    PrepBufBlockAOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as succ_cursor } ->
+                                                                    PrepBufBlockAOutcome::Ok {
+                                                                        block: PrepBufBlockA {
+                                                                            storage_uses: move storage_uses,
+                                                                            cfg_edges: move cfg_edges,
+                                                                            succ_offsets: move succ_offsets,
+                                                                            succ_targets: move succ_targets,
+                                                                            pred_offsets: move pred_offsets,
+                                                                            pred_sources: move pred_sources,
+                                                                            incoming_edges: move incoming_edges,
+                                                                            succ_cursor: move succ_cursor
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_block_b(
+) -> PrepBufBlockBOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PrepBufBlockBOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> PrepBufBlockBOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as pred_cursor } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move pred_cursor);
+                    PrepBufBlockBOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as visited_u8 } ->
+                    match |dynamic_buffer|::allocate::<|cf_graph|::DfsFrame>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|cf_graph|::DfsFrame>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move visited_u8);
+                            |dynamic_buffer|::release::<u64>(move pred_cursor);
+                            PrepBufBlockBOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<|cf_graph|::DfsFrame>::Ok { buffer as dfs_stack } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+                                    |dynamic_buffer|::release::<u8>(move visited_u8);
+                                    |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                    PrepBufBlockBOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as rpo_order } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move rpo_order);
+                                            |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+                                            |dynamic_buffer|::release::<u8>(move visited_u8);
+                                            |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                            PrepBufBlockBOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as rpo_pos } ->
+                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move rpo_pos);
+                                                    |dynamic_buffer|::release::<u64>(move rpo_order);
+                                                    |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+                                                    |dynamic_buffer|::release::<u8>(move visited_u8);
+                                                    |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                                    PrepBufBlockBOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as idom_u64 } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move idom_u64);
+                                                            |dynamic_buffer|::release::<u64>(move rpo_pos);
+                                                            |dynamic_buffer|::release::<u64>(move rpo_order);
+                                                            |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+                                                            |dynamic_buffer|::release::<u8>(move visited_u8);
+                                                            |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                                            PrepBufBlockBOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as idom_u32 } ->
+                                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move idom_u32);
+                                                                    |dynamic_buffer|::release::<u64>(move idom_u64);
+                                                                    |dynamic_buffer|::release::<u64>(move rpo_pos);
+                                                                    |dynamic_buffer|::release::<u64>(move rpo_order);
+                                                                    |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+                                                                    |dynamic_buffer|::release::<u8>(move visited_u8);
+                                                                    |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                                                    PrepBufBlockBOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as dom_start } ->
+                                                                    PrepBufBlockBOutcome::Ok {
+                                                                        block: PrepBufBlockB {
+                                                                            pred_cursor: move pred_cursor,
+                                                                            visited_u8: move visited_u8,
+                                                                            dfs_stack: move dfs_stack,
+                                                                            rpo_order: move rpo_order,
+                                                                            rpo_pos: move rpo_pos,
+                                                                            idom_u64: move idom_u64,
+                                                                            idom_u32: move idom_u32,
+                                                                            dom_start: move dom_start
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_block_c(
+) -> PrepBufBlockCOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PrepBufBlockCOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> PrepBufBlockCOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as dom_end } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move dom_end);
+                    PrepBufBlockCOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as dom_child_offsets } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                            |dynamic_buffer|::release::<u32>(move dom_end);
+                            PrepBufBlockCOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as dom_child_targets } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                    |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                    |dynamic_buffer|::release::<u32>(move dom_end);
+                                    PrepBufBlockCOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as dom_child_cursor } ->
+                                    match |dynamic_buffer|::allocate::<DomWalkFrame>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<DomWalkFrame>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                            |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                            |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                            |dynamic_buffer|::release::<u32>(move dom_end);
+                                            PrepBufBlockCOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<DomWalkFrame>::Ok { buffer as dom_walk_stack } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                    |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                    |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                    |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                    |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                    |dynamic_buffer|::release::<u32>(move dom_end);
+                                                    PrepBufBlockCOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as cfg_succ_offsets_u32 } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+                                                            |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                            |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                            |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                            |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                            |dynamic_buffer|::release::<u32>(move dom_end);
+                                                            PrepBufBlockCOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as cfg_succ_targets_u32 } ->
+                                                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move cfg_succ_targets_u32);
+                                                                    |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+                                                                    |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                                    |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                                    |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                                    |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                                    |dynamic_buffer|::release::<u32>(move dom_end);
+                                                                    PrepBufBlockCOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as assigned_u8 } ->
+                                                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                                            |dynamic_buffer|::release::<u8>(move assigned_u8);
+                                                                            |dynamic_buffer|::release::<u32>(move cfg_succ_targets_u32);
+                                                                            |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+                                                                            |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                                            |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                                            |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                                            |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                                            |dynamic_buffer|::release::<u32>(move dom_end);
+                                                                            PrepBufBlockCOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as component_buf } ->
+                                                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                                                    |dynamic_buffer|::release::<u64>(move component_buf);
+                                                                                    |dynamic_buffer|::release::<u8>(move assigned_u8);
+                                                                                    |dynamic_buffer|::release::<u32>(move cfg_succ_targets_u32);
+                                                                                    |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+                                                                                    |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                                                    |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                                                    |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                                                    |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                                                    |dynamic_buffer|::release::<u32>(move dom_end);
+                                                                                    PrepBufBlockCOutcome::Failed
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as pending_u64 } ->
+                                                                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                                                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                                                            |dynamic_buffer|::release::<u64>(move pending_u64);
+                                                                                            |dynamic_buffer|::release::<u64>(move component_buf);
+                                                                                            |dynamic_buffer|::release::<u8>(move assigned_u8);
+                                                                                            |dynamic_buffer|::release::<u32>(move cfg_succ_targets_u32);
+                                                                                            |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+                                                                                            |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                                                            |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                                                            |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                                                            |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                                                            |dynamic_buffer|::release::<u32>(move dom_end);
+                                                                                            PrepBufBlockCOutcome::Failed
+                                                                                        },
+                                                                                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as block_has_cycle } ->
+                                                                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                                                    |dynamic_buffer|::release::<u8>(move block_has_cycle);
+                                                                                                    |dynamic_buffer|::release::<u64>(move pending_u64);
+                                                                                                    |dynamic_buffer|::release::<u64>(move component_buf);
+                                                                                                    |dynamic_buffer|::release::<u8>(move assigned_u8);
+                                                                                                    |dynamic_buffer|::release::<u32>(move cfg_succ_targets_u32);
+                                                                                                    |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+                                                                                                    |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+                                                                                                    |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+                                                                                                    |dynamic_buffer|::release::<u64>(move dom_child_targets);
+                                                                                                    |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+                                                                                                    |dynamic_buffer|::release::<u32>(move dom_end);
+                                                                                                    PrepBufBlockCOutcome::Failed
+                                                                                                },
+                                                                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as invariant_blocks } ->
+                                                                                                    PrepBufBlockCOutcome::Ok {
+                                                                                                        block: PrepBufBlockC {
+                                                                                                            dom_end: move dom_end,
+                                                                                                            dom_child_offsets: move dom_child_offsets,
+                                                                                                            dom_child_targets: move dom_child_targets,
+                                                                                                            dom_child_cursor: move dom_child_cursor,
+                                                                                                            dom_walk_stack: move dom_walk_stack,
+                                                                                                            cfg_succ_offsets_u32: move cfg_succ_offsets_u32,
+                                                                                                            cfg_succ_targets_u32: move cfg_succ_targets_u32,
+                                                                                                            assigned_u8: move assigned_u8,
+                                                                                                            component_buf: move component_buf,
+                                                                                                            pending_u64: move pending_u64,
+                                                                                                            block_has_cycle: move block_has_cycle,
+                                                                                                            invariant_blocks: move invariant_blocks
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine machine_prepared_scratch_create(
+) -> MachinePreparedScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MachinePreparedScratchCreateOutcome = match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> MachinePreparedScratchCreateOutcome::Failed,
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_dom } ->
+            match |kis|::dominator_tree_csr_create() {
+                |kis|::DominatorTreeCsrCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move graph_dom);
+                    MachinePreparedScratchCreateOutcome::Failed
+                },
+                |kis|::DominatorTreeCsrCreateOutcome::Ok { csr as dom_tree } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |kis|::dominator_tree_csr_release(move dom_tree);
+                            |kis|::symbolic_graph_dom_release(move graph_dom);
+                            MachinePreparedScratchCreateOutcome::Failed
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as knowledge_index } ->
+                            match storage_use_index_create() {
+                                StorageUseIndexCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                    |kis|::dominator_tree_csr_release(move dom_tree);
+                                    |kis|::symbolic_graph_dom_release(move graph_dom);
+                                    MachinePreparedScratchCreateOutcome::Failed
+                                },
+                                StorageUseIndexCreateOutcome::Ok { index as use_index } ->
+                                    match |joins|::dominance_row_index_create() {
+                                        |joins|::DominanceRowIndexCreateOutcome::Failed -> {
+                                            storage_use_index_release(move use_index);
+                                            |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                            |kis|::dominator_tree_csr_release(move dom_tree);
+                                            |kis|::symbolic_graph_dom_release(move graph_dom);
+                                            MachinePreparedScratchCreateOutcome::Failed
+                                        },
+                                        |joins|::DominanceRowIndexCreateOutcome::Ok { index as dom_row_index } ->
+                                            match |joins|::join_plan_create() {
+                                                |joins|::JoinPlanCreateOutcome::Failed -> {
+                                                    |joins|::dominance_row_index_release(move dom_row_index);
+                                                    storage_use_index_release(move use_index);
+                                                    |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                                    |kis|::dominator_tree_csr_release(move dom_tree);
+                                                    |kis|::symbolic_graph_dom_release(move graph_dom);
+                                                    MachinePreparedScratchCreateOutcome::Failed
+                                                },
+                                                |joins|::JoinPlanCreateOutcome::Ok { plan as join_plan } ->
+                                                    match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                                                        |subst|::SubstBindingsCreateOutcome::Failed -> {
+                                                            |joins|::join_plan_release(move join_plan);
+                                                            |joins|::dominance_row_index_release(move dom_row_index);
+                                                            storage_use_index_release(move use_index);
+                                                            |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                                            |kis|::dominator_tree_csr_release(move dom_tree);
+                                                            |kis|::symbolic_graph_dom_release(move graph_dom);
+                                                            MachinePreparedScratchCreateOutcome::Failed
+                                                        },
+                                                        |subst|::SubstBindingsCreateOutcome::Ok { bindings as subst_bindings } ->
+                                                            match alloc_block_a() {
+                                                                PrepBufBlockAOutcome::Failed -> {
+                                                                    |subst|::subst_bindings_release(move subst_bindings);
+                                                                    |joins|::join_plan_release(move join_plan);
+                                                                    |joins|::dominance_row_index_release(move dom_row_index);
+                                                                    storage_use_index_release(move use_index);
+                                                                    |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                                                    |kis|::dominator_tree_csr_release(move dom_tree);
+                                                                    |kis|::symbolic_graph_dom_release(move graph_dom);
+                                                                    MachinePreparedScratchCreateOutcome::Failed
+                                                                },
+                                                                PrepBufBlockAOutcome::Ok { block as blk_a } ->
+                                                                    match alloc_block_b() {
+                                                                        PrepBufBlockBOutcome::Failed -> {
+                                                                            release_block_a(move blk_a);
+                                                                            |subst|::subst_bindings_release(move subst_bindings);
+                                                                            |joins|::join_plan_release(move join_plan);
+                                                                            |joins|::dominance_row_index_release(move dom_row_index);
+                                                                            storage_use_index_release(move use_index);
+                                                                            |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                                                            |kis|::dominator_tree_csr_release(move dom_tree);
+                                                                            |kis|::symbolic_graph_dom_release(move graph_dom);
+                                                                            MachinePreparedScratchCreateOutcome::Failed
+                                                                        },
+                                                                        PrepBufBlockBOutcome::Ok { block as blk_b } ->
+                                                                            match alloc_block_c() {
+                                                                                PrepBufBlockCOutcome::Failed -> {
+                                                                                    release_block_b(move blk_b);
+                                                                                    release_block_a(move blk_a);
+                                                                                    |subst|::subst_bindings_release(move subst_bindings);
+                                                                                    |joins|::join_plan_release(move join_plan);
+                                                                                    |joins|::dominance_row_index_release(move dom_row_index);
+                                                                                    storage_use_index_release(move use_index);
+                                                                                    |kis|::symbolic_knowledge_index_release(move knowledge_index);
+                                                                                    |kis|::dominator_tree_csr_release(move dom_tree);
+                                                                                    |kis|::symbolic_graph_dom_release(move graph_dom);
+                                                                                    MachinePreparedScratchCreateOutcome::Failed
+                                                                                },
+                                                                                PrepBufBlockCOutcome::Ok { block as blk_c } -> {
+                                                                                    let {
+                                                                                        storage_uses,
+                                                                                        cfg_edges,
+                                                                                        succ_offsets,
+                                                                                        succ_targets,
+                                                                                        pred_offsets,
+                                                                                        pred_sources,
+                                                                                        incoming_edges,
+                                                                                        succ_cursor
+                                                                                    } = move blk_a;
+                                                                                    let {
+                                                                                        pred_cursor,
+                                                                                        visited_u8,
+                                                                                        dfs_stack,
+                                                                                        rpo_order,
+                                                                                        rpo_pos,
+                                                                                        idom_u64,
+                                                                                        idom_u32,
+                                                                                        dom_start
+                                                                                    } = move blk_b;
+                                                                                    let {
+                                                                                        dom_end,
+                                                                                        dom_child_offsets,
+                                                                                        dom_child_targets,
+                                                                                        dom_child_cursor,
+                                                                                        dom_walk_stack,
+                                                                                        cfg_succ_offsets_u32,
+                                                                                        cfg_succ_targets_u32,
+                                                                                        assigned_u8,
+                                                                                        component_buf,
+                                                                                        pending_u64,
+                                                                                        block_has_cycle,
+                                                                                        invariant_blocks
+                                                                                    } = move blk_c;
+                                                                                    MachinePreparedScratchCreateOutcome::Ok {
+                                                                                        scratch: MachinePreparedScratch {
+                                                                                            graph_dom: move graph_dom,
+                                                                                            dom_tree: move dom_tree,
+                                                                                            knowledge_index: move knowledge_index,
+                                                                                            use_index: move use_index,
+                                                                                            storage_uses: move storage_uses,
+                                                                                            cfg_edges: move cfg_edges,
+                                                                                            succ_offsets: move succ_offsets,
+                                                                                            succ_targets: move succ_targets,
+                                                                                            pred_offsets: move pred_offsets,
+                                                                                            pred_sources: move pred_sources,
+                                                                                            incoming_edges: move incoming_edges,
+                                                                                            succ_cursor: move succ_cursor,
+                                                                                            pred_cursor: move pred_cursor,
+                                                                                            visited_u8: move visited_u8,
+                                                                                            dfs_stack: move dfs_stack,
+                                                                                            rpo_order: move rpo_order,
+                                                                                            rpo_pos: move rpo_pos,
+                                                                                            idom_u64: move idom_u64,
+                                                                                            idom_u32: move idom_u32,
+                                                                                            dom_start: move dom_start,
+                                                                                            dom_end: move dom_end,
+                                                                                            dom_child_offsets: move dom_child_offsets,
+                                                                                            dom_child_targets: move dom_child_targets,
+                                                                                            dom_child_cursor: move dom_child_cursor,
+                                                                                            dom_walk_stack: move dom_walk_stack,
+                                                                                            cfg_succ_offsets_u32: move cfg_succ_offsets_u32,
+                                                                                            cfg_succ_targets_u32: move cfg_succ_targets_u32,
+                                                                                            assigned_u8: move assigned_u8,
+                                                                                            component_buf: move component_buf,
+                                                                                            pending_u64: move pending_u64,
+                                                                                            block_has_cycle: move block_has_cycle,
+                                                                                            dom_row_index: move dom_row_index,
+                                                                                            join_plan: move join_plan,
+                                                                                            subst_bindings: move subst_bindings,
+                                                                                            invariant_blocks: move invariant_blocks,
+                                                                                            block_count: 0u64,
+                                                                                            entry_slot: 0u64,
+                                                                                            op_count: 0u64,
+                                                                                            edge_count: 0u64,
+                                                                                            has_cyclic_blocks: false
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine machine_prepared_scratch_release(
+    scratch: MachinePreparedScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        graph_dom,
+        dom_tree,
+        knowledge_index,
+        use_index,
+        storage_uses,
+        cfg_edges,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_sources,
+        incoming_edges,
+        succ_cursor,
+        pred_cursor,
+        visited_u8,
+        dfs_stack,
+        rpo_order,
+        rpo_pos,
+        idom_u64,
+        idom_u32,
+        dom_start,
+        dom_end,
+        dom_child_offsets,
+        dom_child_targets,
+        dom_child_cursor,
+        dom_walk_stack,
+        cfg_succ_offsets_u32,
+        cfg_succ_targets_u32,
+        assigned_u8,
+        component_buf,
+        pending_u64,
+        block_has_cycle,
+        dom_row_index,
+        join_plan,
+        subst_bindings,
+        invariant_blocks,
+        block_count as _,
+        entry_slot as _,
+        op_count as _,
+        edge_count as _,
+        has_cyclic_blocks as _
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move invariant_blocks);
+    |subst|::subst_bindings_release(move subst_bindings);
+    |joins|::join_plan_release(move join_plan);
+    |joins|::dominance_row_index_release(move dom_row_index);
+    |dynamic_buffer|::release::<u8>(move block_has_cycle);
+    |dynamic_buffer|::release::<u64>(move pending_u64);
+    |dynamic_buffer|::release::<u64>(move component_buf);
+    |dynamic_buffer|::release::<u8>(move assigned_u8);
+    |dynamic_buffer|::release::<u32>(move cfg_succ_targets_u32);
+    |dynamic_buffer|::release::<u32>(move cfg_succ_offsets_u32);
+    |dynamic_buffer|::release::<DomWalkFrame>(move dom_walk_stack);
+    |dynamic_buffer|::release::<u64>(move dom_child_cursor);
+    |dynamic_buffer|::release::<u64>(move dom_child_targets);
+    |dynamic_buffer|::release::<u64>(move dom_child_offsets);
+    |dynamic_buffer|::release::<u32>(move dom_end);
+    |dynamic_buffer|::release::<u32>(move dom_start);
+    |dynamic_buffer|::release::<u32>(move idom_u32);
+    |dynamic_buffer|::release::<u64>(move idom_u64);
+    |dynamic_buffer|::release::<u64>(move rpo_pos);
+    |dynamic_buffer|::release::<u64>(move rpo_order);
+    |dynamic_buffer|::release::<|cf_graph|::DfsFrame>(move dfs_stack);
+    |dynamic_buffer|::release::<u8>(move visited_u8);
+    |dynamic_buffer|::release::<u64>(move pred_cursor);
+    |dynamic_buffer|::release::<u64>(move succ_cursor);
+    |dynamic_buffer|::release::<u64>(move incoming_edges);
+    |dynamic_buffer|::release::<u64>(move pred_sources);
+    |dynamic_buffer|::release::<u64>(move pred_offsets);
+    |dynamic_buffer|::release::<u64>(move succ_targets);
+    |dynamic_buffer|::release::<u64>(move succ_offsets);
+    |dynamic_buffer|::release::<|cf_graph|::EdgeRow>(move cfg_edges);
+    |dynamic_buffer|::release::<StorageUseRow>(move storage_uses);
+    storage_use_index_release(move use_index);
+    |kis|::symbolic_knowledge_index_release(move knowledge_index);
+    |kis|::dominator_tree_csr_release(move dom_tree);
+    |kis|::symbolic_graph_dom_release(move graph_dom);
+}
+
+machine clear_graph_dom_in_place(
+    graph: @mutable |kis|::SymbolicGraphDom
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|kis|::SymbolicDomInterval>(@mutable graph.doms);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.op_block_slots);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.op_positions);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.edge_source_slots);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.edge_end_positions);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.edge_dom_targets);
+    |dynamic_buffer|::clear::<|kis|::SymbolicVectorWrite>(@mutable graph.vector_writes);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.cfg_succ_offsets);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.cfg_succ_targets);
+    graph.has_vector_control_writes = false;
+    |kis|::symbolic_graph_dom_set_base_offsets(graph, 0u64, 0u64, 0u64);
+}
+
+machine clear_join_plan_in_place(
+    plan: @mutable |joins|::JoinPlan
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|joins|::BlockPredicateRow>(@mutable plan.predicates.predicates);
+    |dynamic_buffer|::clear::<|joins|::EdgeArmHintRow>(@mutable plan.predicates.arm_hints);
+    plan.predicates.hints_sorted = false;
+    |dynamic_buffer|::clear::<|joins|::JoinBlockSpecRow>(@mutable plan.blocks);
+    |dynamic_buffer|::clear::<|joins|::JoinArrivalEdgeRow>(@mutable plan.arrivals);
+    |dynamic_buffer|::clear::<|joins|::ParamSubstitutionRow>(@mutable plan.subst_pool);
+    |dynamic_buffer|::clear::<u32>(@mutable plan.allowed_val_pool);
+}
+
+public machine machine_prepared_scratch_clear(
+    scratch: @mutable MachinePreparedScratch
+)
+    reaches none
+{
+    clear_graph_dom_in_place(@mutable scratch.graph_dom);
+    |kis|::dominator_tree_csr_clear(@mutable scratch.dom_tree);
+    |kis|::symbolic_knowledge_index_clear(@mutable scratch.knowledge_index);
+    storage_use_index_clear(@mutable scratch.use_index);
+    |dynamic_buffer|::clear::<StorageUseRow>(@mutable scratch.storage_uses);
+    |dynamic_buffer|::clear::<|cf_graph|::EdgeRow>(@mutable scratch.cfg_edges);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.succ_offsets);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.succ_targets);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.pred_offsets);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.pred_sources);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.incoming_edges);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.succ_cursor);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.pred_cursor);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.visited_u8);
+    |dynamic_buffer|::clear::<|cf_graph|::DfsFrame>(@mutable scratch.dfs_stack);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.rpo_order);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.rpo_pos);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.idom_u64);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.idom_u32);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.dom_start);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.dom_end);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.dom_child_offsets);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.dom_child_targets);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.dom_child_cursor);
+    |dynamic_buffer|::clear::<DomWalkFrame>(@mutable scratch.dom_walk_stack);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.cfg_succ_offsets_u32);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.cfg_succ_targets_u32);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.assigned_u8);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.component_buf);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.pending_u64);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.block_has_cycle);
+    clear_join_plan_in_place(@mutable scratch.join_plan);
+    |subst|::subst_bindings_clear(@mutable scratch.subst_bindings);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.invariant_blocks);
+    scratch.block_count = 0u64;
+    scratch.entry_slot = 0u64;
+    scratch.op_count = 0u64;
+    scratch.edge_count = 0u64;
+    scratch.has_cyclic_blocks = false;
+}
+
+// ============================================================================
+// Dominator Computation (Cooper-Harvey-Kennedy + DFS Intervals)
+// ============================================================================
+
+machine dom_intersect(
+    idom: @[u64],
+    rpo_pos: @[u64],
+    left_slot: u64,
+    right_slot: u64,
+    remaining_steps: u64
+) -> u64
+    requires left_slot < idom.length && right_slot < idom.length && rpo_pos.length == idom.length
+    reaches none
+    terminates by remaining_steps
+{
+    let outcome: u64 = match left_slot == right_slot || remaining_steps == 0u64 {
+        true -> left_slot,
+        false ->
+            match rpo_pos[left_slot] > rpo_pos[right_slot] {
+                true -> {
+                    let next_left: u64 = idom[left_slot];
+                    match next_left < idom.length && next_left != left_slot {
+                        true -> dom_intersect(idom, rpo_pos, next_left, right_slot, remaining_steps - 1u64),
+                        false -> left_slot
+                    }
+                },
+                false -> {
+                    let next_right: u64 = idom[right_slot];
+                    match next_right < idom.length && next_right != right_slot {
+                        true -> dom_intersect(idom, rpo_pos, left_slot, next_right, remaining_steps - 1u64),
+                        false -> right_slot
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine compute_dominators_chk(
+    block_count: u64,
+    entry_slot: u64,
+    ordered_count: u64,
+    rpo_order: @[u64],
+    rpo_pos: @mutable [u64],
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    idom: @mutable [u64]
+) -> bool8
+    requires block_count <= rpo_pos.length && rpo_pos.length == idom.length && ordered_count <= rpo_order.length
+    requires block_count < pred_offsets.length && entry_slot < block_count
+    reaches none
+{
+    fill_rpo_positions(rpo_order, rpo_pos, ordered_count, 0u64);
+    idom[entry_slot] = entry_slot;
+    let pass_budget: u64 = ordered_count +| 2u64;
+    iterate_chk_passes(block_count, entry_slot, ordered_count, rpo_order, rpo_pos, pred_offsets, pred_sources, idom, pass_budget)
+
+    machine fill_rpo_positions(
+        rpo_order: @[u64],
+        rpo_pos: @mutable [u64],
+        ordered_count: u64,
+        cursor: u64
+    )
+        requires ordered_count <= rpo_order.length && cursor <= ordered_count
+        reaches none
+        terminates by ordered_count - cursor
+    {
+        match cursor == ordered_count {
+            true -> {},
+            false -> {
+                let slot: u64 = rpo_order[cursor];
+                match slot < rpo_pos.length {
+                    true -> {
+                        rpo_pos[slot] = cursor;
+                    },
+                    false -> {}
+                };
+                fill_rpo_positions(rpo_order, rpo_pos, ordered_count, cursor + 1u64)
+            }
+        };
+    }
+
+    machine fold_predecessors(
+        block_count: u64,
+        pred_sources: @[u64],
+        pred_cursor: u64,
+        pred_end: u64,
+        rpo_pos: @[u64],
+        idom: @[u64],
+        candidate: u64
+    ) -> u64
+        requires pred_cursor <= pred_end && pred_end <= pred_sources.length && block_count <= idom.length && rpo_pos.length == idom.length
+        reaches none
+        terminates by pred_end - pred_cursor
+    {
+        let outcome: u64 = match pred_cursor == pred_end {
+            true -> candidate,
+            false -> {
+                let pred_slot: u64 = pred_sources[pred_cursor];
+                let next_candidate: u64 = match pred_slot < block_count && idom[pred_slot] != PREP_NO_DOMINATOR {
+                    false -> candidate,
+                    true ->
+                        match candidate == PREP_NO_DOMINATOR {
+                            true -> pred_slot,
+                            false ->
+                                match candidate < idom.length {
+                                    true -> dom_intersect(idom, rpo_pos, pred_slot, candidate, block_count *| 2u64 +| 2u64),
+                                    false -> pred_slot
+                                }
+                        }
+                };
+                fold_predecessors(block_count, pred_sources, pred_cursor + 1u64, pred_end, rpo_pos, idom, next_candidate)
+            }
+        };
+        outcome
+    }
+
+    machine run_one_pass(
+        block_count: u64,
+        entry_slot: u64,
+        ordered_count: u64,
+        rpo_order: @[u64],
+        rpo_pos: @[u64],
+        pred_offsets: @[u64],
+        pred_sources: @[u64],
+        idom: @mutable [u64],
+        cursor: u64,
+        changed: bool8
+    ) -> bool8
+        requires ordered_count <= rpo_order.length && cursor <= ordered_count
+        requires block_count <= idom.length && rpo_pos.length == idom.length && block_count < pred_offsets.length
+        reaches none
+        terminates by ordered_count - cursor
+    {
+        let outcome: bool8 = match cursor == ordered_count {
+            true -> changed,
+            false -> {
+                let slot: u64 = rpo_order[cursor];
+                let step_changed: bool8 = match slot == entry_slot || slot >= block_count {
+                    true -> false,
+                    false -> {
+                        let p_start: u64 = pred_offsets[slot];
+                        let p_end: u64 = pred_offsets[slot + 1u64];
+                        match p_start <= p_end && p_end <= pred_sources.length {
+                            false -> false,
+                            true -> {
+                                let new_idom: u64 = fold_predecessors(block_count, pred_sources, p_start, p_end, rpo_pos, idom, PREP_NO_DOMINATOR);
+                                match new_idom != PREP_NO_DOMINATOR && new_idom != idom[slot] {
+                                    true -> {
+                                        idom[slot] = new_idom;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                };
+                run_one_pass(
+                    block_count,
+                    entry_slot,
+                    ordered_count,
+                    rpo_order,
+                    rpo_pos,
+                    pred_offsets,
+                    pred_sources,
+                    idom,
+                    cursor + 1u64,
+                    changed || step_changed
+                )
+            }
+        };
+        outcome
+    }
+
+    machine iterate_chk_passes(
+        block_count: u64,
+        entry_slot: u64,
+        ordered_count: u64,
+        rpo_order: @[u64],
+        rpo_pos: @[u64],
+        pred_offsets: @[u64],
+        pred_sources: @[u64],
+        idom: @mutable [u64],
+        remaining: u64
+    ) -> bool8
+        requires ordered_count <= rpo_order.length && block_count <= idom.length && rpo_pos.length == idom.length && block_count < pred_offsets.length
+        reaches none
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false ->
+                match run_one_pass(block_count, entry_slot, ordered_count, rpo_order, rpo_pos, pred_offsets, pred_sources, idom, 0u64, false) {
+                    false -> true,
+                    true -> iterate_chk_passes(block_count, entry_slot, ordered_count, rpo_order, rpo_pos, pred_offsets, pred_sources, idom, remaining - 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine compute_dom_dfs_intervals(
+    block_count: u64,
+    entry_slot: u64,
+    idom: @[u64],
+    child_offsets: @mutable [u64],
+    child_cursor: @mutable [u64],
+    child_targets: @mutable [u64],
+    walk_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomWalkFrame>,
+    dom_start: @mutable [u32],
+    dom_end: @mutable [u32]
+) -> bool8
+    requires block_count <= idom.length && block_count < child_offsets.length
+    requires block_count <= child_cursor.length && block_count <= child_targets.length
+    requires block_count <= dom_start.length && block_count <= dom_end.length && entry_slot < block_count
+    reaches |virtual_memory|::OsPageMemory
+{
+    count_children(block_count, entry_slot, idom, child_offsets, 0u64);
+    prefix_sum_children(block_count, child_offsets, child_cursor, 0u64, 0u64);
+    scatter_children(block_count, entry_slot, idom, child_cursor, child_targets, 0u64);
+    |dynamic_buffer|::clear::<DomWalkFrame>(walk_stack);
+    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<DomWalkFrame>(
+            walk_stack,
+            DomWalkFrame { block_slot: entry_slot, next_child: 0u64, entered: false }
+        ) {
+        false -> false,
+        true -> {
+            let step_budget: u64 = block_count *| 4u64 +| 8u64;
+            let final_timer: u32 = dfs_loop(block_count, child_offsets, child_targets, walk_stack, dom_start, dom_end, 1u32, step_budget);
+            // Assign disjoint singleton intervals to any unreachable block so they never dominate reachable blocks.
+            assign_unreachable(block_count, dom_start, dom_end, final_timer, 0u64);
+            true
+        }
+    };
+    outcome
+
+    machine count_children(
+        block_count: u64,
+        entry_slot: u64,
+        idom: @[u64],
+        child_offsets: @mutable [u64],
+        slot: u64
+    )
+        requires block_count <= idom.length && block_count < child_offsets.length && slot <= block_count
+        reaches none
+        terminates by block_count - slot
+    {
+        match slot == block_count {
+            true -> {},
+            false -> {
+                let parent: u64 = idom[slot];
+                match slot != entry_slot && parent < block_count && parent != slot {
+                    true -> {
+                        child_offsets[parent + 1u64] = child_offsets[parent + 1u64] +| 1u64;
+                    },
+                    false -> {}
+                };
+                count_children(block_count, entry_slot, idom, child_offsets, slot + 1u64)
+            }
+        };
+    }
+
+    machine prefix_sum_children(
+        block_count: u64,
+        child_offsets: @mutable [u64],
+        child_cursor: @mutable [u64],
+        slot: u64,
+        running: u64
+    )
+        requires block_count < child_offsets.length && block_count <= child_cursor.length && slot <= block_count
+        reaches none
+        terminates by block_count - slot
+    {
+        match slot == block_count {
+            true -> {
+                child_offsets[block_count] = running;
+            },
+            false -> {
+                let next_running: u64 = running +| child_offsets[slot + 1u64];
+                child_offsets[slot] = running;
+                child_cursor[slot] = running;
+                prefix_sum_children(block_count, child_offsets, child_cursor, slot + 1u64, next_running)
+            }
+        };
+    }
+
+    machine scatter_children(
+        block_count: u64,
+        entry_slot: u64,
+        idom: @[u64],
+        child_cursor: @mutable [u64],
+        child_targets: @mutable [u64],
+        slot: u64
+    )
+        requires block_count <= idom.length && block_count <= child_cursor.length && block_count <= child_targets.length && slot <= block_count
+        reaches none
+        terminates by block_count - slot
+    {
+        match slot == block_count {
+            true -> {},
+            false -> {
+                let parent: u64 = idom[slot];
+                match slot != entry_slot && parent < block_count && parent != slot {
+                    true -> {
+                        let dst: u64 = child_cursor[parent];
+                        match dst < child_targets.length {
+                            true -> {
+                                child_targets[dst] = slot;
+                                child_cursor[parent] = dst + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_children(block_count, entry_slot, idom, child_cursor, child_targets, slot + 1u64)
+            }
+        };
+    }
+
+    machine dfs_loop(
+        block_count: u64,
+        child_offsets: @[u64],
+        child_targets: @[u64],
+        walk_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomWalkFrame>,
+        dom_start: @mutable [u32],
+        dom_end: @mutable [u32],
+        timer: u32,
+        remaining: u64
+    ) -> u32
+        requires block_count < child_offsets.length && block_count <= dom_start.length && block_count <= dom_end.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let stack_len: u64 = |dynamic_buffer|::len::<DomWalkFrame>(walk_stack);
+        let outcome: u32 = match stack_len == 0u64 || remaining == 0u64 {
+            true -> timer,
+            false -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let frame: DomWalkFrame = |dynamic_buffer|::as_slice::<DomWalkFrame>(walk_stack)[top_idx];
+                match frame.block_slot >= block_count {
+                    true -> {
+                        |dynamic_buffer|::truncate::<DomWalkFrame>(walk_stack, top_idx);
+                        dfs_loop(block_count, child_offsets, child_targets, walk_stack, dom_start, dom_end, timer, remaining - 1u64)
+                    },
+                    false -> {
+                        let next_timer: u32 = match frame.entered {
+                            true -> timer,
+                            false -> {
+                                dom_start[frame.block_slot] = timer;
+                                let start_off: u64 = child_offsets[frame.block_slot];
+                                let stack_mut: @mutable [DomWalkFrame] = |dynamic_buffer|::as_mut_slice::<DomWalkFrame>(walk_stack);
+                                stack_mut[top_idx] = DomWalkFrame {
+                                    block_slot: frame.block_slot,
+                                    next_child: start_off,
+                                    entered: true
+                                };
+                                timer +| 1u32
+                            }
+                        };
+                        let cur_frame: DomWalkFrame = |dynamic_buffer|::as_slice::<DomWalkFrame>(walk_stack)[top_idx];
+                        match cur_frame.block_slot >= block_count {
+                            true -> {
+                                |dynamic_buffer|::truncate::<DomWalkFrame>(walk_stack, top_idx);
+                                dfs_loop(block_count, child_offsets, child_targets, walk_stack, dom_start, dom_end, next_timer, remaining - 1u64)
+                            },
+                            false -> {
+                                let child_end: u64 = child_offsets[cur_frame.block_slot + 1u64];
+                                match cur_frame.next_child < child_end && cur_frame.next_child < child_targets.length {
+                                    true -> {
+                                        let child_slot: u64 = child_targets[cur_frame.next_child];
+                                        let stack_mut2: @mutable [DomWalkFrame] = |dynamic_buffer|::as_mut_slice::<DomWalkFrame>(walk_stack);
+                                        stack_mut2[top_idx] = DomWalkFrame {
+                                            block_slot: cur_frame.block_slot,
+                                            next_child: cur_frame.next_child + 1u64,
+                                            entered: true
+                                        };
+                                        _ = |dynamic_buffer|::push_in_place::<DomWalkFrame>(
+                                            walk_stack,
+                                            DomWalkFrame { block_slot: child_slot, next_child: 0u64, entered: false }
+                                        );
+                                        dfs_loop(block_count, child_offsets, child_targets, walk_stack, dom_start, dom_end, next_timer, remaining - 1u64)
+                                    },
+                                    false -> {
+                                        dom_end[cur_frame.block_slot] = next_timer;
+                                        |dynamic_buffer|::truncate::<DomWalkFrame>(walk_stack, top_idx);
+                                        dfs_loop(
+                                            block_count,
+                                            child_offsets,
+                                            child_targets,
+                                            walk_stack,
+                                            dom_start,
+                                            dom_end,
+                                            next_timer +| 1u32,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine assign_unreachable(
+        block_count: u64,
+        dom_start: @mutable [u32],
+        dom_end: @mutable [u32],
+        timer: u32,
+        slot: u64
+    )
+        requires block_count <= dom_start.length && block_count <= dom_end.length && slot <= block_count
+        reaches none
+        terminates by block_count - slot
+    {
+        match slot == block_count {
+            true -> {},
+            false -> {
+                let next_timer: u32 = match dom_start[slot] == 0u32 {
+                    true -> {
+                        dom_start[slot] = timer;
+                        dom_end[slot] = timer +| 1u32;
+                        timer +| 2u32
+                    },
+                    false -> timer
+                };
+                assign_unreachable(block_count, dom_start, dom_end, next_timer, slot + 1u64)
+            }
+        };
+    }
+}
+
+// ============================================================================
+// Per-Machine Wave Preparation
+// ============================================================================
+
+machine collect_machine_cfg_edges(
+    blocks: @[|lp_ir|::LoweredBlock],
+    block_start: u64,
+    block_count: u64,
+    out_edges: @mutable |dynamic_buffer|::DynamicBuffer<|cf_graph|::EdgeRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step(blocks, block_start, block_count, 0u64, out_edges)
+
+    machine step(
+        blocks: @[|lp_ir|::LoweredBlock],
+        block_start: u64,
+        block_count: u64,
+        slot: u64,
+        out_edges: @mutable |dynamic_buffer|::DynamicBuffer<|cf_graph|::EdgeRow>
+    ) -> bool8
+        requires slot <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - slot
+    {
+        let outcome: bool8 = match slot == block_count {
+            true -> true,
+            false -> {
+                let global_block_idx: u64 = block_start +| slot;
+                match global_block_idx >= blocks.length {
+                    true -> false,
+                    false -> {
+                        let block_row: |lp_ir|::LoweredBlock = blocks[global_block_idx];
+                        let source_block_id: u64 = slot + 1u64;
+                        let push_ok: bool8 = match block_row.terminator_kind {
+                            |lp_ir|::TERM_JUMP -> {
+                                let raw_dst: u64 = block_row.term_target_true as u64;
+                                match raw_dst <= block_start || (raw_dst - block_start) > block_count {
+                                    true -> false,
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<|cf_graph|::EdgeRow>(
+                                            out_edges,
+                                            |cf_graph|::EdgeRow {
+                                                source_block: source_block_id,
+                                                target_block: raw_dst - block_start
+                                            }
+                                        )
+                                }
+                            },
+                            |lp_ir|::TERM_BRANCH -> {
+                                let raw_true: u64 = block_row.term_target_true as u64;
+                                let raw_false: u64 = block_row.term_target_false as u64;
+                                match raw_true <= block_start || (raw_true - block_start) > block_count || raw_false <= block_start || (raw_false - block_start) > block_count {
+                                    true -> false,
+                                    false ->
+                                        match |dynamic_buffer|::push_in_place::<|cf_graph|::EdgeRow>(
+                                                out_edges,
+                                                |cf_graph|::EdgeRow {
+                                                    source_block: source_block_id,
+                                                    target_block: raw_true - block_start
+                                                }
+                                            ) {
+                                            false -> false,
+                                            true ->
+                                                |dynamic_buffer|::push_in_place::<|cf_graph|::EdgeRow>(
+                                                    out_edges,
+                                                    |cf_graph|::EdgeRow {
+                                                        source_block: source_block_id,
+                                                        target_block: raw_false - block_start
+                                                    }
+                                                )
+                                        }
+                                }
+                            },
+                            |lp_ir|::TERM_RETURN -> true,
+                            |lp_ir|::TERM_TAIL_CALL -> true,
+                            |lp_ir|::TERM_CRASH -> true,
+                            _ -> false
+                        };
+                        match push_ok {
+                            false -> false,
+                            true -> step(blocks, block_start, block_count, slot + 1u64, out_edges)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine any_u8_nonzero(
+    flags: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= flags.length
+    reaches none
+    terminates by flags.length - cursor
+{
+    let outcome: bool8 = match cursor == flags.length {
+        true -> false,
+        false ->
+            match flags[cursor] != 0u8 {
+                true -> true,
+                false -> any_u8_nonzero(flags, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine copy_u64_to_u32_vec(
+    src: @[u64],
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    count: u64
+) -> bool8
+    requires count <= src.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(dst);
+    step(src, dst, count, 0u64)
+
+    machine step(
+        src: @[u64],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        count: u64,
+        cursor: u64
+    ) -> bool8
+        requires count <= src.length && cursor <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let ok: bool8 = match cursor == count {
+            true -> true,
+            false -> {
+                let raw: u64 = src[cursor];
+                let clamped: u32 = match raw <= 4294967295u64 {
+                    true -> raw as u32,
+                    false -> |kis|::SYM_NO_IDOM
+                };
+                match |dynamic_buffer|::push_in_place::<u32>(dst, clamped) {
+                    false -> false,
+                    true -> step(src, dst, count, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine populate_graph_dom_blocks(
+    graph: @mutable |kis|::SymbolicGraphDom,
+    block_count: u64,
+    entry_slot: u64,
+    dom_start: @[u32],
+    dom_end: @[u32],
+    idom_u64: @[u64],
+    block_has_cycle: @[u8],
+    idom_u32_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires block_count <= dom_start.length && block_count <= dom_end.length
+    requires block_count <= idom_u64.length && block_count <= block_has_cycle.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(idom_u32_out);
+    step(graph, block_count, entry_slot, dom_start, dom_end, idom_u64, block_has_cycle, idom_u32_out, 0u64)
+
+    machine step(
+        graph: @mutable |kis|::SymbolicGraphDom,
+        block_count: u64,
+        entry_slot: u64,
+        dom_start: @[u32],
+        dom_end: @[u32],
+        idom_u64: @[u64],
+        block_has_cycle: @[u8],
+        idom_u32_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        slot: u64
+    ) -> bool8
+        requires block_count <= dom_start.length && block_count <= dom_end.length
+        requires block_count <= idom_u64.length && block_count <= block_has_cycle.length && slot <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - slot
+    {
+        let ok: bool8 = match slot == block_count {
+            true -> true,
+            false -> {
+                let raw_idom: u64 = idom_u64[slot];
+                let idom_slot_u32: u32 = match slot == entry_slot || raw_idom >= block_count {
+                    true -> |kis|::SYM_NO_IDOM,
+                    false -> u64_to_u32_clamped(raw_idom)
+                };
+                let pushed: u32 = |kis|::symbolic_graph_dom_push_block(graph, dom_start[slot], dom_end[slot], idom_slot_u32, block_has_cycle[slot] != 0u8);
+                // `joins::walk_dominator_chain_facts` indexes `idom` with 0-based block slots
+                // and terminates when `parent_slot == current_slot || parent_slot >= block_count`.
+                match pushed == 0u32 || !|dynamic_buffer|::push_in_place::<u32>(idom_u32_out, idom_slot_u32) {
+                    true -> false,
+                    false -> step(graph, block_count, entry_slot, dom_start, dom_end, idom_u64, block_has_cycle, idom_u32_out, slot + 1u64)
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine populate_graph_dom_ops(
+    graph: @mutable |kis|::SymbolicGraphDom,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    block_start: u64,
+    block_count: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    walk_blocks(graph, blocks, insts, block_start, block_count, 0u64, 0u64)
+
+    machine walk_insts(
+        graph: @mutable |kis|::SymbolicGraphDom,
+        insts: @[|lp_ir|::LoweredInst],
+        block_slot: u32,
+        inst_start: u64,
+        inst_count: u64,
+        pos: u64,
+        running_total: u64
+    ) -> u64
+        requires pos <= inst_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by inst_count - pos
+    {
+        let outcome: u64 = match pos == inst_count {
+            true -> running_total,
+            false -> {
+                let global_inst_idx: u64 = inst_start +| pos;
+                let pushed_id: u32 = |kis|::symbolic_graph_dom_push_op(graph, block_slot, u64_to_u32_clamped(pos));
+                match pushed_id == 0u32 {
+                    true -> PREP_NO_DOMINATOR,
+                    false -> {
+                        let is_vec_ctrl: bool8 = match global_inst_idx < insts.length {
+                            true -> insts[global_inst_idx].op == |lp_ir|::OP_REGISTER_ACCESS && insts[global_inst_idx].arg_a == 1u32,
+                            false -> false
+                        };
+                        let vec_ok: bool8 = match is_vec_ctrl {
+                            true -> |kis|::symbolic_graph_dom_push_vector_write(graph, block_slot, u64_to_u32_clamped(pos)),
+                            false -> true
+                        };
+                        match vec_ok {
+                            false -> PREP_NO_DOMINATOR,
+                            true -> walk_insts(graph, insts, block_slot, inst_start, inst_count, pos + 1u64, running_total +| 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_blocks(
+        graph: @mutable |kis|::SymbolicGraphDom,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        block_start: u64,
+        block_count: u64,
+        slot: u64,
+        running_total: u64
+    ) -> u64
+        requires slot <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - slot
+    {
+        let outcome: u64 = match slot == block_count {
+            true -> running_total,
+            false -> {
+                let global_block_idx: u64 = block_start +| slot;
+                match global_block_idx >= blocks.length {
+                    true -> PREP_NO_DOMINATOR,
+                    false -> {
+                        let block_row: |lp_ir|::LoweredBlock = blocks[global_block_idx];
+                        let next_total: u64 = walk_insts(
+                            graph,
+                            insts,
+                            u64_to_u32_clamped(slot),
+                            block_row.inst_start as u64,
+                            block_row.inst_count as u64,
+                            0u64,
+                            running_total
+                        );
+                        match next_total == PREP_NO_DOMINATOR {
+                            true -> PREP_NO_DOMINATOR,
+                            false -> walk_blocks(graph, blocks, insts, block_start, block_count, slot + 1u64, next_total)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine populate_graph_dom_edges(
+    graph: @mutable |kis|::SymbolicGraphDom,
+    blocks: @[|lp_ir|::LoweredBlock],
+    block_start: u64,
+    block_count: u64,
+    pred_offsets: @[u64],
+    wave_edges: @[|lp_edges|::EdgeRow],
+    edge_start: u64,
+    edge_len: u64
+) -> bool8
+    requires block_count < pred_offsets.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    step(graph, blocks, block_start, block_count, pred_offsets, wave_edges, edge_start, edge_len, 0u64)
+
+    machine step(
+        graph: @mutable |kis|::SymbolicGraphDom,
+        blocks: @[|lp_ir|::LoweredBlock],
+        block_start: u64,
+        block_count: u64,
+        pred_offsets: @[u64],
+        wave_edges: @[|lp_edges|::EdgeRow],
+        edge_start: u64,
+        edge_len: u64,
+        cursor: u64
+    ) -> bool8
+        requires block_count < pred_offsets.length && cursor <= edge_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edge_len - cursor
+    {
+        let ok: bool8 = match cursor == edge_len {
+            true -> true,
+            false -> {
+                let global_edge_idx: u64 = edge_start +| cursor;
+                match global_edge_idx >= wave_edges.length {
+                    true -> false,
+                    false -> {
+                        let edge_row: |lp_edges|::EdgeRow = wave_edges[global_edge_idx];
+                        let raw_src: u64 = edge_row.source_block as u64;
+                        let src_slot_u64: u64 = match raw_src > block_start && (raw_src - 1u64 - block_start) < block_count {
+                            true -> raw_src - 1u64 - block_start,
+                            false -> block_count
+                        };
+                        match src_slot_u64 >= block_count || (block_start +| src_slot_u64) >= blocks.length {
+                            true -> false,
+                            false -> {
+                                let end_pos: u32 = blocks[block_start +| src_slot_u64].inst_count;
+                                let dom_target: u32 = match edge_row.destination.kind == |lp_edges|::DEST_BLOCK && edge_row.destination.block_id > block_start {
+                                    false -> |kis|::SYM_NO_IDOM,
+                                    true -> {
+                                        let target_slot: u64 = edge_row.destination.block_id - 1u64 - block_start;
+                                        match target_slot < block_count && (pred_offsets[target_slot + 1u64] -| pred_offsets[target_slot]) == 1u64 {
+                                            true -> u64_to_u32_clamped(target_slot),
+                                            false -> |kis|::SYM_NO_IDOM
+                                        }
+                                    }
+                                };
+                                let pushed: u32 = |kis|::symbolic_graph_dom_push_edge(graph, u64_to_u32_clamped(src_slot_u64), end_pos, dom_target);
+                                match pushed == 0u32 {
+                                    true -> false,
+                                    false -> step(graph, blocks, block_start, block_count, pred_offsets, wave_edges, edge_start, edge_len, cursor + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Loads block-entry `KnowledgeRow` facts for `wave_span` into `DominanceRowIndex`,
+// converting global 1-based `block_id` (`block_start + slot + 1`) to local `slot`.
+machine load_dom_row_index_from_wave_span(
+    index: @mutable |joins|::DominanceRowIndex,
+    tables: @|sym_tables|::WaveCheckTables,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    block_start: u64,
+    block_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
+    let k_start: u64 = wave_span.knowledge_start as u64;
+    let k_len: u64 = wave_span.knowledge_len as u64;
+    let outcome: bool8 = match k_start <= rows.length && k_len <= rows.length - k_start {
+        false -> false,
+        true -> step(index, rows, k_start, k_len, block_start, block_count, 0u64)
+    };
+    outcome
+
+    machine step(
+        index: @mutable |joins|::DominanceRowIndex,
+        rows: @[|lp_val|::KnowledgeRow],
+        k_start: u64,
+        k_len: u64,
+        block_start: u64,
+        block_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires k_start <= rows.length && k_len <= rows.length - k_start && cursor <= k_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by k_len - cursor
+    {
+        let ok: bool8 = match cursor == k_len {
+            true -> true,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[k_start + cursor];
+                let pushed: bool8 = match row.available_from.kind == |lp_obl|::PT_BLOCK_ENTRY && row.available_from.primary_id > block_start {
+                    false -> true,
+                    true -> {
+                        let local_slot: u64 = row.available_from.primary_id - 1u64 - block_start;
+                        match local_slot < block_count {
+                            false -> true,
+                            true -> |joins|::dominance_row_index_push_block_fact(index, local_slot, row.proposition)
+                        }
+                    }
+                };
+                match pushed {
+                    false -> false,
+                    true -> step(index, rows, k_start, k_len, block_start, block_count, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Collects distinct join target blocks that carry `OBL_ARRIVAL_INVARIANT` obligations
+// into `scratch.invariant_blocks` (global 1-based for `minted`) and populates `scratch.join_plan`
+// (local 1-based `block_id`s matching `dom_row_index` and `idom_u32`).
+machine populate_join_plan_from_wave(
+    tables: @|sym_tables|::WaveCheckTables,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    block_start: u64,
+    block_count: u64,
+    invariant_blocks_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    plan: @mutable |joins|::JoinPlan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+    let edge_rows: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@tables.edges.edges);
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    let edge_start: u64 = wave_span.edge_start as u64;
+    let edge_len: u64 = wave_span.edge_len as u64;
+    let outcome: bool8 = match obl_start > obl_rows.length || obl_len > obl_rows.length - obl_start || edge_start > edge_rows.length || edge_len > edge_rows.length - edge_start {
+        true -> false,
+        false -> scan_arrivals(obl_rows, edge_rows, obl_start, obl_len, edge_start, edge_len, block_start, block_count, 0u64, invariant_blocks_out, plan)
+    };
+    outcome
+
+    machine contains_u32(
+        items: @[u32],
+        target: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= items.length
+        reaches none
+        terminates by items.length - cursor
+    {
+        let found: bool8 = match cursor == items.length {
+            true -> false,
+            false ->
+                match items[cursor] == target {
+                    true -> true,
+                    false -> contains_u32(items, target, cursor + 1u64)
+                }
+        };
+        found
+    }
+
+    machine scan_arrivals(
+        obl_rows: @[|lp_obl|::ObligationRow],
+        edge_rows: @[|lp_edges|::EdgeRow],
+        obl_start: u64,
+        obl_len: u64,
+        edge_start: u64,
+        edge_len: u64,
+        block_start: u64,
+        block_count: u64,
+        cursor: u64,
+        invariant_blocks_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        plan: @mutable |joins|::JoinPlan
+    ) -> bool8
+        requires obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start
+        requires edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start && cursor <= obl_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by obl_len - cursor
+    {
+        let ok: bool8 = match cursor == obl_len {
+            true -> true,
+            false -> {
+                let row: |lp_obl|::ObligationRow = obl_rows[obl_start + cursor];
+                match row.kind != |lp_obl|::OBL_ARRIVAL_INVARIANT {
+                    true ->
+                        scan_arrivals(
+                            obl_rows,
+                            edge_rows,
+                            obl_start,
+                            obl_len,
+                            edge_start,
+                            edge_len,
+                            block_start,
+                            block_count,
+                            cursor + 1u64,
+                            invariant_blocks_out,
+                            plan
+                        ),
+                    false -> {
+                        let global_edge_id: u64 = row.primary_id;
+                        match global_edge_id <= edge_start || (global_edge_id - edge_start) > edge_len || (global_edge_id - 1u64) >= edge_rows.length {
+                            true -> false,
+                            false -> {
+                                let edge_row: |lp_edges|::EdgeRow = edge_rows[global_edge_id - 1u64];
+                                let raw_src: u64 = edge_row.source_block as u64;
+                                let raw_dst: u64 = edge_row.destination.block_id;
+                                match edge_row.destination.kind != |lp_edges|::DEST_BLOCK || raw_src <= block_start || (raw_src - block_start) > block_count
+                                        || raw_dst <= block_start || (raw_dst - block_start) > block_count {
+                                    true -> false,
+                                    false -> {
+                                        let global_target_block: u32 = u64_to_u32_clamped(raw_dst);
+                                        let local_target_block: u32 = u64_to_u32_clamped(raw_dst - block_start);
+                                        let local_source_block: u32 = u64_to_u32_clamped(raw_src - block_start);
+                                        let block_added: bool8 = match contains_u32(
+                                                |dynamic_buffer|::as_slice::<u32>(invariant_blocks_out),
+                                                global_target_block,
+                                                0u64
+                                            ) {
+                                            true -> true,
+                                            false -> {
+                                                let authored_prop: u32 = u64_to_u32_clamped(row.secondary_id);
+                                                let is_authored: bool8 = authored_prop != 0u32;
+                                                let empty_vals: [u32; 0] = [];
+                                                match |dynamic_buffer|::push_in_place::<u32>(invariant_blocks_out, global_target_block) {
+                                                    false -> false,
+                                                    true -> |joins|::join_plan_add_block(plan, local_target_block, is_authored, authored_prop, @empty_vals[..])
+                                                }
+                                            }
+                                        };
+                                        let empty_substs: [|joins|::ParamSubstitutionRow; 0] = [];
+                                        let obl_id_u32: u32 = u64_to_u32_clamped(cursor +| 1u64);
+                                        match block_added && |joins|::join_plan_add_arrival(
+                                                plan,
+                                                u64_to_u32_clamped(global_edge_id),
+                                                local_source_block,
+                                                local_target_block,
+                                                obl_id_u32,
+                                                @empty_substs[..]
+                                            ) {
+                                            false -> false,
+                                            true ->
+                                                scan_arrivals(
+                                                    obl_rows,
+                                                    edge_rows,
+                                                    obl_start,
+                                                    obl_len,
+                                                    edge_start,
+                                                    edge_len,
+                                                    block_start,
+                                                    block_count,
+                                                    cursor + 1u64,
+                                                    invariant_blocks_out,
+                                                    plan
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine run_csr_topology_step(
+    block_count: u64,
+    cfg_edge_count: u64,
+    scratch: @mutable MachinePreparedScratch
+) -> bool8
+    reaches none
+{
+    let edges_ro: @[|cf_graph|::EdgeRow] = |dynamic_buffer|::as_slice::<|cf_graph|::EdgeRow>(@scratch.cfg_edges);
+    let succ_off: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.succ_offsets);
+    let succ_tgt: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.succ_targets);
+    let pred_off: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.pred_offsets);
+    let pred_src: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.pred_sources);
+    let inc_edges: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.incoming_edges);
+    let s_cur: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.succ_cursor);
+    let p_cur: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.pred_cursor);
+    let ok: bool8 = match block_count <= 4294967294u64 && cfg_edge_count <= edges_ro.length && succ_off.length > block_count && pred_off.length > block_count
+            && s_cur.length >= block_count && p_cur.length >= block_count {
+        false -> false,
+        true ->
+            |cf_graph|::build_csr_topology(block_count, cfg_edge_count, edges_ro, succ_off, succ_tgt, pred_off, pred_src, inc_edges, s_cur, p_cur) == |cf_graph|::TOPO_OK
+    };
+    ok
+}
+
+machine run_ordered_blocks_step(
+    block_count: u64,
+    entry_slot: u64,
+    scratch: @mutable MachinePreparedScratch
+) -> u64
+    reaches none
+{
+    let s_off: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.succ_offsets);
+    let s_tgt: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.succ_targets);
+    let vis: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.visited_u8);
+    let stk: @mutable [|cf_graph|::DfsFrame] = |dynamic_buffer|::as_mut_slice::<|cf_graph|::DfsFrame>(@mutable scratch.dfs_stack);
+    let out_ord: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.rpo_order);
+    let count: u64 = match block_count <= 4294967294u64 && s_off.length > block_count && vis.length >= block_count && stk.length >= block_count
+            && out_ord.length >= block_count {
+        false -> 0u64,
+        true -> |cf_graph|::ordered_blocks(block_count, entry_slot, s_off, s_tgt, vis, stk, out_ord)
+    };
+    count
+}
+
+machine run_cyclic_blocks_step(
+    block_count: u64,
+    scratch: @mutable MachinePreparedScratch
+)
+    reaches none
+{
+    let s_off2: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.succ_offsets);
+    let s_tgt2: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.succ_targets);
+    let p_off2: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.pred_offsets);
+    let p_src2: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.pred_sources);
+    let ord2: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.rpo_order);
+    let asgn: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.assigned_u8);
+    let cbuf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.component_buf);
+    let pend: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.pending_u64);
+    let cyc: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.block_has_cycle);
+    transition block_count <= 4294967294u64 && s_off2.length > block_count && p_off2.length > block_count && ord2.length >= block_count && asgn.length >= block_count
+            && cbuf.length >= block_count && pend.length >= block_count && cyc.length >= block_count {
+        true -> |cf_graph|::cyclic_blocks(block_count, s_off2, s_tgt2, p_off2, p_src2, ord2, asgn, cbuf, pend, cyc),
+        false -> {}
+    }
+}
+
+machine run_dominators_chk_step(
+    block_count: u64,
+    entry_slot: u64,
+    ordered_count: u64,
+    scratch: @mutable MachinePreparedScratch
+) -> bool8
+    reaches none
+{
+    let ord_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.rpo_order);
+    let rpos_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.rpo_pos);
+    let p_off_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.pred_offsets);
+    let p_src_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.pred_sources);
+    let idom_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.idom_u64);
+    let ok: bool8 = match entry_slot < block_count && block_count <= rpos_mut.length && rpos_mut.length == idom_mut.length && ordered_count <= ord_ro.length
+            && block_count < p_off_ro.length {
+        false -> false,
+        true -> compute_dominators_chk(block_count, entry_slot, ordered_count, ord_ro, rpos_mut, p_off_ro, p_src_ro, idom_mut)
+    };
+    ok
+}
+
+public machine prepare_machine_structure(
+    program: @|lp_ir|::LoweredProgram,
+    machine_slot: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    scratch: @mutable MachinePreparedScratch
+) -> PrepareMachineOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    machine_prepared_scratch_clear(scratch);
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let outcome: PrepareMachineOutcome = match machine_slot >= machines.length {
+        true ->
+            PrepareMachineOutcome {
+                status: PREP_ERR_INVALID_MACHINE,
+                machine_id: 0u32,
+                block_count: 0u64,
+                entry_slot: 0u64,
+                op_count: 0u64,
+                edge_count: 0u64,
+                has_cyclic_blocks: false
+            },
+        false -> {
+            let lowered_machine: |lp_ir|::LoweredMachine = machines[machine_slot];
+            let block_count: u64 = lowered_machine.block_count as u64;
+            let block_start: u64 = lowered_machine.block_start as u64;
+            let entry_id_u64: u64 = lowered_machine.entry_block as u64;
+            let entry_valid: bool8 = block_count > 0u64 && block_start <= blocks.length && block_count <= blocks.length - block_start && entry_id_u64 > block_start
+                && (entry_id_u64 - 1u64 - block_start) < block_count;
+            match !entry_valid {
+                true ->
+                    PrepareMachineOutcome {
+                        status: PREP_ERR_INVALID_BLOCK_CFG,
+                        machine_id: lowered_machine.sym_id,
+                        block_count: block_count,
+                        entry_slot: 0u64,
+                        op_count: 0u64,
+                        edge_count: 0u64,
+                        has_cyclic_blocks: false
+                    },
+                false -> {
+                    let entry_slot: u64 = entry_id_u64 - 1u64 - block_start;
+                    match !collect_machine_cfg_edges(blocks, block_start, block_count, @mutable scratch.cfg_edges) {
+                        true ->
+                            PrepareMachineOutcome {
+                                status: PREP_ERR_INVALID_BLOCK_CFG,
+                                machine_id: lowered_machine.sym_id,
+                                block_count: block_count,
+                                entry_slot: entry_slot,
+                                op_count: 0u64,
+                                edge_count: 0u64,
+                                has_cyclic_blocks: false
+                            },
+                        false -> {
+                            let cfg_edge_count: u64 = |dynamic_buffer|::len::<|cf_graph|::EdgeRow>(@scratch.cfg_edges);
+                            let targets_cap: u64 = match cfg_edge_count == 0u64 {
+                                true -> 1u64,
+                                false -> cfg_edge_count
+                            };
+                            let resized_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.succ_offsets, block_count +| 1u64, 0u64)
+                                && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.succ_targets, targets_cap, 0u64) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.pred_offsets,
+                                block_count +| 1u64,
+                                0u64
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.pred_sources, targets_cap, 0u64) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.incoming_edges,
+                                targets_cap,
+                                0u64
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.succ_cursor, block_count, 0u64) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.pred_cursor,
+                                block_count,
+                                0u64
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable scratch.visited_u8, block_count, 0u8) && |dynamic_buffer|::resize_fill_in_place::<|cf_graph|::DfsFrame>(
+                                @mutable scratch.dfs_stack,
+                                block_count,
+                                |cf_graph|::DfsFrame { slot: 0u64, next_edge: 0u64 }
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.rpo_order, block_count, 0u64) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.rpo_pos,
+                                block_count,
+                                block_count
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.idom_u64, block_count, PREP_NO_DOMINATOR) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+                                @mutable scratch.dom_start,
+                                block_count,
+                                0u32
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable scratch.dom_end, block_count, 0u32) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.dom_child_offsets,
+                                block_count +| 1u64,
+                                0u64
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.dom_child_targets, block_count, 0u64) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.dom_child_cursor,
+                                block_count,
+                                0u64
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable scratch.assigned_u8, block_count, 0u8) && |dynamic_buffer|::resize_fill_in_place::<u64>(
+                                @mutable scratch.component_buf,
+                                block_count,
+                                0u64
+                            ) && |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.pending_u64, block_count, 0u64) && |dynamic_buffer|::resize_fill_in_place::<u8>(
+                                @mutable scratch.block_has_cycle,
+                                block_count,
+                                0u8
+                            );
+                            match !resized_ok {
+                                true ->
+                                    PrepareMachineOutcome {
+                                        status: PREP_ERR_ALLOC,
+                                        machine_id: lowered_machine.sym_id,
+                                        block_count: block_count,
+                                        entry_slot: entry_slot,
+                                        op_count: 0u64,
+                                        edge_count: 0u64,
+                                        has_cyclic_blocks: false
+                                    },
+                                false -> prepare_after_alloc(program, lowered_machine, block_start, block_count, entry_slot, cfg_edge_count, wave_span, scratch)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine prepare_after_alloc(
+        program: @|lp_ir|::LoweredProgram,
+        lowered_machine: |lp_ir|::LoweredMachine,
+        block_start: u64,
+        block_count: u64,
+        entry_slot: u64,
+        cfg_edge_count: u64,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        scratch: @mutable MachinePreparedScratch
+    ) -> PrepareMachineOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+        let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+        let topo_ok: bool8 = run_csr_topology_step(block_count, cfg_edge_count, scratch);
+        let outcome: PrepareMachineOutcome = match !topo_ok {
+            true ->
+                PrepareMachineOutcome {
+                    status: PREP_ERR_INVALID_BLOCK_CFG,
+                    machine_id: lowered_machine.sym_id,
+                    block_count: block_count,
+                    entry_slot: entry_slot,
+                    op_count: 0u64,
+                    edge_count: 0u64,
+                    has_cyclic_blocks: false
+                },
+            false -> {
+                let ordered_count: u64 = run_ordered_blocks_step(block_count, entry_slot, scratch);
+                run_cyclic_blocks_step(block_count, scratch);
+                let has_cycles: bool8 = any_u8_nonzero(|dynamic_buffer|::as_slice::<u8>(@scratch.block_has_cycle), 0u64);
+                let dom_chk_ok: bool8 = run_dominators_chk_step(block_count, entry_slot, ordered_count, scratch);
+                let dom_int_ok: bool8 = match dom_chk_ok {
+                    false -> false,
+                    true -> {
+                        let idom_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.idom_u64);
+                        let c_off: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.dom_child_offsets);
+                        let c_cur: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.dom_child_cursor);
+                        let c_tgt: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.dom_child_targets);
+                        let d_start: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.dom_start);
+                        let d_end: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.dom_end);
+                        match entry_slot < block_count && block_count <= idom_ro.length && block_count < c_off.length && block_count <= c_cur.length
+                                && block_count <= c_tgt.length && block_count <= d_start.length && block_count <= d_end.length {
+                            false -> false,
+                            true ->
+                                compute_dom_dfs_intervals(
+                                    block_count,
+                                    entry_slot,
+                                    idom_ro,
+                                    c_off,
+                                    c_cur,
+                                    c_tgt,
+                                    @mutable scratch.dom_walk_stack,
+                                    d_start,
+                                    d_end
+                                )
+                        }
+                    }
+                };
+                let blocks_pushed_ok: bool8 = match dom_int_ok {
+                    false -> false,
+                    true -> {
+                        let d_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.dom_start);
+                        let d_e: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.dom_end);
+                        let id_u: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.idom_u64);
+                        let cyc_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.block_has_cycle);
+                        match block_count <= d_s.length && block_count <= d_e.length && block_count <= id_u.length && block_count <= cyc_ro.length {
+                            false -> false,
+                            true ->
+                                populate_graph_dom_blocks(
+                                    @mutable scratch.graph_dom,
+                                    block_count,
+                                    entry_slot,
+                                    d_s,
+                                    d_e,
+                                    id_u,
+                                    cyc_ro,
+                                    @mutable scratch.idom_u32
+                                )
+                        }
+                    }
+                };
+                let op_total: u64 = match blocks_pushed_ok {
+                    false -> PREP_NO_DOMINATOR,
+                    true -> populate_graph_dom_ops(@mutable scratch.graph_dom, blocks, insts, block_start, block_count)
+                };
+                let edges_pushed_ok: bool8 = match op_total == PREP_NO_DOMINATOR {
+                    true -> false,
+                    false -> {
+                        let p_off_e: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.pred_offsets);
+                        let w_edges: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@program.wave_tables.edges.edges);
+                        match block_count < p_off_e.length {
+                            false -> false,
+                            true ->
+                                populate_graph_dom_edges(
+                                    @mutable scratch.graph_dom,
+                                    blocks,
+                                    block_start,
+                                    block_count,
+                                    p_off_e,
+                                    w_edges,
+                                    wave_span.edge_start as u64,
+                                    wave_span.edge_len as u64
+                                )
+                        }
+                    }
+                };
+                let succ_u32_ok: bool8 = match edges_pushed_ok {
+                    false -> false,
+                    true -> {
+                        let s_off_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.succ_offsets);
+                        let s_tgt_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.succ_targets);
+                        let off_ok: bool8 = match block_count +| 1u64 <= s_off_ro.length {
+                            true -> copy_u64_to_u32_vec(s_off_ro, @mutable scratch.cfg_succ_offsets_u32, block_count +| 1u64),
+                            false -> false
+                        };
+                        let tgt_ok: bool8 = match off_ok && cfg_edge_count <= s_tgt_ro.length {
+                            true -> copy_u64_to_u32_vec(s_tgt_ro, @mutable scratch.cfg_succ_targets_u32, cfg_edge_count),
+                            false -> false
+                        };
+                        match tgt_ok {
+                            false -> false,
+                            true ->
+                                |kis|::symbolic_graph_dom_set_cfg_succs(
+                                    @mutable scratch.graph_dom,
+                                    |dynamic_buffer|::as_slice::<u32>(@scratch.cfg_succ_offsets_u32),
+                                    |dynamic_buffer|::as_slice::<u32>(@scratch.cfg_succ_targets_u32)
+                                )
+                        }
+                    }
+                };
+                match !succ_u32_ok {
+                    true ->
+                        PrepareMachineOutcome {
+                            status: PREP_ERR_DOMINATOR_BUILD,
+                            machine_id: lowered_machine.sym_id,
+                            block_count: block_count,
+                            entry_slot: entry_slot,
+                            op_count: 0u64,
+                            edge_count: 0u64,
+                            has_cyclic_blocks: has_cycles
+                        },
+                    false -> {
+                        let op_base: u64 = match block_start < blocks.length {
+                            true -> blocks[block_start].inst_start as u64,
+                            false -> 0u64
+                        };
+                        |kis|::symbolic_graph_dom_set_base_offsets(@mutable scratch.graph_dom, block_start, op_base, wave_span.edge_start as u64);
+                        let dom_csr_ok: bool8 = |kis|::build_dominator_tree_csr(@scratch.graph_dom, @mutable scratch.dom_tree);
+                        let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                        let kindex_ok: bool8 = dom_csr_ok && |kis|::symbolic_knowledge_index_build_span(
+                            @mutable scratch.knowledge_index,
+                            @scratch.graph_dom,
+                            @program.wave_tables,
+                            wave_span.knowledge_start as u64,
+                            wave_span.knowledge_len as u64,
+                            @empty_roots[..]
+                        );
+                        let dom_row_ok: bool8 = kindex_ok && |joins|::dominance_row_index_init(@mutable scratch.dom_row_index, block_count) && load_dom_row_index_from_wave_span(
+                            @mutable scratch.dom_row_index,
+                            @program.wave_tables,
+                            wave_span,
+                            block_start,
+                            block_count
+                        );
+                        match !dom_row_ok {
+                            true ->
+                                PrepareMachineOutcome {
+                                    status: PREP_ERR_KNOWLEDGE_INDEX,
+                                    machine_id: lowered_machine.sym_id,
+                                    block_count: block_count,
+                                    entry_slot: entry_slot,
+                                    op_count: op_total,
+                                    edge_count: wave_span.edge_len as u64,
+                                    has_cyclic_blocks: has_cycles
+                                },
+                            false -> {
+                                let join_ok: bool8 = populate_join_plan_from_wave(
+                                    @program.wave_tables,
+                                    wave_span,
+                                    block_start,
+                                    block_count,
+                                    @mutable scratch.invariant_blocks,
+                                    @mutable scratch.join_plan
+                                );
+                                scratch.block_count = block_count;
+                                scratch.entry_slot = entry_slot;
+                                scratch.op_count = op_total;
+                                scratch.edge_count = wave_span.edge_len as u64;
+                                scratch.has_cyclic_blocks = has_cycles;
+                                match !join_ok {
+                                    true ->
+                                        PrepareMachineOutcome {
+                                            status: PREP_ERR_JOIN_PLAN,
+                                            machine_id: lowered_machine.sym_id,
+                                            block_count: block_count,
+                                            entry_slot: entry_slot,
+                                            op_count: op_total,
+                                            edge_count: wave_span.edge_len as u64,
+                                            has_cyclic_blocks: has_cycles
+                                        },
+                                    false ->
+                                        PrepareMachineOutcome {
+                                            status: PREP_OK,
+                                            machine_id: lowered_machine.sym_id,
+                                            block_count: block_count,
+                                            entry_slot: entry_slot,
+                                            op_count: op_total,
+                                            edge_count: wave_span.edge_len as u64,
+                                            has_cyclic_blocks: has_cycles
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Immediate Per-Machine Tier-2 Reset & High-Water Trim
+// ============================================================================
+
+// Immediately clears and high-water trims all per-machine Tier-2 scratch arenas
+// upon machine acceptance so resident memory stays bounded across 279 waves.
+public machine release_accepted_machine_scratch(
+    prepared: @mutable MachinePreparedScratch,
+    prover_pool: @mutable |prover|::ProverScratchPool,
+    verify_scratch: @mutable |verify|::BatchVerifyScratch,
+    discharge_scratch: @mutable |goals|::DischargeScratch,
+    symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    machine_prepared_scratch_clear(prepared);
+    |prover|::prover_pool_reset_and_trim(prover_pool);
+    |verify|::batch_verify_scratch_clear(verify_scratch);
+    |verify|::batch_verify_scratch_trim_after_machine(verify_scratch);
+    |goals|::discharge_scratch_clear(discharge_scratch);
+    |sym_scratch|::symbolic_check_scratch_reset_machine(symbolic_scratch);
+}
+
+// Resets wave-local `WaveCheckTables` immediately after a wave finishes
+// publication, keeping cross-wave `SymbolicCatalog` intact.
+public machine reset_wave_tables_after_wave(
+    tables: @mutable |sym_tables|::WaveCheckTables
+)
+    reaches none
+{
+    |sym_tables|::wave_check_tables_clear(tables);
+}

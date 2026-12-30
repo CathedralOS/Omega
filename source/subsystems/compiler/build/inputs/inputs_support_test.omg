@@ -1,10 +1,7 @@
 // Package-local test support helpers for compiler build/inputs tests.
 
-use {wire}/hashes/digest_encoder.omg;
 use build_handoffs.omg;
 use dependency_graph.omg;
-use input_identity.omg;
-use inputs.omg;
 use package_construction.omg;
 
 machine expect(
@@ -45,32 +42,6 @@ machine make_digest(
     mutable bytes: [u8; 32];
     fill_bytes_slice(@mutable bytes[..], tag, 0u64);
     |dependency_graph|::PackageKeyDigest { bytes: bytes }
-}
-
-machine bytes32_eq(
-    left_bytes: @[u8; 32],
-    right_bytes: @[u8; 32]
-) -> bool8 {
-    bytes32_eq_at(left_bytes, right_bytes, 0u64)
-}
-
-machine bytes32_eq_at(
-    left_bytes: @[u8; 32],
-    right_bytes: @[u8; 32],
-    byte_index: u64
-) -> bool8
-    requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
-    let outcome: bool8 = match byte_index < 32u64 {
-        false -> true,
-        true ->
-            match left_bytes[byte_index] == right_bytes[byte_index] {
-                false -> false,
-                true -> bytes32_eq_at(left_bytes, right_bytes, byte_index + 1u64)
-            }
-    };
-    outcome
 }
 
 machine make_dependency_edge(
@@ -336,55 +307,6 @@ machine assert_bundle_error_at(
     expect(validation.status == expected_status && validation.failing_index == expected_index);
 }
 
-machine assert_inputs_bundle_status(
-    root_package: @|dependency_graph|::PackageKeyDigest,
-    known_packages: @[|dependency_graph|::PackageKeyDigest],
-    required_entries: @[|build_handoffs|::HandoffInstanceKey],
-    required_count: u64,
-    required_overflowed: bool8,
-    bundles: @[|build_handoffs|::HandoffBundleRow],
-    seen_flags: @mutable [bool8],
-    expected_status: u8
-)
-    crashes? Trap
-{
-    let validation: |build_handoffs|::BundleValidationResult = |inputs|::inputs_validate_dependency_handoff_bundle_with_scratch(
-        root_package,
-        known_packages,
-        required_entries,
-        required_count,
-        required_overflowed,
-        bundles,
-        seen_flags
-    );
-    expect(validation.status == expected_status);
-}
-
-machine assert_inputs_bundle_error_at(
-    root_package: @|dependency_graph|::PackageKeyDigest,
-    known_packages: @[|dependency_graph|::PackageKeyDigest],
-    required_entries: @[|build_handoffs|::HandoffInstanceKey],
-    required_count: u64,
-    required_overflowed: bool8,
-    bundles: @[|build_handoffs|::HandoffBundleRow],
-    seen_flags: @mutable [bool8],
-    expected_status: u8,
-    expected_index: u64
-)
-    crashes? Trap
-{
-    let validation: |build_handoffs|::BundleValidationResult = |inputs|::inputs_validate_dependency_handoff_bundle_with_scratch(
-        root_package,
-        known_packages,
-        required_entries,
-        required_count,
-        required_overflowed,
-        bundles,
-        seen_flags
-    );
-    expect(validation.status == expected_status && validation.failing_index == expected_index);
-}
-
 machine assert_required_contains(
     entries: @[|build_handoffs|::HandoffInstanceKey],
     entry_count: u64,
@@ -402,28 +324,6 @@ machine assert_required_contains(
         |build_handoffs|::HandoffInstanceKey { package_digest: package_digest, purpose: purpose }
     );
     expect(present == expected_present);
-}
-
-machine encode_full_input_digest(
-    domain: @[u8],
-    root: @|dependency_graph|::PackageKeyDigest,
-    root_role: u8,
-    packages: @[|dependency_graph|::PackageKeyDigest],
-    edges: @[|dependency_graph|::PackageDependencyEdge],
-    pool: @[u8],
-    commit: @[u8; 32],
-    metadata_rows: @[|input_identity|::MetadataRowRecord],
-    component: @|input_identity|::ComponentDescriptionRecord,
-    suppliers: @[|dependency_graph|::PackageKeyDigest]
-) -> [u8; 32]
-    crashes? Trap
-{
-    mutable encoder: |digest_encoder|::DomainDigestEncoder;
-    |digest_encoder|::dde_init(@mutable encoder, domain);
-    expect(|input_identity|::encode_dependency_closure(@mutable encoder, root, root_role, packages, edges, pool));
-    expect(|input_identity|::encode_metadata_index(@mutable encoder, 1u32, commit, metadata_rows, pool));
-    expect(|input_identity|::encode_component_description(@mutable encoder, component, suppliers, pool));
-    |digest_encoder|::dde_finish(@encoder)
 }
 
 machine fill_unbounded_packages(

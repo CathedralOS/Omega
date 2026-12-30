@@ -9,6 +9,15 @@ use terminal_psi::{
 };
 
 #[test]
+fn retired_operation_formats_are_rejected_before_the_body() {
+    let bytes = encode_module(&TerminalModule::declarations()).unwrap();
+    assert_eq!(&bytes[8..10], &crate::WIRE_FORMAT_MARKER.to_le_bytes());
+    for marker in [330, 331] {
+        assert_unsupported_format_marker(&bytes[..10], marker);
+    }
+}
+
+#[test]
 fn pre_installation_module_header_rejects_before_reading_tables() {
     let mut bytes = b"PSITERM\0".to_vec();
     bytes.extend_from_slice(&246_u16.to_le_bytes());
@@ -247,7 +256,6 @@ pub(crate) fn plain_boundary_machine(
         scalar_ensures: Vec::new(),
         program_local_root_introductions: Vec::new(),
         content_guarantees: Vec::new(),
-        result_reference_regions: Vec::new(),
         result_lifetimes: None,
         reference_outputs: Vec::new(),
         fixed_service_reach: Vec::new(),

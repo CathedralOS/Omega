@@ -29,7 +29,6 @@ public data TerminalCallableContract [copy] {
     proof_result_hash: u64;
     entry_claim_hash: u64;
     result_claim_hash: u64;
-    result_region_hash: u64;
     has_nonempty_proofs: bool8;
     crash_routes_hash: u64;
     evidence_contract_hash: u64;
@@ -71,7 +70,6 @@ public data TerminalCallableContractSummary [copy] {
     proof_result_hash: u64;
     entry_claim_hash: u64;
     result_claim_hash: u64;
-    result_region_hash: u64;
     crash_routes_hash: u64;
     evidence_contract_hash: u64;
     envelope: TerminalCallableEnvelopeSummary;
@@ -488,8 +486,7 @@ public machine contract_structural_widens_from(
                         && source.parameter_order_hash == destination.parameter_order_hash && source.result_hash == destination.result_hash && source.proof_result_hash == destination.proof_result_hash
                         && !source.has_nonempty_proofs && !destination.has_nonempty_proofs && source.crash_routes_hash == destination.crash_routes_hash
                         && source.entry_claim_hash == destination.entry_claim_hash && source.result_claim_hash == destination.result_claim_hash
-                        && source.result_region_hash == destination.result_region_hash && source.evidence_contract_hash == destination.evidence_contract_hash
-                        && termination_widens_fields(
+                        && source.evidence_contract_hash == destination.evidence_contract_hash && termination_widens_fields(
                         source.envelope.termination_kind,
                         source.envelope.termination_premise_hash,
                         destination.envelope.termination_kind,
@@ -769,8 +766,7 @@ public machine contract_summary_structural_widens_from(
                         && source.parameter_order_hash == destination.parameter_order_hash && source.result_hash == destination.result_hash && source.proof_result_hash == destination.proof_result_hash
                         && !source.has_nonempty_proofs && !destination.has_nonempty_proofs && source.crash_routes_hash == destination.crash_routes_hash
                         && source.entry_claim_hash == destination.entry_claim_hash && source.result_claim_hash == destination.result_claim_hash
-                        && source.result_region_hash == destination.result_region_hash && source.evidence_contract_hash == destination.evidence_contract_hash
-                        && termination_widens_fields(
+                        && source.evidence_contract_hash == destination.evidence_contract_hash && termination_widens_fields(
                         source.envelope.termination_kind,
                         source.envelope.termination_premise_hash,
                         destination.envelope.termination_kind,

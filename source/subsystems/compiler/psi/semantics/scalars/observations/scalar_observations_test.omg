@@ -187,7 +187,30 @@ public machine test_application_reads_and_layout_bounds()
 
     let size_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], true, 1u64, 7u64, |scalar_observations|::u64_scalar());
     let missing_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], true, 99u64, 7u64, |scalar_observations|::u64_scalar());
-    let wrong_carrier_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], true, 1u64, 7u64, |scalar_observations|::bool_scalar());
+    let wrong_carrier_equation: |scalar_observations|::ReadEquationResult = read_equation(
+        @catalog[..],
+        true,
+        1u64,
+        7u64,
+        |scalar_observations|::boolean_bits_scalar(|scalar_observations|::BOOLEAN_BYTE_BITS)
+    );
+    let bool8_entry: [|scalar_observations|::ScalarApplicationEntry; 1] = [|scalar_observations|::ScalarApplicationEntry { application_id: 3u64, subject_type_id: 10u64, measurement: |scalar_observations|::LAYOUT_SIZE, carrier: |scalar_observations|::boolean_bits_scalar(8u64) }];
+    let bool8_equation: |scalar_observations|::ReadEquationResult = read_equation(
+        @bool8_entry[..],
+        true,
+        3u64,
+        9u64,
+        |scalar_observations|::boolean_bits_scalar(8u64)
+    );
+    let bool1_mismatch: |scalar_observations|::ReadEquationResult = read_equation(
+        @bool8_entry[..],
+        true,
+        3u64,
+        9u64,
+        |scalar_observations|::boolean_bits_scalar(1u64)
+    );
+    assert_true(bool8_equation.ok && bool8_equation.has_equation && bool8_equation.carrier.bits == 8u64);
+    assert_true(!bool1_mismatch.ok && bool1_mismatch.error_code == |scalar_observations|::ERR_CARRIER_MISMATCH);
     let noop_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], false, 1u64, 7u64, |scalar_observations|::u64_scalar());
 
     let size_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
@@ -404,6 +427,18 @@ public machine test_structural_read_endpoint_and_extents()
         element_endpoint.scalar,
         |scalar_observations|::u64_scalar()
     ));
+    nested[0u64].scalar = |scalar_observations|::boolean_bits_scalar(8u64);
+    let bool8_element: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+        @nested[..],
+        @fields[..],
+        3u64,
+        @indexes[0u64..2u64]
+    );
+    assert_true(bool8_element.found && bool8_element.scalar.bits == 8u64);
+    nested[0u64].scalar = |scalar_observations|::boolean_bits_scalar(0u64);
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[0u64..2u64]).found);
+    nested[0u64].scalar = |scalar_observations|::boolean_bits_scalar(4097u64);
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[0u64..2u64]).found);
     nested[0u64].scalar.kind = 99u8;
     assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[0u64..2u64]).found);
 }

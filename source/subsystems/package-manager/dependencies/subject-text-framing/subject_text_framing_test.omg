@@ -1,7 +1,4 @@
-use text_framing.omg;
-use source_and_requests.omg;
 use source_closure_wire.omg;
-use subject_text_framing.omg as entry;
 
 public trait SubjectTextFramingTests {
     machine run()
@@ -53,29 +50,6 @@ machine copy_bytes_loop(
             copy_bytes_loop(destination, destination_offset, source, byte_index + 1u64)
         }
     };
-}
-
-machine bytes32_from_slice(
-    text: @[u8]
-) -> |text_framing|::Bytes32
-    crashes? Trap
-{
-    assert_true(text.length <= 32u64);
-    mutable output: |text_framing|::Bytes32 = |text_framing|::empty_bytes32();
-    copy_bytes_loop(@mutable output.bytes[..], 0u64, text, 0u64);
-    output.len = text.length;
-    output
-}
-
-machine reader_from_slice(
-    text: @[u8]
-) -> |text_framing|::ReaderState
-    crashes? Trap
-{
-    assert_true(text.length <= 160u64);
-    mutable buffer: [u8; 160] = |text_framing|::zero160();
-    copy_bytes_loop(@mutable buffer[..], 0u64, text, 0u64);
-    |text_framing|::reader_new(buffer, text.length, 160u64, 512u64)
 }
 
 machine append_pool_bytes(
@@ -373,188 +347,6 @@ machine make_bundled_source(
             ..
         }
     }
-}
-
-machine expect_request_write_error(
-    record: |source_and_requests|::DepRequestRecord,
-    expected_error: u64
-)
-    crashes? Trap
-{
-    mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(@mutable writer, record);
-    assert_true(writer.err == expected_error && writer.position == 0u64);
-}
-
-public machine test_writer_coalesced_runs_verifying_and_escapes()
-    satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
-    mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    let label: |text_framing|::Bytes32 = bytes32_from_slice("name");
-    let ascii_name: |text_framing|::Bytes32 = bytes32_from_slice("kernel");
-    |text_framing|::writer_row1(@mutable writer, label, ascii_name);
-    assert_true(|text_framing|::writer_finish(@mutable writer) == |text_framing|::ERR_OK);
-    // "name \"kernel\"\n" => 14 bytes; 5 append calls (coalesced "kernel").
-    assert_true(writer.position == 14u64 && writer.append_calls == 5u64);
-
-    // Verifying writer accepts identical canonical output and rejects mutations.
-    mutable verify_valid: |text_framing|::WriterState = |text_framing|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
-    |text_framing|::writer_row1(@mutable verify_valid, label, ascii_name);
-    assert_true(|text_framing|::writer_finish(@mutable verify_valid) == |text_framing|::ERR_OK);
-
-    mutable verify_invalid: |text_framing|::WriterState = |text_framing|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
-    |text_framing|::writer_row1(@mutable verify_invalid, label, label);
-    assert_true(|text_framing|::writer_finish(@mutable verify_invalid) == |text_framing|::ERR_NOT_CANONICAL);
-
-    // Escaped value: a"b\c\n (6 bytes -> "a\"b\\c\x0a" = 11 escaped bytes)
-    mutable escape_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    let raw_escaped_slice: [u8; 6] = [97u8, 34u8, 98u8, 92u8, 99u8, 10u8];
-    let raw_escaped: |text_framing|::Bytes32 = bytes32_from_slice(@raw_escaped_slice[..]);
-    |text_framing|::writer_row1(@mutable escape_writer, label, raw_escaped);
-    assert_true(|text_framing|::writer_finish(@mutable escape_writer) == |text_framing|::ERR_OK && escape_writer.position == 19u64);
-
-    mutable escape_reader: |text_framing|::ReaderState = |text_framing|::reader_new(escape_writer.buf, escape_writer.position, 160u64, 512u64);
-    assert_true(|text_framing|::reader_expect(@mutable escape_reader, label) == |text_framing|::ERR_OK);
-    let bytes_result: |text_framing|::BytesResult = |text_framing|::reader_bytes(@mutable escape_reader, 32u64);
-    assert_true(bytes_result.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(bytes_result.bytes, raw_escaped));
-    assert_true(escape_reader.pass2_decodes == 6u64 && |text_framing|::reader_finish(@mutable escape_reader) == |text_framing|::ERR_OK);
-}
-
-public machine test_reader_fast_copy_and_single_pass_number()
-    satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
-    mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    let label: |text_framing|::Bytes32 = bytes32_from_slice("name");
-    let ascii_name: |text_framing|::Bytes32 = bytes32_from_slice("kernel");
-    let packages_label: |text_framing|::Bytes32 = bytes32_from_slice("pkgs");
-    |text_framing|::writer_row1(@mutable writer, label, ascii_name);
-    |text_framing|::writer_number(@mutable writer, packages_label, 42u64);
-    assert_true(|text_framing|::writer_finish(@mutable writer) == |text_framing|::ERR_OK);
-
-    mutable reader: |text_framing|::ReaderState = |text_framing|::reader_new(writer.buf, writer.position, 160u64, 512u64);
-    assert_true(|text_framing|::reader_expect(@mutable reader, label) == |text_framing|::ERR_OK);
-    let item_value: |text_framing|::BytesResult = |text_framing|::reader_bytes(@mutable reader, 32u64);
-    assert_true(item_value.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(item_value.bytes, ascii_name) && reader.pass2_decodes == 0u64);
-
-    assert_true(|text_framing|::reader_expect(@mutable reader, packages_label) == |text_framing|::ERR_OK);
-    let number: |text_framing|::NumberResult = |text_framing|::reader_number(@mutable reader, 100u64);
-    assert_true(number.err == |text_framing|::ERR_OK && number.value == 42u64 && |text_framing|::reader_finish(@mutable reader) == |text_framing|::ERR_OK);
-
-    // Single-pass number error precedence and remaining framing checks.
-    mutable bad_number_reader: |text_framing|::ReaderState = reader_from_slice("99999999999x");
-    assert_true(|text_framing|::reader_number(@mutable bad_number_reader, 1000u64).err == |text_framing|::ERR_INVALID_COUNT);
-
-    mutable remaining_reader: |text_framing|::ReaderState = reader_from_slice("50\n");
-    assert_true(|text_framing|::reader_count(@mutable remaining_reader, 100u64).err == |text_framing|::ERR_COUNT_REMAINING);
-
-    // Zero-allocation borrowed fast path charges 0 budget bytes on unescaped strings.
-    mutable borrow_reader: |text_framing|::ReaderState = |text_framing|::reader_new(writer.buf, writer.position, 160u64, 0u64);
-    assert_true(|text_framing|::reader_expect(@mutable borrow_reader, label) == |text_framing|::ERR_OK);
-    let borrowed: |text_framing|::BytesResult = |text_framing|::reader_borrowed_or_owned_bytes(@mutable borrow_reader, 32u64);
-    assert_true(borrowed.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(borrowed.bytes, ascii_name));
-    assert_true(borrow_reader.budget_used == 0u64 && borrow_reader.pass2_decodes == 0u64);
-
-    // Oversized reader_new, writer_verifying, and Bytes32.len fail closed.
-    assert_true(|text_framing|::reader_new(writer.buf, 161u64, 160u64, 512u64).err == |text_framing|::ERR_RECORD_LIMIT);
-    assert_true(|text_framing|::writer_verifying(160u64, writer.buf, 161u64, 512u64).err == |text_framing|::ERR_RECORD_LIMIT);
-
-    mutable bad_length_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |text_framing|::writer_append_b32(@mutable bad_length_writer, |text_framing|::Bytes32 { bytes: label.bytes, len: 33u64 });
-    assert_true(bad_length_writer.err == |text_framing|::ERR_RECORD_LIMIT);
-
-    // ASCII form-feed (\x0c) is accepted as whitespace and numbers > 1e9 parse up to u64::MAX.
-    let form_feed_u32: [u8; 11] = [
-        12u8, 52u8, 50u8, 57u8, 52u8, 57u8, 54u8, 55u8, 50u8, 57u8, 53u8
-    ];
-    mutable u32_reader: |text_framing|::ReaderState = reader_from_slice(@form_feed_u32[..]);
-    let u32_parsed: |text_framing|::NumberResult = |text_framing|::reader_number(@mutable u32_reader, 4294967295u64);
-    assert_true(u32_parsed.err == |text_framing|::ERR_OK && u32_parsed.value == 4294967295u64);
-
-    // 18446744073709551616 overflows u64 -> ERR_COUNT_OVERFLOW.
-    mutable overflow_reader: |text_framing|::ReaderState = reader_from_slice("18446744073709551616");
-    assert_true(|text_framing|::reader_number(@mutable overflow_reader, 18446744073709551615u64).err == |text_framing|::ERR_COUNT_OVERFLOW);
-}
-
-public machine test_source_resolution_and_request_roundtrip()
-    satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
-    let workspace_resolution: |source_and_requests|::ResolutionRecord = |source_and_requests|::ResolutionRecord {
-        kind: |source_and_requests|::RES_WORKSPACE,
-        content: [18u8, 52u8, 171u8, 205u8],
-        ..
-    };
-    let path_request: |source_and_requests|::DepRequestRecord = |source_and_requests|::DepRequestRecord {
-        kind: |source_and_requests|::REQ_PATH,
-        field_a: bytes32_from_slice("lib1"),
-        selection_kind: |source_and_requests|::SEL_ROOT,
-        has_alias: true,
-        alias_name: bytes32_from_slice("core"),
-        ..
-    };
-
-    mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_resolution(@mutable writer, workspace_resolution);
-    |source_and_requests|::write_request(@mutable writer, path_request);
-    assert_true(|text_framing|::writer_finish(@mutable writer) == |text_framing|::ERR_OK && writer.budget_used >= 64u64);
-
-    mutable reader: |text_framing|::ReaderState = |text_framing|::reader_new(writer.buf, writer.position, 160u64, 512u64);
-    let resolution_read: |source_and_requests|::ReadResolutionResult = |source_and_requests|::read_resolution(@mutable reader);
-    assert_true(resolution_read.err == |text_framing|::ERR_OK && resolution_read.kind == |source_and_requests|::RES_WORKSPACE);
-    assert_true(|text_framing|::bytes32_eq(resolution_read.content_hex, |text_framing|::encode_hex4(workspace_resolution.content)));
-
-    let request_read: |source_and_requests|::ReadDepRequestResult = |source_and_requests|::read_request(@mutable reader, 32u64);
-    assert_true(request_read.err == |text_framing|::ERR_OK && request_read.record.kind == |source_and_requests|::REQ_PATH);
-    assert_true(|text_framing|::bytes32_eq(request_read.record.field_a, path_request.field_a));
-    assert_true(request_read.record.has_alias && |text_framing|::bytes32_eq(request_read.record.alias_name, path_request.alias_name));
-    assert_true(reader.pass2_decodes == 0u64 && |text_framing|::reader_finish(@mutable reader) == |text_framing|::ERR_OK);
-
-    // Git resolution and Git request round-trip cleanly.
-    let git_resolution: |source_and_requests|::ResolutionRecord = |source_and_requests|::ResolutionRecord {
-        kind: |source_and_requests|::RES_GIT,
-        commit: [1u8, 2u8, 3u8, 4u8],
-        tree: [5u8, 6u8, 7u8, 8u8],
-        content: [18u8, 52u8, 171u8, 205u8]
-    };
-    let git_request: |source_and_requests|::DepRequestRecord = |source_and_requests|::DepRequestRecord {
-        kind: |source_and_requests|::REQ_GIT,
-        field_a: bytes32_from_slice("repo"),
-        field_b: bytes32_from_slice("main"),
-        selection_kind: |source_and_requests|::SEL_ROOT,
-        ..
-    };
-    mutable git_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_resolution(@mutable git_writer, git_resolution);
-    |source_and_requests|::write_request(@mutable git_writer, git_request);
-    assert_true(|text_framing|::writer_finish(@mutable git_writer) == |text_framing|::ERR_OK);
-    mutable git_reader: |text_framing|::ReaderState = |text_framing|::reader_new(git_writer.buf, git_writer.position, 160u64, 512u64);
-    let git_resolution_read: |source_and_requests|::ReadResolutionResult = |source_and_requests|::read_resolution(@mutable git_reader);
-    assert_true(git_resolution_read.err == |text_framing|::ERR_OK && git_resolution_read.kind == |source_and_requests|::RES_GIT);
-    let git_request_read: |source_and_requests|::ReadDepRequestResult = |source_and_requests|::read_request(@mutable git_reader, 32u64);
-    assert_true(git_request_read.err == |text_framing|::ERR_OK && git_request_read.record.kind == |source_and_requests|::REQ_GIT && |text_framing|::bytes32_eq(
-        git_request_read.record.field_b,
-        git_request.field_b
-    ));
-
-    // Unknown resolution kind and unknown request kind fail closed.
-    mutable invalid_resolution_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_resolution(
-        @mutable invalid_resolution_writer,
-        |source_and_requests|::ResolutionRecord { kind: 99u64, content: [18u8, 52u8, 171u8, 205u8], .. }
-    );
-    assert_true(invalid_resolution_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD);
-    expect_request_write_error(
-        |source_and_requests|::DepRequestRecord { kind: 99u64, field_a: bytes32_from_slice("lib1"), .. },
-        |text_framing|::ERR_UNEXPECTED_FIELD
-    );
-
-    // Invalid hex in resolution row is rejected with ERR_INVALID_HEX.
-    mutable bad_hex_buffer: [u8; 160] = writer.buf;
-    bad_hex_buffer[22u64] = 90u8;
-    mutable bad_hex_reader: |text_framing|::ReaderState = |text_framing|::reader_new(bad_hex_buffer, writer.position, 160u64, 512u64);
-    assert_true(|source_and_requests|::read_resolution(@mutable bad_hex_reader).err == |text_framing|::ERR_INVALID_HEX);
 }
 
 public machine test_source_closure_v8_wire_encode_recover_and_verify()
@@ -1024,22 +816,14 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
     assert_true(recover_v8_catalog_into(@nested_bad[0u64..encode_linux.written], limits, @mutable scratch, 2048u64).status == |source_closure_wire|::SCW_ERR_COUNT_LIMIT);
 }
 
-public machine test_unified_subject_text_framing_entrypoints()
+public machine test_target_profile_and_empty_source_span()
     satisfies SubjectTextFramingTests::run
     crashes? Trap
 {
-    mutable writer: |text_framing|::WriterState = |entry|::writer_new(160u64, 1024u64);
-    let input_resolution: |source_and_requests|::ResolutionRecord = |source_and_requests|::ResolutionRecord { kind: |source_and_requests|::RES_BUNDLED, .. };
-    |entry|::write_resolution(@mutable writer, input_resolution);
-    assert_true(writer.err == |text_framing|::ERR_OK && writer.position > 0u64);
-    mutable tiny_writer: |text_framing|::WriterState = |entry|::writer_new(1u64, 1u64);
-    |entry|::write_resolution(@mutable tiny_writer, input_resolution);
-    assert_true(tiny_writer.err != |text_framing|::ERR_OK && |entry|::empty_bytes32().len == 0u64);
-
-    let identity_bytes: @[u8] = |entry|::target_profile_identity(|source_closure_wire|::TARGET_LINUX_X86_64);
-    assert_true(|entry|::parse_target_profile_identity(identity_bytes) == |source_closure_wire|::TARGET_LINUX_X86_64);
-    assert_true(|entry|::parse_target_profile_identity("unknown.target") == |source_closure_wire|::TARGET_NONE);
-    let span: |source_closure_wire|::WireSpan = |entry|::empty_span();
+    let identity_bytes: @[u8] = |source_closure_wire|::target_profile_identity(|source_closure_wire|::TARGET_LINUX_X86_64);
+    assert_true(|source_closure_wire|::parse_target_profile_identity(identity_bytes) == |source_closure_wire|::TARGET_LINUX_X86_64);
+    assert_true(|source_closure_wire|::parse_target_profile_identity("unknown.target") == |source_closure_wire|::TARGET_NONE);
+    let span: |source_closure_wire|::WireSpan = |source_closure_wire|::empty_span();
     assert_true(span.offset == 0u64 && span.length == 0u64);
 }
 
@@ -1256,103 +1040,4 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
         @mutable bad_target_wire[..]
     );
     assert_true(!|source_closure_wire|::canonical_same_source_graph(@full_wire[0u64..encoded_length], @bad_target_wire[0u64..bad_target_length]));
-}
-
-public machine test_git_request_selection_and_validation_hardening()
-    satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
-    let repo: |text_framing|::Bytes32 = bytes32_from_slice("repo");
-    let main_branch: |text_framing|::Bytes32 = bytes32_from_slice("main");
-
-    // 1. Named Git selection round-trips with canonical "selection named" framing and alias.
-    let named_git_request: |source_and_requests|::DepRequestRecord = |source_and_requests|::DepRequestRecord {
-        kind: |source_and_requests|::REQ_GIT,
-        field_a: repo,
-        field_b: main_branch,
-        selection_kind: |source_and_requests|::SEL_NAMED,
-        selection_name: bytes32_from_slice("member"),
-        has_alias: true,
-        alias_name: bytes32_from_slice("core")
-    };
-    mutable named_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(@mutable named_writer, named_git_request);
-    assert_true(|text_framing|::writer_finish(@mutable named_writer) == |text_framing|::ERR_OK);
-    let expected_named: @[u8] = "request git \"repo\" \"main\"\nselection named \"member\"\nalias named \"core\"\n";
-    assert_true(named_writer.position == expected_named.length && slices_equal(@named_writer.buf[0u64..expected_named.length], expected_named));
-
-    mutable named_reader: |text_framing|::ReaderState = |text_framing|::reader_new(named_writer.buf, named_writer.position, 160u64, 512u64);
-    let decoded_named: |source_and_requests|::ReadDepRequestResult = |source_and_requests|::read_request(@mutable named_reader, 32u64);
-    assert_true(decoded_named.err == |text_framing|::ERR_OK && decoded_named.record.kind == |source_and_requests|::REQ_GIT);
-    assert_true(decoded_named.record.selection_kind == |source_and_requests|::SEL_NAMED && |text_framing|::bytes32_eq(
-        decoded_named.record.selection_name,
-        named_git_request.selection_name
-    ));
-    assert_true(decoded_named.record.has_alias && |text_framing|::bytes32_eq(decoded_named.record.alias_name, named_git_request.alias_name) && |text_framing|::reader_finish(@mutable named_reader) == |text_framing|::ERR_OK);
-
-    // 2. Root Git selection emits canonical "selection root" row and round-trips.
-    mutable root_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(
-        @mutable root_writer,
-        |source_and_requests|::DepRequestRecord {
-            kind: |source_and_requests|::REQ_GIT,
-            field_a: repo,
-            field_b: main_branch,
-            selection_kind: |source_and_requests|::SEL_ROOT,
-            ..
-        }
-    );
-    assert_true(|text_framing|::writer_finish(@mutable root_writer) == |text_framing|::ERR_OK);
-    let expected_root: @[u8] = "request git \"repo\" \"main\"\nselection root\nalias none\n";
-    assert_true(root_writer.position == expected_root.length && slices_equal(@root_writer.buf[0u64..expected_root.length], expected_root));
-
-    // 3. Malformed/invalid Git selection and empty fields fail closed BEFORE mutating writer state.
-    expect_request_write_error(
-        |source_and_requests|::DepRequestRecord {
-            kind: |source_and_requests|::REQ_GIT,
-            field_a: repo,
-            field_b: main_branch,
-            selection_kind: 99u64,
-            ..
-        },
-        |text_framing|::ERR_UNEXPECTED_FIELD
-    );
-    expect_request_write_error(
-        |source_and_requests|::DepRequestRecord {
-            kind: |source_and_requests|::REQ_GIT,
-            field_a: repo,
-            field_b: main_branch,
-            selection_kind: |source_and_requests|::SEL_NAMED,
-            ..
-        },
-        |text_framing|::ERR_UNEXPECTED_FIELD
-    );
-    expect_request_write_error(
-        |source_and_requests|::DepRequestRecord {
-            kind: |source_and_requests|::REQ_PATH,
-            field_a: bytes32_from_slice("lib1"),
-            has_alias: true,
-            ..
-        },
-        |text_framing|::ERR_UNEXPECTED_FIELD
-    );
-
-    // 4. Reader rejects Git request missing selection row or with empty/unknown selection.
-    mutable no_selection_reader: |text_framing|::ReaderState = reader_from_slice("request git \"repo\" \"main\"\nalias none\n");
-    assert_true(|source_and_requests|::read_request(@mutable no_selection_reader, 32u64).err == |text_framing|::ERR_UNEXPECTED_FIELD);
-
-    mutable empty_selection_reader: |text_framing|::ReaderState = reader_from_slice("request git \"repo\" \"main\"\nselection named \"\"\nalias none\n");
-    assert_true(|source_and_requests|::read_request(@mutable empty_selection_reader, 32u64).err == |text_framing|::ERR_UNEXPECTED_FIELD);
-
-    // 5. write_resolution rejects invalid kind before charging budget; read_resolution zeroes kind on bad hex.
-    mutable zero_budget_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 0u64);
-    |source_and_requests|::write_resolution(
-        @mutable zero_budget_writer,
-        |source_and_requests|::ResolutionRecord { kind: 99u64, content: [1u8, 2u8, 3u8, 4u8], .. }
-    );
-    assert_true(zero_budget_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD && zero_budget_writer.budget_used == 0u64);
-
-    mutable bad_hex_reader: |text_framing|::ReaderState = reader_from_slice("resolution workspace \"ZZZZZZZZ\"\n");
-    let bad_resolution: |source_and_requests|::ReadResolutionResult = |source_and_requests|::read_resolution(@mutable bad_hex_reader);
-    assert_true(bad_resolution.err == |text_framing|::ERR_INVALID_HEX && bad_resolution.kind == 0u64);
 }

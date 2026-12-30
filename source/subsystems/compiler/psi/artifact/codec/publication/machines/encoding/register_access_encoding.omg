@@ -5,7 +5,6 @@
 use {psi_wire_call_operations}/call_operations.omg as call_ops;
 
 public const OP_REGISTER_ACCESS_SERVICE: u8 = |call_ops|::OP_REGISTER_ACCESS_SERVICE;
-public const OP_REGISTER_ACCESS_UNPRIVILEGED: u8 = |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED;
 
 public const SYSREG_CR4: u8 = |call_ops|::SYSREG_CR4;
 

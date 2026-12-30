@@ -3,7 +3,6 @@
 public const FLOAT_FMT_BINARY32: u8 = 0u8;
 public const FLOAT_FMT_BINARY64: u8 = 1u8;
 
-public const FLOAT_SRC_TRANSITIONAL_INPUT: u8 = 0u8;
 public const FLOAT_SRC_DIRECT_MACHINE_PARAM: u8 = 1u8;
 public const FLOAT_SRC_DIRECT_MACHINE_RESULT: u8 = 2u8;
 public const FLOAT_SRC_DIRECT_BLOCK_PARAM: u8 = 3u8;

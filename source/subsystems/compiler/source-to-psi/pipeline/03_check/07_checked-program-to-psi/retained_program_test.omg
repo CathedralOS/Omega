@@ -138,7 +138,7 @@ public machine verify_scalar(
 {
     mutable decoded: [|scalar|::ScalarOperation; 16];
     read_appended(workspace, bytes, @mutable decoded[..]);
-    check(decoded[0].kind == |scalar|::SCALAR_CALL && decoded[0].callee == 2);
+    check((decoded[0].kind == |scalar|::DIRECT_CALL && decoded[0].call_kind != |scalar|::CALL_UNIT) && decoded[0].callee == 2);
 }
 
 public machine verify_structural(
@@ -150,7 +150,7 @@ public machine verify_structural(
 {
     mutable decoded: [|scalar|::ScalarOperation; 16];
     read_appended(workspace, bytes, @mutable decoded[..]);
-    check(decoded[1].kind == |scalar|::SCALAR_CALL && decoded[1].callee == 2 && decoded[1].record_arguments.count == 1);
+    check((decoded[1].kind == |scalar|::DIRECT_CALL && decoded[1].call_kind != |scalar|::CALL_UNIT) && decoded[1].callee == 2 && decoded[1].record_arguments.count == 1);
 }
 
 public machine verify_parameter_result_bound(

@@ -740,7 +740,7 @@ mod tests {
     fn exit_requires_the_last_computation_and_an_unclobbered_copy() {
         let check = |source: usize, returned: &str, edges: &str| {
             let stream = format!(
-                "0~0~Boolean~Result~None~None;1~0~Boolean~Result~None~None;2~0~Boolean~Result~None~None;!MaterializeI64{{value:Unsigned(1)}}~~0,~;CopyI64~{source},~1,~;~{returned}~~;!{edges}"
+                "0~0~BooleanBits(BooleanWidth(8))~Result~None~None;1~0~BooleanBits(BooleanWidth(8))~Result~None~None;2~0~BooleanBits(BooleanWidth(8))~Result~None~None;!MaterializeI64{{value:Unsigned(1)}}~~0,~;CopyI64~{source},~1,~;~{returned}~~;!{edges}"
             );
             let input = Input::new(1, 0, "i0,i1,t2,", &stream);
             Transfers::read(&input.rows[..2], &input.rows[2], &input)
@@ -759,7 +759,10 @@ mod tests {
             formals: vec![false; 2],
             private: vec![false; 2],
             entry: 0,
-            registers: vec!["first".into(), "0~Boolean~second".into()],
+            registers: vec![
+                "first".into(),
+                "0~BooleanBits(BooleanWidth(8))~second".into(),
+            ],
             blocks: vec![branch(None, [Some(0), Some(1)], vec![0, 1]), {
                 let mut exit = branch(None, [None, None], vec![1, 0]);
                 exit.rows[0].writes = vec![1];
@@ -801,9 +804,10 @@ mod tests {
             block.tag = Some(9);
             block.rows[0].reads.reverse();
         }
-        graph
-            .registers
-            .extend(["0~Boolean~result".into(), "0~Boolean~result".into()]);
+        graph.registers.extend([
+            "0~BooleanBits(BooleanWidth(8))~result".into(),
+            "0~BooleanBits(BooleanWidth(8))~result".into(),
+        ]);
         graph.blocks[1].rows[0].writes = vec![0];
         graph.blocks[1].transfers.returned = None;
         graph.blocks[1].transfers.delivered = Some(2);
@@ -835,7 +839,12 @@ mod tests {
     fn loop_matches_only_with_ordered_edges_and_consistent_values() {
         let source = reference();
         assert_eq!(
-            source.locate(&copy(), 9, "0~Boolean~result", &arguments()),
+            source.locate(
+                &copy(),
+                9,
+                "0~BooleanBits(BooleanWidth(8))~result",
+                &arguments()
+            ),
             [(2, 0, 1, 0)]
         );
         let mutations: [fn(&mut Graph); 19] = [
@@ -854,8 +863,8 @@ mod tests {
             |graph| graph.blocks[1].transfers.delivered = Some(3),
             |graph| graph.blocks[2].transfers.empty_jump = false,
             |graph| graph.blocks[3].transfers.first = Some((0, 3)),
-            |graph| graph.registers[2] = "0~Boolean~other".into(),
-            |graph| graph.registers[3] = "0~Boolean~other".into(),
+            |graph| graph.registers[2] = "0~BooleanBits(BooleanWidth(8))~other".into(),
+            |graph| graph.registers[3] = "0~BooleanBits(BooleanWidth(8))~other".into(),
             |graph| graph.blocks[0].next.reverse(),
             |graph| graph.blocks[1].rows[0].reads.reverse(),
             |graph| graph.blocks[0].rows[0].reads[0] = 0,
@@ -871,7 +880,12 @@ mod tests {
             mutate(&mut changed);
             assert!(
                 source
-                    .locate(&changed, 9, "0~Boolean~result", &arguments())
+                    .locate(
+                        &changed,
+                        9,
+                        "0~BooleanBits(BooleanWidth(8))~result",
+                        &arguments()
+                    )
                     .is_empty()
             );
         }
@@ -883,14 +897,24 @@ mod tests {
         source.formals[2] = false;
         assert!(
             source
-                .locate(&copy(), 9, "0~Boolean~result", &arguments())
+                .locate(
+                    &copy(),
+                    9,
+                    "0~BooleanBits(BooleanWidth(8))~result",
+                    &arguments()
+                )
                 .is_empty()
         );
         source.formals[2] = true;
         source.blocks[2].moves.as_mut().unwrap().parallel[0] = (3, 1);
         assert!(
             source
-                .locate(&copy(), 9, "0~Boolean~result", &arguments())
+                .locate(
+                    &copy(),
+                    9,
+                    "0~BooleanBits(BooleanWidth(8))~result",
+                    &arguments()
+                )
                 .is_empty()
         );
     }
@@ -901,7 +925,12 @@ mod tests {
         changed.blocks[1].next = [Some(1), None];
         assert!(
             reference()
-                .locate(&changed, 9, "0~Boolean~result", &arguments())
+                .locate(
+                    &changed,
+                    9,
+                    "0~BooleanBits(BooleanWidth(8))~result",
+                    &arguments()
+                )
                 .is_empty()
         );
     }

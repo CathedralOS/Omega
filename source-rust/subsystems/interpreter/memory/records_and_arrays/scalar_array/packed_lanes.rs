@@ -15,10 +15,9 @@ pub(super) fn expect_integer_scalar(
 ) -> Result<IntegerType, TerminalInterpretError> {
     match scalar_type {
         ScalarType::Integer(integer_type) => Ok(integer_type),
-        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-        | ScalarType::BooleanBits(_)
-        | ScalarType::IeeeFloat(_)
-        | ScalarType::Callable(_) => Err(malformed()),
+        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+            Err(malformed())
+        }
     }
 }
 

@@ -290,7 +290,6 @@ fn direct_accesses(
                         | OperationKind::IeeeFloatCompare { .. }
                         | OperationKind::ScalarRepresentationView { .. }
                         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | OperationKind::BooleanStructuralField { .. }
                         | OperationKind::ScalarStructuralField { .. }
                         | OperationKind::BooleanNot { .. }
                         | OperationKind::BooleanEqual { .. }
@@ -428,7 +427,6 @@ fn direct_accesses(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }

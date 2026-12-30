@@ -87,6 +87,14 @@ impl Destination {
     }
 }
 
+fn diagnostic_scalar_name(pool: &super::TypePoolOverlay<'_>, carrier: TypeId) -> Option<String> {
+    pool.scalar_name(carrier).or_else(|| {
+        pool.row(carrier)
+            .filter(|row| row.is_truth_only_boolean())
+            .map(|_| "bool".into())
+    })
+}
+
 impl SideTableTyper<'_> {
     pub(super) fn type_description(
         &self,
@@ -105,7 +113,9 @@ impl SideTableTyper<'_> {
             TypeKind::Int if row.data_second == 0 && row.data_third == 1 => {
                 if row.data_first == 0 { "u" } else { "i" }.into()
             }
-            TypeKind::Int | TypeKind::Float | TypeKind::Bool => pool.scalar_name(carrier)?,
+            TypeKind::Int | TypeKind::Float | TypeKind::Bool => {
+                diagnostic_scalar_name(pool, carrier)?
+            }
             TypeKind::Unit => "()".into(),
             TypeKind::Str => "str".into(),
             TypeKind::UntypedInt => "anonymous integer".into(),
@@ -421,7 +431,7 @@ impl SideTableTyper<'_> {
         if !matches!(destination, Destination::Result) {
             return;
         }
-        let Some(found) = pool.scalar_name(actual) else {
+        let Some(found) = diagnostic_scalar_name(pool, actual) else {
             return;
         };
         let Some(row) = pool

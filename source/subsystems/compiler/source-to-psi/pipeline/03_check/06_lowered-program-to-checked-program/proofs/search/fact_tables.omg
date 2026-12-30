@@ -1,12 +1,24 @@
+// WorkerBuffers owns the arena search indexes. Exact implication lookups
+// compare handles after probing by bounded_structural_fingerprint.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/children.omg;
+use simd_kernels.omg as kernels;
+use {stage06_proof_floats}/ieee_float_order.omg as ieee;
+use {stage06_proof_floats}/float_integer.omg as conversion;
+
 // Stage 06 proof-search fact indexing tables and search activity accounting.
 //
-// 1:1 port of `proofs/prove/search/fact_tables.rs` upgraded to flat two-pass CSR
-// storage for `BoundFacts` (`by_value_offsets`/`by_value_facts` and
-// `disj_offsets`/`disj_facts`) and zero-allocation sorted flat tables for
-// `ExactFacts` and `ImplicationConclusions`.
+// Cell callers use flat CSR slices for bounds and sorted keys for facts.
 
 public const INVALID_U64: u64 = 18446744073709551615u64;
-public const EXHAUSTED_SCOPE_ALLOWANCE: u64 = 4000u64;
+// Mirrors the proof_search_goal_steps provision in foundation/diagnostics.
+public const PROOF_STEP_BUDGET: u64 = 100000u64;
+public const EXHAUSTED_SCOPE_ALLOWANCE: u64 = PROOF_STEP_BUDGET;
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;
 
 // Scalar leaf tags for non-recursive exact fact hashing.
@@ -2675,4 +2687,839 @@ public machine select_counterexample_precheck(
             }
     };
     outcome
+}
+
+// Reuse is limited independently for exact rows and their probe slots.
+// Both thresholds apply only after a machine finishes.
+public const PROVER_RETAINED_EXACT_TRIM: u64 = 16384u64;
+public const PROVER_RETAINED_MAP_SLOT_TRIM: u64 = 512u64;
+
+public data ActiveCut [copy] {
+    proposition: u32;
+    origin: u32;
+}
+
+public data HashEntry [copy] {
+    hash: u64;
+    proposition: u32;
+    fact: u32;
+    slot: u64;
+}
+
+public data DirtyHashTable [linear] {
+    slots: |db|::DynamicBuffer<u32>;
+    dirty: |db|::DynamicBuffer<HashEntry>;
+}
+
+public machine create_dirty_table(
+) -> DirtyHashTable
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    DirtyHashTable {
+        slots: |facts|::empty::<u32>(),
+        dirty: |facts|::empty::<HashEntry>()
+    }
+}
+
+public machine release_dirty_table(
+    table: DirtyHashTable
+)
+    reaches |vm|::OsPageMemory
+{
+    let { slots, dirty } = move table;
+    |db|::release::<u32>(move slots);
+    |db|::release::<HashEntry>(move dirty);
+}
+
+machine clear_touched(
+    slots: @mutable [u32],
+    dirty: @[HashEntry],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let ok: bool8 = match remaining > 0u64 && remaining <= dirty.length {
+        false -> false,
+        true -> {
+            let slot: u64 = dirty[remaining - 1u64].slot;
+            match slot < slots.length && (slots[slot] as u64) == remaining {
+                false -> false,
+                true -> {
+                    slots[slot] = 0u32;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        remaining == 0u64 -> true,
+        !ok -> false,
+        _ -> clear_touched(slots, dirty, remaining - 1u64)
+    }
+}
+
+public machine reset_dirty_table(
+    table: @mutable DirtyHashTable
+) -> u64 {
+    let touched: u64 = table.dirty.length;
+    let clean: bool8 = clear_touched(|db|::as_mut_slice::<u32>(@mutable table.slots), |db|::as_slice::<HashEntry>(@table.dirty), touched);
+    |db|::clear::<HashEntry>(@mutable table.dirty);
+    match clean {
+        false -> {
+            |db|::clear::<u32>(@mutable table.slots);
+        },
+        true -> {}
+    };
+    touched
+}
+
+public machine trim_dirty_table(
+    table: @mutable DirtyHashTable
+)
+    reaches |vm|::OsPageMemory
+{
+    _ = reset_dirty_table(table);
+    |facts|::trim_column::<HashEntry>(@mutable table.dirty, PROVER_RETAINED_EXACT_TRIM);
+    match |db|::capacity::<u32>(@table.slots) > PROVER_RETAINED_MAP_SLOT_TRIM {
+        true -> {
+            |facts|::trim_column::<u32>(@mutable table.slots, PROVER_RETAINED_MAP_SLOT_TRIM);
+        },
+        false -> {}
+    };
+}
+
+data Probe [copy] {
+    valid: bool8;
+    slot: u64;
+    fact: u32;
+}
+
+machine probe(
+    slots: @[u32],
+    dirty: @[HashEntry],
+    hash: u64,
+    proposition: u32,
+    slot: u64,
+    remaining: u64
+) -> Probe
+    terminates by remaining
+{
+    let handle: u64 = match slot < slots.length {
+        true -> slots[slot] as u64,
+        false -> 0u64
+    };
+    let entry: HashEntry = match handle > 0u64 && handle <= dirty.length {
+        true -> dirty[handle - 1u64],
+        false -> HashEntry { .. }
+    };
+    transition {
+        remaining == 0u64 || slot >= slots.length -> Probe { .. },
+        handle == 0u64 -> Probe { valid: true, slot: slot, .. },
+        handle > dirty.length || entry.slot != slot -> Probe { .. },
+        entry.hash == hash && entry.proposition == proposition -> Probe { valid: true, slot: slot, fact: entry.fact },
+        slot + 1u64 == slots.length -> probe(slots, dirty, hash, proposition, 0u64, remaining - 1u64),
+        _ -> probe(slots, dirty, hash, proposition, slot + 1u64, remaining - 1u64)
+    }
+}
+
+machine search_table(
+    table: @DirtyHashTable,
+    hash: u64,
+    proposition: u32
+) -> Probe {
+    let slots: @[u32] = |db|::as_slice::<u32>(@table.slots);
+    let rows: @[HashEntry] = |db|::as_slice::<HashEntry>(@table.dirty);
+    transition slots.length == 0u64 || proposition == 0u32 {
+        true -> Probe { .. },
+        false -> probe(slots, rows, hash, proposition, hash % slots.length, slots.length)
+    }
+}
+
+public machine dirty_find(
+    table: @DirtyHashTable,
+    hash: u64,
+    proposition: u32
+) -> u32 {
+    let found: Probe = search_table(table, hash, proposition);
+    transition found.valid {
+        true -> found.fact,
+        false -> 0u32
+    }
+}
+
+machine rehash(
+    slots: @mutable [u32],
+    rows: @mutable [HashEntry],
+    position: u64
+) -> bool8
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    let placed: bool8 = match position < rows.length && position < 4294967295u64 && slots.length > 0u64 {
+        false -> false,
+        true -> {
+            let entry: HashEntry = rows[position];
+            let found: Probe = probe(@slots[..], @rows[..], entry.hash, entry.proposition, entry.hash % slots.length, slots.length);
+            match found.valid && found.slot < slots.length && found.fact == 0u32 {
+                false -> false,
+                true -> {
+                    slots[found.slot] = (position + 1u64) as u32;
+                    rows[position].slot = found.slot;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        position == rows.length -> true,
+        !placed -> false,
+        _ -> rehash(slots, rows, position + 1u64)
+    }
+}
+
+public machine reserve_dirty_table(
+    table: @mutable DirtyHashTable,
+    needed: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let current: u64 = table.slots.length;
+    let requested: u64 = needed *| 2u64;
+    let doubled: u64 = current *| 2u64;
+    let size: u64 = match {
+        doubled < 32u64 && requested < 32u64 -> 32u64,
+        doubled > requested -> doubled,
+        _ -> requested
+    };
+    let outcome: bool8 = match {
+        needed > 4294967295u64 -> false,
+        current != 0u64 && needed *| 10u64 < current *| 7u64 -> true,
+        !|db|::ensure_capacity_in_place::<u32>(@mutable table.slots, size) -> false,
+        _ -> {
+            |db|::clear::<u32>(@mutable table.slots);
+            let restored: bool8 = |db|::resize_zeroed_in_place::<u32>(@mutable table.slots, size) && rehash(
+                |db|::as_mut_slice::<u32>(@mutable table.slots),
+                |db|::as_mut_slice::<HashEntry>(@mutable table.dirty),
+                0u64
+            );
+            match restored {
+                true -> true,
+                false -> {
+                    |db|::clear::<u32>(@mutable table.slots);
+                    |db|::clear::<HashEntry>(@mutable table.dirty);
+                    false
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// The hash only picks a probe sequence. Arena identity is always checked
+// before accepting a match, including deliberate fingerprint collisions.
+public machine dirty_insert_if_absent(
+    table: @mutable DirtyHashTable,
+    hash: u64,
+    proposition: u32,
+    fact: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let count: u64 = table.dirty.length;
+    let ready: bool8 = proposition != 0u32 && fact != 0u32 && count < 4294967295u64 && reserve_dirty_table(table, count + 1u64);
+    let found: Probe = search_table(@$table, hash, proposition);
+    let outcome: bool8 = match {
+        !ready || !found.valid || count >= 4294967295u64 -> false,
+        found.fact != 0u32 -> true,
+        _ -> {
+            let entry: HashEntry = HashEntry {
+                hash: hash,
+                proposition: proposition,
+                fact: fact,
+                slot: found.slot
+            };
+            |db|::push_in_place::<HashEntry>(@mutable table.dirty, entry) && |facts|::set(@mutable table.slots, found.slot, (count + 1u64) as u32)
+        }
+    };
+    outcome
+}
+
+// This lossy key partitions candidates. Every hit is checked against the
+// canonical proposition. The walk inspects 32 nodes, four levels and up
+// to four children per node, independent of the size of the proof.
+machine fingerprint_word(
+    hash: u64,
+    word: u64
+) -> u64 {
+    (hash ^ word) *% 1099511628211u64
+}
+
+machine fingerprint_integer(
+    hash: u64,
+    row: |arena|::IntTypeRow
+) -> u64 {
+    fingerprint_word(fingerprint_word(hash, row.bits as u64), row.sign as u64)
+}
+
+machine fingerprint_carrier(
+    hash: u64,
+    carrier: |terms|::Carrier
+) -> u64 {
+    let result_hash: u64 = match {
+        !carrier.valid -> fingerprint_word(hash, 0u64),
+        carrier.kind == |terms|::BOOLEAN -> fingerprint_word(fingerprint_word(hash, 1u64), carrier.integer.bits as u64),
+        carrier.kind == |terms|::INTEGER -> fingerprint_integer(fingerprint_word(hash, 2u64), carrier.integer),
+        carrier.kind == |terms|::FLOAT -> fingerprint_word(fingerprint_word(hash, 3u64), 4u64 <<% ((carrier.format as u64) -| 1u64)),
+        carrier.kind == |terms|::CALLABLE -> fingerprint_word(fingerprint_word(hash, 4u64), carrier.contract),
+        _ -> fingerprint_word(hash, 0u64)
+    };
+    result_hash
+}
+
+machine fingerprint_prop(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode,
+    hash: u64
+) -> u64 {
+    // Arena tag to search discriminator. These tables describe the closed
+    // vocabulary and do not allocate a row per proposition.
+    let tags: [u8; 27] = [
+        0u8, 1u8, 20u8, 11u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 15u8, 14u8, 13u8, 8u8, 9u8, 10u8, 19u8, 16u8, 18u8, 17u8, 12u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8
+    ];
+    let tag: u64 = match node.kind < 27u8 {
+        true -> tags[node.kind as u64] as u64,
+        false -> 255u64
+    };
+    let seed: u64 = fingerprint_word(fingerprint_word(hash, 16u64), tag);
+    let kind: u8 = node.kind;
+    let mixed: u64 = match {
+        kind == |arena|::PROP_NODE_ATOM -> fingerprint_word(seed, |terms|::combine(node.a, node.b)),
+        kind == |arena|::PROP_NODE_CPU_SUPPORTS -> fingerprint_word(seed, node.a as u64),
+        kind == |arena|::PROP_NODE_CONJUNCTION || kind == |arena|::PROP_NODE_DISJUNCTION -> fingerprint_word(seed, node.b as u64),
+        kind == |arena|::PROP_NODE_CASE -> {
+            let subject: |arena|::CaseSubjectLookup = |arena|::symbolic_arena_get_case_subject(storage, node.a);
+            let case_hash: u64 = fingerprint_word(seed, |terms|::combine(node.b, node.aux));
+            fingerprint_word(fingerprint_word(case_hash, subject.row.root_place), subject.row.path_len as u64)
+        },
+        kind == |arena|::PROP_NODE_FLOAT_FIELDS || kind == |arena|::PROP_NODE_FLOAT_SCALARS ->
+            fingerprint_word(fingerprint_word(seed, node.sub_kind as u64), node.flags as u64),
+        kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT -> fingerprint_word(seed, node.flags as u64),
+        kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+            let exact: |arena|::FloatIntExactLookup = |arena|::symbolic_arena_get_float_int_exact(storage, node.a);
+            fingerprint_integer(seed, |arena|::symbolic_arena_get_int_type(storage, exact.row.target_int_type_id).row)
+        },
+        kind == |arena|::PROP_NODE_IDENTITY -> fingerprint_word(seed, |arena|::symbolic_arena_get_identity(storage, node.a).row.carrier_id),
+        kind == |arena|::PROP_NODE_UNIVERSAL -> {
+            let row: |arena|::UniversalLookup = |arena|::symbolic_arena_get_universal(storage, node.a);
+            fingerprint_word(fingerprint_word(seed, row.row.carrier_type_id), row.row.binder_place_id)
+        },
+        _ -> seed
+    };
+    mixed
+}
+
+machine fingerprint_scalar(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    hash: u64
+) -> u64 {
+    let tags: [u8; 44] = [
+        6u8, 5u8, 7u8, 4u8, 0u8, 8u8, 9u8, 10u8, 11u8, 1u8, 13u8, 18u8, 19u8, 20u8, 21u8, 22u8, 14u8, 15u8, 16u8, 23u8, 24u8, 40u8, 41u8, 42u8, 43u8, 25u8,
+        26u8, 27u8, 28u8, 29u8, 33u8, 34u8, 38u8, 39u8, 2u8, 30u8, 35u8, 31u8, 36u8, 32u8, 37u8, 12u8, 3u8, 17u8
+    ];
+    let node: |arena|::ScalarTermNode = |arena|::symbolic_arena_get_scalar(storage, handle).node;
+    let tag: u64 = match node.kind < 44u8 {
+        true -> tags[node.kind as u64] as u64,
+        false -> 255u64
+    };
+    let seed: u64 = fingerprint_word(fingerprint_word(hash, 32u64), tag);
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, handle);
+    let mixed: u64 = match {
+        node.kind == |kinds|::SCALAR_KIND_VALUE -> fingerprint_carrier(fingerprint_word(seed, node.a as u64), carrier),
+        node.kind == |kinds|::SCALAR_KIND_BOOLEAN -> fingerprint_word(seed, node.flags as u64),
+        node.kind == |kinds|::SCALAR_KIND_INTEGER -> {
+            let number: |terms|::Literal = |terms|::literal(storage, handle);
+            let sign: u64 = match carrier.integer.sign == |terms|::SIGNED {
+                true -> 0u64,
+                false -> 1u64
+            };
+            let low: u64 = match number.negative {
+                true -> 0u64 -% number.magnitude,
+                false -> number.magnitude
+            };
+            let high: u64 = match number.negative {
+                true -> INVALID_U64,
+                false -> 0u64
+            };
+            fingerprint_word(fingerprint_word(fingerprint_word(fingerprint_integer(seed, carrier.integer), sign), low), high)
+        },
+        |terms|::shift(node.kind) -> {
+            let pair: |arena|::IntTypePairLookup = |arena|::symbolic_arena_get_int_type_pair(storage, node.aux);
+            let count: |terms|::Carrier = |terms|::from_int_type(storage, pair.row.count_type_id);
+            fingerprint_integer(fingerprint_integer(seed, carrier.integer), count.integer)
+        },
+        |terms|::cold_payload(node) -> {
+            let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(storage, node.a);
+            match {
+                node.kind == |kinds|::SCALAR_KIND_APPLICATION -> fingerprint_carrier(fingerprint_word(seed, cold.row.primary_id), carrier),
+                node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD -> {
+                    let field: u64 = fingerprint_word(fingerprint_word(seed, cold.row.sub_tag as u64), cold.row.primary_id);
+                    fingerprint_word(fingerprint_word(field, cold.row.span_len as u64), carrier.integer.bits as u64)
+                },
+                node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> {
+                    let literal: |arena|::FloatLitLookup = |arena|::symbolic_arena_get_float_lit(storage, cold.row.primary_id);
+                    fingerprint_word(fingerprint_word(seed, literal.row.format as u64), literal.row.bits)
+                },
+                node.kind == |kinds|::SCALAR_KIND_WIDE_INTEGER -> fingerprint_integer(seed, carrier.integer),
+                _ -> fingerprint_carrier(fingerprint_word(fingerprint_word(seed, cold.row.primary_id), cold.row.span_len as u64), carrier)
+            }
+        },
+        carrier.valid && carrier.kind == |terms|::INTEGER -> fingerprint_integer(seed, carrier.integer),
+        _ -> seed
+    };
+    mixed
+}
+
+machine fingerprint_part(
+    storage: @|arena|::SymbolicPropArena,
+    term: |facts|::Term,
+    hash: u64
+) -> u64 {
+    let mixed: u64 = match {
+        term.domain == |facts|::PROPOSITION -> fingerprint_prop(storage, |arena|::symbolic_arena_get_prop(storage, term.handle).node, hash),
+        term.domain == |facts|::SCALAR -> fingerprint_scalar(storage, term.handle, hash),
+        term.domain == |facts|::MATH -> {
+            let node: |arena|::MathTermNode = |arena|::symbolic_arena_get_math(storage, term.handle).node;
+            let seed: u64 = fingerprint_word(fingerprint_word(hash, 48u64), node.kind as u64);
+            match {
+                node.kind == |kinds|::MATH_KIND_LITERAL -> fingerprint_word(fingerprint_word(seed, node.sign_flag as u64), |terms|::combine(node.a, node.b)),
+                node.kind == |kinds|::MATH_KIND_VALUE ->
+                    fingerprint_word(fingerprint_integer(seed, |arena|::symbolic_arena_get_int_type(storage, node.a).row), node.b as u64),
+                _ -> seed
+            }
+        },
+        term.domain == |facts|::IDENTITY_OPERAND -> {
+            let operand: |arena|::IdentityOperandLookup = |arena|::symbolic_arena_get_identity_operand(storage, term.handle);
+            fingerprint_word(fingerprint_word(hash, operand.row.kind as u64), operand.row.arg_len as u64)
+        },
+        _ -> 0u64
+    };
+    mixed
+}
+
+data FingerprintFrame [copy] {
+    term: |facts|::Term;
+    position: u32;
+}
+
+machine fingerprint_walk(
+    storage: @|arena|::SymbolicPropArena,
+    stack: @mutable [FingerprintFrame; 5],
+    depth: u64,
+    visited: u64,
+    hash: u64,
+    remaining: u64
+) -> u64
+    requires depth <= 4u64
+    terminates by remaining
+{
+    let frame: FingerprintFrame = stack[depth];
+    let mixed: u64 = match frame.position == 0u32 {
+        true -> fingerprint_part(storage, frame.term, hash),
+        false -> hash
+    };
+    let seen: u64 = match frame.position == 0u32 {
+        true -> visited +| 1u64,
+        false -> visited
+    };
+    let child: |children|::Edge = |children|::child(storage, frame.term, frame.position);
+    let done: bool8 = depth == 4u64 || frame.position >= 4u32 || child.status == |children|::END;
+    stack[depth].position = frame.position +| 1u32;
+    match depth < 4u64 && child.status == |children|::CHILD {
+        true -> {
+            stack[depth + 1u64] = FingerprintFrame { term: child.term, .. };
+        },
+        false -> {}
+    };
+    transition {
+        remaining == 0u64 || seen >= 32u64 || (done && depth == 0u64) -> mixed,
+        done -> fingerprint_walk(storage, stack, depth -| 1u64, seen, mixed, remaining - 1u64),
+        child.status == |children|::STATIC_STEP -> fingerprint_walk(storage, stack, depth, seen, mixed, remaining - 1u64),
+        child.status == |children|::CHILD && depth < 4u64 -> fingerprint_walk(storage, stack, depth + 1u64, seen, mixed, remaining - 1u64),
+        _ -> 0u64
+    }
+}
+
+public machine bounded_structural_fingerprint(
+    storage: @|arena|::SymbolicPropArena,
+    proposition: u32
+) -> u64 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, proposition);
+    mutable stack: [FingerprintFrame; 5];
+    stack[0u64] = FingerprintFrame {
+        term: |facts|::Term { domain: |facts|::PROPOSITION, handle: proposition },
+        ..
+    };
+    transition entry.found && entry.node.kind < |arena|::PROP_NODE_KIND_COUNT {
+        true -> fingerprint_walk(storage, @mutable stack, 0u64, 0u64, 14695981039346656037u64, 160u64),
+        false -> 0u64
+    }
+}
+
+// The arena owns structural identities. The worker holds the evidence and
+// lookup tables for one premise set. Only the root prefix is indexed. A
+// branch appends a suffix and discards it on rewind without mutating the
+// shared prefix or making a sibling's implication available to this one.
+machine clear_implications(
+    table: @mutable DirtyHashTable
+) {
+    _ = reset_dirty_table(table);
+}
+
+// The order provider consumes one row per live float endpoint and two
+// reachability states per row. Literal ranks use the same sparse table
+// as term handles, with a distinct discriminator.
+public data FloatScratch [linear] {
+    indices: DirtyHashTable;
+    preconditions: |db|::DynamicBuffer<|conversion|::FloatIntKeyRow>;
+    subjects: |db|::DynamicBuffer<|conversion|::FloatIntKeyRow>;
+    count: u64;
+    literals: |db|::DynamicBuffer<u64>;
+    edges: |db|::DynamicBuffer<|ieee|::OrderEdge>;
+    outgoing: |db|::DynamicBuffer<|ieee|::OrderEdge>;
+    offsets: |db|::DynamicBuffer<u64>;
+    cursors: |db|::DynamicBuffer<u64>;
+    seen: |db|::DynamicBuffer<bool8>;
+    reached: |db|::DynamicBuffer<|ieee|::BfsNode>;
+}
+
+machine create_float_scratch(
+) -> FloatScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    FloatScratch {
+        indices: create_dirty_table(),
+        preconditions: |facts|::empty::<|conversion|::FloatIntKeyRow>(),
+        subjects: |facts|::empty::<|conversion|::FloatIntKeyRow>(),
+        count: 0u64,
+        literals: |facts|::empty::<u64>(),
+        edges: |facts|::empty::<|ieee|::OrderEdge>(),
+        outgoing: |facts|::empty::<|ieee|::OrderEdge>(),
+        offsets: |facts|::empty::<u64>(),
+        cursors: |facts|::empty::<u64>(),
+        seen: |facts|::empty::<bool8>(),
+        reached: |facts|::empty::<|ieee|::BfsNode>()
+    }
+}
+
+machine release_float_scratch(
+    owned: FloatScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        indices,
+        preconditions,
+        subjects,
+        count as _,
+        literals,
+        edges,
+        outgoing,
+        offsets,
+        cursors,
+        seen,
+        reached
+    } = move owned;
+    release_dirty_table(move indices);
+    |db|::release::<|conversion|::FloatIntKeyRow>(move preconditions);
+    |db|::release::<|conversion|::FloatIntKeyRow>(move subjects);
+    |db|::release::<u64>(move literals);
+    |db|::release::<|ieee|::OrderEdge>(move edges);
+    |db|::release::<|ieee|::OrderEdge>(move outgoing);
+    |db|::release::<u64>(move offsets);
+    |db|::release::<u64>(move cursors);
+    |db|::release::<bool8>(move seen);
+    |db|::release::<|ieee|::BfsNode>(move reached);
+}
+
+public machine clear_float_scratch(
+    storage: @mutable FloatScratch
+) {
+    _ = reset_dirty_table(@mutable storage.indices);
+    storage.count = 0u64;
+    |db|::clear::<|conversion|::FloatIntKeyRow>(@mutable storage.preconditions);
+    |db|::clear::<|conversion|::FloatIntKeyRow>(@mutable storage.subjects);
+    |db|::clear::<u64>(@mutable storage.literals);
+    |db|::clear::<|ieee|::OrderEdge>(@mutable storage.edges);
+    |db|::clear::<|ieee|::OrderEdge>(@mutable storage.outgoing);
+    |db|::clear::<u64>(@mutable storage.offsets);
+    |db|::clear::<u64>(@mutable storage.cursors);
+    |db|::clear::<bool8>(@mutable storage.seen);
+    |db|::clear::<|ieee|::BfsNode>(@mutable storage.reached);
+}
+
+machine trim_float_scratch(
+    storage: @mutable FloatScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_float_scratch(storage);
+    trim_dirty_table(@mutable storage.indices);
+    |facts|::trim_column::<|conversion|::FloatIntKeyRow>(@mutable storage.preconditions, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|conversion|::FloatIntKeyRow>(@mutable storage.subjects, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.literals, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|ieee|::OrderEdge>(@mutable storage.edges, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|ieee|::OrderEdge>(@mutable storage.outgoing, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.offsets, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.cursors, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<bool8>(@mutable storage.seen, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|ieee|::BfsNode>(@mutable storage.reached, PROVER_RETAINED_EXACT_TRIM);
+}
+
+public data WorkerBuffers [linear] {
+    floats: FloatScratch;
+    active_cuts: |db|::DynamicBuffer<ActiveCut>;
+    landings: |db|::DynamicBuffer<|facts|::Landing>;
+    next_implication: |db|::DynamicBuffer<u32>;
+    implications: DirtyHashTable;
+    known: |facts|::KnownScratch;
+    intervals: |kernels|::IntervalBatch;
+}
+
+public machine create_worker_buffers(
+) -> WorkerBuffers
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    WorkerBuffers {
+        floats: create_float_scratch(),
+        active_cuts: |facts|::empty::<ActiveCut>(),
+        landings: |facts|::empty::<|facts|::Landing>(),
+        next_implication: |facts|::empty::<u32>(),
+        implications: create_dirty_table(),
+        known: |facts|::create_scratch(),
+        intervals: |kernels|::create_interval_batch()
+    }
+}
+
+public machine release_worker_buffers(
+    owned: WorkerBuffers
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        active_cuts,
+        landings,
+        next_implication,
+        implications,
+        known,
+        intervals,
+        floats
+    } = move owned;
+    release_float_scratch(move floats);
+    release_dirty_table(move implications);
+    |facts|::release_scratch(move known);
+    |kernels|::release_interval_batch(move intervals);
+    |db|::release::<ActiveCut>(move active_cuts);
+    |db|::release::<|facts|::Landing>(move landings);
+    |db|::release::<u32>(move next_implication);
+}
+
+public machine clear_worker_buffers(
+    storage: @mutable WorkerBuffers
+)
+    reaches none
+{
+    |db|::clear::<ActiveCut>(@mutable storage.active_cuts);
+    |db|::clear::<|facts|::Landing>(@mutable storage.landings);
+    |db|::clear::<u32>(@mutable storage.next_implication);
+    clear_float_scratch(@mutable storage.floats);
+    clear_implications(@mutable storage.implications);
+    |facts|::clear_scratch(@mutable storage.known);
+    |kernels|::clear_interval_batch(@mutable storage.intervals);
+}
+
+public machine trim_worker_buffers(
+    storage: @mutable WorkerBuffers
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_worker_buffers(storage);
+    |facts|::trim_column::<ActiveCut>(@mutable storage.active_cuts, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|facts|::Landing>(@mutable storage.landings, PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.next_implication, PROVER_RETAINED_EXACT_TRIM);
+    trim_float_scratch(@mutable storage.floats);
+    trim_dirty_table(@mutable storage.implications);
+    |facts|::trim_scratch(@mutable storage.known);
+    |kernels|::trim_interval_batch(@mutable storage.intervals);
+}
+
+public data CheckingScratch [linear] {
+    worker: WorkerBuffers;
+    context: |facts|::Known;
+}
+
+public machine create_checking_scratch(
+) -> CheckingScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    CheckingScratch {
+        worker: create_worker_buffers(),
+        context: |facts|::create_known()
+    }
+}
+
+public machine release_checking_scratch(
+    owned: CheckingScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let { worker, context } = move owned;
+    release_worker_buffers(move worker);
+    |facts|::release_known(move context);
+}
+
+public machine clear_checking_scratch(
+    storage: @mutable CheckingScratch
+)
+    reaches none
+{
+    clear_worker_buffers(@mutable storage.worker);
+    |facts|::clear_known(@mutable storage.context);
+}
+
+public machine trim_checking_scratch(
+    storage: @mutable CheckingScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_checking_scratch(storage);
+
+    trim_worker_buffers(@mutable storage.worker);
+    |facts|::trim_known(@mutable storage.context);
+}
+
+public machine begin_machine(
+    scratch: @mutable CheckingScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    trim_checking_scratch(scratch);
+}
+
+public machine finish_wave(
+    scratch: CheckingScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    release_checking_scratch(move scratch);
+}
+
+machine update_head(
+    table: @mutable DirtyHashTable,
+    slot: u64,
+    new_head: u32
+) -> bool8 {
+    let row: u64 = |facts|::get(@table.slots, slot) as u64;
+    let entries: @mutable [HashEntry] = |db|::as_mut_slice::<HashEntry>(@mutable table.dirty);
+    let outcome: bool8 = match row > 0u64 && row <= entries.length {
+        true -> {
+            entries[row - 1u64].fact = new_head;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine index_implication(
+    storage: @|arena|::SymbolicPropArena,
+    worker: @mutable WorkerBuffers,
+    conclusion: u32,
+    fact: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let hash: u64 = bounded_structural_fingerprint(storage, conclusion);
+    let previous: Probe = search_table(@worker.implications, hash, conclusion);
+    let indexed: bool8 = match {
+        !previous.valid || previous.fact == 0u32 -> dirty_insert_if_absent(@mutable worker.implications, hash, conclusion, fact),
+        _ -> |facts|::set(@mutable worker.next_implication, fact as u64, previous.fact) && update_head(@mutable worker.implications, previous.slot, fact)
+    };
+    indexed
+}
+
+machine index_root(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable WorkerBuffers,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let fact: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, |facts|::at(context, fact).proposition);
+    let ok: bool8 = entry.found && (entry.node.kind != |arena|::PROP_NODE_IMPLICATION || index_implication(storage, worker, entry.node.b, fact));
+    transition {
+        remaining == 0u64 -> true,
+        !ok -> false,
+        _ -> index_root(storage, context, worker, remaining - 1u64)
+    }
+}
+
+public machine index_implications(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable WorkerBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    clear_implications(@mutable worker.implications);
+    |db|::clear::<u32>(@mutable worker.next_implication);
+    let count: u64 = context.facts.length;
+    let ready: bool8 = context.ready && count <= 4294967295u64 && |db|::resize_zeroed_in_place::<u32>(@mutable worker.next_implication, count +| 1u64)
+        && index_root(storage, context, worker, count);
+    match ready {
+        true -> {},
+        false -> {
+            clear_implications(@mutable worker.implications);
+            |db|::clear::<u32>(@mutable worker.next_implication);
+        }
+    };
+    ready
+}
+
+public machine first_implication(
+    storage: @|arena|::SymbolicPropArena,
+    worker: @WorkerBuffers,
+    goal: u32
+) -> u32 {
+    let hash: u64 = bounded_structural_fingerprint(storage, goal);
+    dirty_find(@worker.implications, hash, goal)
+}
+
+public machine cut_contains(
+    cuts: @[ActiveCut],
+    proposition: u32,
+    origin: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let current: ActiveCut = match remaining != 0u64 && remaining <= cuts.length {
+        true -> cuts[remaining - 1u64],
+        false -> ActiveCut { .. }
+    };
+    transition {
+        remaining == 0u64 || remaining > cuts.length -> false,
+        current.proposition == proposition || (origin != 0u32 && current.origin == origin) -> true,
+        _ -> cut_contains(cuts, proposition, origin, remaining - 1u64)
+    }
 }

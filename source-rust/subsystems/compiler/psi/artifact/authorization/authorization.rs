@@ -623,7 +623,6 @@ mod tests {
                 service_reach_is_installation_bound: false,
                 structural_parameters: vec![],
                 crash_routes,
-                result_reference_regions: vec![],
                 requires: vec![],
                 normal_qualifications: vec![],
                 scalar_domain_requirements: vec![],

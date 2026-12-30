@@ -1,0 +1,206 @@
+// Reachability and split selection both inspect the values a proposition
+// actually names, before applying definitions. Visit each compound node
+// once and retain every immediate use of a value. A shared leaf may be
+// masked on one edge and exposed on another.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/children.omg;
+use {stage06_proof_known}/normalization.omg as norm;
+use {stage06_proof_known}/value_rows.omg;
+
+public data ValueUse [copy] {
+    value_id: u32;
+    scalar: u32;
+    parent: |facts|::Term;
+    operand: u32;
+}
+
+machine value_id(
+    storage: @|arena|::SymbolicPropArena,
+    term: |facts|::Term
+) -> u32 {
+    let outcome: u32 = match term.domain {
+        |facts|::SCALAR -> {
+            let scalar: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term.handle);
+            match scalar.found && scalar.node.kind == |kinds|::SCALAR_KIND_VALUE {
+                true -> scalar.node.a,
+                false -> 0u32
+            }
+        },
+        |facts|::MATH -> {
+            let math: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, term.handle);
+            match math.found && math.node.kind == |kinds|::MATH_KIND_VALUE {
+                true -> math.node.b,
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    };
+    outcome
+}
+
+// Non-value subjects include nullary applications and field reads. Keep
+// their handles in the query's visited terms even if they have no operands.
+machine remember_subject(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    term: |facts|::Term
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let relevant: bool8 = match term.domain {
+        |facts|::SCALAR -> {
+            let node: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term.handle);
+            node.found && |terms|::cold_payload(node.node) && node.node.kind != |kinds|::SCALAR_KIND_WIDE_INTEGER && node.node.kind != |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL
+        },
+        |facts|::PROPOSITION -> |arena|::symbolic_arena_get_prop(storage, term.handle).node.kind == |arena|::PROP_NODE_CPU_SUPPORTS,
+        _ -> false
+    };
+    !relevant || |db|::push_in_place::<|facts|::Term>(@mutable scratch.changed, term)
+}
+
+machine enter(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    uses: @mutable |db|::DynamicBuffer<ValueUse>,
+    child: |facts|::Term,
+    parent: |facts|::Term,
+    operand: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let value: u32 = value_id(storage, child);
+    let scalar: u32 = match child.domain == |facts|::SCALAR {
+        true -> child.handle,
+        false -> 0u32
+    };
+    let outcome: bool8 = match {
+        child.handle == 0u32 -> false,
+        value != 0u32 -> |db|::push_in_place::<ValueUse>(uses, ValueUse { value_id: value, scalar: scalar, parent: parent, operand: operand }),
+        |norm|::mapped(@$scratch, child.domain, child.handle) != 0u32 -> true,
+        _ ->
+            |norm|::mark(scratch, child, child.handle) && remember_subject(storage, scratch, child) && |db|::push_in_place::<|facts|::Visit>(
+                @mutable scratch.visits,
+                |facts|::Visit { term: child, .. }
+            )
+    };
+    outcome
+}
+
+machine step(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    uses: @mutable |db|::DynamicBuffer<ValueUse>
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let frames: @mutable [|facts|::Visit] = |db|::as_mut_slice::<|facts|::Visit>(@mutable scratch.visits);
+    let current: |facts|::Visit = match frames.length > 0u64 {
+        false -> |facts|::Visit { .. },
+        true -> {
+            let top: u64 = frames.length - 1u64;
+            let visit: |facts|::Visit = frames[top];
+            frames[top].child = visit.child +| 1u32;
+            visit
+        }
+    };
+    let edge: |children|::Edge = |children|::child(storage, current.term, current.child);
+    let ok: bool8 = match edge.status {
+        |children|::END -> {
+            let length: u64 = scratch.visits.length -| 1u64;
+            |db|::truncate::<|facts|::Visit>(@mutable scratch.visits, length);
+            true
+        },
+        |children|::STATIC_STEP -> true,
+        |children|::CHILD -> enter(storage, scratch, uses, edge.term, current.term, current.child),
+        _ -> false
+    };
+    ok
+}
+
+machine walk(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    uses: @mutable |db|::DynamicBuffer<ValueUse>,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let done: bool8 = scratch.visits.length == 0u64;
+    let ok: bool8 = !done && remaining != 0u64 && step(storage, scratch, uses);
+    transition {
+        done -> true,
+        !ok || remaining == 0u64 -> false,
+        _ -> walk(storage, scratch, uses, remaining - 1u64)
+    }
+}
+
+public machine collect(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    uses: @mutable |db|::DynamicBuffer<ValueUse>,
+    root: |facts|::Term
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |norm|::begin_query(scratch);
+    |db|::clear::<ValueUse>(uses);
+    let remaining: u64 = |children|::walk_steps(storage);
+    enter(storage, scratch, uses, root, |facts|::Term { .. }, 0u32) && walk(storage, scratch, uses, remaining)
+}
+
+public machine collect_proposition(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    uses: @mutable |db|::DynamicBuffer<ValueUse>,
+    proposition: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let root: |facts|::Term = |facts|::Term { domain: |facts|::PROPOSITION, handle: proposition };
+    collect(storage, scratch, uses, root)
+}
+
+machine add_members(
+    storage: @|arena|::SymbolicPropArena,
+    members: @mutable |db|::DynamicBuffer<u64>,
+    domain: u8,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let handle: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let value: u32 = value_id(storage, |facts|::Term { domain: domain, handle: handle });
+    let ready: bool8 = value == 0u32 || |db|::push_in_place::<u64>(members, value as u64);
+    transition {
+        remaining == 0u64 -> true,
+        handle == 0u32 || !ready -> false,
+        _ -> add_members(storage, members, domain, remaining - 1u64)
+    }
+}
+
+public machine value_domain(
+    storage: @|arena|::SymbolicPropArena,
+    members: @mutable |db|::DynamicBuffer<u64>
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<u64>(members);
+    let ready: bool8 = add_members(storage, members, |facts|::SCALAR, storage.scalars.scalar_nodes.length) && add_members(
+        storage,
+        members,
+        |facts|::MATH,
+        storage.maths.math_nodes.length
+    );
+    |value_rows|::finish_members(members);
+    ready
+}

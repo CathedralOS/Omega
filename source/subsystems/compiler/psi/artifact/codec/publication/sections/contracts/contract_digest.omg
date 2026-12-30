@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/integer_term_leaves.omg as field_leaves;
 use integer_evidence.omg as evidence;
 use publication/sections/contracts/side_table_contract.omg as side_table;
 use {wire}/codec_bytes.omg as cbytes;
@@ -90,17 +91,16 @@ machine publish_empty_frame(
             // IEEE operations. Omit the claim in both the digest and wire.
             tag == |structural_operation_encode|::OP_IEEE_FLOAT_CONSTANT || tag == |structural_operation_encode|::OP_IEEE_FLOAT_COMPARE || tag == |structural_operation_encode|::OP_FLOAT_RESULT_POLICY ->
                 true,
-            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
+            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
                 true,
             // Atomic accesses/fences (93, 119, 131) and mutating descriptor/FX-state
             // operations (133 Store, 134, 136, 154 Save) cannot claim an empty write frame.
-            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE ->
-                true,
+            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE -> true,
             tag == |packed_enc|::OP_ACTIVATE_TASK_REGISTER || tag == |packed_enc|::OP_RELOAD_SEGMENT_DESCRIPTORS -> true,
             (tag == |packed_enc|::OP_GLOBAL_DESCRIPTOR_TABLE && operation.sub_tag == |packed_enc|::GDT_OP_STORE) || (tag == |packed_enc|::OP_FX_STATE && operation.sub_tag == |packed_enc|::FX_STATE_SAVE) ->
                 true,
             |machine_graph|::is_struct_direct_call_tag(tag) -> true,
-            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE ->
                 writable(parameters, operation.id_a, 0),
             _ -> false
         };
@@ -815,17 +815,9 @@ machine encode_portable_scalar_type_wire(
     scalar_type: |decl_places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
-        scalar_type.tag == |decl_places|::SCALAR_BOOLEAN -> {
-            |digest|::dde_byte(enc, 0u8);
-            true
-        },
         scalar_type.tag == |decl_places|::SCALAR_BOOLEAN_BITS ->
             match {
                 scalar_type.width_bits == 0u16 || scalar_type.width_bits > 4096u16 -> false,
-                scalar_type.width_bits == |decl_places|::BOOLEAN_STORAGE_BITS -> {
-                    |digest|::dde_byte(enc, 0u8);
-                    true
-                },
                 _ -> {
                     |digest|::dde_byte(enc, 4u8);
                     dh_u16(enc, scalar_type.width_bits);
@@ -868,13 +860,13 @@ machine is_record_shape(
     shape_tag: u8
 ) -> bool8 {
     shape_tag == |stype|::TAG_RECORD_PACKED || shape_tag == |stype|::TAG_RECORD_AUTHORED || shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || shape_tag == |stype|::TAG_RECORD_ACCESS_VIEW
-        || shape_tag == |stype|::TAG_RECORD_ACCESSOR || shape_tag == |stype|::TAG_RECORD_WITH_REQUIRES
+        || shape_tag == |stype|::TAG_RECORD_ACCESSOR
 }
 
 machine is_sum_shape(
     shape_tag: u8
 ) -> bool8 {
-    shape_tag == |stype|::TAG_SUM || shape_tag == |stype|::TAG_SUM_WITH_REQUIRES || shape_tag == |stype|::TAG_TARGET_SUM || shape_tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES
+    shape_tag == |stype|::TAG_SUM || shape_tag == |stype|::TAG_TARGET_SUM
 }
 
 data TextSpan [copy] {
@@ -1488,6 +1480,55 @@ machine math_binary_portable_tag(
 
 // --- Tail-recursive ScalarTerm table codec (zero fixed-capacity stack) ---
 
+machine valid_field_version(
+    version: @|decl_wire|::ReadU8Result
+) -> bool8 {
+    version.status == |decl_err|::CODEC_OK && (version.value == |field_leaves|::VERSION_ENTRY || version.value == |field_leaves|::VERSION_CURRENT)
+}
+
+machine read_field_carrier(
+    reader: @mutable |decl_wire|::WireReader,
+    bytes: @[u8],
+    row_tag: u8
+) -> |decl_places|::ReadScalarTypeResult {
+    let invalid: |decl_places|::ReadScalarTypeResult = |decl_places|::ReadScalarTypeResult { status: |decl_err|::CODEC_ERR_MALFORMED_PROPOSITION, .. };
+    let result_carrier: |decl_places|::ReadScalarTypeResult = match row_tag {
+        34u8 -> {
+            let width: |decl_wire|::ReadU16Result = |decl_wire|::read_u16(reader, bytes);
+            match width.status == |decl_err|::CODEC_OK && width.value > 0 && width.value <= 4096 {
+                true ->
+                    |decl_places|::ReadScalarTypeResult {
+                        status: |decl_err|::CODEC_OK,
+                        value: |decl_places|::ScalarTypeWire {
+                            tag: |decl_places|::SCALAR_BOOLEAN_BITS,
+                            width_bits: width.value,
+                            ..
+                        }
+                    },
+                false -> invalid
+            }
+        },
+        35u8 -> |decl_places|::decode_integer_type_wire(reader, bytes),
+        38u8 -> {
+            let format: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
+            match format.status == |decl_err|::CODEC_OK && (format.value == |decl_places|::FLOAT_BINARY32 || format.value == |decl_places|::FLOAT_BINARY64) {
+                true ->
+                    |decl_places|::ReadScalarTypeResult {
+                        status: |decl_err|::CODEC_OK,
+                        value: |decl_places|::ScalarTypeWire {
+                            tag: |decl_places|::SCALAR_IEEE_FLOAT,
+                            sub_tag: format.value,
+                            ..
+                        }
+                    },
+                false -> invalid
+            }
+        },
+        _ -> invalid
+    };
+    result_carrier
+}
+
 machine skip_scalar_term_row(
     reader: @mutable |decl_wire|::WireReader,
     bytes: @[u8]
@@ -1525,8 +1566,11 @@ machine skip_scalar_term_row(
                         reader,
                         bytes
                     ).status == |decl_err|::CODEC_OK && |decl_wire|::read_u32(reader, bytes).status == |decl_err|::CODEC_OK,
-                row_tag == 34u8 || row_tag == 42u8 -> skip_canonical_field_stream(reader, bytes),
-                row_tag == 35u8 || row_tag == 36u8 || row_tag == 43u8 ->
+                row_tag == 34u8 || row_tag == 35u8 || row_tag == 38u8 -> {
+                    let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
+                    valid_field_version(@version) && skip_canonical_field_stream(reader, bytes) && read_field_carrier(reader, bytes, row_tag).status == |decl_err|::CODEC_OK
+                },
+                row_tag == 36u8 ->
                     skip_canonical_field_stream(reader, bytes) && |decl_places|::decode_integer_type_wire(reader, bytes).status == |decl_err|::CODEC_OK,
                 _ -> false
             }
@@ -1782,50 +1826,43 @@ machine emit_scalar_term_row_prefix(
                                 }
                             }
                         },
-                        row_tag == 34u8 || row_tag == 42u8 -> {
+                        row_tag == 34u8 || row_tag == 35u8 || row_tag == 38u8 -> {
+                            let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(@mutable row_reader, table_bytes);
                             let root_res: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable row_reader, table_bytes);
-                            match root_res.status != |decl_err|::CODEC_OK {
+                            match !valid_field_version(@version) || root_res.status != |decl_err|::CODEC_OK {
                                 true -> RowChildrenInfo { .. },
                                 false -> {
-                                    |digest|::dde_byte(enc, 5u8);
-                                    dh_u64(
-                                        enc,
-                                        match row_tag == 34u8 {
-                                            true -> 1u64,
-                                            false -> 0u64
-                                        }
-                                    );
-                                    dh_u64(enc, root_res.value);
-                                    match encode_portable_canonical_path(input, scratch, enc, @mutable row_reader, table_bytes) {
-                                        true -> RowChildrenInfo { ok: true, child_count: 0u64, first_child: 0u64 },
-                                        false -> RowChildrenInfo { .. }
-                                    }
-                                }
-                            }
-                        },
-                        row_tag == 35u8 || row_tag == 43u8 -> {
-                            let root_res: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable row_reader, table_bytes);
-                            match root_res.status != |decl_err|::CODEC_OK {
-                                true -> RowChildrenInfo { .. },
-                                false -> {
-                                    |digest|::dde_byte(enc, 6u8);
-                                    dh_u64(
-                                        enc,
-                                        match row_tag == 35u8 {
-                                            true -> 1u64,
-                                            false -> 0u64
-                                        }
-                                    );
+                                    let portable_tag: u8 = match row_tag {
+                                        34u8 -> 5u8,
+                                        35u8 -> 6u8,
+                                        38u8 -> 7u8,
+                                        _ -> 255u8
+                                    };
+                                    |digest|::dde_byte(enc, portable_tag);
+                                    dh_u64(enc, (version.value -| 1u8) as u64);
                                     dh_u64(enc, root_res.value);
                                     let path_ok: bool8 = encode_portable_canonical_path(input, scratch, enc, @mutable row_reader, table_bytes);
-                                    let it_res: |decl_places|::ReadScalarTypeResult = match path_ok {
-                                        true -> |decl_places|::decode_integer_type_wire(@mutable row_reader, table_bytes),
+                                    let carrier: |decl_places|::ReadScalarTypeResult = match path_ok {
+                                        true -> read_field_carrier(@mutable row_reader, table_bytes, row_tag),
                                         false -> |decl_places|::ReadScalarTypeResult { status: |decl_err|::CODEC_ERR_MALFORMED_PROPOSITION, .. }
                                     };
-                                    match it_res.status == |decl_err|::CODEC_OK && dh_integer_type_wire(enc, it_res.value) {
-                                        true -> RowChildrenInfo { ok: true, child_count: 0u64, first_child: 0u64 },
-                                        false -> RowChildrenInfo { .. }
-                                    }
+                                    let encoded: bool8 = match carrier.status != |decl_err|::CODEC_OK {
+                                        true -> false,
+                                        false ->
+                                            match carrier.value.tag {
+                                                |decl_places|::SCALAR_BOOLEAN_BITS -> {
+                                                    dh_u16(enc, carrier.value.width_bits);
+                                                    true
+                                                },
+                                                |decl_places|::SCALAR_INTEGER -> dh_integer_type_wire(enc, carrier.value),
+                                                |decl_places|::SCALAR_IEEE_FLOAT -> {
+                                                    dh_u64(enc, (carrier.value.sub_tag -| 1u8) as u64);
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                    };
+                                    RowChildrenInfo { ok: encoded, child_count: 0u64, first_child: 0u64 }
                                 }
                             }
                         },

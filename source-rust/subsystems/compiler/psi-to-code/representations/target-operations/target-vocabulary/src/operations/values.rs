@@ -615,6 +615,8 @@ pub enum TargetBooleanExpression {
     },
     Equal {
         psi_operation: OperationId,
+        left_width: semantic_vocabulary::BooleanWidth,
+        right_width: semantic_vocabulary::BooleanWidth,
         left: TargetBooleanOperand,
         right: TargetBooleanOperand,
     },

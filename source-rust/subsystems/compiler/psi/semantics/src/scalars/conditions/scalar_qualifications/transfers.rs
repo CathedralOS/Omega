@@ -568,7 +568,6 @@ pub(super) fn validate_machine_transfers(
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
                 | OperationKind::IntegerBitOp { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }
@@ -608,8 +607,7 @@ pub(super) fn validate_machine_transfers(
             };
             let qualified = !result.qualifications.is_empty();
             match &operation.kind {
-                OperationKind::ScalarStructuralField { field, .. }
-                | OperationKind::BooleanStructuralField { field, .. } => {
+                OperationKind::ScalarStructuralField { field, .. } => {
                     let expected =
                         qualification_domains(module, field_qualifications(module, *field)).ok_or(
                             ScalarQualificationError::MalformedStructuralFoundation(
@@ -933,13 +931,12 @@ pub(super) fn validate_field_types(
                             path,
                             scalar_type,
                         },
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
-                            ScalarTerm::BooleanField {
-                                version: ContentPlaceVersion::Current,
-                                root,
-                                path,
-                            }
-                        }
+                        ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
+                            version: ContentPlaceVersion::Current,
+                            root,
+                            path,
+                            width,
+                        },
                         _ if predicate.proposition == Proposition::Truth => continue,
                         _ => {
                             return malformed(

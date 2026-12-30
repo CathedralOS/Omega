@@ -258,7 +258,7 @@ public machine route_permits(
                     true -> {
                         let read: |scalar|::ScalarOperation = ops[index];
                         let subscript: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, rt_rows, read.runtime_index_slot);
-                        first == 0 && read.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.left == place && subscript.field == 0
+                        first == 0 && (read.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && read.projected) && read.left == place && subscript.field == 0
                             && subscript.value == id && subscript.extent == count && |scalar|::same_type(subscript.carrier, |scalar|::unsigned_type(width))
                     }
                 }

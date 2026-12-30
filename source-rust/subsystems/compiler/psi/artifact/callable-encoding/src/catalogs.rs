@@ -15,7 +15,7 @@ use crate::signatures::{ParameterKind, StructuralParameter};
 use crate::wire::Writer;
 #[cfg(test)]
 use crate::wire::decode_canonical;
-use psi_declaration_encoding::dispatch::{ClaimPath, InvocationPathSegment, Region};
+use psi_declaration_encoding::dispatch::{ClaimPath, InvocationPathSegment};
 use terminal_psi::{
     TerminalBoundaryEnvelope, TerminalCallableCatalog, TerminalCallableContract,
     TerminalCallableEnvelope, TerminalCallableEvidenceLane, TerminalCallableInvocation,
@@ -25,7 +25,7 @@ use terminal_psi::{
 
 wire_record! {
     Catalog: TerminalCallableCatalog {
-        contracts: List<Contract, 54>,
+        contracts: List<Contract, 50>,
         descriptors: List<Descriptor, 38>,
         machine_envelopes: List<Optional<NamedEnvelope>>,
         boundary_envelopes: List<Optional<BoundaryEnvelope>>,
@@ -42,7 +42,6 @@ wire_record! {
         proof_result: MachineResult,
         entry_claim_paths: List<ClaimPath, 8>,
         result_claim_paths: List<Path, 4>,
-        result_reference_regions: List<Region, 14>,
         proof: ProofContract,
         evidence_contract: List<EvidenceLane, 63>,
         envelope: Envelope,

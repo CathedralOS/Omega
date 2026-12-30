@@ -579,7 +579,6 @@ impl OperationKind {
             | Self::IeeeFloatCompare { .. }
             | Self::ScalarRepresentationView { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | Self::BooleanStructuralField { .. }
             | Self::ScalarStructuralField { .. }
             | Self::BooleanNot { .. }
             | Self::BooleanEqual { .. }

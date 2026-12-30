@@ -4,6 +4,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_ordering}/premise_order.omg as ord_po;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -303,14 +304,21 @@ public machine test_symbolic_arena_arithmetic_and_ordering_adapters()
         },
         |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
             mutable arena: |sa|::SymbolicPropArena = move arena_in;
-            let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
             let u64_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
                 @mutable arena,
                 |sa|::ScalarTypeRow {
-                    kind: 1u8,
-                    int_carrier: 0u8,
-                    int_sign: 0u8,
-                    float_format: 0u8,
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
                     int_bits: 64u16,
                     callable_contract_id: 0u64
                 }

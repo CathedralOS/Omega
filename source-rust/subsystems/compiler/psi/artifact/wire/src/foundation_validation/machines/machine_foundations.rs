@@ -1015,15 +1015,10 @@ mod normal_return_shape_tests {
         let query = Inhabitation::prepare(&TerminalContracts::new([])).unwrap();
         let mut machine = machine();
         validate_normal_return_shapes(&machine, &query).unwrap();
-        machine.result = TerminalMachineResult::Scalar(plain_value(
-            2,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ));
+        let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+        machine.result = TerminalMachineResult::Scalar(plain_value(2, boolean));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
-        machine.parameters.push(plain_value(
-            1,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ));
+        machine.parameters.push(plain_value(1, boolean));
         machine.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(1).unwrap(),
@@ -1035,17 +1030,11 @@ mod normal_return_shape_tests {
         machine.result = TerminalMachineResult::Scalar(plain_value(2, u32_type()));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine.parameters.clear();
-        machine.result = TerminalMachineResult::Scalar(plain_value(
-            1,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ));
+        machine.result = TerminalMachineResult::Scalar(plain_value(1, boolean));
         // Neither the result placeholder nor an erased proof input is an
         // executable scalar, even when its identity and type agree.
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
-        machine.erased_scalar_formals.push(plain_value(
-            1,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ));
+        machine.erased_scalar_formals.push(plain_value(1, boolean));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
     }
 

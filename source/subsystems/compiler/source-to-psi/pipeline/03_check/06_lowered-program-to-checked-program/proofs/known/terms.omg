@@ -1,0 +1,703 @@
+// Decode the lowered program's type rows once at each term boundary.
+// Stage 05 emits foundation kind, carrier and IEEE format tags. Its
+// integer sign flag is zero for unsigned and one for signed.
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as descriptors;
+use limbs.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
+use {compiler_foundation}/numerics/integer_carrier.omg as signs;
+
+public const BOOLEAN: u8 = |lp_val|::SCALAR_TYPE_BOOLEAN;
+public const INTEGER: u8 = |lp_val|::SCALAR_TYPE_INTEGER;
+public const FLOAT: u8 = |lp_val|::SCALAR_TYPE_IEEE_FLOAT;
+public const CALLABLE: u8 = |lp_val|::SCALAR_TYPE_CALLABLE;
+public const FIXED: u8 = |lp_val|::INT_CARRIER_FIXED;
+public const ADDRESS: u8 = |lp_val|::INT_CARRIER_ADDRESS;
+public const UNBOUNDED: u8 = |lp_val|::INT_CARRIER_UNBOUNDED;
+public const BINARY32: u8 = |lp_val|::IEEE_FMT_BINARY32;
+public const BINARY64: u8 = |lp_val|::IEEE_FMT_BINARY64;
+public const UNSIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
+public const SIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
+
+public data Carrier [copy] {
+    valid: bool8;
+    kind: u8;
+    truth: bool8;
+    integer: |arena|::IntTypeRow;
+    format: u8;
+    contract: u64;
+}
+
+public data Literal [copy] {
+    valid: bool8;
+    negative: bool8;
+    magnitude: u64;
+    int_type: u32;
+}
+
+public const UNKNOWN: u8 = 0u8;
+public const HOLDS: u8 = 1u8;
+public const REFUTED: u8 = 2u8;
+
+public machine decided(
+    condition: bool8
+) -> u8 {
+    transition condition {
+        true -> HOLDS,
+        false -> REFUTED
+    }
+}
+
+public machine combine(
+    low: u32,
+    high: u32
+) -> u64 {
+    (low as u64) | ((high as u64) << 32u64)
+}
+
+public machine scalar_relation(
+    kind: u8
+) -> bool8 {
+    kind >= |arena|::PROP_NODE_EQUAL && kind <= |arena|::PROP_NODE_LESS_OR_EQUAL
+}
+
+public machine math_relation(
+    kind: u8
+) -> bool8 {
+    kind >= |arena|::PROP_NODE_MATH_EQUAL && kind <= |arena|::PROP_NODE_MATH_LESS_OR_EQUAL
+}
+
+public machine unary(
+    kind: u8
+) -> bool8 {
+    kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN
+        || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST || kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS
+}
+
+public machine shift(
+    kind: u8
+) -> bool8 {
+    kind >= |kinds|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && kind <= |kinds|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+}
+
+public machine binary(
+    kind: u8
+) -> bool8 {
+    (kind >= |kinds|::SCALAR_KIND_BOOLEAN_EQUAL && kind <= |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND) || (kind >= |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR
+        && kind <= |kinds|::SCALAR_KIND_SATURATING_REMAINDER) || (kind >= |kinds|::SCALAR_KIND_WRAPPING_ADD && kind <= |kinds|::SCALAR_KIND_SATURATING_MULTIPLY)
+}
+
+public machine integer_literal(
+    kind: u8
+) -> bool8 {
+    kind == |kinds|::SCALAR_KIND_INTEGER || kind == |kinds|::SCALAR_KIND_WIDE_INTEGER
+}
+
+public machine literal_kind(
+    kind: u8
+) -> bool8 {
+    integer_literal(kind) || kind == |kinds|::SCALAR_KIND_BOOLEAN || kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL
+}
+
+public machine valid_int(
+    row: |arena|::IntTypeRow
+) -> bool8 {
+    row.sign <= SIGNED && ((row.carrier == FIXED && row.bits > 0u16 && row.bits <= 4096u16) || (row.carrier == ADDRESS && row.sign == UNSIGNED
+        && (row.bits == 32u16 || row.bits == 64u16 || row.bits == 128u16)) || (row.carrier == UNBOUNDED && row.bits == 0u16))
+}
+
+public machine int_type(
+    row: |arena|::IntTypeRow
+) -> |integers|::OptIntegerType {
+    let sign: u8 = match row.sign == SIGNED {
+        true -> |signs|::SIGN_SIGNED,
+        false -> |signs|::SIGN_UNSIGNED
+    };
+    let valid: bool8 = valid_int(row);
+    let outcome: |integers|::OptIntegerType = match {
+        !valid -> |integers|::OptIntegerType { .. },
+        row.carrier == FIXED -> |integers|::int_type_new(sign, row.bits),
+        row.carrier == ADDRESS -> |integers|::int_type_address(row.bits),
+        row.carrier == UNBOUNDED -> |integers|::OptIntegerType { some: true, value: |integers|::int_type_unbounded(sign) },
+        _ -> |integers|::OptIntegerType { .. }
+    };
+    outcome
+}
+
+public machine valid_format(
+    format: u16
+) -> bool8 {
+    format == (BINARY32 as u16) || format == (BINARY64 as u16)
+}
+
+public machine declared(
+    row: |arena|::ScalarTypeRow
+) -> Carrier {
+    let integer: |arena|::IntTypeRow = |arena|::IntTypeRow {
+        carrier: row.int_carrier,
+        sign: row.int_sign,
+        bits: row.int_bits
+    };
+    let valid: bool8 = match {
+        // Stage 05 currently leaves the width unset. Keep that identity
+        // distinct from every explicitly sized Boolean storage type.
+        row.kind == BOOLEAN ->
+            row.int_bits == 0u16 || |descriptors|::scalar_type_is_valid(|descriptors|::ScalarTypeDesc { kind: BOOLEAN, int_bits: row.int_bits,.. }),
+        row.kind == INTEGER -> valid_int(integer),
+        row.kind == FLOAT -> valid_format(row.float_format as u16),
+        row.kind == CALLABLE -> row.callable_contract_id != 0u64,
+        _ -> false
+    };
+    Carrier {
+        valid: valid,
+        kind: row.kind,
+        truth: false,
+        integer: integer,
+        format: row.float_format,
+        contract: row.callable_contract_id
+    }
+}
+
+public machine same_integer(
+    left: |arena|::IntTypeRow,
+    right: |arena|::IntTypeRow
+) -> bool8 {
+    left.carrier == right.carrier && left.bits == right.bits && left.sign == right.sign
+}
+
+public machine same(
+    left: Carrier,
+    right: Carrier
+) -> bool8 {
+    left.valid && right.valid && left.kind == right.kind && (left.kind != BOOLEAN || left.integer.bits == right.integer.bits) && (left.kind != INTEGER
+        || same_integer(left.integer, right.integer)) && (left.kind != FLOAT || left.format == right.format) && (left.kind != CALLABLE || left.contract == right.contract)
+}
+
+// A truth expression can be compared at the width of either operand.
+// Two declared storage terms must agree on their full type identity.
+public machine compatible_equality(
+    left: Carrier,
+    right: Carrier
+) -> bool8 {
+    same(left, right) || (left.valid && right.valid && left.kind == BOOLEAN && right.kind == BOOLEAN && (left.truth || right.truth))
+}
+
+machine boolean_truth(
+) -> Carrier {
+    Carrier {
+        valid: true,
+        kind: BOOLEAN,
+        truth: true,
+        integer: |arena|::IntTypeRow { bits: |kinds|::scalar_type_boolean().int_bits, .. },
+        ..
+    }
+}
+
+machine from_scalar_type(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32
+) -> Carrier {
+    let entry: |arena|::ScalarTypeLookup = |arena|::symbolic_arena_get_scalar_type(storage, handle);
+    transition entry.found {
+        true -> declared(entry.row),
+        false -> Carrier { .. }
+    }
+}
+
+public machine from_int_type(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32
+) -> Carrier {
+    let entry: |arena|::IntTypeLookup = |arena|::symbolic_arena_get_int_type(storage, handle);
+    Carrier {
+        valid: entry.found && valid_int(entry.row),
+        kind: INTEGER,
+        integer: entry.row,
+        ..
+    }
+}
+
+public machine float_literal(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    format: u16
+) -> |arena|::FloatLitLookup {
+    let scalar: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+    let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(storage, scalar.node.a);
+    let entry: |arena|::FloatLitLookup = |arena|::symbolic_arena_get_float_lit(storage, cold.row.primary_id);
+    let valid: bool8 = scalar.found && scalar.node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL && cold.found && cold.row.kind == scalar.node.kind
+        && entry.found && entry.row.format == cold.row.sub_tag && (cold.row.sub_tag as u16) == format && valid_format(format) && (format != (BINARY32 as u16)
+        || entry.row.bits <= 4294967295u64);
+    |arena|::FloatLitLookup { found: valid, row: entry.row }
+}
+
+machine cold_carrier(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::ScalarTermNode
+) -> Carrier {
+    let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(storage, node.a);
+    let kind: u8 = node.kind;
+    let field_format: bool8 = valid_format(cold.row.aux_tag as u16);
+    let literal_format: bool8 = valid_format(cold.row.sub_tag as u16);
+    transition {
+        !cold.found || cold.row.kind != kind -> Carrier { .. },
+        kind == |kinds|::SCALAR_KIND_DECL_APP || kind == |kinds|::SCALAR_KIND_APPLICATION || kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ ->
+            from_scalar_type(storage, cold.row.secondary_id),
+        kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || kind == |kinds|::SCALAR_KIND_VIEW_EXTENT || kind == |kinds|::SCALAR_KIND_WIDE_INTEGER ->
+            from_int_type(storage, cold.row.secondary_id),
+        kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD || kind == |kinds|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> boolean_truth(),
+        kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_FIELD -> Carrier {
+                valid: field_format,
+                kind: FLOAT,
+                format: cold.row.aux_tag,
+                ..
+            },
+        kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> Carrier {
+                valid: literal_format,
+                kind: FLOAT,
+                format: cold.row.sub_tag,
+                ..
+            },
+        _ -> Carrier { .. }
+    }
+}
+
+machine shift_carrier(
+    storage: @|arena|::SymbolicPropArena,
+    pair: u32
+) -> Carrier {
+    let entry: |arena|::IntTypePairLookup = |arena|::symbolic_arena_get_int_type_pair(storage, pair);
+    transition entry.found {
+        true -> from_int_type(storage, entry.row.value_type_id),
+        false -> Carrier { .. }
+    }
+}
+
+// Only a float of the declared format admits the raw-bits projection.
+machine bits_carrier(
+    storage: @|arena|::SymbolicPropArena,
+    operand: u32,
+    format: u16
+) -> Carrier {
+    let term: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, operand);
+    let source: Carrier = match {
+        !term.found -> Carrier { .. },
+        term.node.kind == |kinds|::SCALAR_KIND_VALUE -> from_scalar_type(storage, term.node.b),
+        cold_payload(term.node) -> cold_carrier(storage, term.node),
+        _ -> Carrier { .. }
+    };
+    let valid: bool8 = source.valid && source.kind == FLOAT && (source.format as u16) == format && (term.node.kind != |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL
+        || float_literal(storage, operand, format).found);
+    let width: u16 = match format == (BINARY32 as u16) {
+        true -> 32u16,
+        false -> 64u16
+    };
+    Carrier {
+        valid: valid,
+        kind: INTEGER,
+        integer: |arena|::IntTypeRow { carrier: FIXED, sign: UNSIGNED, bits: width },
+        ..
+    }
+}
+
+public machine carrier(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> Carrier {
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term);
+    let kind: u8 = entry.node.kind;
+    let shifted: bool8 = shift(kind);
+    let arithmetic: bool8 = binary(kind) || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST;
+    let outcome: Carrier = match {
+        !entry.found || kind >= |arena|::SCALAR_KIND_COUNT -> Carrier { .. },
+        cold_payload(entry.node) -> cold_carrier(storage, entry.node),
+        kind == |kinds|::SCALAR_KIND_VALUE -> from_scalar_type(storage, entry.node.b),
+        kind == |kinds|::SCALAR_KIND_INTEGER -> from_int_type(storage, entry.node.a),
+        kind >= |kinds|::SCALAR_KIND_BOOLEAN && kind <= |kinds|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL -> boolean_truth(),
+        shifted -> shift_carrier(storage, entry.node.aux),
+        arithmetic -> from_int_type(storage, entry.node.aux),
+        kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS -> bits_carrier(storage, entry.node.a, entry.node.flags),
+        _ -> Carrier { .. }
+    };
+    outcome
+}
+
+public machine magnitude_fits(
+    row: |arena|::IntTypeRow,
+    magnitude: u64,
+    negative: bool8
+) -> bool8 {
+    let valid: bool8 = valid_int(row);
+    let width: u64 = row.bits as u64;
+    let outcome: bool8 = match {
+        !valid || (negative && row.sign != SIGNED) -> false,
+        row.carrier == UNBOUNDED || width > 64u64 -> true,
+        width == 0u64 -> false,
+        row.sign == UNSIGNED -> width == 64u64 || magnitude < (1u64 << width),
+        negative -> magnitude <= (1u64 << (width - 1u64)),
+        _ -> magnitude < (1u64 << (width - 1u64))
+    };
+    outcome
+}
+
+machine wide_number(
+    storage: @|arena|::SymbolicPropArena,
+    entry: |arena|::ScalarTermNode
+) -> |limbs|::Number {
+    let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(storage, entry.a);
+    let row: |arena|::WideIntRow = |arena|::WideIntRow {
+        limb_start: cold.row.span_start,
+        limb_len: cold.row.span_len,
+        is_negative: cold.row.sub_tag != 0u8
+    };
+    let carrier: Carrier = from_int_type(storage, cold.row.secondary_id);
+    let number: |limbs|::Number = |limbs|::view(storage, row, cold.row.secondary_id);
+    let signed: bool8 = carrier.integer.sign == SIGNED;
+    let fits: bool8 = match carrier.integer.carrier == UNBOUNDED {
+        true -> signed || !number.negative,
+        false -> |limbs|::fits(carrier.integer.bits as u64, signed, number.negative, number.width, number.trailing)
+    };
+    transition cold.found && cold.row.kind == entry.kind && cold.row.sub_tag <= 1u8 && carrier.valid && fits {
+        true -> number,
+        false -> |limbs|::Number { .. }
+    }
+}
+
+public machine number(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> |limbs|::Number {
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term);
+    let result_number: |limbs|::Number = match {
+        !entry.found -> |limbs|::Number { .. },
+        entry.node.kind == |kinds|::SCALAR_KIND_WIDE_INTEGER -> wide_number(storage, entry.node),
+        entry.node.kind == |kinds|::SCALAR_KIND_INTEGER && entry.node.flags <= 1u16 -> {
+            let target: Carrier = from_int_type(storage, entry.node.a);
+            let magnitude: u64 = combine(entry.node.b, entry.node.aux);
+            let negative: bool8 = entry.node.flags != 0u16;
+            match target.valid && magnitude_fits(target.integer, magnitude, negative) {
+                true -> |limbs|::small(entry.node.a, negative, magnitude),
+                false -> |limbs|::Number { .. }
+            }
+        },
+        _ -> |limbs|::Number { .. }
+    };
+    result_number
+}
+
+machine narrow(
+    amount: |limbs|::Number
+) -> Literal {
+    transition amount.valid && amount.width <= 64u64 {
+        true -> Literal {
+                valid: true,
+                int_type: amount.int_type,
+                negative: amount.negative,
+                magnitude: amount.low
+            },
+        false -> Literal { .. }
+    }
+}
+
+public machine literal(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> Literal {
+    let amount: |limbs|::Number = number(storage, term);
+    narrow(amount)
+}
+
+public machine value_of(
+    row: |arena|::IntTypeRow,
+    number: Literal
+) -> |integers|::OptIntegerVal {
+    let amount: u64 = number.magnitude;
+    let valid: bool8 = number.valid && magnitude_fits(row, amount, number.negative);
+    let outcome: |integers|::OptIntegerVal = match {
+        !valid -> |integers|::OptIntegerVal { .. },
+        row.sign == UNSIGNED -> |integers|::OptIntegerVal { some: true, value: |integers|::int_val_u(amount) },
+        number.negative && amount == 9223372036854775808u64 ->
+            |integers|::OptIntegerVal {
+                some: true,
+                value: |integers|::int_val_s(-9223372036854775807i64 - 1i64)
+            },
+        amount > 9223372036854775807u64 -> |integers|::OptIntegerVal { .. },
+        number.negative -> |integers|::OptIntegerVal {
+                some: true,
+                value: |integers|::int_val_s(0i64 - (amount as i64))
+            },
+        _ -> |integers|::OptIntegerVal { some: true, value: |integers|::int_val_s(amount as i64) }
+    };
+    outcome
+}
+
+public machine compare_literals(
+    left: Literal,
+    right: Literal,
+    kind: u8
+) -> u8 {
+    let equal: bool8 = left.negative == right.negative && left.magnitude == right.magnitude;
+    let less: bool8 = match left.negative == right.negative {
+        false -> left.negative,
+        true ->
+            match left.negative {
+                true -> left.magnitude > right.magnitude,
+                false -> left.magnitude < right.magnitude
+            }
+    };
+    transition {
+        !left.valid || !right.valid -> UNKNOWN,
+        kind == |arena|::PROP_NODE_EQUAL || kind == |arena|::PROP_NODE_MATH_EQUAL -> decided(equal),
+        kind == |arena|::PROP_NODE_LESS_THAN || kind == |arena|::PROP_NODE_MATH_LESS_THAN -> decided(less),
+        kind == |arena|::PROP_NODE_LESS_OR_EQUAL || kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL -> decided(less || equal),
+        _ -> UNKNOWN
+    }
+}
+
+public machine math_number(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> |limbs|::Number {
+    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, term);
+    let node: |arena|::MathTermNode = entry.node;
+    let amount: |limbs|::Number = match {
+        !entry.found -> |limbs|::Number { .. },
+        node.kind == |kinds|::MATH_KIND_EMBED -> number(storage, node.a),
+        node.kind != |kinds|::MATH_KIND_LITERAL || node.sign_flag > 1u8 -> |limbs|::Number { .. },
+        node.flags == |arena|::MATH_LIT_INLINE -> |limbs|::small(0u32, node.sign_flag == 1u8, combine(node.a, node.b)),
+        node.flags == |arena|::MATH_LIT_WIDE -> {
+            let entry_row: |arena|::WideIntLookup = |arena|::symbolic_arena_get_wide_int(storage, node.a);
+            match entry_row.found && entry_row.row.is_negative == (node.sign_flag == 1u8) {
+                true -> |limbs|::view(storage, entry_row.row, 0u32),
+                false -> |limbs|::Number { .. }
+            }
+        },
+        _ -> |limbs|::Number { .. }
+    };
+    amount
+}
+
+public machine math_literal(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> Literal {
+    let amount: |limbs|::Number = math_number(storage, term);
+    narrow(amount)
+}
+
+machine compare_numbers(
+    storage: @|arena|::SymbolicPropArena,
+    left: |limbs|::Number,
+    right: |limbs|::Number,
+    kind: u8
+) -> u8 {
+    let order: u8 = |limbs|::compare(storage, left, right);
+    transition {
+        order == 0u8 -> UNKNOWN,
+        kind == |arena|::PROP_NODE_EQUAL || kind == |arena|::PROP_NODE_MATH_EQUAL -> decided(order == |limbs|::EQUAL),
+        kind == |arena|::PROP_NODE_LESS_THAN || kind == |arena|::PROP_NODE_MATH_LESS_THAN -> decided(order == |limbs|::LESS),
+        kind == |arena|::PROP_NODE_LESS_OR_EQUAL || kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL -> decided(order != |limbs|::GREATER),
+        _ -> UNKNOWN
+    }
+}
+
+// The type tag alone does not identify a cold record. A shift stores
+// its value and count in the two operand slots and its type pair in aux.
+public machine cold_payload(
+    node: |arena|::ScalarTermNode
+) -> bool8 {
+    node.type_tag == 1u8 && !shift(node.kind)
+}
+
+machine valid_cast(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::ScalarTermNode,
+    operand: Carrier
+) -> bool8 {
+    let source: Carrier = from_int_type(storage, node.b);
+    let target: Carrier = from_int_type(storage, node.aux);
+    let input: |integers|::OptIntegerType = int_type(source.integer);
+    let output: |integers|::OptIntegerType = int_type(target.integer);
+    let admitted: bool8 = target.valid && same(source, operand) && input.some && output.some;
+    transition {
+        !admitted -> false,
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN -> |integers|::int_type_can_widen_to(input.value, output.value),
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST -> |integers|::int_type_can_exact_cast_to(input.value, output.value),
+        _ -> false
+    }
+}
+
+machine valid_offset(
+    kind: u8,
+    result_type: Carrier,
+    left: Carrier,
+    right: Carrier
+) -> bool8 {
+    let result_type_row: |integers|::OptIntegerType = int_type(result_type.integer);
+    let first: |integers|::OptIntegerType = int_type(left.integer);
+    let second: |integers|::OptIntegerType = int_type(right.integer);
+    let valid: bool8 = result_type.valid && left.valid && right.valid && left.kind == INTEGER && right.kind == INTEGER && result_type_row.some
+        && first.some && second.some;
+    transition {
+        !valid -> false,
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD -> |integers|::int_type_admits_exact_add_operands(result_type_row.value, first.value, second.value),
+        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> |integers|::int_type_admits_exact_subtract_operands(result_type_row.value, first.value, second.value),
+        _ -> false
+    }
+}
+
+machine valid_binary(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::ScalarTermNode,
+    left: Carrier,
+    right: Carrier
+) -> bool8 {
+    let kind: u8 = node.kind;
+    let target: Carrier = from_int_type(storage, node.aux);
+    let comparison: bool8 = kind >= |kinds|::SCALAR_KIND_INTEGER_EQUAL && kind <= |kinds|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL;
+    let exact: bool8 = kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY || kind == |kinds|::SCALAR_KIND_EXACT_DIVIDE || kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER;
+    let compatible: bool8 = match {
+        !left.valid || !right.valid -> false,
+        kind == |kinds|::SCALAR_KIND_BOOLEAN_EQUAL -> left.kind == BOOLEAN && right.kind == BOOLEAN,
+        left.kind != INTEGER || right.kind != INTEGER -> false,
+        shift(kind) -> {
+            let pair: |arena|::IntTypePairLookup = |arena|::symbolic_arena_get_int_type_pair(storage, node.aux);
+            node.type_tag == 1u8 && pair.found && left.integer.bits != 0u16 && right.integer.bits != 0u16 && same(
+                from_int_type(storage, pair.row.value_type_id),
+                left
+            ) && same(from_int_type(storage, pair.row.count_type_id), right)
+        },
+        comparison -> same(target, left) && (same(left, right) || (left.integer.carrier != ADDRESS && right.integer.carrier != ADDRESS)),
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD || kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> valid_offset(kind, target, left, right),
+        _ -> binary(kind) && same(target, left) && same(target, right) && (exact || target.integer.bits != 0u16)
+    };
+    compatible
+}
+
+// Check each operation at its defining node. The worklist visits the
+// children independently and never recursively validates an operand.
+public machine valid_operation(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::ScalarTermNode
+) -> bool8 {
+    let operand: Carrier = carrier(storage, node.a);
+    let kind: u8 = node.kind;
+    let compatible: bool8 = match {
+        !operand.valid -> false,
+        kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT -> operand.kind == BOOLEAN,
+        kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS -> operand.kind == FLOAT && (operand.format as u16) == node.flags,
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT -> operand.integer.bits != 0u16 && same(operand, from_int_type(storage, node.aux)),
+        kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST -> valid_cast(storage, node, operand),
+        binary(kind) -> valid_binary(storage, node, operand, carrier(storage, node.b)),
+        _ -> false
+    };
+    compatible
+}
+
+// The interner records term handles without equating their computational
+// types. A cross-carrier comparison needs explicit mathematical embeds.
+machine valid_operand(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32
+) -> bool8 {
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term);
+    let valid: bool8 = match {
+        !entry.found -> false,
+        integer_literal(entry.node.kind) -> number(storage, term).valid,
+        unary(entry.node.kind) || binary(entry.node.kind) -> valid_operation(storage, entry.node),
+        entry.node.kind == |kinds|::SCALAR_KIND_BOOLEAN -> entry.node.flags <= 1u16,
+        entry.node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> float_literal(storage, term, carrier(storage, term).format as u16).found,
+        _ -> entry.node.kind < |arena|::SCALAR_KIND_COUNT
+    };
+    valid
+}
+
+public machine valid_relation(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> bool8 {
+    let first: Carrier = carrier(storage, node.a);
+    let second: Carrier = carrier(storage, node.b);
+    scalar_relation(node.kind) && compatible_equality(first, second) && (node.kind == |arena|::PROP_NODE_EQUAL || first.kind == INTEGER) && valid_operand(
+        storage,
+        node.a
+    ) && valid_operand(storage, node.b)
+}
+
+public machine valid_float_relation(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> bool8 {
+    let first: Carrier = carrier(storage, node.a);
+    let second: Carrier = carrier(storage, node.b);
+    node.kind == |arena|::PROP_NODE_FLOAT_SCALARS && node.sub_kind <= |kinds|::FLOAT_CMP_NOT_LESS_OR_EQUAL && first.kind == FLOAT && same(first, second)
+        && (first.format as u16) == node.flags && valid_operand(storage, node.a) && valid_operand(storage, node.b)
+}
+
+public machine scalar_judgment(
+    storage: @|arena|::SymbolicPropArena,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u8 {
+    let first: Carrier = carrier(storage, left);
+    let second: Carrier = carrier(storage, right);
+    let compatible: bool8 = compatible_equality(first, second);
+    let left_entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, left);
+    let right_entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, right);
+    let numeric: bool8 = compatible && first.kind == INTEGER;
+    let outcome: u8 = match {
+        !compatible || !valid_operand(storage, left) || !valid_operand(storage, right) -> UNKNOWN,
+        left == right && kind == |arena|::PROP_NODE_EQUAL -> HOLDS,
+        numeric && left == right && kind == |arena|::PROP_NODE_LESS_OR_EQUAL -> HOLDS,
+        numeric && left == right && kind == |arena|::PROP_NODE_LESS_THAN -> REFUTED,
+        numeric -> compare_numbers(storage, number(storage, left), number(storage, right), kind),
+        compatible && kind == |arena|::PROP_NODE_EQUAL && left_entry.node.kind == |kinds|::SCALAR_KIND_BOOLEAN && right_entry.node.kind == |kinds|::SCALAR_KIND_BOOLEAN ->
+            decided(left_entry.node.flags == right_entry.node.flags),
+        _ -> UNKNOWN
+    };
+    outcome
+}
+
+public machine valid_math_operand(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32
+) -> bool8 {
+    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
+    let node: |arena|::MathTermNode = entry.node;
+    let result_value: bool8 = match {
+        !entry.found -> false,
+        node.kind == |kinds|::MATH_KIND_LITERAL -> math_number(storage, handle).valid,
+        node.kind == |kinds|::MATH_KIND_VALUE -> node.b != 0u32 && from_int_type(storage, node.a).valid,
+        node.kind == |kinds|::MATH_KIND_EMBED -> {
+            let source: Carrier = carrier(storage, node.a);
+            source.valid && source.kind == INTEGER && valid_operand(storage, node.a)
+        },
+        node.kind >= |kinds|::MATH_KIND_ADD && node.kind <= |kinds|::MATH_KIND_REMAINDER ->
+            node.a != 0u32 && node.b != 0u32 && node.a < handle && node.b < handle,
+        _ -> false
+    };
+    result_value
+}
+
+public machine closed(
+    storage: @|arena|::SymbolicPropArena,
+    proposition: u32
+) -> u8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, proposition);
+    let node: |arena|::PropositionNode = entry.node;
+    let scalar: bool8 = scalar_relation(node.kind);
+    let math: bool8 = math_relation(node.kind);
+    let outcome: u8 = match {
+        !entry.found -> UNKNOWN,
+        node.kind == |arena|::PROP_NODE_TRUTH -> HOLDS,
+        node.kind == |arena|::PROP_NODE_FALSEHOOD -> REFUTED,
+        scalar -> scalar_judgment(storage, node.kind, node.a, node.b),
+        math && node.a == node.b && valid_math_operand(storage, node.a) -> decided(node.kind != |arena|::PROP_NODE_MATH_LESS_THAN),
+        math -> compare_numbers(storage, math_number(storage, node.a), math_number(storage, node.b), node.kind),
+        _ -> UNKNOWN
+    };
+    outcome
+}

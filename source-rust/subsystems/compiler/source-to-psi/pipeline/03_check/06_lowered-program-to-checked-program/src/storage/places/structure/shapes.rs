@@ -84,19 +84,22 @@ impl<'a> Storage<'a> {
             | StructuralPlaceKind::ByteSequenceLiteral {
                 structural_type, ..
             } => Ok(structural_type),
-            StructuralPlaceKind::Parameter { position } => {
-                self.lowered
-                    .structural_parameters
-                    .get(usize::try_from(position).unwrap_or(usize::MAX))
-                    .filter(|parameter| parameter.position == position && parameter.place == root)
-                    .or_else(|| {
-                        self.lowered.structural_parameters.iter().find(|parameter| {
+            StructuralPlaceKind::Parameter { position } => self
+                .lowered
+                .structural_parameters
+                .get(usize::try_from(position).unwrap_or(usize::MAX))
+                .filter(|parameter| parameter.position == position && parameter.place == root)
+                .or_else(|| {
+                    let slot = self.plan.formal_slots.get((position, root.get()))?;
+                    self.lowered
+                        .structural_parameters
+                        .get(*slot)
+                        .filter(|parameter| {
                             parameter.position == position && parameter.place == root
                         })
-                    })
-                    .map(|parameter| parameter.structural_type)
-                    .ok_or_else(|| self.foreign(concerns, "a formal's place has no declaration"))
-            }
+                })
+                .map(|parameter| parameter.structural_type)
+                .ok_or_else(|| self.foreign(concerns, "a formal's place has no declaration")),
             StructuralPlaceKind::Result => match &self.lowered.result {
                 TerminalMachineResult::Structural(result) if result.place == root => {
                     Ok(result.structural_type)
@@ -126,6 +129,8 @@ impl<'a> Storage<'a> {
 
     pub(in crate::storage::places) fn field_shape(
         &self,
+        owner: StructuralTypeId,
+        case: Option<semantic_vocabulary::StructuralCaseId>,
         fields: &'a [StructuralFieldDeclaration],
         field: semantic_vocabulary::StructuralFieldId,
         concerns: Construct,
@@ -133,7 +138,13 @@ impl<'a> Storage<'a> {
         let declared = fields
             .get(index(field.get()))
             .filter(|declared| declared.id == field)
-            .or_else(|| fields.iter().find(|declared| declared.id == field))
+            .or_else(|| {
+                let slots = &self.plan.type_clauses.field_slots;
+                let key = (owner, case, field);
+                let position = slots.partition_point(|entry| entry.0 < key);
+                let &(_, slot) = slots.get(position).filter(|entry| entry.0 == key)?;
+                fields.get(slot).filter(|declared| declared.id == field)
+            })
             .ok_or_else(|| self.foreign(concerns, "a field is not of the type it projects"))?;
         match &declared.field_type {
             StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
@@ -496,23 +507,24 @@ impl<'a> Storage<'a> {
                 let Some(fields) = self.declaration(owner, concerns)?.shape.direct_fields() else {
                     return Err(self.foreign(concerns, "a field of storage that is no record"));
                 };
-                self.field_shape(fields, *field, concerns)?
+                self.field_shape(owner, None, fields, *field, concerns)?
             }
             (Shape::Typed(owner), Segment::Case(case)) => {
                 let Some(cases) = self.declaration(owner, concerns)?.shape.sum_cases() else {
                     return Err(self.foreign(concerns, "a case of storage that is no sum"));
                 };
-                Shape::Payload(
+                Shape::Payload((
+                    owner,
                     cases
                         .iter()
                         .find(|declared| declared.id == *case)
                         .ok_or_else(|| {
                             self.foreign(concerns, "a case is not of the sum it is applied to")
                         })?,
-                )
+                ))
             }
-            (Shape::Payload(case), Segment::Field(field)) => {
-                self.field_shape(&case.fields, *field, concerns)?
+            (Shape::Payload((owner, case)), Segment::Field(field)) => {
+                self.field_shape(owner, Some(case.id), &case.fields, *field, concerns)?
             }
             (Shape::Payload(_), Segment::Case(_)) => {
                 return Err(self.foreign(concerns, "a case beneath a case"));
@@ -911,7 +923,6 @@ impl<'a> Storage<'a> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }
@@ -953,11 +964,6 @@ impl<'a> Storage<'a> {
         }
         match &operation.kind {
             OperationKind::ScalarStructuralField {
-                source,
-                path,
-                field,
-            }
-            | OperationKind::BooleanStructuralField {
                 source,
                 path,
                 field,
@@ -1537,7 +1543,6 @@ impl<'a> Storage<'a> {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -1949,7 +1954,6 @@ impl<'a> Storage<'a> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }

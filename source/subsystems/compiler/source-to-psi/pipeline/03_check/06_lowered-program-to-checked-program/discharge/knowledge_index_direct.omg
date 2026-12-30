@@ -8,13 +8,19 @@
 // directly on `W1-1` `SymbolicPropArena` with growable `DynamicBuffer<T>` tables
 // (zero fixed capacity caps, ONE canonical `try_direct_proof`, fail-closed defaults).
 
-use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/propositions_arena.omg as pa;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+
+// Canonical `SymbolicPropArena` integer sign tags (0 = unsigned, 1 = signed)
+// matching Stage 05 (`wave_obligations/builder.omg`, `symbolic_contracts/scope.omg`)
+// and `W2-1B` (`proofs/known`, `proofs/search`).
+public const SYMBOLIC_INT_SIGN_UNSIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
+public const SYMBOLIC_INT_SIGN_SIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
 
 public const DIRECT_PROOF_NONE: u32 = 0u32;
 public const DIRECT_EMPTY_SLOT: u32 = 4294967295u32;
@@ -377,7 +383,7 @@ public machine scalar_term_type_row(
                                 row: |sa|::ScalarTypeRow {
                                     kind: |scalars|::SCALAR_TYPE_INTEGER,
                                     int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    int_sign: SYMBOLIC_INT_SIGN_UNSIGNED,
                                     float_format: 0u8,
                                     int_bits: bits,
                                     callable_contract_id: 0u64
@@ -2368,12 +2374,12 @@ machine check_integer_carrier_bound(
             let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, left.a);
             match val_ty.found && lit_ty.found && val_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER && val_ty.row.int_carrier == |scalars|::INT_CARRIER_FIXED
                     && lit_ty.row.carrier == |scalars|::INT_CARRIER_FIXED && val_ty.row.int_sign == lit_ty.row.sign && val_ty.row.int_bits == lit_ty.row.bits
-                    && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
+                    && lit_ty.row.sign <= SYMBOLIC_INT_SIGN_SIGNED && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
                 false -> false,
                 true -> {
                     let is_neg: bool8 = left.flags != 0u16;
                     let mag: u64 = scalar_int_magnitude(left);
-                    match lit_ty.row.sign == |int_carrier|::SIGN_UNSIGNED {
+                    match lit_ty.row.sign == SYMBOLIC_INT_SIGN_UNSIGNED {
                         true -> !is_neg && mag == 0u64,
                         false -> {
                             let shift_amt: u64 = (lit_ty.row.bits - 1u16) as u64;
@@ -2392,12 +2398,12 @@ machine check_integer_carrier_bound(
                     let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, right.a);
                     match val_ty.found && lit_ty.found && val_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER && val_ty.row.int_carrier == |scalars|::INT_CARRIER_FIXED
                             && lit_ty.row.carrier == |scalars|::INT_CARRIER_FIXED && val_ty.row.int_sign == lit_ty.row.sign && val_ty.row.int_bits == lit_ty.row.bits
-                            && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
+                            && lit_ty.row.sign <= SYMBOLIC_INT_SIGN_SIGNED && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
                         false -> false,
                         true -> {
                             let is_neg: bool8 = right.flags != 0u16;
                             let mag: u64 = scalar_int_magnitude(right);
-                            match lit_ty.row.sign == |int_carrier|::SIGN_UNSIGNED {
+                            match lit_ty.row.sign == SYMBOLIC_INT_SIGN_UNSIGNED {
                                 true -> {
                                     let max_u: u64 = match lit_ty.row.bits == 64u16 {
                                         true -> 18446744073709551615u64,
@@ -3783,7 +3789,7 @@ public machine extra_observation_axioms(
                                                     cold.row.secondary_id
                                                 );
                                                 match last_step.found && last_step.row.proj_kind == |st|::PROJ_ALIGNMENT && ty_lookup.found && ty_lookup.row.kind == |scalars|::SCALAR_TYPE_INTEGER
-                                                        && ty_lookup.row.int_sign == |int_carrier|::SIGN_UNSIGNED {
+                                                        && ty_lookup.row.int_sign == SYMBOLIC_INT_SIGN_UNSIGNED {
                                                     false -> true,
                                                     true -> {
                                                         let int_ty_id: u32 = |sa|::symbolic_arena_intern_int_type(

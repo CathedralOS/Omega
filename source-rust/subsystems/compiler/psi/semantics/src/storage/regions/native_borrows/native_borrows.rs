@@ -174,7 +174,6 @@ impl MachineAddressIndex {
                     | OperationKind::FloatResultPolicy { .. }
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

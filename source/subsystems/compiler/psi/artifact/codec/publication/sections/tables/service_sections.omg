@@ -557,9 +557,9 @@ machine write_callable_contracts(
                             true -> write_contract_proof_result(output_bytes, call_res_write.next_pos, row.scalar_param_count, row.result),
                             false -> call_res_write
                         };
-                        // Empty entry_claim_paths, result_claim_paths, result_reference_regions.
+                        // Empty entry_claim_paths and result_claim_paths.
                         let claims_write: |codec_bytes|::WriteResult = match proof_res_write.ok {
-                            true -> |publication_lists|::write_zero_u32s(output_bytes, proof_res_write.next_pos, 3u64),
+                            true -> |publication_lists|::write_zero_u32s(output_bytes, proof_res_write.next_pos, 2u64),
                             false -> proof_res_write
                         };
                         let proof_write: |codec_bytes|::WriteResult = match claims_write.ok {
@@ -901,7 +901,11 @@ machine write_boundary_machines(
                                                         |evidence|::write_contract_requires_list(
                                                             @mutable scratch.scalar_req_buf[..],
                                                             0u64,
-                                                            @input.contract_requires[srf..srf + source]
+                                                            @input.contract_requires[srf..srf + source],
+                                                            @mutable scratch.contract_require_pool[..],
+                                                            @mutable scratch.contract_require_starts[..],
+                                                            @mutable scratch.contract_require_lengths[..],
+                                                            @mutable scratch.contract_require_order[..]
                                                         ),
                                                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
                                                 };

@@ -206,9 +206,8 @@ public machine declaration_fields(
             let cases: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..row.payload_end], 1);
             match {
                 cases.status != |codec|::CODEC_OK || cases.value != row.case_count -> DeclarationFields { .. },
-                shape == |types|::TAG_SUM || shape == |types|::TAG_SUM_WITH_REQUIRES ->
-                    DeclarationFields { cases_start: reader.offset, case_count: cases.value, .. },
-                shape == |types|::TAG_MIXED || shape == |types|::TAG_TARGET_SUM || shape == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> {
+                shape == |types|::TAG_SUM -> DeclarationFields { cases_start: reader.offset, case_count: cases.value, .. },
+                shape == |types|::TAG_MIXED || shape == |types|::TAG_TARGET_SUM -> {
                     let cases_start: u64 = reader.offset;
                     // Only target sums carry a layout index before the common fields.
                     reader.offset = match shape == |types|::TAG_MIXED {
@@ -537,7 +536,6 @@ machine read_row(
         header == |types|::ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
         header == |types|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
         header == |types|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-        header == |types|::ERR_RECORD_WRAPPER_INNER -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         header != |types|::OK -> |codec|::CODEC_ERR_INVALID_TAG,
         (row.header.identity as u64) >= names.length || (row.header.declaration_identity as u64) >= names.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         !valid_custody(@row.header) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -557,9 +555,10 @@ machine read_row(
             row.payload_end = reader.offset;
             match {
                 status != |codec|::CODEC_OK -> status,
-                row.header.shape.declares_requires -> {
+                |types|::carries_requires_tail(row.header.shape.shape_tag) -> {
                     let tail: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(reader, bytes);
                     row.clause_count = tail.clause_count;
+                    row.header.shape.declares_requires = tail.clause_count > 0u64;
                     row.end = tail.end;
                     tail.status
                 },
@@ -581,8 +580,7 @@ machine valid_custody(
         header.owns_linear_claim && header.multiplicity != |tags|::MULTIPLICITY_LINEAR -> false,
         // A record wrapper has already been reduced to its storage tag.
         header.has_erased_lifetimes ->
-            |types|::is_record_storage_tag(tag) || tag == |types|::TAG_MIXED || tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES
-                || tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES,
+            |types|::is_record_storage_tag(tag) || tag == |types|::TAG_MIXED || tag == |types|::TAG_SUM || tag == |types|::TAG_TARGET_SUM,
         _ -> {
             match tag == |types|::TAG_BORROWING_OPAQUE {
                 true -> (header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !header.no_code_affine_cleanup),
@@ -605,18 +603,24 @@ machine payload(
         tag == |types|::TAG_RECORD_AUTHORED || tag == |types|::TAG_RECORD_ACCESS_VIEW || tag == |types|::TAG_RECORD_ACCESSOR ->
             authored_record(reader, bytes, row, names, type_ids),
         tag == |types|::TAG_RECORD_PACKED || tag == |types|::TAG_FINITE_FAMILY -> field_list(reader, bytes, row, names, type_ids),
-        tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES -> case_list(reader, bytes, row, names, type_ids),
+        tag == |types|::TAG_SUM -> case_list(reader, bytes, row, names, type_ids),
         tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes, row),
         tag == |types|::TAG_REFERENCE || tag == |types|::TAG_ELEMENT_VIEW -> reference(reader, bytes, row, tag == |types|::TAG_ELEMENT_VIEW),
-        tag == |types|::TAG_PRIMITIVE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
-        tag == |types|::TAG_PRIMITIVE_RESTRICTED -> {
+        tag == |types|::TAG_PRIMITIVE_SCALAR -> {
             let carrier: u8 = |places|::decode_scalar_type_wire(reader, bytes).status;
             match carrier == |codec|::CODEC_OK {
                 false -> carrier,
                 true -> {
-                    // Carrier agreement and evidence belong to semantic admission.
-                    mutable restriction: |fields|::FieldType;
-                    |fields|::decode_field_type(reader, bytes, @mutable restriction)
+                    let has_restriction: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                    match {
+                        has_restriction.status != |codec|::CODEC_OK -> has_restriction.status,
+                        has_restriction.value -> {
+                            // Carrier agreement and evidence belong to semantic admission.
+                            mutable restriction: |fields|::FieldType;
+                            |fields|::decode_field_type(reader, bytes, @mutable restriction)
+                        },
+                        _ -> has_restriction.status
+                    }
                 }
             }
         },
@@ -632,7 +636,7 @@ machine payload(
                 }
             }
         },
-        tag == |types|::TAG_MIXED || tag == |types|::TAG_RECORD_TARGET_LAYOUT || tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> {
+        tag == |types|::TAG_MIXED || tag == |types|::TAG_RECORD_TARGET_LAYOUT || tag == |types|::TAG_TARGET_SUM -> {
             let layout: u8 = match tag == |types|::TAG_MIXED {
                 true -> |codec|::CODEC_OK,
                 false -> |wire|::read_u32(reader, bytes).status
@@ -727,7 +731,7 @@ machine atomic_resident(
     let outcome: |places|::ScalarTypeWire = match field {
         |fields|::FieldType::Atomic { value } -> {
             match {
-                value.tag == |places|::SCALAR_BOOLEAN -> value,
+                |places|::boolean_width(value) == |places|::BOOLEAN_STORAGE_BITS -> value,
                 value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 128 -> value,
                 _ -> hardware_integer(value)
             }
@@ -872,7 +876,6 @@ machine scalar_footprint(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
     let outcome: u64 = match {
-        scalar.tag == |places|::SCALAR_BOOLEAN -> (8u64 << 16u64) | 1u64,
         scalar.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             let bits: u64 = scalar.width_bits as u64;
             let extent: u64 = match bits > 0 && bits <= 128 {
@@ -1031,7 +1034,7 @@ machine valid_extent(
         storage.tag == |types|::FIELD_STORAGE_FRAGMENTED -> footprint == STRUCTURAL_FIELD || valid_fragments(bytes, storage, descriptor >> 16u64, size),
         storage.tag == |types|::FIELD_STORAGE_REPEATED -> (footprint == STRUCTURAL_FIELD),
         storage.byte_offset > size -> false,
-        storage.tag == |types|::FIELD_STORAGE_SCALAR_STORED -> {
+        storage.tag == |types|::FIELD_STORAGE_SCALAR_PLAIN && storage.has_stored_scalar -> {
             let stored: u64 = scalar_footprint(storage.stored_scalar) & BYTE_FOOTPRINT_MASK;
             let stored_width: u64 = stored & WIDTH_MASK;
             stored_width != UNKNOWN_WIDTH && stored_width <= size - storage.byte_offset && (footprint <= WIDTH_MASK || footprint == stored)
@@ -1248,4 +1251,32 @@ machine read_cases(
         }
     };
     outcome
+}
+
+// A plain carrier ends with an explicit false restriction flag.
+// A missing flag, a restricted value or trailing bytes cannot supply it.
+public machine unrestricted_scalar(
+    bytes: @[u8],
+    row: @StructuralRow
+) -> |places|::ScalarTypeWire {
+    let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
+    let end: u64 = row.payload_end;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+    let result: |places|::ScalarTypeWire = match {
+        row.header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || end > bytes.length || reader.offset >= end -> absent,
+        _ -> {
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..end]);
+            match scalar.status == |codec|::CODEC_OK {
+                false -> absent,
+                true -> {
+                    let flag: |wire|::ReadBoolResult = |wire|::read_bool(@mutable reader, @bytes[..end]);
+                    match flag.status == |codec|::CODEC_OK && !flag.value && reader.offset == end {
+                        true -> scalar.value,
+                        false -> absent
+                    }
+                }
+            }
+        }
+    };
+    result
 }

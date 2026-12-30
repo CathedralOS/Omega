@@ -196,10 +196,6 @@ where
 
     fn encode_scalar_type(&mut self, scalar_type: ScalarType) -> bool {
         match scalar_type {
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
-                self.byte(0);
-                true
-            }
             ScalarType::BooleanBits(width) => {
                 self.byte(4);
                 self.hash_leaf(&width);
@@ -340,11 +336,15 @@ where
                 version,
                 root,
                 path,
+                width,
             } => {
                 self.byte(5);
                 self.hash_leaf(version);
                 self.hash_leaf(root);
-                self.encode_path(path)
+                self.encode_path(path) && {
+                    self.hash_leaf(width);
+                    true
+                }
             }
             ScalarTerm::IntegerField {
                 version,
@@ -1183,6 +1183,22 @@ mod tests {
             });
         module.identities = identities.build();
         module
+    }
+
+    #[test]
+    fn portable_propositions_keep_the_width_of_boolean_values() {
+        let module = TerminalModule::declarations();
+        let digest = |bits| {
+            let scalar = ScalarType::boolean_storage_type(bits).unwrap();
+            let value = ScalarTerm::value(semantic_vocabulary::ValueId::new(1).unwrap(), scalar);
+            portable_proposition_digest(
+                &module,
+                &Proposition::Equal(value, ScalarTerm::Boolean(true)),
+            )
+            .unwrap()
+        };
+        assert_ne!(digest(1), digest(8));
+        assert_ne!(digest(8), digest(13));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // Zero-copy Section 6 `PSIALN\0\0` rev 4 proof-ledger verifier, encoder,
 // lazy per-machine seal-span lookup, and canonical Build companion codec over
-// read-only OS `mmap` Format 330 stdlib `.psi` files.
+// read-only OS `mmap` Format 332 stdlib `.psi` files.
 //
 // Zero implicit caches: every artifact requires a non-zero live source digest,
 // matching compiler binary identity, exact 64-byte alignment padding, canonical
@@ -245,7 +245,7 @@ public machine verify_whole_file_blake3(
 }
 
 // Walks the canonical `PSIART\0\0` v4 envelope header without decompressing
-// any Format 330 semantic table and returns the exact byte offset where
+// any Format 332 semantic table and returns the exact byte offset where
 // Section 6 (`PSIALN\0\0`) begins, or 0 on malformed framing.
 public machine find_psiart_prefix_len(
     bytes: @[u8]

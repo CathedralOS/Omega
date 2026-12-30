@@ -43,7 +43,7 @@ public const TARGET_CALLEE_BOUNDARY: u8 = 1u8;
 public const TARGET_CALLEE_SELECTED: u8 = 2u8;
 
 // Scalar type tag for callable values in `ValueRow.scalar_type`.
-public const SCALAR_TYPE_TAG_CALLABLE: u8 = 4u8;
+public const SCALAR_TYPE_TAG_CALLABLE: u8 = |lp_val|::SCALAR_TYPE_CALLABLE;
 
 // Boundary completion kinds.
 public const COMPLETION_NORMAL_RETURN: u8 = 0u8;

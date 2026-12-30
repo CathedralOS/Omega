@@ -199,7 +199,7 @@ impl CheckedProgram {
     }
 
     /// Moves the checked module directly into publication, streaming portable
-    /// publications straight into canonical Format 330 wire bytes so unpacked
+    /// publications straight into canonical Format 332 wire bytes so unpacked
     /// `TerminalModule` bodies can be released on export. Deployment keeps the
     /// checked module for native compilation. When
     /// `compact_remainder` is true on a portable `Program`, also drops heavy

@@ -525,11 +525,13 @@ fn bounded_structural_fingerprint(root: FingerprintItem<'_>) -> u64 {
                         version,
                         root,
                         path,
+                        width,
                     } => {
                         mix_u8(&mut hash, 8);
                         mix_content_version(&mut hash, *version);
                         mix_u64(&mut hash, root.get());
                         mix_u64(&mut hash, path.len() as u64);
+                        mix_u64(&mut hash, u64::from(width.bits()));
                     }
                     ScalarTerm::IntegerField {
                         version,

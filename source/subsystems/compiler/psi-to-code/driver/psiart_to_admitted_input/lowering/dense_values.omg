@@ -745,10 +745,10 @@ machine operands(
             let local: bool8 = |body|::local_record_operation(operation.kind) == true;
             let extended_place_left: bool8 = |body|::is_extended_structural_operation(operation.kind) == true;
             let use_left: bool8 = !local && !extended_place_left && operation.left != 0;
-            let use_right: bool8 = ((!local && !extended_place_left) || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
-                || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE
-                || |body|::is_borrow_at_operation(operation.kind) || |body|::is_atomic_access(operation.kind)) && operation.right != 0;
-            let use_constant_value: bool8 = operation.kind == |body|::OP_BORROW_AT_BOUNDED_SLICE && operation.constant != 0;
+            let use_right: bool8 = ((!local && !extended_place_left) || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
+                && operation.projected) || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE || |body|::is_borrow_at_operation(operation.kind)
+                || |body|::is_atomic_access(operation.kind)) && operation.right != 0;
+            let use_constant_value: bool8 = (operation.kind == |body|::OP_BORROW_AT && operation.has_element_count) && operation.constant != 0;
             let left: u64 = match use_left {
                 true -> lookup(map, slots, operation.left),
                 false -> operation.left

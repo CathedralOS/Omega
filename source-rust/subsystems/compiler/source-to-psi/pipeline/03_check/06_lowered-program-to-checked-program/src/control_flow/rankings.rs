@@ -156,9 +156,16 @@ impl Plan {
         storage: &Storage<'source>,
         references: &mut DescriptorAnalysis<'source>,
         module: &terminal_psi::TerminalModule,
+        slots: &terminal_semantics::MachineSlots,
     ) -> Checked<std::sync::Arc<Bindings>> {
+        let machine_at = |id| {
+            slots
+                .slot(id)
+                .and_then(|slot| module.machines.get(slot))
+                .filter(|body| body.id == id)
+        };
         if self.verify_sync_retry {
-            let machine = module.machine(self.bindings.machine).ok_or_else(|| {
+            let machine = machine_at(self.bindings.machine).ok_or_else(|| {
                 foreign(
                     self.bindings.machine,
                     "synchronization retry machine is outside the module",
@@ -184,11 +191,7 @@ impl Plan {
                     "ranking observation cannot call its own machine",
                 ));
             }
-            let target = usize::try_from(callee.get() - 1)
-                .ok()
-                .and_then(|slot| module.machines.get(slot))
-                .filter(|machine| machine.id == callee)
-                .or_else(|| module.machines.iter().find(|machine| machine.id == callee));
+            let target = machine_at(callee);
             let Some(target) = target else {
                 return Err(foreign(
                     self.bindings.machine,
@@ -1642,7 +1645,6 @@ impl Normalize<'_> {
                             | OperationKind::IeeeFloatCompare { .. }
                             | OperationKind::ScalarRepresentationView { .. }
                             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | OperationKind::BooleanStructuralField { .. }
                             | OperationKind::ScalarStructuralField { .. }
                             | OperationKind::BooleanNot { .. }
                             | OperationKind::BooleanEqual { .. }
@@ -1796,7 +1798,6 @@ impl Normalize<'_> {
                             | OperationKind::IeeeFloatCompare { .. }
                             | OperationKind::ScalarRepresentationView { .. }
                             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | OperationKind::BooleanStructuralField { .. }
                             | OperationKind::ScalarStructuralField { .. }
                             | OperationKind::BooleanNot { .. }
                             | OperationKind::BooleanEqual { .. }
@@ -2191,7 +2192,6 @@ impl Normalize<'_> {
                     | OperationKind::FloatResultPolicy { .. }
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

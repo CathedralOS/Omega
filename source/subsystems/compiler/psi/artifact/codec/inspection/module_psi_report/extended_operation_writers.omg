@@ -4,7 +4,7 @@
 // - Atomics (93, 131, 119) with canonical `OnceCustody` validation
 // - Register/GDT/TSS/Segment/FxState (121, 126, 133-137, 154) with service-authority checks
 // - Activation claims (127-130), CallMachine (139), SelectMachine (138), Address/Layout/Borrow/Upgrade
-// - Byte-sequence and element-view ops (58-60, 81, 86, 92, 95-97, 100, 104-106, 112, 144)
+// - Byte-sequence and element-view ops (58-60, 86, 95-97, 100, 104-106, 112, 144, 160)
 // Fails closed on retired, unassigned, or unknown operation and sub-operation tags.
 
 use inspection/module_psi_report/format_primitives.omg;
@@ -679,17 +679,9 @@ machine write_atomic_access_op(
     cursor: @mutable |format_primitives|::ReportCursor,
     output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    has_resident_obligation: bool8
+    bytes: @[u8]
 ) {
-    let resident_obl: |wire|::ReadU64Result = match has_resident_obligation {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
-    };
-    let place: |wire|::ReadU64Result = match resident_obl.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: resident_obl.status, value: 0u64 }
-    };
+    let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match place.status == |codec|::CODEC_OK {
         false -> {
             cursor.ok = false;
@@ -817,9 +809,24 @@ machine write_atomic_access_op(
                             cursor.ok = false;
                         }
                     };
-                    |format_primitives|::write_slice(cursor, output_bytes, ", resident_obligation: ");
-                    |term_w|::write_optional_obligation_debug(cursor, output_bytes, has_resident_obligation, resident_obl.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
+                    let resident_obl: |wire|::ReadOptIdResult = match cursor.ok {
+                        true -> |wire|::read_optional_id(reader, bytes),
+                        false -> |wire|::ReadOptIdResult {
+                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                present: false,
+                                value: 0u64
+                            }
+                    };
+                    match resident_obl.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |format_primitives|::write_slice(cursor, output_bytes, ", resident_obligation: ");
+                            |term_w|::write_optional_obligation_debug(cursor, output_bytes, resident_obl.present, resident_obl.value);
+                            |format_primitives|::write_slice(cursor, output_bytes, " }");
+                        }
+                    };
                 }
             }
         }
@@ -858,13 +865,9 @@ machine write_register_access_op(
     cursor: @mutable |format_primitives|::ReportCursor,
     output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    has_service: bool8
+    bytes: @[u8]
 ) {
-    let service_result: |wire|::ReadU64Result = match has_service {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
-    };
+    let service_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
     let catalog_result: |wire|::ReadU16Result = match service_result.status == |codec|::CODEC_OK {
         true -> |wire|::read_u16(reader, bytes),
         false -> |wire|::ReadU16Result { status: service_result.status, value: 0u16 }
@@ -874,10 +877,11 @@ machine write_register_access_op(
             cursor.ok = false;
         },
         true -> {
+            let has_service: bool8 = service_result.present;
             let catalog_tag: u16 = catalog_result.value;
             let service_presence_rule: u8 = match {
                 catalog_tag == 9u16 || catalog_tag == 0x303u16 -> 0u8,
-                catalog_tag >= 0x500u16 && catalog_tag <= 0x508u16 -> 0u8,
+                catalog_tag >= 0x500u16 && catalog_tag <= 0x509u16 -> 0u8,
                 catalog_tag <= 13u16 -> 1u8,
                 catalog_tag >= 0x100u16 && catalog_tag <= 0x10du16 && system_register_writable((catalog_tag & 0xffu16) as u8) -> 1u8,
                 catalog_tag >= 0x200u16 && catalog_tag <= 0x205u16 -> 1u8,
@@ -1031,61 +1035,26 @@ machine write_element_view_read_op(
     cursor: @mutable |format_primitives|::ReportCursor,
     output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    projected_element: bool8
+    bytes: @[u8]
 ) {
-    let raw_place: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-    match raw_place.status == |codec|::CODEC_OK {
+    let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let access: |wire|::ReadU8Result = |scan|::read_access_wire(reader, bytes);
+    match place.status == |codec|::CODEC_OK && access.status == |codec|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW {
         false -> {
             cursor.ok = false;
         },
         true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "ElementViewRead { source: ");
-            match raw_place.value != 0u64 {
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "StructuralArgument { place: PlaceId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, raw_place.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), path: [], access: SharedBorrow }");
-                },
-                false -> {
-                    let argument_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    match argument_count.status == |codec|::CODEC_OK && argument_count.value == 1u32 {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                            let access: |wire|::ReadU8Result = match place.status == |codec|::CODEC_OK {
-                                true -> |scan|::read_access_wire(reader, bytes),
-                                false -> |wire|::ReadU8Result { status: place.status, value: 0u8 }
-                            };
-                            match access.status == |codec|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW {
-                                false -> {
-                                    cursor.ok = false;
-                                },
-                                true -> {
-                                    |format_primitives|::write_slice(cursor, output_bytes, "StructuralArgument { place: PlaceId(");
-                                    |format_primitives|::write_u64(cursor, output_bytes, place.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-                                    |term_w|::write_nonempty_structural_path_debug(cursor, output_bytes, reader, bytes);
-                                    |format_primitives|::write_slice(cursor, output_bytes, ", access: SharedBorrow }");
-                                }
-                            }
-                        }
-                    }
-                }
-            };
+            |format_primitives|::write_slice(cursor, output_bytes, "ElementViewRead { source: StructuralArgument { place: PlaceId(");
+            |format_primitives|::write_u64(cursor, output_bytes, place.value);
+            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+            |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+            |format_primitives|::write_slice(cursor, output_bytes, ", access: SharedBorrow }");
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", index: ValueId(");
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", length: ValueId(");
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
-            match projected_element {
-                false -> |format_primitives|::write_slice(cursor, output_bytes, ", path: [] }"),
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", path: ");
-                    |term_w|::write_nonempty_structural_path_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            }
+            |format_primitives|::write_slice(cursor, output_bytes, ", path: ");
+            |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         }
     };
 }
@@ -1094,8 +1063,7 @@ machine write_byte_view_field_store(
     cursor: @mutable |format_primitives|::ReportCursor,
     output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    has_obligation: bool8
+    bytes: @[u8]
 ) {
     |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "StructuralByteViewFieldStore { destination: PlaceId(");
     |format_primitives|::write_slice(cursor, output_bytes, ", path: ");
@@ -1119,15 +1087,24 @@ machine write_byte_view_field_store(
                 }
             };
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", source: PlaceId(");
-            |format_primitives|::write_slice(cursor, output_bytes, ", predicate_obligation: ");
-            match has_obligation {
-                false -> |format_primitives|::write_slice(cursor, output_bytes, "None"),
+            let obl: |wire|::ReadOptIdResult = match cursor.ok {
+                true -> |wire|::read_optional_id(reader, bytes),
+                false -> |wire|::ReadOptIdResult {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        present: false,
+                        value: 0u64
+                    }
+            };
+            match obl.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
                 true -> {
-                    |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "Some(ObligationId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ")");
+                    |format_primitives|::write_slice(cursor, output_bytes, ", predicate_obligation: ");
+                    |term_w|::write_optional_obligation_debug(cursor, output_bytes, obl.present, obl.value);
+                    |format_primitives|::write_slice(cursor, output_bytes, " }");
                 }
             };
-            |format_primitives|::write_slice(cursor, output_bytes, " }");
         }
     };
 }
@@ -1136,19 +1113,27 @@ machine write_scalar_representation_view(
     cursor: @mutable |format_primitives|::ReportCursor,
     output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    has_obligation: bool8
+    bytes: @[u8]
 ) {
     |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "ScalarRepresentationView { operand: ValueId(");
-    |format_primitives|::write_slice(cursor, output_bytes, ", landing_obligation: ");
-    match has_obligation {
-        false -> |format_primitives|::write_slice(cursor, output_bytes, "None"),
+    let obl: |wire|::ReadOptIdResult = match cursor.ok {
+        true -> |wire|::read_optional_id(reader, bytes),
+        false -> |wire|::ReadOptIdResult {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                present: false,
+                value: 0u64
+            }
+    };
+    match obl.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
         true -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "Some(ObligationId(");
-            |format_primitives|::write_slice(cursor, output_bytes, ")");
+            |format_primitives|::write_slice(cursor, output_bytes, ", landing_obligation: ");
+            |term_w|::write_optional_obligation_debug(cursor, output_bytes, obl.present, obl.value);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         }
     };
-    |format_primitives|::write_slice(cursor, output_bytes, " }");
 }
 
 machine write_extended_op_kind(
@@ -1227,7 +1212,7 @@ machine write_extended_op_kind(
                 }
             }
         },
-        81u8 -> write_element_view_read_op(cursor, output_bytes, reader, bytes, false),
+        160u8 -> write_element_view_read_op(cursor, output_bytes, reader, bytes),
         86u8 -> {
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "StructuralByteSequenceFieldRead { source: PlaceId(");
             |format_primitives|::write_slice(cursor, output_bytes, ", path: ");
@@ -1238,8 +1223,7 @@ machine write_extended_op_kind(
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        92u8 -> write_element_view_read_op(cursor, output_bytes, reader, bytes, true),
-        93u8 -> write_atomic_access_op(cursor, output_bytes, reader, bytes, false),
+        93u8 -> write_atomic_access_op(cursor, output_bytes, reader, bytes),
         95u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "EstablishByteSequenceConcatenation { left: ");
             write_byte_sequence_operand_debug(cursor, output_bytes, reader, bytes);
@@ -1286,10 +1270,8 @@ machine write_extended_op_kind(
                 }
             }
         },
-        100u8 -> write_byte_view_field_store(cursor, output_bytes, reader, bytes, false),
-        106u8 -> write_byte_view_field_store(cursor, output_bytes, reader, bytes, true),
-        101u8 -> write_scalar_representation_view(cursor, output_bytes, reader, bytes, false),
-        102u8 -> write_scalar_representation_view(cursor, output_bytes, reader, bytes, true),
+        100u8 -> write_byte_view_field_store(cursor, output_bytes, reader, bytes),
+        101u8 -> write_scalar_representation_view(cursor, output_bytes, reader, bytes),
         104u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "ByteSequencePredicate { operand: ");
             write_byte_sequence_operand_debug(cursor, output_bytes, reader, bytes);
@@ -1364,7 +1346,7 @@ machine write_extended_op_kind(
                 }
             }
         },
-        121u8 -> write_register_access_op(cursor, output_bytes, reader, bytes, true),
+        121u8 -> write_register_access_op(cursor, output_bytes, reader, bytes),
         122u8 -> {
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "EstablishNativeCodeLayout { machine: MachineId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
@@ -1391,7 +1373,6 @@ machine write_extended_op_kind(
                 }
             }
         },
-        126u8 -> write_register_access_op(cursor, output_bytes, reader, bytes, false),
         127u8 -> {
             |term_w|::write_u64_field(cursor, output_bytes, reader, bytes, "EstablishActivationClaim { bound: ");
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", committed: ValueId(");
@@ -1427,7 +1408,6 @@ machine write_extended_op_kind(
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", rejected_case: StructuralCaseId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        131u8 -> write_atomic_access_op(cursor, output_bytes, reader, bytes, true),
         132u8 -> {
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "ReadScalarApplication { application: ScalarApplicationId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
@@ -1596,7 +1576,30 @@ machine write_extended_op_kind(
         },
         145u8 -> {
             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "BorrowAt { address: ValueId(");
-            |format_primitives|::write_slice(cursor, output_bytes, ", element_count: None }");
+            let count: |wire|::ReadOptIdResult = match cursor.ok {
+                true -> |wire|::read_optional_id(reader, bytes),
+                false -> |wire|::ReadOptIdResult {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        present: false,
+                        value: 0u64
+                    }
+            };
+            match count.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, ", element_count: ");
+                    match count.present {
+                        false -> |format_primitives|::write_slice(cursor, output_bytes, "None }"),
+                        true -> {
+                            |format_primitives|::write_slice(cursor, output_bytes, "Some(ValueId(");
+                            |format_primitives|::write_u64(cursor, output_bytes, count.value);
+                            |format_primitives|::write_slice(cursor, output_bytes, ")) }");
+                        }
+                    };
+                }
+            };
         },
         146u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "UpgradeMutability { source: ");
@@ -1682,17 +1685,12 @@ machine write_extended_op_kind(
             |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        158u8 -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "BorrowAt { address: ValueId(");
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", element_count: Some(ValueId(");
-            |format_primitives|::write_slice(cursor, output_bytes, ") }");
-        },
         159u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "CpuSupports { feature: ");
             |term_w|::write_cpu_feature_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        // Retired (51, 55-57, 61, 63, 67, 73, 74, 76, 80, 82, 87), unassigned, and unknown tags fail closed.
+        // Retired (51, 55-57, 61, 63, 67, 73, 74, 76, 80-82, 87, 92), unassigned, and unknown tags fail closed.
         _ -> {
             cursor.ok = false;
         }

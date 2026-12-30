@@ -49,7 +49,11 @@ fn format_type_argument(context: &SideTableContext<'_>, raw: u32) -> String {
             let bits = row.data_second;
             format!("{}{}", if signed { "i" } else { "u" }, bits)
         }
-        TypeKind::Bool => "bool".to_string(),
+        TypeKind::Bool => context
+            .typed
+            .type_pool
+            .scalar_name(id)
+            .unwrap_or_else(|| "_".to_string()),
         TypeKind::Str => "str".to_string(),
         TypeKind::Unit => "()".to_string(),
         TypeKind::Data => context

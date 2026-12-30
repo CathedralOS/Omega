@@ -1053,6 +1053,8 @@ machine push_sub_phi_arms(
     row: |lowered_program|::LoweredMachine,
     carrier: u32,
     pid: u64,
+    join: u64,
+    require_all: bool8,
     edge: u64,
     end: u64,
     stack: @mutable [SubPhiWork; 16],
@@ -1073,18 +1075,18 @@ machine push_sub_phi_arms(
             let slot: u64 = (row.block_start as u64) +| source;
             match {
                 source >= (row.block_count as u64) || source >= workspace.normal_exit.length || slot >= program.blocks.length -> 0u64,
-                !|check_workspace|::normal_exit_at(workspace, source) ->
-                    push_sub_phi_arms(program, workspace, row, carrier, pid, edge + 1u64, end, stack, count, pushed_any),
+                !require_all && !|check_workspace|::normal_exit_at(workspace, source) ->
+                    push_sub_phi_arms(program, workspace, row, carrier, pid, join, require_all, edge + 1u64, end, stack, count, pushed_any),
                 _ -> {
                     let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
                     let value_id: u64 = jump.term_val_a as u64;
-                    match jump.terminator_kind != |lowered_program|::TERM_JUMP || value_id == 0u64 || value_id >= pid || value_id > program.insts.length
-                            || value_id >(program.inst_count as u64) || |lowered_program|::insts_at(program, value_id - 1u64).type_id != carrier
+                    match jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != join || value_id == 0u64 || value_id >= pid
+                            || value_id > program.insts.length || value_id >(program.inst_count as u64) || |lowered_program|::insts_at(program, value_id - 1u64).type_id != carrier
                             || count >= stack.length {
                         true -> 0u64,
                         false -> {
                             stack[count] = SubPhiWork { val: jump.term_val_a, block: source, has_block: true };
-                            push_sub_phi_arms(program, workspace, row, carrier, pid, edge + 1u64, end, stack, count + 1u64, true)
+                            push_sub_phi_arms(program, workspace, row, carrier, pid, join, require_all, edge + 1u64, end, stack, count + 1u64, true)
                         }
                     }
                 }
@@ -1100,6 +1102,7 @@ machine expand_sub_phi(
     row: |lowered_program|::LoweredMachine,
     carrier: u32,
     init_id: u64,
+    require_all: bool8,
     stack: @mutable [SubPhiWork; 16],
     top_slot: u64
 ) -> u64
@@ -1123,7 +1126,7 @@ machine expand_sub_phi(
                     let end: u64 = |check_workspace|::pred_offsets_at(workspace, tag);
                     match start >= end || end > workspace.pred_sources.length {
                         true -> 0u64,
-                        false -> push_sub_phi_arms(program, workspace, row, carrier, init_id, start, end, stack, top_slot, false)
+                        false -> push_sub_phi_arms(program, workspace, row, carrier, init_id, join, require_all, start, end, stack, top_slot, false)
                     }
                 }
             }
@@ -1167,7 +1170,59 @@ machine arm_dominator_proves_le(
     outcome
 }
 
-machine block_param_at_most_upper(
+// Keep the other operand fixed while expanding a join on either side of <=.
+data JoinOrder [copy] {
+    case AtMost(upper_raw: u32, upper_init: u32, upper_local: u32, upper_subject: Subject);
+    case AtLeast(lower: u32, owner: u32);
+}
+
+machine incoming_at_least_lower(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    owner: u32,
+    carrier: u32,
+    lower: u32,
+    incoming: u32,
+    predecessor: u64,
+    branches: @[|bounds|::Branch],
+    history: @|projection|::History
+) -> bool8 {
+    let source: u32 = |bounds|::unique_immutable_init(program, incoming);
+    let index: u64 = source as u64;
+    let outcome: bool8 = match index == 0u64 || index > program.insts.length || source > program.inst_count || |lowered_program|::insts_at(
+            program,
+            index - 1u64
+        ).type_id != carrier || predecessor >= workspace.dominators.length {
+        true -> false,
+        false -> {
+            let start: Subject = subject(program, facts, |bounds|::unique_immutable_init(program, lower), |bounds|::stable_local(program, lower));
+            let stop: Subject = subject(program, facts, source, |bounds|::stable_local(program, incoming));
+            let arm: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, predecessor);
+            matches_scalar_upper(program, lower, incoming, source, |bounds|::stable_local(program, incoming)) || |collection_bounds|::exact_sum_contains(
+                program,
+                facts,
+                verdict,
+                carrier,
+                source,
+                lower
+            ) || !|order_proof|::typed_entry_order(program, owner, carrier, start.local, start.length, stop.local, stop.length).greater || |guards|::values_ordered_in_guards(
+                program,
+                facts,
+                owner,
+                carrier,
+                lower,
+                false,
+                incoming,
+                false
+            ) || scan_structural_le_branches(program, facts, verdict, history, carrier, lower, incoming, branches, @arm, 0u64)
+        }
+    };
+    outcome
+}
+
+machine block_param_order(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -1175,10 +1230,7 @@ machine block_param_at_most_upper(
     machine_idx: u32,
     carrier: u32,
     param_val: u32,
-    upper_raw: u32,
-    upper_init: u32,
-    upper_local: u32,
-    upper_subject: Subject,
+    bound: JoinOrder,
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators,
     history: @|projection|::History
@@ -1202,10 +1254,7 @@ machine block_param_at_most_upper(
                 verdict,
                 |lowered_program|::machines_at(program, owner),
                 carrier,
-                upper_raw,
-                upper_init,
-                upper_local,
-                upper_subject,
+                bound,
                 branches,
                 dominators,
                 history,
@@ -1224,10 +1273,7 @@ machine block_param_at_most_upper(
         verdict: @|checks|::CheckedProgramVerdict,
         row: |lowered_program|::LoweredMachine,
         carrier: u32,
-        upper_raw: u32,
-        upper_init: u32,
-        upper_local: u32,
-        upper_subject: Subject,
+        bound: JoinOrder,
         branches: @[|bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
         history: @|projection|::History,
@@ -1245,78 +1291,60 @@ machine block_param_at_most_upper(
                 let top_slot: u64 = count - 1u64;
                 let item: SubPhiWork = stack[top_slot];
                 let current: u32 = item.val;
-                let arm_ok: bool8 = direct_value_at_most_upper(
-                    program,
-                    facts,
-                    verdict,
-                    carrier,
-                    current,
-                    upper_raw,
-                    upper_init,
-                    upper_local,
-                    upper_subject,
-                    branches,
-                    dominators,
-                    history
-                ) || (item.has_block && arm_dominator_proves_le(
-                    program,
-                    facts,
-                    workspace,
-                    verdict,
-                    carrier,
-                    current,
-                    item.block,
-                    upper_raw,
-                    upper_init,
-                    upper_local,
-                    upper_subject,
-                    branches,
-                    history
-                ));
-                match arm_ok {
-                    true ->
-                        drain(
+                let arm_ok: bool8 = match bound {
+                    JoinOrder::AtMost { upper_raw, upper_init, upper_local, upper_subject } ->
+                        direct_value_at_most_upper(
                             program,
                             facts,
-                            workspace,
                             verdict,
-                            row,
                             carrier,
+                            current,
                             upper_raw,
                             upper_init,
                             upper_local,
                             upper_subject,
                             branches,
                             dominators,
-                            history,
-                            stack,
-                            top_slot,
-                            budget - 1u64
-                        ),
+                            history
+                        ) || (item.has_block && arm_dominator_proves_le(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            carrier,
+                            current,
+                            item.block,
+                            upper_raw,
+                            upper_init,
+                            upper_local,
+                            upper_subject,
+                            branches,
+                            history
+                        )),
+                    JoinOrder::AtLeast { lower, owner } ->
+                        item.has_block && incoming_at_least_lower(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            owner,
+                            carrier,
+                            lower,
+                            current,
+                            item.block,
+                            branches,
+                            history
+                        )
+                };
+                match arm_ok {
+                    true -> drain(program, facts, workspace, verdict, row, carrier, bound, branches, dominators, history, stack, top_slot, budget - 1u64),
                     false -> {
                         let init_id: u64 = |bounds|::unique_immutable_init(program, current) as u64;
-                        let next_count: u64 = expand_sub_phi(program, workspace, row, carrier, init_id, stack, top_slot);
+                        let next_count: u64 = expand_sub_phi(program, workspace, row, carrier, init_id, bound in JoinOrder::AtLeast, stack, top_slot);
                         match next_count > top_slot && next_count <= stack.length {
                             false -> false,
                             true ->
-                                drain(
-                                    program,
-                                    facts,
-                                    workspace,
-                                    verdict,
-                                    row,
-                                    carrier,
-                                    upper_raw,
-                                    upper_init,
-                                    upper_local,
-                                    upper_subject,
-                                    branches,
-                                    dominators,
-                                    history,
-                                    stack,
-                                    next_count,
-                                    budget - 1u64
-                                )
+                                drain(program, facts, workspace, verdict, row, carrier, bound, branches, dominators, history, stack, next_count, budget - 1u64)
                         }
                     }
                 }
@@ -1327,8 +1355,7 @@ machine block_param_at_most_upper(
 }
 
 // Prove unsigned `value <= upper` from zero constants, exact identity, callee
-// `ensures result <= param` postconditions, or `OP_BLOCK_PARAM` joins whose
-// every incoming jump value satisfies `<= upper`.
+// postconditions, or an order that holds on every arm of either operand.
 machine value_at_most_upper(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1363,7 +1390,7 @@ machine value_at_most_upper(
         true -> true,
         false -> {
             let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, value);
-            block_param_at_most_upper(
+            block_param_order(
                 program,
                 facts,
                 workspace,
@@ -1371,14 +1398,32 @@ machine value_at_most_upper(
                 machine_idx,
                 carrier,
                 immutable_initializer,
-                upper_raw,
-                upper_init,
-                upper_local,
-                upper_subject,
+                JoinOrder::AtMost {
+                    upper_raw: upper_raw,
+                    upper_init: upper_init,
+                    upper_local: upper_local,
+                    upper_subject: upper_subject
+                },
                 branches,
                 dominators,
                 history
-            )
+            ) || (value != 0u32 && value <= program.inst_count && (value as u64) <= program.insts.length && |lowered_program|::insts_at(
+                program,
+                (value as u64) - 1u64
+            ).type_id == carrier && |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, carrier) == 0u32
+                && block_param_order(
+                program,
+                facts,
+                workspace,
+                verdict,
+                machine_idx,
+                carrier,
+                upper_init,
+                JoinOrder::AtLeast { lower: value, owner: machine_idx },
+                branches,
+                dominators,
+                history
+            ))
         }
     };
     outcome

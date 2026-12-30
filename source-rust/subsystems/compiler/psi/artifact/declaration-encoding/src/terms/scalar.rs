@@ -239,31 +239,64 @@ fn decode_integer_leaf(reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError
 }
 
 #[inline]
+fn encode_content_place_version(
+    writer: &mut Writer,
+    version: semantic_vocabulary::ContentPlaceVersion,
+) {
+    writer.u8(match version {
+        semantic_vocabulary::ContentPlaceVersion::Entry => 1,
+        semantic_vocabulary::ContentPlaceVersion::Current => 2,
+    });
+}
+
+#[inline]
+fn decode_content_place_version(
+    reader: &mut Reader<'_>,
+) -> Result<semantic_vocabulary::ContentPlaceVersion, CodecError> {
+    match reader.u8()? {
+        1 => Ok(semantic_vocabulary::ContentPlaceVersion::Entry),
+        2 => Ok(semantic_vocabulary::ContentPlaceVersion::Current),
+        tag => Err(CodecError::InvalidTag("ContentPlaceVersion", tag)),
+    }
+}
+
+#[inline]
+fn encode_boolean_width(writer: &mut Writer, width: semantic_vocabulary::BooleanWidth) {
+    writer.u16(width.bits());
+}
+
+#[inline]
+fn decode_boolean_width(
+    reader: &mut Reader<'_>,
+) -> Result<semantic_vocabulary::BooleanWidth, CodecError> {
+    let bits = reader.u16()?;
+    semantic_vocabulary::BooleanWidth::new(u64::from(bits)).ok_or(
+        CodecError::MalformedStructuralFoundation("invalid boolean width"),
+    )
+}
+
+#[inline]
 fn decode_scalar_leaf_with_tag(tag: u8, reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError> {
     match tag {
         1 => decode_value_leaf(reader),
         2 => Ok(ScalarTerm::boolean(reader.boolean()?)),
         3 => decode_integer_leaf(reader),
-        34 | 42 => {
+        34 => {
+            let version = decode_content_place_version(reader)?;
             let (root, path) = decode_canonical_structural_field(reader)?;
+            let width = decode_boolean_width(reader)?;
             Ok(ScalarTerm::BooleanField {
-                version: if tag == 34 {
-                    semantic_vocabulary::ContentPlaceVersion::Current
-                } else {
-                    semantic_vocabulary::ContentPlaceVersion::Entry
-                },
+                version,
                 root,
                 path,
+                width,
             })
         }
-        35 | 43 => {
+        35 => {
+            let version = decode_content_place_version(reader)?;
             let (root, path) = decode_canonical_structural_field(reader)?;
             Ok(ScalarTerm::IntegerField {
-                version: if tag == 35 {
-                    semantic_vocabulary::ContentPlaceVersion::Current
-                } else {
-                    semantic_vocabulary::ContentPlaceVersion::Entry
-                },
+                version,
                 root,
                 path,
                 scalar_type: decode_integer_type(reader)?,
@@ -342,7 +375,7 @@ fn decode_scalar_term_multi_in(
 ) -> Result<ScalarTerm, CodecError> {
     if count == 2
         && let Some(&[first_tag]) = reader.peek_chunk::<1>()
-        && matches!(first_tag, 1 | 2 | 3 | 34 | 35 | 36 | 41 | 42 | 43)
+        && matches!(first_tag, 1 | 2 | 3 | 34 | 35 | 36 | 41)
     {
         reader.skip(1);
         let first = decode_scalar_leaf_with_tag(first_tag, reader)?;
@@ -361,12 +394,12 @@ fn decode_scalar_term_multi_in(
     }
     if count == 3
         && let Some(&[first_tag]) = reader.peek_chunk::<1>()
-        && matches!(first_tag, 1 | 2 | 3 | 34 | 35 | 36 | 41 | 42 | 43)
+        && matches!(first_tag, 1 | 2 | 3 | 34 | 35 | 36 | 41)
     {
         reader.skip(1);
         let first = decode_scalar_leaf_with_tag(first_tag, reader)?;
         if let Some(&[second_tag]) = reader.peek_chunk::<1>()
-            && matches!(second_tag, 1 | 2 | 3 | 34 | 35 | 36 | 41 | 42 | 43)
+            && matches!(second_tag, 1 | 2 | 3 | 34 | 35 | 36 | 41)
         {
             reader.skip(1);
             let second = decode_scalar_leaf_with_tag(second_tag, reader)?;
@@ -514,10 +547,9 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
                     "an erased declaration application needs its checked signature for publication",
                 ));
             }
-            // @Volatile: Tag 42 is shared with `BooleanField { version: Entry }`,
-            // which is safe only because `DeclarationApplication` is restricted
-            // to `Writer::checking_identity()` and never decoded by `read_scalar_row`.
-            writer.u8(42);
+            // Tag 47 is reserved for `Writer::checking_identity()` keys and
+            // never appears on the published wire (`read_scalar_row` rejects it).
+            writer.u8(47);
             encode_scalar_type(writer, *scalar_type)?;
             match declaration {
                 semantic_vocabulary::ClauseDeclaration::Source { supplier, member } => {
@@ -588,10 +620,8 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             path,
             format,
         } => {
-            writer.u8(match version {
-                semantic_vocabulary::ContentPlaceVersion::Current => 38,
-                semantic_vocabulary::ContentPlaceVersion::Entry => 44,
-            });
+            writer.u8(38);
+            encode_content_place_version(writer, *version);
             encode_canonical_structural_field(writer, *root, path, "IEEE float field path")?;
             encode_ieee_float_format(writer, *format);
         }
@@ -619,12 +649,12 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             version,
             root,
             path,
+            width,
         } => {
-            writer.u8(match version {
-                semantic_vocabulary::ContentPlaceVersion::Current => 34,
-                semantic_vocabulary::ContentPlaceVersion::Entry => 42,
-            });
+            writer.u8(34);
+            encode_content_place_version(writer, *version);
             encode_canonical_structural_field(writer, *root, path, "Boolean field path")?;
+            encode_boolean_width(writer, *width);
         }
         ScalarTerm::IntegerField {
             version,
@@ -632,10 +662,8 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             path,
             scalar_type,
         } => {
-            writer.u8(match version {
-                semantic_vocabulary::ContentPlaceVersion::Current => 35,
-                semantic_vocabulary::ContentPlaceVersion::Entry => 43,
-            });
+            writer.u8(35);
+            encode_content_place_version(writer, *version);
             encode_canonical_structural_field(writer, *root, path, "Integer field path")?;
             encode_integer_type(writer, *scalar_type)?;
         }
@@ -789,7 +817,7 @@ fn read_scalar_row_with_tag(
         return result;
     }
     match tag {
-        1 | 2 | 3 | 34 | 35 | 36 | 42 | 43 => decode_scalar_leaf_with_tag(tag, reader),
+        1 | 2 | 3 | 34 | 35 | 36 => decode_scalar_leaf_with_tag(tag, reader),
         10 => ScalarTerm::boolean_not(children.take_one(reader)?)
             .map_err(CodecError::MalformedProposition),
         11 => {
@@ -834,14 +862,11 @@ fn read_scalar_row_cold(
         23 => typed_pair_binary_row(reader, children, ScalarTerm::exact_integer_shift_right)?,
         24 => typed_pair_binary_row(reader, children, ScalarTerm::exact_integer_shift_left)?,
         37 => ScalarTerm::IeeeFloatLiteral(decode_ieee_float_value(reader)?),
-        38 | 44 => {
+        38 => {
+            let version = decode_content_place_version(reader)?;
             let (root, path) = decode_canonical_structural_field(reader)?;
             let term = ScalarTerm::IeeeFloatField {
-                version: if tag == 38 {
-                    semantic_vocabulary::ContentPlaceVersion::Current
-                } else {
-                    semantic_vocabulary::ContentPlaceVersion::Entry
-                },
+                version,
                 root,
                 path,
                 format: decode_ieee_float_format(reader)?,
@@ -971,23 +996,40 @@ mod scalar_read_projection_tests {
 
     #[test]
     fn entry_field_observations_remain_distinct_on_the_wire() {
-        use semantic_vocabulary::{ContentPlaceVersion, IeeeFloatFormat, IntegerSign, IntegerType};
+        use semantic_vocabulary::{
+            BooleanWidth, ContentPlaceVersion, IeeeFloatFormat, IntegerSign, IntegerType,
+        };
         let root = PlaceId::new(1).unwrap();
         let path = vec![CanonicalStructuralPathSegment::Field(
             semantic_vocabulary::StructuralFieldId::new(2).unwrap(),
         )];
         let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-        for (current, current_tag, entry_tag) in [
-            (ScalarTerm::boolean_field_path(root, path.clone()), 34, 42),
+        for (current, tag) in [
+            (
+                ScalarTerm::BooleanField {
+                    version: ContentPlaceVersion::Current,
+                    root,
+                    path: path.clone(),
+                    width: BooleanWidth::BYTE,
+                },
+                34,
+            ),
+            (
+                ScalarTerm::BooleanField {
+                    version: ContentPlaceVersion::Current,
+                    root,
+                    path: path.clone(),
+                    width: BooleanWidth::new(16).unwrap(),
+                },
+                34,
+            ),
             (
                 ScalarTerm::integer_field_path(root, path.clone(), integer),
                 35,
-                43,
             ),
             (
                 ScalarTerm::ieee_float_field_path(root, path.clone(), IeeeFloatFormat::Binary32),
                 38,
-                44,
             ),
         ] {
             let mut entry = current.clone();
@@ -999,12 +1041,34 @@ mod scalar_read_projection_tests {
             } else {
                 unreachable!("the cases are scalar field observations");
             }
-            assert_eq!(row_tag(&current), current_tag);
-            assert_eq!(row_tag(&entry), entry_tag);
+            for (term, expected_version_byte) in [(&current, 2u8), (&entry, 1u8)] {
+                let mut row = Writer::default();
+                write_scalar_row(&mut row, term).unwrap();
+                let row_bytes = row.finish();
+                assert_eq!(row_bytes[0], tag);
+                assert_eq!(row_bytes[1], expected_version_byte);
+            }
             assert_ne!(
                 round_trip(&current),
                 round_trip(&entry),
                 "an entry read cannot become a current read"
+            );
+        }
+        for retired_tag in [42u8, 43, 44, 47] {
+            let bytes = [1u8, 0, 0, 0, retired_tag];
+            assert_eq!(
+                decode_scalar_term(&mut Reader::new(&bytes)),
+                Err(CodecError::InvalidTag("ScalarTerm", retired_tag))
+            );
+        }
+        for invalid_version in [0u8, 3] {
+            let bytes = [1u8, 0, 0, 0, 34, invalid_version];
+            assert_eq!(
+                decode_scalar_term(&mut Reader::new(&bytes)),
+                Err(CodecError::InvalidTag(
+                    "ContentPlaceVersion",
+                    invalid_version
+                ))
             );
         }
     }
@@ -1073,7 +1137,7 @@ mod scalar_read_projection_tests {
             ScalarTerm::structural_read(
                 root,
                 path.clone(),
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             )
             .is_err()
         );

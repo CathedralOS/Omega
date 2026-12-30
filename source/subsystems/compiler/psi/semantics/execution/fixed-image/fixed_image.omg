@@ -52,7 +52,6 @@ public data ObligationFlags [copy] {
     has_numeric_intrinsic: bool8;
     has_attachment: bool8;
     result_lifetimes_empty_some: bool8;
-    result_reference_regions_empty: bool8;
     scalar_ensures_empty: bool8;
     normal_qualifications_empty: bool8;
     scalar_domain_requirements_empty: bool8;
@@ -150,10 +149,10 @@ public data SelectionResult [copy] {
 public machine no_additional_obligations(
     obs: ObligationFlags
 ) -> bool8 {
-    obs.unconditional_termination && !obs.has_numeric_intrinsic && !obs.has_attachment && obs.result_lifetimes_empty_some && obs.result_reference_regions_empty
-        && obs.scalar_ensures_empty && obs.normal_qualifications_empty && obs.scalar_domain_requirements_empty && obs.membership_requires_empty
-        && obs.membership_ensures_empty && obs.reference_outputs_empty && obs.content_guarantees_empty && obs.program_local_root_introductions_empty
-        && obs.fixed_service_reach_empty && obs.published_service_ceiling_empty && obs.published_synchronous_entries_empty && !obs.service_reach_is_installation_bound
+    obs.unconditional_termination && !obs.has_numeric_intrinsic && !obs.has_attachment && obs.result_lifetimes_empty_some && obs.scalar_ensures_empty
+        && obs.normal_qualifications_empty && obs.scalar_domain_requirements_empty && obs.membership_requires_empty && obs.membership_ensures_empty
+        && obs.reference_outputs_empty && obs.content_guarantees_empty && obs.program_local_root_introductions_empty && obs.fixed_service_reach_empty
+        && obs.published_service_ceiling_empty && obs.published_synchronous_entries_empty && !obs.service_reach_is_installation_bound
 }
 
 // Cheap structural/enum/bool guard run before canonical identity string building
@@ -792,7 +791,7 @@ public machine validate_owned_provider_custody_op(
 }
 
 // ---------------------------------------------------------------------------
-// Structural boundary-contract verification across the six publication columns
+// Structural boundary-contract verification across the five publication columns
 // (`wiki/spec/terminal-psi/boundary_calls.md:35-57`).
 // ---------------------------------------------------------------------------
 
@@ -801,8 +800,7 @@ public const BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS: u8 = 1u8;
 public const BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS: u8 = 2u8;
 public const BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS: u8 = 3u8;
 public const BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES: u8 = 4u8;
-public const BOUNDARY_CONTRACT_ERR_RESULT_REGIONS: u8 = 5u8;
-public const BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS: u8 = 6u8;
+public const BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS: u8 = 5u8;
 
 public data BoundaryContractCheckInput [copy] {
     flags: ObligationFlags;
@@ -810,7 +808,6 @@ public data BoundaryContractCheckInput [copy] {
     scalar_domain_requirements_verified: bool8;
     reference_outputs_verified: bool8;
     content_guarantees_verified: bool8;
-    result_reference_regions_verified: bool8;
     program_local_root_introductions_authorized: bool8;
 }
 
@@ -831,9 +828,6 @@ public machine verify_boundary_contract_obligations(
         },
         !input.flags.content_guarantees_empty && !input.content_guarantees_verified -> {
             BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES
-        },
-        !input.flags.result_reference_regions_empty && !input.result_reference_regions_verified -> {
-            BOUNDARY_CONTRACT_ERR_RESULT_REGIONS
         },
         _ -> {
             match !input.flags.program_local_root_introductions_empty && !input.program_local_root_introductions_authorized {

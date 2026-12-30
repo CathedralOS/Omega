@@ -140,7 +140,7 @@ machine word(
 machine bool_word(
     id: u64
 ) -> |scalar|::ScalarValue {
-    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::boolean_type() }
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::boolean_storage_type(8) }
 }
 
 machine emit_struct_unit(
@@ -386,7 +386,8 @@ machine store_structural(
     emit_struct_unit(
         input,
         |publish|::PublishedStructOp {
-            op_tag: |block|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+            op_tag: |block|::OP_STORE_STRUCTURAL_FIELD,
+            disposition: 1u8,
             result_kind: |block|::TAG_OP_RESULT_UNIT,
             id_a: dest_place,
             id_b: field_id,

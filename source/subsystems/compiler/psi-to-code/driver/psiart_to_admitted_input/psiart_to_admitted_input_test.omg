@@ -452,7 +452,7 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     crashes? Trap
 {
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Machine 1 (entry, 0 params) binds wire ValueIds 10 (u64), 20 (u64), and 30 (u64).
@@ -647,7 +647,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     crashes? Trap
 {
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Case 1: Entry machine calls a single-entry self-recursive `count_down(n: u64)`
@@ -695,7 +695,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 0u64,
         argument_count: 1u64,
@@ -734,7 +735,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 1u64,
         argument_count: 1u64,
@@ -880,7 +882,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 0u64,
         argument_count: 1u64,
@@ -889,7 +892,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 3u64,
         argument_start: 0u64,
         argument_count: 1u64,
@@ -898,7 +902,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 3u64,
         argument_start: 1u64,
         argument_count: 1u64,
@@ -907,7 +912,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 2u64,
         argument_count: 1u64,
@@ -1016,7 +1022,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 0u64,
         argument_count: 1u64,
@@ -1025,7 +1032,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 1u64,
         argument_count: 1u64,
@@ -1387,7 +1395,8 @@ public machine test_field_runtime_index_record_array_write_and_read(
     tag_index.element_fields = 2;
     let tag_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 1,
         right: 4,
         result: |scalar_body|::ScalarValue { id: 0, scalar_type: unit_type },
@@ -1485,7 +1494,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
 {
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
     let f64_type: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     bufs.program.identity.vocabulary_marker = 143u16;
@@ -1523,7 +1532,8 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_FROM_I32_F64 },
         argument_start: 0u64,
         argument_count: 1u64,
@@ -1532,7 +1542,8 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 4u64,
         result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_FROM_I32_F64 },
         argument_start: 1u64,
         argument_count: 1u64,
@@ -1541,7 +1552,8 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_DIV_F64 },
         argument_start: 2u64,
         argument_count: 2u64,
@@ -1557,7 +1569,8 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 7u64,
         result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_MUL_F64 },
         argument_start: 4u64,
         argument_count: 2u64,
@@ -1575,7 +1588,8 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs.operations[8u64] = |scalar_body|::ScalarOperation {
         id: 9u64,
         result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: i32_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 },
         argument_start: 6u64,
         argument_count: 1u64,
@@ -1706,7 +1720,7 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     let u16_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(16u16);
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
     let f64_type: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8u64);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     bufs.program.identity.vocabulary_marker = 143u16;
     bufs.program.identity.program_fingerprint[0u64] = 11u8;
@@ -1736,7 +1750,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_FROM_U64_F64 },
         argument_start: 0u64,
         argument_count: 1u64,
@@ -1746,7 +1761,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 5u8, format: 2u8 },
         argument_start: 1u64,
         argument_count: 1u64,
@@ -1756,7 +1772,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 4u64,
         result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 4u8, format: 2u8 },
         argument_start: 2u64,
         argument_count: 1u64,
@@ -1766,7 +1783,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 9u8, format: 2u8 },
         argument_start: 3u64,
         argument_count: 2u64,
@@ -1776,7 +1794,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[5u64] = |scalar_body|::ScalarOperation {
         id: 6u64,
         result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 8u8, format: 2u8 },
         argument_start: 5u64,
         argument_count: 3u64,
@@ -1786,7 +1805,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 7u64,
         result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: f64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 23u8, format: 2u8 },
         argument_start: 8u64,
         argument_count: 2u64,
@@ -1796,7 +1816,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[7u64] = |scalar_body|::ScalarOperation {
         id: 8u64,
         result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 18u8, format: 2u8 },
         argument_start: 10u64,
         argument_count: 1u64,
@@ -1806,7 +1827,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[8u64] = |scalar_body|::ScalarOperation {
         id: 9u64,
         result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: u16_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_TO_U16_EXACT_F64 },
         argument_start: 11u64,
         argument_count: 1u64,
@@ -1816,7 +1838,8 @@ public machine test_lower_float_builtins_conversions_and_ternary_twins(
     bufs.operations[9u64] = |scalar_body|::ScalarOperation {
         id: 10u64,
         result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: i32_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_TO_I32_TRAP_F64 },
         argument_start: 12u64,
         argument_count: 1u64,
@@ -2109,7 +2132,8 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     };
     let store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 2,
         right: 4,
         runtime_index_slot: 1,
@@ -3218,7 +3242,8 @@ public machine test_wide_boolean_array_and_element_view_lowering_twins(
     // Materialized constant read from [bool16; 3] loads 2 bytes at offset 2 with SCALAR_TYPE_BOOL.
     let materialized_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2u64,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 1u64,
         constant: 1u64,
         result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: bool16_type },
@@ -3276,7 +3301,8 @@ public machine test_wide_boolean_array_and_element_view_lowering_twins(
     require_ok(step_unmat.ok && step_unmat.next_dest == 5u64);
     let forward_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 7u64,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 3u64,
         constant: 1u64,
         result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: bool16_type },
@@ -3656,7 +3682,8 @@ public machine test_large_field_offset_and_2d_record_array_lowering_twins(
     };
     let nested_read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3u64,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 1u64,
         constant: 1u64,
         result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: u64_type },
@@ -3978,7 +4005,7 @@ public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
     crashes? Trap
 {
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
@@ -4005,7 +4032,7 @@ public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
         ..
     };
 
-    // Positive twins: const u64 + OP_INTEGER_BIT_OP 0..=3 + OP_REGISTER_ACCESS_PLAIN CpuNop lower cleanly!
+    // Positive twins: const u64 + OP_INTEGER_BIT_OP 0..=3 + OP_REGISTER_ACCESS_SERVICE CpuNop lower cleanly!
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 9u64,
         kind: |scalar_body|::INTEGER_CONSTANT,
@@ -4047,7 +4074,7 @@ public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
     };
     bufs.operations[5u64] = |scalar_body|::ScalarOperation {
         id: 14u64,
-        kind: |scalar_body|::OP_REGISTER_ACCESS_PLAIN,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
         constant: 0x0509u64,
         result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
         ..
@@ -4398,7 +4425,7 @@ public machine test_simd_cpu_supports_and_atomic_bridge_lowering_twins(
     crashes? Trap
 {
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     let x86_sse2: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | 1u64;
@@ -4516,7 +4543,7 @@ public machine test_simd_cpu_supports_and_atomic_bridge_lowering_twins(
     bufs.proof_rows[0u64] = [1u64, 2u64, 3u64, 4u64];
     bufs.operations[10u64] = |scalar_body|::ScalarOperation {
         id: 20u64,
-        kind: |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
         constant: 3u64 | ((|machine_forms|::ATOMIC_RMW_FETCH_OR as u64) << 8u64) | ((|machine_forms|::ATOMIC_ORD_GLOBAL_ORDER as u64) << 16u64),
         left: 1u64,
         right: 2u64,
@@ -4737,7 +4764,7 @@ public machine test_simd_cpu_supports_and_atomic_bridge_lowering_twins(
     // Restricted Load must fail closed.
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 41u64,
-        kind: |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
         constant: 1u64 | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 16u64),
         left: 1u64,
         obligation: 55u64,
@@ -4858,7 +4885,7 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
 {
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let addr_ty: |scalar_body|::ScalarType = |scalar_body|::address_type();
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     let x86_sse2: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | 1u64;
@@ -4888,7 +4915,7 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 100u64,
-        kind: |scalar_body|::OP_REGISTER_ACCESS_PLAIN,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
         constant: 0x0506u64,
         result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
         ..
@@ -4981,8 +5008,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     );
     require_ok(!alpha_cpu_bad.ok);
 
-    // 2. Positive twin: OP_BORROW_AT (scalar + multi-field record), OP_BORROW_AT_BOUNDED_SLICE,
-    //    OP_DECOMPOSE_STRUCTURAL_VALUE, and OP_RELEASE_REFERENCE_PROJECTED on Alpha.
+    // 2. Positive twin: OP_BORROW_AT (scalar + multi-field record), OP_BORROW_AT,
+    //    OP_DECOMPOSE_STRUCTURAL_VALUE, and OP_RELEASE_REFERENCE on Alpha.
     mutable rl_places: [|retained|::Place; 16];
     mutable rl_fields: [|retained|::Field; 16];
     mutable rl_keys: [u64; 16];
@@ -5077,7 +5104,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 206u64,
-        kind: |scalar_body|::OP_BORROW_AT_BOUNDED_SLICE,
+        kind: |scalar_body|::OP_BORROW_AT,
+        has_element_count: true,
         left: 2u64,
         right: 10u64,
         constant: 20u64,
@@ -5093,7 +5121,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[8u64] = |scalar_body|::ScalarOperation {
         id: 208u64,
-        kind: |structural|::OP_RELEASE_REFERENCE_PROJECTED,
+        kind: |structural|::OP_RELEASE_REFERENCE,
+        projected: true,
         left: 1u64,
         result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
         ..
@@ -5295,7 +5324,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 304u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_ADOPT_ZEROED },
         argument_start: 0u64,
         argument_count: 4u64,
@@ -5305,7 +5335,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 305u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_SLICE },
         argument_start: 4u64,
         argument_count: 5u64,
@@ -5315,7 +5346,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[5u64] = |scalar_body|::ScalarOperation {
         id: 306u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT },
         argument_start: 4u64,
         argument_count: 5u64,
@@ -5325,7 +5357,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 307u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_SHARED },
         argument_start: 9u64,
         argument_count: 2u64,
@@ -5335,7 +5368,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[7u64] = |scalar_body|::ScalarOperation {
         id: 308u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_INITIALIZE },
         argument_start: 12u64,
         argument_count: 4u64,
@@ -5345,7 +5379,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[8u64] = |scalar_body|::ScalarOperation {
         id: 309u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_MOVE_OUT },
         argument_start: 9u64,
         argument_count: 3u64,
@@ -5448,7 +5483,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 323u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_ZERO_INITIALIZE },
         argument_start: 0u64,
         argument_count: 6u64,
@@ -5458,7 +5494,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 324u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_RELOCATE },
         argument_start: 6u64,
         argument_count: 8u64,
@@ -5468,7 +5505,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[5u64] = |scalar_body|::ScalarOperation {
         id: 325u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_RETIRE_PLAIN },
         argument_start: 0u64,
         argument_count: 4u64,
@@ -5478,7 +5516,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 326u64,
-        kind: |scalar_body|::UNIT_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
         external: |scalar_body|::ExternalCall::CoreResident {
             operation: |scalar_body|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE
         },
@@ -5490,14 +5529,16 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[7u64] = |scalar_body|::ScalarOperation {
         id: 327u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreEach { operation: |scalar_body|::CORE_EACH_OP_EMPTY },
         record_result_slot: 6u16,
         ..
     };
     bufs.operations[8u64] = |scalar_body|::ScalarOperation {
         id: 328u64,
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         external: |scalar_body|::ExternalCall::CoreEach { operation: |scalar_body|::CORE_EACH_OP_BORROW_ONE },
         record_arguments: |record_inputs|::Span { first: 1u16, count: 1u16, .. },
         record_result_slot: 7u16,
@@ -5505,7 +5546,8 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     };
     bufs.operations[9u64] = |scalar_body|::ScalarOperation {
         id: 329u64,
-        kind: |scalar_body|::UNIT_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
         external: |scalar_body|::ExternalCall::CoreEach { operation: |scalar_body|::CORE_EACH_OP_RETIRE_EMPTY },
         record_arguments: |record_inputs|::Span { first: 3u16, count: 1u16, .. },
         result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
@@ -6097,7 +6139,8 @@ public machine test_register_backed_array_copy_into_record_and_storage_address_t
     // Negative 2: load_element fails closed on mismatched count != extent.
     let bad_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 11u64,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 6u64,
         constant: 0u64,
         result: |scalar_body|::ScalarValue { id: 21u64, scalar_type: word },
@@ -6363,7 +6406,8 @@ public machine test_large_record_return_and_record_array_member_padding_twins(
     };
     let read_site_x: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5u64,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 2u64,
         constant: 0u64,
         result: |scalar_body|::ScalarValue { id: 451u64, scalar_type: i32_ty },

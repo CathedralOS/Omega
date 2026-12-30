@@ -1050,7 +1050,8 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     layout.fields[1] = |body|::unsigned_type(64);
     mutable cursor_position: |cursor|::Cursor;
     mutable read: |body|::ScalarOperation;
-    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    read.projected = true;
     read.result.scalar_type = layout.fields[1];
     |support|::require_true(|support|::read_scalar_projection_at(
         @bytes[..],
@@ -1063,7 +1064,8 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     ));
     |support|::require_true(cursor_position.offset == bytes.length && read.left == 1 && read.constant == 1);
     |support|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
-    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    read.projected = true;
     |support|::require_scalar_projection_from_start(false, @bytes[..], @mutable read, @locals, @layout, false, @mutable runtime_store);
     |support|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
     |support|::require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
@@ -1084,7 +1086,8 @@ public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
     mutable operations: [|body|::ScalarOperation; 2];
     operations[0].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
     operations[0].left = 1;
-    operations[1].kind = |body|::SCALAR_CALL;
+    operations[1].kind = |body|::DIRECT_CALL;
+    operations[1].call_kind = |body|::CALL_SCALAR;
     let input: |inputs|::Input = |inputs|::Input { place: 2, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
     |support|::require_true(|inputs|::append(@mutable records, @mutable records_rows[..], @mutable operations[1].record_arguments, input));
     |support|::require_true(|body|::fresh_case_test(@operations[..], @records, @records_rows[..], 0, 0, 2));
@@ -1168,7 +1171,8 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
         constant: 2,
         ..
     };
-    operations[2].kind = |body|::SCALAR_CALL;
+    operations[2].kind = |body|::DIRECT_CALL;
+    operations[2].call_kind = |body|::CALL_SCALAR;
     let input: |inputs|::Input = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
     |support|::require_append_store_record(@mutable store, @mutable operations[2].record_arguments, input);
     let saved: |conditions|::Term = |support|::field_source(@store, @caller, @arguments[..], @operations[..], 2, 0, 0);
@@ -2117,7 +2121,7 @@ public machine test_indexed_membership_retains_the_case_owner_stride_and_subscri
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1 };
         mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
             kind: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
-            result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
+            result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_storage_type(8) },
             ..
         };
         mutable pool: |body|::RuntimeIndexPool;

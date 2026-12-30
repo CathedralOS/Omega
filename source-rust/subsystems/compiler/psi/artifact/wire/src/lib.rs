@@ -62,6 +62,8 @@ pub use psi_declaration_encoding::invocations::{
     decode_callable_invocations, encode_callable_invocations,
 };
 pub(crate) use psi_declaration_encoding::terms::table as term_table;
+pub use semantic_module::FORMAT_MARKER;
+pub(crate) use semantic_module::WIRE_FORMAT_MARKER;
 pub use semantic_module::machine_wire::{
     encode_machine_for_digest, encode_machine_header_for_digest,
 };
@@ -96,7 +98,7 @@ pub mod test_support {
 pub mod sealing {
     pub use crate::foundation_validation::calls::installed_interrupts::validate as validate_installed_interrupts;
     pub use crate::module_wire::{
-        EncodedMachineFragment, StreamingFormat330Encoder, rebind_folded_declarations,
+        EncodedMachineFragment, StreamingModuleEncoder, rebind_folded_declarations,
     };
     pub use crate::sections::artifact_manifest::manifest_for_semantic;
     pub use crate::sections::debug_map::rebind_debug_fingerprint;

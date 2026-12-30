@@ -2,6 +2,9 @@
 // A lane represents (left - right + strict) + origin. In a propagation
 // wave origin is a witnessed distance. For a goal it is zero and the
 // limit is the distance that must cover the required displacement.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {stage06_proof_known}/facts.omg;
 use {hardware}/simd/simd.omg;
 use {hardware}/simd/u64x8.omg;
 use {hardware}/simd/mask.omg;
@@ -118,4 +121,405 @@ public machine evaluate(
         valid: displacement.valid & (255u64 ^ (strict_error | add_error)),
         greater: greater
     }
+}
+
+// The same unsigned lanes hold u64 and the bit patterns of i64.
+// XOR with the sign bit maps signed endpoints into unsigned order, so
+// the same vector borrow and carry masks guard both domains.
+public data IntervalBatch [linear] {
+    left_slots: |db|::DynamicBuffer<u32>;
+    right_slots: |db|::DynamicBuffer<u32>;
+    strict: |db|::DynamicBuffer<u8>;
+    lower: |db|::DynamicBuffer<u64>;
+    upper: |db|::DynamicBuffer<u64>;
+    first: |db|::DynamicBuffer<u64>;
+    second: |db|::DynamicBuffer<u64>;
+    limits: |db|::DynamicBuffer<u64>;
+    high_edges: |db|::DynamicBuffer<u32>;
+    low_edges: |db|::DynamicBuffer<u32>;
+    proved: |db|::DynamicBuffer<u8>;
+}
+
+public machine create_interval_batch(
+) -> IntervalBatch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    IntervalBatch {
+        left_slots: |facts|::empty::<u32>(),
+        right_slots: |facts|::empty::<u32>(),
+        strict: |facts|::empty::<u8>(),
+        lower: |facts|::empty::<u64>(),
+        upper: |facts|::empty::<u64>(),
+        first: |facts|::empty::<u64>(),
+        second: |facts|::empty::<u64>(),
+        limits: |facts|::empty::<u64>(),
+        high_edges: |facts|::empty::<u32>(),
+        low_edges: |facts|::empty::<u32>(),
+        proved: |facts|::empty::<u8>()
+    }
+}
+
+public machine release_interval_batch(
+    owned: IntervalBatch
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        left_slots,
+        right_slots,
+        strict,
+        lower,
+        upper,
+        first,
+        second,
+        limits,
+        high_edges,
+        low_edges,
+        proved
+    } = move owned;
+
+    |db|::release::<u32>(move left_slots);
+    |db|::release::<u32>(move right_slots);
+    |db|::release::<u8>(move strict);
+    |db|::release::<u64>(move lower);
+    |db|::release::<u64>(move upper);
+    |db|::release::<u64>(move first);
+    |db|::release::<u64>(move second);
+    |db|::release::<u64>(move limits);
+    |db|::release::<u32>(move high_edges);
+    |db|::release::<u32>(move low_edges);
+    |db|::release::<u8>(move proved);
+}
+
+public machine clear_interval_batch(
+    storage: @mutable IntervalBatch
+)
+    reaches none
+{
+    |db|::clear::<u32>(@mutable storage.left_slots);
+    |db|::clear::<u32>(@mutable storage.right_slots);
+    |db|::clear::<u8>(@mutable storage.strict);
+    |db|::clear::<u64>(@mutable storage.lower);
+    |db|::clear::<u64>(@mutable storage.upper);
+    |db|::clear::<u64>(@mutable storage.first);
+    |db|::clear::<u64>(@mutable storage.second);
+    |db|::clear::<u64>(@mutable storage.limits);
+    |db|::clear::<u32>(@mutable storage.high_edges);
+    |db|::clear::<u32>(@mutable storage.low_edges);
+    |db|::clear::<u8>(@mutable storage.proved);
+}
+
+public machine trim_interval_batch(
+    storage: @mutable IntervalBatch
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_interval_batch(storage);
+    |facts|::trim_column::<u32>(@mutable storage.left_slots, 16384u64);
+    |facts|::trim_column::<u32>(@mutable storage.right_slots, 16384u64);
+    |facts|::trim_column::<u8>(@mutable storage.strict, 16384u64);
+    |facts|::trim_column::<u64>(@mutable storage.lower, 16384u64);
+    |facts|::trim_column::<u64>(@mutable storage.upper, 16384u64);
+    |facts|::trim_column::<u64>(@mutable storage.first, 16384u64);
+    |facts|::trim_column::<u64>(@mutable storage.second, 16384u64);
+    |facts|::trim_column::<u64>(@mutable storage.limits, 16384u64);
+    |facts|::trim_column::<u32>(@mutable storage.high_edges, 16384u64);
+    |facts|::trim_column::<u32>(@mutable storage.low_edges, 16384u64);
+    |facts|::trim_column::<u8>(@mutable storage.proved, 16384u64);
+}
+
+const RELAX: u8 = 1u8;
+const COMPARE: u8 = 2u8;
+const ADD: u8 = 3u8;
+const SUBTRACT: u8 = 4u8;
+
+public data BatchResult [copy] {
+    valid: bool8;
+    count: u64;
+}
+
+data Block [copy] {
+    first: [u64; 8];
+    second: [u64; 8];
+    lower_left: [u64; 8];
+    lower_right: [u64; 8];
+    parameter: [u64; 8];
+}
+
+data Decisions [copy] {
+    high: u64;
+    low: u64;
+}
+
+machine gather_edges(
+    batch: @IntervalBatch,
+    block: @mutable Block,
+    index: u64,
+    lane: u64,
+    count: u64
+) -> bool8
+    requires lane <= count
+    requires count <= 8u64
+    terminates by count - lane
+{
+    let left: @[u32] = |db|::as_slice::<u32>(@batch.left_slots);
+    let right: @[u32] = |db|::as_slice::<u32>(@batch.right_slots);
+    let strict: @[u8] = |db|::as_slice::<u8>(@batch.strict);
+    let lower: @[u64] = |db|::as_slice::<u64>(@batch.lower);
+    let upper: @[u64] = |db|::as_slice::<u64>(@batch.upper);
+    let ready: bool8 = match lane < count && index < left.length && index < right.length && index < strict.length && strict[index] <= 1u8 {
+        false -> false,
+        true -> {
+            let source: u64 = left[index] as u64;
+            let destination: u64 = right[index] as u64;
+            match source < lower.length && source < upper.length && destination < lower.length && destination < upper.length {
+                false -> false,
+                true -> {
+                    block.first[lane] = upper[source];
+                    block.second[lane] = upper[destination];
+                    block.lower_left[lane] = lower[source];
+                    block.lower_right[lane] = lower[destination];
+                    block.parameter[lane] = strict[index] as u64;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        lane == count -> true,
+        !ready -> false,
+        _ -> gather_edges(batch, block, index +| 1u64, lane + 1u64, count)
+    }
+}
+
+machine gather_comparisons(
+    batch: @IntervalBatch,
+    block: @mutable Block,
+    index: u64,
+    lane: u64,
+    count: u64,
+    compare: bool8
+) -> bool8
+    requires lane <= count
+    requires count <= 8u64
+    terminates by count - lane
+{
+    let first: @[u64] = |db|::as_slice::<u64>(@batch.first);
+    let second: @[u64] = |db|::as_slice::<u64>(@batch.second);
+    let strict: @[u8] = |db|::as_slice::<u8>(@batch.strict);
+    let limits: @[u64] = |db|::as_slice::<u64>(@batch.limits);
+    let ready: bool8 = match lane < count && index < first.length && index < second.length {
+        false -> false,
+        true -> {
+            block.first[lane] = first[index];
+            block.second[lane] = second[index];
+            match {
+                compare && index < strict.length && strict[index] <= 1u8 -> {
+                    block.parameter[lane] = strict[index] as u64;
+                    true
+                },
+                !compare && index < limits.length -> {
+                    block.parameter[lane] = limits[index];
+                    true
+                },
+                _ -> false
+            }
+        }
+    };
+    transition {
+        lane == count -> true,
+        !ready -> false,
+        _ -> gather_comparisons(batch, block, index +| 1u64, lane + 1u64, count, compare)
+    }
+}
+
+machine evaluate_block(
+    block: @Block,
+    operation: u8,
+    bias: u64,
+    count: u64
+) -> Decisions {
+    let active: u64 = active_lanes(count);
+    let sign: |simd|::Lanes<u64, 8> = |u64x8|::splat(bias);
+    let first: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@|u64x8|::load(@block.first), @sign);
+    let second: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@|u64x8|::load(@block.second), @sign);
+    let parameter: |simd|::Lanes<u64, 8> = |u64x8|::load(@block.parameter);
+    let outcomes: Decisions = match {
+        operation == RELAX -> {
+            let lower_left: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@|u64x8|::load(@block.lower_left), @sign);
+            let lower_right: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@|u64x8|::load(@block.lower_right), @sign);
+            let high: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_sub(@second, @parameter);
+            let low: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_add(@lower_left, @parameter);
+            let borrow: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(@second, @parameter));
+            let carry: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(@low, @lower_left));
+            let smaller: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(@high, @first));
+            let larger: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_gt(@low, @lower_right));
+            Decisions {
+                high: active & smaller & (255u64 ^ borrow),
+                low: active & larger & (255u64 ^ carry)
+            }
+        },
+        operation == COMPARE -> Decisions { high: active & bounded_sum(@first, @parameter, @second), .. },
+        operation == ADD -> Decisions { high: active & bounded_sum(@first, @second, @parameter), .. },
+        operation == SUBTRACT -> Decisions { high: active & bounded_sum(@second, @parameter, @first), .. },
+        _ -> Decisions { .. }
+    };
+    outcomes
+}
+
+machine publish_block(
+    batch: @mutable IntervalBatch,
+    decisions: Decisions,
+    edges: bool8,
+    index: u64,
+    lane: u64,
+    count: u64,
+    accepted: u64
+) -> BatchResult
+    requires lane <= count
+    requires count <= 8u64
+    reaches |vm|::OsPageMemory
+    terminates by count - lane
+{
+    let high: bool8 = (decisions.high & (1u64 << lane)) != 0u64;
+    let low: bool8 = (decisions.low & (1u64 << lane)) != 0u64;
+    let bit: u8 = match high {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let stored: bool8 = match {
+        lane == count -> false,
+        !edges -> |db|::push_in_place::<u8>(@mutable batch.proved, bit),
+        index <= 4294967295u64 ->
+            (!high || |db|::push_in_place::<u32>(@mutable batch.high_edges, index as u32)) && (!low || |db|::push_in_place::<u32>(
+                @mutable batch.low_edges,
+                index as u32
+            )),
+        _ -> false
+    };
+    transition {
+        lane == count -> BatchResult { valid: true, count: accepted },
+        !stored -> BatchResult { .. },
+        _ -> publish_block(batch, decisions, edges, index +| 1u64, lane + 1u64, count, accepted +| (bit as u64))
+    }
+}
+
+machine run_blocks(
+    batch: @mutable IntervalBatch,
+    operation: u8,
+    bias: u64,
+    index: u64,
+    remaining: u64,
+    proved: u64
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let count: u64 = match remaining < 8u64 {
+        true -> remaining,
+        false -> 8u64
+    };
+    mutable block: Block = Block { .. };
+    let loaded: bool8 = match operation == RELAX {
+        true -> gather_edges(@$batch, @mutable block, index, 0u64, count),
+        false -> gather_comparisons(@$batch, @mutable block, index, 0u64, count, operation == COMPARE)
+    };
+    let decisions: Decisions = evaluate_block(@block, operation, bias, count);
+    let written: BatchResult = match loaded {
+        true -> publish_block(batch, decisions, operation == RELAX, index, 0u64, count, proved),
+        false -> BatchResult { .. }
+    };
+    transition {
+        !written.valid || remaining <= 8u64 -> written,
+        _ -> run_blocks(batch, operation, bias, index +| 8u64, remaining - 8u64, written.count)
+    }
+}
+
+machine reset_results(
+    batch: @mutable IntervalBatch
+) {
+    |db|::clear::<u32>(@mutable batch.high_edges);
+    |db|::clear::<u32>(@mutable batch.low_edges);
+    |db|::clear::<u8>(@mutable batch.proved);
+}
+
+machine run_batch(
+    batch: @mutable IntervalBatch,
+    operation: u8,
+    bias: u64
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    reset_results(batch);
+    let count: u64 = match operation == RELAX {
+        true -> batch.left_slots.length,
+        false -> batch.first.length
+    };
+    let complete: bool8 = match {
+        operation == RELAX ->
+            count == batch.right_slots.length && count == batch.strict.length && batch.lower.length == batch.upper.length && count <= 4294967296u64,
+        operation == COMPARE -> count == batch.second.length && count == batch.strict.length,
+        operation == ADD || operation == SUBTRACT -> count == batch.second.length && count == batch.limits.length,
+        _ -> false
+    };
+    let status: BatchResult = match complete {
+        true -> run_blocks(batch, operation, bias, 0u64, count, 0u64),
+        false -> BatchResult { .. }
+    };
+    match status.valid {
+        false -> {
+            reset_results(batch);
+        },
+        true -> {}
+    };
+    status
+}
+
+public machine scan_rel_edges_u64_simd(
+    batch: @mutable IntervalBatch
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    run_batch(batch, RELAX, 0u64)
+}
+
+public machine scan_rel_edges_i64_simd(
+    batch: @mutable IntervalBatch
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    run_batch(batch, RELAX, 9223372036854775808u64)
+}
+
+public machine check_cmp_u64_batch_simd(
+    batch: @mutable IntervalBatch
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    run_batch(batch, COMPARE, 0u64)
+}
+
+public machine check_cmp_i64_batch_simd(
+    batch: @mutable IntervalBatch
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    run_batch(batch, COMPARE, 9223372036854775808u64)
+}
+
+public machine check_math_add_u64_batch_simd(
+    batch: @mutable IntervalBatch
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    run_batch(batch, ADD, 0u64)
+}
+
+public machine check_math_sub_u64_batch_simd(
+    batch: @mutable IntervalBatch
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+{
+    run_batch(batch, SUBTRACT, 0u64)
 }
