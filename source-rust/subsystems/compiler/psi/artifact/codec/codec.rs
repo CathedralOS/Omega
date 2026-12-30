@@ -273,7 +273,41 @@ impl CanonicalTerminalArtifact {
             .map(|map| encode_debug_map(closed.module(), map))
             .transpose()
             .map_err(CanonicalTerminalArtifactError::Debug)?;
-        Self::from_validated_sections(closed, optimization, debug_bytes)
+        Self::from_validated_sections(closed, optimization, debug_bytes.map(Into::into))
+    }
+
+    /// Derive the target image from this artifact's own validated debug
+    /// section. Publication evidence is rebound separately by the caller.
+    pub fn with_folded_constants(
+        &self,
+        folded: terminal_psi::FoldedConstantClosure,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        let closed = self
+            .closed_module()
+            .with_folded_constants(folded)
+            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+        let identity = closed.identity();
+        let record = PsiOptimizationExecutionRecord::new(Default::default(), identity, identity)
+            .map_err(|error| {
+                CanonicalTerminalArtifactError::Manifest(ArtifactManifestError::Optimization(error))
+            })?;
+        let debug = self
+            .debug_bytes
+            .as_ref()
+            .map(|bytes| {
+                let prior = self.view().identity();
+                if prior == identity {
+                    return Ok(bytes.clone());
+                }
+                terminal_wire::sealing::rebind_debug_fingerprint(
+                    bytes,
+                    prior,
+                    identity.program_fingerprint,
+                )
+            })
+            .transpose()
+            .map_err(CanonicalTerminalArtifactError::Debug)?;
+        Self::from_validated_sections(closed, record, debug)
     }
 
     fn require_portable_scope(
@@ -292,7 +326,7 @@ impl CanonicalTerminalArtifact {
     fn from_validated_sections(
         closed: ClosedTerminalModule,
         optimization: PsiOptimizationExecutionRecord,
-        debug_bytes: Option<Vec<u8>>,
+        debug_bytes: Option<std::sync::Arc<[u8]>>,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
         // Independently supplied sections must agree before admission.
         let headers =
@@ -300,7 +334,7 @@ impl CanonicalTerminalArtifact {
         Ok(Self {
             headers: std::sync::Arc::new(std::sync::OnceLock::from(headers)),
             pending: None,
-            debug_bytes: debug_bytes.map(std::sync::Arc::from),
+            debug_bytes,
             published_manifest: Default::default(),
             publication: None,
             ledger: None,
@@ -1017,7 +1051,8 @@ impl CanonicalTerminalArtifact {
             .transpose()
             .map_err(CanonicalTerminalArtifactError::Debug)?;
         Self::require_portable_scope(&closed)?;
-        let mut artifact = Self::from_validated_sections(closed, optimization, canonical_debug)?;
+        let mut artifact =
+            Self::from_validated_sections(closed, optimization, canonical_debug.map(Into::into))?;
         if let Some((section, metadata, evidence)) = decoded_publication? {
             let declarations: psi_publication_records::PublishedEntryMetadata =
                 record_storage::decode(metadata, Default::default()).map_err(|error| {
@@ -1675,8 +1710,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn received_debug_section_is_validated_once_and_retained_byte_for_byte() {
+    fn program_with_debug_site() -> (CanonicalTerminalArtifact, TerminalDebugMap) {
         use crate::{
             DebugFileId, DebugSite, DebugSourceFile, DebugSourceOrigin, DebugSourceSpan,
             DebugSubject,
@@ -1714,6 +1748,69 @@ mod tests {
             Some(&map),
         )
         .unwrap();
+        (authored, map)
+    }
+
+    #[test]
+    fn folded_constants_match_full_encoding_and_rebind_only_the_debug_fingerprint() {
+        use terminal_psi::{
+            FoldedConstantClosure, FoldedConstantDependency, TerminalIdentityIndex,
+        };
+        let (original, mut map) = program_with_debug_site();
+        let target = "linux_x86_64";
+        let bound = FoldedConstantClosure {
+            target: Some(target.into()),
+            dependencies: vec![FoldedConstantDependency {
+                target: target.into(),
+                requirement: TerminalIdentityIndex(1),
+                plan: [1; 32],
+                candidate: None,
+            }],
+        };
+        let mut prior = original.clone();
+        // Cover an unchanged closure, insertion, and removal from a packed table.
+        for folded in [
+            FoldedConstantClosure::default(),
+            bound,
+            FoldedConstantClosure::default(),
+        ] {
+            let before = TerminalDebugMap::validation_count();
+            let actual = prior.with_folded_constants(folded.clone()).unwrap();
+            assert_eq!(TerminalDebugMap::validation_count(), before);
+            let mut module = prior.semantic_module().clone();
+            module.scalars.folded_constants = folded;
+            let closed = ClosedTerminalModule::new(module).unwrap();
+            map.semantic = closed.identity();
+            let record = optimization_record(&closed);
+            let expected =
+                CanonicalTerminalArtifact::from_closed_parts(closed, record, Some(&map)).unwrap();
+            assert_eq!(actual.semantic_bytes(), expected.semantic_bytes());
+            assert_eq!(actual.debug_bytes(), expected.debug_bytes());
+            assert_eq!(actual.view().identity(), expected.view().identity());
+            assert_eq!(actual.semantic_module(), expected.semantic_module());
+            assert_eq!(actual.to_bytes(), expected.to_bytes());
+            assert_eq!(
+                decode_debug_map(actual.semantic_module(), actual.debug_bytes().unwrap()).unwrap(),
+                map
+            );
+            let decoded = CanonicalTerminalArtifact::from_bytes(&actual.to_bytes()).unwrap();
+            assert_eq!(decoded.semantic_module(), expected.semantic_module());
+            assert_eq!(decoded.view().identity(), map.semantic);
+            assert!(std::ptr::eq(
+                actual.semantic_module().machines[0].blocks.as_ptr(),
+                original.semantic_module().machines[0].blocks.as_ptr()
+            ));
+            prior = actual;
+        }
+        assert_eq!(prior.semantic_bytes(), original.semantic_bytes());
+        assert_eq!(prior.debug_bytes(), original.debug_bytes());
+    }
+
+    #[test]
+    fn received_debug_section_is_validated_once_and_retained_byte_for_byte() {
+        use crate::DebugSubject;
+        let (authored, map) = program_with_debug_site();
+        let identity = map.semantic;
         let bytes = authored.to_bytes();
         let before = TerminalDebugMap::validation_count();
         let loaded = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
@@ -1893,7 +1990,7 @@ mod tests {
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let received = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
-        assert!(received.closed_module().image.wire_is_deferred());
+        assert!(!received.closed_module().image.wire_is_deferred());
         assert!(
             received
                 .publication
@@ -1904,7 +2001,7 @@ mod tests {
                 .is_none()
         );
         let _ = received.manifest();
-        assert!(received.closed_module().image.wire_is_deferred());
+        assert!(!received.closed_module().image.wire_is_deferred());
         assert!(
             received
                 .publication
@@ -1914,7 +2011,7 @@ mod tests {
                 .get()
                 .is_none()
         );
-        // A fresh seal encodes the decoded fields without retaining the received semantic bytes.
+        // Independently encode the decoded fields and compare with the retained input.
         let closed = ClosedTerminalModule::new(received.semantic_module().clone()).unwrap();
         assert!(closed.semantic_bytes() == received.semantic_bytes());
         assert_eq!(

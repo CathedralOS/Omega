@@ -293,6 +293,37 @@ impl ClosedTerminalModule {
         ))
     }
 
+    /// Bind the target closure without walking the executable rows again.
+    /// Dependencies refer to existing declarations and introduce no types,
+    /// call edges, synchronization sites or changes to publication facts.
+    pub fn with_folded_constants(
+        &self,
+        folded: terminal_psi::FoldedConstantClosure,
+    ) -> Result<Self, CodecError> {
+        let prior = self.module();
+        folded
+            .validate(prior)
+            .map_err(CodecError::MalformedStructuralFoundation)?;
+        if prior.scalars.folded_constants == folded {
+            return Ok(self.clone());
+        }
+        // The public module owns its machine headers. Cloning it shares the
+        // immutable block and operation slabs with the portable program.
+        let mut module = prior.clone();
+        module.scalars.folded_constants = folded;
+        let bytes = terminal_wire::sealing::rebind_folded_declarations(
+            self.try_semantic_bytes()?,
+            &module,
+        )?;
+        Ok(Self {
+            image: SemanticImage::from_module(module, std::sync::OnceLock::from(Ok(bytes))),
+            // Local reviews apply to the exact original program.
+            package_policies: None,
+            build_waits: None,
+            ..self.clone()
+        })
+    }
+
     /// Wraps a verified shipped stdlib Build module whose `ClosedTypeCatalog`
     /// was already constructed during verified wire decoding.
     pub fn from_verified_stdlib_build(module: TerminalModule, types: ClosedTypeCatalog) -> Self {
@@ -457,14 +488,18 @@ impl ClosedTerminalModule {
     ) -> Result<Self, CodecError> {
         let (module, types) =
             terminal_wire::sealing::decode_closed_parts_within(bytes, account, seals)?;
-        // Fingerprint the validated input directly. A borrowed caller can
-        // release its bytes immediately. Only an explicit request for wire
-        // output needs to materialize them again.
+        // Keep the verified packed tables for target binding. Reconstructing
+        // them from decoded machines would undo the declarations-only splice.
         let identity = TerminalPsiIdentity {
             vocabulary_marker: module.vocabulary_marker,
             program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, bytes),
         };
-        let closed = Self::from_parts(module, None, types, ModuleAdmission::Received(*account));
+        let closed = Self::from_parts(
+            module,
+            Some(bytes.to_vec()),
+            types,
+            ModuleAdmission::Received(*account),
+        );
         closed
             .image
             .identity
