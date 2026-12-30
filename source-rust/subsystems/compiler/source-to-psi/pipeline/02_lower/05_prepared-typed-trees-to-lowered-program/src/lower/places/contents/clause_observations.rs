@@ -142,7 +142,14 @@ impl Lowering<'_> {
         // Structural producers are emitted directly into their draft block.
         let mut after = operations.iter().rev();
         let formation = after.find(|operation| {
-            operation.id == producer || !operation.kind.storage_uses().is_empty()
+            if operation.id == producer {
+                return true;
+            }
+            let mut uses_storage = false;
+            operation
+                .kind
+                .visit_storage_uses_with_arguments(|_| true, |_, _| uses_storage = true);
+            uses_storage
         })?;
         if formation.id != producer {
             return None;

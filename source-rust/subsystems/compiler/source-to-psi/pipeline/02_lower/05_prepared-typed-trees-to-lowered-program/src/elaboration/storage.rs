@@ -1342,14 +1342,13 @@ fn successor_cleanup_places_all_dead_after_target_reason_with_plan(
                                 && !borrow_params.contains(arg.place))
                     });
                     if !any_input_tainted {
-                        for (usage, _) in operation.kind.storage_uses() {
-                            if let Some(root) = storage_use_root(&usage)
-                                && tainted.contains(root)
-                            {
-                                any_input_tainted = true;
-                                break;
-                            }
-                        }
+                        operation.kind.visit_storage_uses_with_arguments(
+                            |_| true,
+                            |usage, _| {
+                                any_input_tainted |= storage_use_root(&usage)
+                                    .is_some_and(|root| tainted.contains(root));
+                            },
+                        );
                     }
                 }
 
@@ -1482,12 +1481,16 @@ fn successor_cleanup_places_all_dead_after_target_reason_with_plan(
                         return 3;
                     }
                 }
-                for (usage, _) in operation.kind.storage_uses() {
-                    if let Some(root) = storage_use_root(&usage)
-                        && group_places.contains(root)
-                    {
-                        return 3;
-                    }
+                let mut uses_group = false;
+                operation.kind.visit_storage_uses_with_arguments(
+                    |_| true,
+                    |usage, _| {
+                        uses_group |= storage_use_root(&usage)
+                            .is_some_and(|root| group_places.contains(root));
+                    },
+                );
+                if uses_group {
+                    return 3;
                 }
                 if let terminal_psi::OperationKind::StoreStructuralField { destination, .. } =
                     &operation.kind

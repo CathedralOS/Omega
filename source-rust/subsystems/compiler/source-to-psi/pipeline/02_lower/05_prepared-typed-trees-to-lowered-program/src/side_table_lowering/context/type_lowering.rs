@@ -11,6 +11,62 @@ mod callable_and_collections;
 mod generic_qualification;
 mod reference_lowering;
 
+#[cfg(test)]
+#[test]
+fn specialized_records_reuse_exact_interned_shapes() {
+    use crate::side_table_lowering::test_inputs::*;
+    use syntax_trees::item::{DataField, DataMember, TypeParameter};
+    let mut syntax = SyntaxTrees::new(source_text::SourceId(1));
+    let reference = make_named_type(&mut syntax, "T");
+    let parameter = syntax.items.append_type_parameter(TypeParameter {
+        name: make_identifier("T", 1),
+        ..Default::default()
+    });
+    let members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_identifier("inner", 4),
+            type_reference: reference,
+            ..Default::default()
+        })],
+    );
+    let item = syntax.push_root_item(Item::Data(DataDefinition {
+        type_parameters: arena::HandleSpan::from_parts(parameter, 1),
+        ..data_definition(make_identifier("Boxed", 1), members)
+    }));
+    let mut bundle = SideTableBundle::new(&syntax, 8);
+    let pool = &mut bundle.typed.type_pool;
+    let generic = pool.intern(TypeKind::GenericParam, 3, 0, 0);
+    let boxed = pool.intern_generic_instance(2, &[generic.raw()]);
+    let array = pool
+        .intern_array(generic, FixedArrayExtent::Literal(4))
+        .unwrap();
+    let slice = pool.intern_slice(generic);
+    let view = pool.intern_reference(slice, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
+    let callable = pool.intern_machine(&[TypeId::U64], TypeId::U64);
+    bundle.bind_type(reference, generic);
+    let mut context = bundle.context(&syntax);
+    context.bind_symbol_item(2, item);
+    let machine = MachineId::new(1).unwrap();
+    let arguments = [TypeId::U64.raw()];
+    for ty in [boxed, array, slice, view, callable] {
+        assert_eq!(
+            context
+                .lookup_type_read_only(machine, ty, &arguments, None)
+                .unwrap(),
+            None
+        );
+        let value = context.lower_type(machine, ty, &arguments).unwrap();
+        assert!(value.is_some());
+        assert_eq!(
+            context
+                .lookup_type_read_only(machine, ty, &arguments, None)
+                .unwrap(),
+            Some(value)
+        );
+    }
+}
+
 impl<'a> SideTableContext<'a> {
     /// Read-only fast lookup mirroring `lower_type` for already-interned types.
     /// Returns `Ok(Some(value))` when resolved without mutating `self`, or
@@ -155,13 +211,94 @@ impl<'a> SideTableContext<'a> {
                 }
                 self.lookup_type_read_only(machine_id, arg_type, &[], None)
             }
-            TypeKind::GenericInstance | TypeKind::Array | TypeKind::Slice | TypeKind::Tuple => {
+            TypeKind::GenericInstance => {
                 if spec_type_arguments.is_empty()
-                    && let Some(existing_id) = self.record_for_type(type_id)
+                    && let Some(record) = self.record_for_type(type_id)
                 {
-                    return Ok(Some(Some(ValueType::record(existing_id))));
+                    return Ok(Some(Some(ValueType::record(record))));
                 }
-                Ok(None)
+                let arguments = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third);
+                let mut concrete = Vec::with_capacity(arguments.len());
+                for &argument in arguments {
+                    let mut raw = argument;
+                    if let Some(argument_type) = TypeId::new(argument) {
+                        if let Some(parameter) = self.typed.type_pool.row(argument_type)
+                            && parameter.kind == TypeKind::GenericParam
+                        {
+                            let Some(index) = active_type_parameters
+                                .and_then(|span| {
+                                    self.spec_index_in_params(
+                                        span,
+                                        parameter.data_first,
+                                        spec_type_arguments.len(),
+                                    )
+                                })
+                                .or_else(|| {
+                                    self.matched_generic_param_spec_index(
+                                        Some(machine_id),
+                                        parameter,
+                                        spec_type_arguments.len(),
+                                    )
+                                })
+                                .or_else(|| {
+                                    active_type_parameters
+                                        .is_none()
+                                        .then_some(parameter.data_second as usize)
+                                })
+                            else {
+                                return Ok(None);
+                            };
+                            let Some(&value) = spec_type_arguments.get(index) else {
+                                return Ok(None);
+                            };
+                            raw = value;
+                        } else if self.type_contains_generic_param(argument_type) {
+                            return Ok(None);
+                        }
+                    }
+                    concrete.push(self.canonicalize_generic_arg(raw, &[], 0).0);
+                }
+                Ok(self
+                    .data_instances
+                    .find_by_owner_args(row.data_first, &concrete)
+                    .map(|id| Some(ValueType::record(id))))
+            }
+            TypeKind::Tuple => {
+                if row.data_second == 0 {
+                    return Ok(Some(None));
+                }
+                Ok(self
+                    .record_for_type(type_id)
+                    .filter(|_| spec_type_arguments.is_empty())
+                    .map(|id| Some(ValueType::record(id))))
+            }
+            TypeKind::Array | TypeKind::Slice => {
+                if spec_type_arguments.is_empty()
+                    && let Some(record) = self.record_for_type(type_id)
+                {
+                    return Ok(Some(Some(ValueType::record(record))));
+                }
+                let extent = if row.kind == TypeKind::Array {
+                    let FixedArrayExtent::Literal(length) =
+                        self.typed.type_pool.array_extent(type_id)
+                    else {
+                        return Ok(None);
+                    };
+                    Some(length)
+                } else {
+                    None
+                };
+                self.lookup_collection_type(
+                    machine_id,
+                    row.data_first,
+                    spec_type_arguments,
+                    active_type_parameters,
+                    extent,
+                    None,
+                )
             }
             TypeKind::Reference => {
                 let inner_type_id = TypeId::new(row.data_first).ok_or_else(|| {
@@ -175,7 +312,20 @@ impl<'a> SideTableContext<'a> {
                     {
                         return Ok(Some(Some(ValueType::record(existing_id))));
                     }
-                    return Ok(None);
+                    let access =
+                        if row.data_second == typed_trees::side_table::REFERENCE_ACCESS_MUTABLE {
+                            StructuralAccess::MutableBorrow
+                        } else {
+                            StructuralAccess::SharedBorrow
+                        };
+                    return self.lookup_collection_type(
+                        machine_id,
+                        inner_row.data_first,
+                        spec_type_arguments,
+                        active_type_parameters,
+                        None,
+                        Some(access),
+                    );
                 }
                 let Some(lowered) = self.lookup_type_read_only(
                     machine_id,
@@ -200,12 +350,116 @@ impl<'a> SideTableContext<'a> {
                 };
                 Ok(Some(Some(ValueType::record(descriptor))))
             }
-            TypeKind::Machine => Ok(None),
+            TypeKind::Machine => Ok(self
+                .callable_contract_for_type(type_id)
+                .map(|contract| ValueType::plain(ScalarType::Callable(contract)))
+                .or_else(|| self.record_for_type(type_id).map(ValueType::record))
+                .map(Some)),
             TypeKind::MathematicalSort | TypeKind::MathematicalInteger => {
                 Err(Unserved::Type("unlowered TypePool kind on side-table path")
                     .at_machine(machine_id))
             }
         }
+    }
+
+    fn lookup_collection_type(
+        &self,
+        machine: MachineId,
+        element_raw: u32,
+        arguments: &[u32],
+        parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+        length: Option<u64>,
+        access: Option<StructuralAccess>,
+    ) -> Checked<Option<Option<ValueType>>> {
+        let Some(element) = TypeId::new(element_raw) else {
+            return Ok(None);
+        };
+        let Some(Some(mut value)) =
+            self.lookup_type_read_only(machine, element, arguments, parameters)?
+        else {
+            return Ok(None);
+        };
+        if length.is_some() {
+            let mut stored = element;
+            if let Some(row) = self.typed.type_pool.row(element)
+                && row.kind == TypeKind::GenericParam
+            {
+                let Some(concrete) = parameters
+                    .and_then(|span| {
+                        self.spec_index_in_params(span, row.data_first, arguments.len())
+                    })
+                    .or_else(|| {
+                        Some(self.generic_param_spec_index(Some(machine), row, arguments.len()))
+                    })
+                    .and_then(|index| arguments.get(index))
+                    .copied()
+                    .and_then(TypeId::new)
+                else {
+                    return Ok(None);
+                };
+                stored = concrete;
+            }
+            if let Some(borrow) = self.reference_access(stored) {
+                let Some(descriptor) = self.lookup_reference_record(
+                    machine,
+                    value,
+                    crate::lower::places::borrowed_access(borrow),
+                )?
+                else {
+                    return Ok(None);
+                };
+                value = ValueType::record(descriptor);
+            }
+        }
+        let (record, qualification) = match value {
+            ValueType::Scalar(scalar, qual) => {
+                if length.is_none()
+                    && qual.is_none()
+                    && matches!(scalar, ScalarType::Integer(integer) if integer.sign()==IntegerSign::Unsigned && integer.bits()==Some(8))
+                {
+                    let id = match access {
+                        Some(StructuralAccess::SharedBorrow) => self.shared_byte_view_record,
+                        _ => self.derived_records.get(DerivedRecordKey::ByteView {
+                            access,
+                            multiplicity: if access.is_some() {
+                                StructuralMultiplicity::Affine
+                            } else {
+                                StructuralMultiplicity::Unrestricted
+                            },
+                        }),
+                    };
+                    return Ok(id.map(|id| Some(ValueType::record(id))));
+                }
+                let (carrier, outer) = if length.is_some() {
+                    (
+                        Qualification {
+                            policy: qual.policy,
+                            ..Qualification::NONE
+                        },
+                        Qualification {
+                            domains: qual.domains,
+                            ..Qualification::NONE
+                        },
+                    )
+                } else {
+                    (qual, Qualification::NONE)
+                };
+                let Some(record) = self.lookup_scalar_element_record(scalar, carrier) else {
+                    return Ok(None);
+                };
+                (record, outer)
+            }
+            ValueType::Record(record, qual, _) => (record, qual),
+            ValueType::Rigid(_) => return Ok(None),
+        };
+        let id = if let Some(length) = length {
+            self.lookup_fixed_array_record(record, qualification, length)
+        } else if let Some(access) = access {
+            self.lookup_collection_view_record(record, qualification, access)
+        } else {
+            self.lookup_unborrowed_slice_record(record, qualification)
+        };
+        Ok(id.map(|id| Some(ValueType::record(id))))
     }
 
     pub(crate) fn lookup_type_for_reference_read_only(
@@ -217,50 +471,208 @@ impl<'a> SideTableContext<'a> {
         active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
         active_spec_type_arg_refs: &[TypeReferenceHandle],
     ) -> Checked<Option<Option<ValueType>>> {
-        let is_plain_generic_ref = type_reference.is_valid()
-            && self.typed.type_pool.kind(type_id) == Some(TypeKind::GenericParam)
-            && matches!(
-                self.syntax.type_references.type_reference(type_reference),
-                syntax_trees::types::TypeReferenceNode::Named(_)
-            )
-            && self
-                .resolved
-                .type_symbol(self.dense_index, type_reference)
-                .and_then(|sym| self.item_for_symbol(sym.raw()))
-                .is_none();
-        if (!type_reference.is_valid() || is_plain_generic_ref)
-            && active_spec_type_arg_refs.is_empty()
-            && self.policy_for_type_reference(type_reference).is_none()
-        {
-            return self.lookup_type_read_only(
-                machine_id,
-                type_id,
-                spec_type_arguments,
-                active_type_parameters,
-            );
+        use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+        if type_reference.is_valid() {
+            let node = self.syntax.type_references.type_reference(type_reference);
+            if self.policy_for_type_reference(type_reference).is_some()
+                || self
+                    .resolved
+                    .type_symbol(self.dense_index, type_reference)
+                    .and_then(|symbol| self.item_for_symbol(symbol.raw()))
+                    .is_some_and(|item| matches!(self.syntax.items.item(item), Item::TypeAlias(_)))
+            {
+                return Ok(None);
+            }
+            match node {
+                TypeReferenceNode::Named(name) => {
+                    if !active_spec_type_arg_refs.is_empty()
+                        && let Some(span) = active_type_parameters
+                    {
+                        let symbol = self.resolved.type_symbol(self.dense_index, type_reference);
+                        if let Some(index) = self
+                            .syntax
+                            .items
+                            .type_parameters(span)
+                            .iter()
+                            .position(|parameter| {
+                                matches!(
+                                    parameter.kind,
+                                    syntax_trees::item::TypeParameterKind::Type
+                                ) && match symbol {
+                                    Some(symbol) => {
+                                        self.resolved.parameter_symbol(parameter.name.source_span())
+                                            == Some(symbol)
+                                    }
+                                    None => {
+                                        parameter.name.as_str(self.syntax)
+                                            == name.as_str(self.syntax)
+                                    }
+                                }
+                            })
+                            && let Some(&argument) = active_spec_type_arg_refs.get(index)
+                            && argument.is_valid()
+                            && argument != type_reference
+                        {
+                            let concrete = spec_type_arguments
+                                .get(index)
+                                .copied()
+                                .and_then(TypeId::new)
+                                .unwrap_or(type_id);
+                            return self.lookup_type_for_reference_read_only(
+                                machine_id,
+                                argument,
+                                concrete,
+                                &[],
+                                active_type_parameters,
+                                &[],
+                            );
+                        }
+                    }
+                }
+                TypeReferenceNode::Reference { referee, .. } => {
+                    if let Some(row) = self.typed.type_pool.row(type_id)
+                        && row.kind == TypeKind::Reference
+                        && let Some(inner) = TypeId::new(row.data_first)
+                        && self.typed.type_pool.kind(inner) != Some(TypeKind::Slice)
+                    {
+                        let Some(lowered) = self.lookup_type_for_reference_read_only(
+                            machine_id,
+                            *referee,
+                            inner,
+                            spec_type_arguments,
+                            active_type_parameters,
+                            active_spec_type_arg_refs,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let (Some(mut access), Some(value)) =
+                            (self.reference_access(inner), lowered)
+                        else {
+                            return Ok(Some(lowered));
+                        };
+                        if referee.is_valid()
+                            && let TypeReferenceNode::Reference {
+                                access: written, ..
+                            } = self.syntax.type_references.type_reference(*referee)
+                        {
+                            access = *written;
+                        }
+                        return Ok(self
+                            .lookup_reference_record(
+                                machine_id,
+                                value,
+                                crate::lower::places::borrowed_access(access),
+                            )?
+                            .map(|id| Some(ValueType::record(id))));
+                    }
+                    if self.type_reference_has_constrained_descendant(*referee) {
+                        return Ok(None);
+                    }
+                }
+                TypeReferenceNode::FixedArray {
+                    length: FixedArrayLength::ConstParameter(_) | FixedArrayLength::Expression(_),
+                    ..
+                } => return Ok(None),
+                TypeReferenceNode::Generic { arguments, .. }
+                    if self
+                        .syntax
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .iter()
+                        .any(|&argument| {
+                            argument.is_valid()
+                                && matches!(
+                                    self.syntax.type_references.type_reference(argument),
+                                    TypeReferenceNode::ConstExpression(_)
+                                        | TypeReferenceNode::StaticSelection(_)
+                                )
+                        }) =>
+                {
+                    return Ok(None);
+                }
+                TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::ConstructorCarrier(_) => {
+                    if self.type_reference_has_constrained_descendant(type_reference)
+                        || active_spec_type_arg_refs.iter().any(|&reference| {
+                            reference.is_valid()
+                                && self.type_reference_has_constrained_descendant(reference)
+                        })
+                    {
+                        return Ok(None);
+                    }
+                }
+                TypeReferenceNode::Unit => {}
+                TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::StaticSelection(_) => return Ok(None),
+            }
         }
-        Ok(None)
+        self.lookup_type_read_only(
+            machine_id,
+            type_id,
+            spec_type_arguments,
+            active_type_parameters,
+        )
     }
 
-    pub(crate) fn lookup_qualified_scalar_carrier_record(
+    // Verify identities once when freezing the body inputs. Generic record
+    // specialization also writes qualified_record_bases, so a changed field
+    // alone cannot identify a scalar carrier.
+    pub(in crate::side_table_lowering) fn qualified_scalar_carriers(
         &self,
-        base_id: StructuralTypeId,
-        scalar: ScalarType,
-        qualification: Qualification,
-    ) -> Option<StructuralTypeId> {
-        if qualification.is_none() {
-            return Some(base_id);
+    ) -> Box<[super::super::bodies::QualifiedCarrier]> {
+        use super::super::bodies::QualifiedCarrier;
+        let mut entries = Vec::new();
+        for &(base_id, id) in &self.qualified_record_bases {
+            let (Some(base), Some(record)) = (self.records.get(base_id), self.records.get(id))
+            else {
+                continue;
+            };
+            let changed = |fields: &[RecordField], specialized: &[RecordField]| {
+                fields.iter().zip(specialized).find_map(|(before, after)| {
+                    if let ValueType::Scalar(scalar, qualification) = after.value_type
+                        && !qualification.is_none()
+                        && before.value_type == ValueType::plain(scalar)
+                    {
+                        Some((scalar, qualification))
+                    } else {
+                        None
+                    }
+                })
+            };
+            let candidate = match (&base.shape, &record.shape) {
+                (StorageShape::Record(fields), StorageShape::Record(specialized)) => {
+                    changed(fields, specialized)
+                }
+                (StorageShape::Sum(cases), StorageShape::Sum(specialized)) => cases
+                    .iter()
+                    .zip(specialized.iter())
+                    .find_map(|(before, after)| changed(&before.fields, &after.fields)),
+                _ => None,
+            };
+            if let Some((scalar, qualification)) = candidate
+                && record.identity.as_ref()
+                    == format!(
+                        "{}[{}]",
+                        base.identity,
+                        self.scalar_identity(scalar, qualification)
+                    )
+            {
+                entries.push(QualifiedCarrier {
+                    base: base_id,
+                    scalar,
+                    qualification,
+                    id,
+                });
+            }
         }
-        let base = self.records.get(base_id)?;
-        let qualified_identity = format!(
-            "{}[{}]",
-            base.identity,
-            self.scalar_identity(scalar, qualification)
-        );
-        self.records
-            .iter()
-            .find(|(_, row)| row.identity.as_ref() == qualified_identity.as_str())
-            .map(|(existing_id, _)| existing_id)
+        entries.sort_unstable_by_key(|entry| (entry.hash(), entry.id));
+        entries.into_boxed_slice()
     }
 
     pub(crate) fn lower_type(
