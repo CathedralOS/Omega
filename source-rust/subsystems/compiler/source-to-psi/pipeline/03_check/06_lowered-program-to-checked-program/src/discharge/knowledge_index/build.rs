@@ -117,6 +117,7 @@ impl SharedKnowledgeIndex {
             let row_values = inputs.map_or(&[][..], |(values, _, _)| values);
             let row_cases_slice = inputs.map_or(&[][..], |(_, cases, _)| cases);
             let (is_axiom, defined) = definition(tables, knowledge_row, row_values);
+            let defined = defined.or_else(|| join_definition(graph, tables, knowledge_row));
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
                     let (block, position, dom) =
@@ -184,6 +185,8 @@ impl SharedKnowledgeIndex {
                 flags |= ROW_FLAG_IS_INCOMPLETE;
             }
             let indexed = IndexedRow {
+                defined: u32::MAX,
+                next_in_block: u32::MAX,
                 id: row,
                 fact: knowledge_row.proposition,
                 available_from: knowledge_row.available_from,
@@ -253,6 +256,8 @@ impl SharedKnowledgeIndex {
         }
         let mut blocks: Vec<IndexedBlock> = (0..block_count)
             .map(|slot| IndexedBlock {
+                first_extra: u32::MAX,
+                last_extra: u32::MAX,
                 block_rows: (block_row_offsets[slot], block_row_offsets[slot + 1]),
                 edge_target_rows: (edge_target_offsets[slot], edge_target_offsets[slot + 1]),
                 strict_dom_block_count: 0,
@@ -384,6 +389,8 @@ impl SharedKnowledgeIndex {
             let count = std::mem::replace(position, offset);
             let range = (offset, offset + count);
             values.push(IndexedValue {
+                constrained: false,
+                extra: arena::Handle::invalid(),
                 id,
                 direct_rows: range,
                 cone_rows: range,
@@ -404,6 +411,7 @@ impl SharedKnowledgeIndex {
             let count = std::mem::replace(position, case_offset);
             let range = (case_offset, case_offset + count);
             case_subjects.push(IndexedCaseSubject {
+                extra: arena::Handle::invalid(),
                 subject_row,
                 direct_rows: range,
             });
@@ -474,88 +482,46 @@ impl SharedKnowledgeIndex {
         // Build directed cone-of-influence adjacency: pure single-result definitions
         // expand backward from their result, and only expand forward from operands
         // when their result reaches a non-FormalType constraint row.
-        let mut row_def_dense = vec![u32::MAX; row_count];
-        let mut def_counts = vec![0u32; val_count];
-        let mut total_defs = 0u32;
-        for (row_idx, def) in row_def_raw.into_iter().enumerate() {
-            if let Some(value) = def
-                && let Some(dense) = lookup_val(value)
-            {
-                row_def_dense[row_idx] = dense;
-                def_counts[dense as usize] += 1;
-                total_defs += 1;
+        let mut has_definitions = false;
+        for (row, definition) in rows.iter_mut().zip(row_def_raw) {
+            if let Some(dense) = definition.and_then(lookup_val) {
+                row.defined = dense;
+                has_definitions = true;
             }
         }
         drop(distinct_values);
-        let (has_cone_rows, cone_val_rows) = if total_defs == 0 {
+        let mut pending = Vec::new();
+        for (row, seeds) in rows.iter().zip(row_seeds_constraint) {
+            if seeds {
+                let (start, end) = row.val_range;
+                pending.extend_from_slice(&row_vals[start as usize..end as usize]);
+            }
+        }
+        let mut links = arena::Arena::new();
+        Self::propagate_constraints(
+            &mut values,
+            &rows,
+            &row_vals,
+            &val_rows,
+            &mut links,
+            pending,
+            false,
+        );
+        let (has_cone_rows, cone_val_rows) = if !has_definitions {
             (false, Vec::new())
         } else {
-            let has_constraint_seed = row_seeds_constraint.iter().any(|&seeds| seeds);
-            let def_reaches_constraint = if has_constraint_seed {
-                let mut val_def_ranges = vec![(0u32, 0u32); val_count];
-                let mut def_offset = 0u32;
-                for (dense, &count) in def_counts.iter().enumerate() {
-                    val_def_ranges[dense] = (def_offset, def_offset + count);
-                    def_offset += count;
-                }
-                let mut def_write = val_def_ranges
-                    .iter()
-                    .map(|(start, _)| *start)
-                    .collect::<Vec<_>>();
-                let mut val_def_rows = vec![0u32; def_offset as usize];
-                for (row_idx, &def_dense) in row_def_dense.iter().enumerate() {
-                    if def_dense != u32::MAX {
-                        let slot = def_write[def_dense as usize] as usize;
-                        def_write[def_dense as usize] += 1;
-                        val_def_rows[slot] = row_idx as u32;
-                    }
-                }
-                let mut val_constrained = vec![false; val_count];
-                let mut reaches = vec![false; row_count];
-                let mut constraint_work = Vec::new();
-                for (row_idx, &seeds) in row_seeds_constraint.iter().enumerate() {
-                    if seeds {
-                        let (v_start, v_end) = rows[row_idx].val_range;
-                        for &dense in &row_vals[v_start as usize..v_end as usize] {
-                            if !val_constrained[dense as usize] {
-                                val_constrained[dense as usize] = true;
-                                constraint_work.push(dense);
-                            }
-                        }
-                    }
-                }
-                while let Some(dense) = constraint_work.pop() {
-                    let (d_start, d_end) = val_def_ranges[dense as usize];
-                    for &row_idx in &val_def_rows[d_start as usize..d_end as usize] {
-                        let row_slot = row_idx as usize;
-                        if reaches[row_slot] {
-                            continue;
-                        }
-                        reaches[row_slot] = true;
-                        let (v_start, v_end) = rows[row_slot].val_range;
-                        for &operand in &row_vals[v_start as usize..v_end as usize] {
-                            if !val_constrained[operand as usize] {
-                                val_constrained[operand as usize] = true;
-                                constraint_work.push(operand);
-                            }
-                        }
-                    }
-                }
-                reaches
-            } else {
-                Vec::new()
-            };
+            let constrained = values
+                .iter()
+                .map(|value| value.constrained)
+                .collect::<Vec<_>>();
             let mut cone_rows = Vec::with_capacity(val_rows.len());
             for (dense, value_entry) in values.iter_mut().enumerate() {
                 let (start, end) = value_entry.direct_rows;
                 let cone_start = cone_rows.len() as u32;
                 for &entry in &val_rows[start as usize..end as usize] {
                     let row_slot = entry.row_idx as usize;
-                    let def = row_def_dense[row_slot];
-                    if def == u32::MAX
-                        || def == dense as u32
-                        || (!def_reaches_constraint.is_empty() && def_reaches_constraint[row_slot])
-                    {
+                    let def = rows[row_slot].defined;
+                    if def == u32::MAX || def == dense as u32 || constrained[def as usize] {
                         cone_rows.push(entry);
                     }
                 }
@@ -588,18 +554,94 @@ impl SharedKnowledgeIndex {
             row_cases,
             always_kept,
             extra_rows: Vec::new(),
+            links,
             has_incomplete_rows,
         })
     }
 
-    /// The rows mentioning each value: only those that can influence it when
-    /// `use_cone` is set. Appended rows are never classified for the cone, so
-    /// their presence selects the full adjacency.
+    pub(in crate::discharge) fn block_entry_extra_rows_of(
+        &self,
+        slot: usize,
+    ) -> impl Iterator<Item = u32> + '_ {
+        let mut row = self.blocks[slot].first_extra;
+        std::iter::from_fn(move || {
+            if row == u32::MAX {
+                return None;
+            }
+            let current = row;
+            row = self.rows[current as usize].next_in_block;
+            Some(current)
+        })
+    }
+
+    pub(super) fn linked_rows(
+        &self,
+        mut head: arena::Handle<RowLink>,
+    ) -> impl Iterator<Item = u32> + '_ {
+        std::iter::from_fn(move || {
+            if !head.is_valid() {
+                return None;
+            }
+            let link = self.links.get(head);
+            head = link.next;
+            Some(link.row)
+        })
+    }
+
+    // A new constraint can make an older definition relevant from its operands.
+    // Add the missing reverse edges to the overlay without rebuilding the CSR.
+    pub(super) fn propagate_constraints(
+        values: &mut [IndexedValue],
+        rows: &[IndexedRow],
+        row_vals: &[u32],
+        val_rows: &[ValueRowRef],
+        links: &mut arena::Arena<RowLink>,
+        mut pending: Vec<u32>,
+        incremental: bool,
+    ) {
+        while let Some(value) = pending.pop() {
+            let indexed = &mut values[value as usize];
+            if std::mem::replace(&mut indexed.constrained, true) {
+                continue;
+            }
+            let (start, end) = indexed.direct_rows;
+            let mut head = indexed.extra;
+            while head.is_valid() {
+                let link = links.get(head);
+                head = link.next;
+                let row = &rows[link.row as usize];
+                if row.defined == value {
+                    pending.extend_from_slice(
+                        &row_vals[row.val_range.0 as usize..row.val_range.1 as usize],
+                    );
+                }
+            }
+            for entry in &val_rows[start as usize..end as usize] {
+                let row = &rows[entry.row_idx as usize];
+                if row.defined != value {
+                    continue;
+                }
+                for &operand in &row_vals[row.val_range.0 as usize..row.val_range.1 as usize] {
+                    if operand != value {
+                        pending.push(operand);
+                        if incremental {
+                            let head = &mut values[operand as usize].extra;
+                            *head = links.append(RowLink {
+                                row: entry.row_idx,
+                                next: *head,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn adjacency(&self, use_cone: bool) -> (bool, &[ValueRowRef]) {
-        if use_cone && self.has_cone_rows && self.extra_rows.is_empty() {
+        if use_cone && self.has_cone_rows {
             (true, &self.cone_val_rows)
         } else {
-            (false, &self.val_rows)
+            (use_cone, &self.val_rows)
         }
     }
 

@@ -132,6 +132,8 @@ impl KnowledgeIndex {
             for (value, slot) in pending_new_vals {
                 let dense = shared.values.len() as u32;
                 shared.values.push(IndexedValue {
+                    constrained: false,
+                    extra: arena::Handle::invalid(),
                     id: value,
                     direct_rows: (0, 0),
                     cone_rows: (0, 0),
@@ -151,6 +153,7 @@ impl KnowledgeIndex {
             for (subject_row, slot) in pending_new_cases {
                 let dense_case = shared.case_subjects.len() as u32;
                 shared.case_subjects.push(IndexedCaseSubject {
+                    extra: arena::Handle::invalid(),
                     subject_row,
                     direct_rows: (0, 0),
                 });
@@ -171,7 +174,13 @@ impl KnowledgeIndex {
             flags |= ROW_FLAG_IS_INCOMPLETE;
         }
         shared.expanded.include(fact);
+        let defined = join_definition(graph, tables, knowledge_row)
+            .filter(|_| complete)
+            .and_then(|parameter| shared.lookup_val(parameter))
+            .unwrap_or(u32::MAX);
         shared.rows.push(IndexedRow {
+            defined,
+            next_in_block: u32::MAX,
             id: row,
             fact: knowledge_row.proposition,
             available_from: knowledge_row.available_from,
@@ -187,7 +196,45 @@ impl KnowledgeIndex {
         if !complete || (values.is_empty() && cases.is_empty()) {
             shared.always_kept.push(row_index);
         }
+        let entry = &mut shared.blocks[SharedKnowledgeIndex::block_slot(block)];
+        if entry.last_extra == u32::MAX {
+            entry.first_extra = row_index;
+        } else {
+            shared.rows[entry.last_extra as usize].next_in_block = row_index;
+        }
+        entry.last_extra = row_index;
         shared.extra_rows.push(row_index);
+        if complete {
+            let operands = &shared.row_vals[val_start as usize..val_end as usize];
+            for &value in operands {
+                let head = &mut shared.values[value as usize].extra;
+                *head = shared.links.append(RowLink {
+                    row: row_index,
+                    next: *head,
+                });
+            }
+            for &subject in &shared.row_cases[case_start as usize..case_end as usize] {
+                let head = &mut shared.case_subjects[subject as usize].extra;
+                *head = shared.links.append(RowLink {
+                    row: row_index,
+                    next: *head,
+                });
+            }
+            if (defined == u32::MAX
+                && !matches!(knowledge_row.justification, Justification::FormalType))
+                || (defined != u32::MAX && shared.values[defined as usize].constrained)
+            {
+                SharedKnowledgeIndex::propagate_constraints(
+                    &mut shared.values,
+                    &shared.rows,
+                    &shared.row_vals,
+                    &shared.val_rows,
+                    &mut shared.links,
+                    operands.to_vec(),
+                    true,
+                );
+            }
+        }
         Ok(true)
     }
 
@@ -368,12 +415,7 @@ impl KnowledgeIndex {
         let edge_seeds = self.shared.edge_target_rows_of(slot);
         let block_rows = self.shared.block_rows_of(slot);
         let block_limit = block_rows.partition_point(|row| row.position <= used_pos);
-        let has_extra_seed = self.shared.extra_rows.iter().any(|&row_idx| {
-            matches!(
-                self.shared.rows[row_idx as usize].location,
-                RowLocation::Block { block: row_block, position } if row_block == used_block && position <= used_pos
-            )
-        });
+        let has_extra_seed = self.shared.block_entry_extra_rows_of(slot).next().is_some();
         if edge_seeds.is_empty() && block_limit == 0 && !has_extra_seed {
             return Ok(None);
         }
@@ -402,13 +444,8 @@ impl KnowledgeIndex {
         for row in &block_rows[..block_limit] {
             seed_row(row.row_idx);
         }
-        for &row_idx in &shared.extra_rows {
-            if matches!(
-                shared.rows[row_idx as usize].location,
-                RowLocation::Block { block: row_block, position } if row_block == used_block && position <= used_pos
-            ) {
-                seed_row(row_idx);
-            }
+        for row in shared.block_entry_extra_rows_of(slot) {
+            seed_row(row);
         }
         let seed_ids: Vec<KnowledgeId> = scratch
             .kept_rows
