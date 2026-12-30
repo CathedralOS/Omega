@@ -198,6 +198,7 @@ public data FormedLoanRecord [copy] {
     returned_by_invocation: u64;
     has_holder: bool8;
     holder_place: u64;
+    recurring_sibling_mask: u64;
 }
 
 public data StoredViewSlotResult [copy] {
@@ -669,8 +670,28 @@ public machine empty_formed_loan_record(
         has_returned_by: false,
         returned_by_invocation: 0u64,
         has_holder: false,
-        holder_place: 0u64
+        holder_place: 0u64,
+        recurring_sibling_mask: 0u64
     }
+}
+
+// Mirrors `loans.rs::Formed::is_recurring_sibling_of`: two non-invocation loans
+// with matching lender and access whose lifetimes mutually record each other
+// as recurring view-reborrow siblings.
+public machine formed_records_are_recurring_siblings(
+    left: FormedLoanRecord,
+    left_index: u64,
+    right: FormedLoanRecord,
+    right_index: u64
+) -> bool8 {
+    let valid_indices: bool8 = left_index < 64u64 && right_index < 64u64 && left_index != right_index;
+    let same_lineage: bool8 = !left.has_invocation && !right.has_invocation && left.lender_kind == right.lender_kind && left.lender_loan == right.lender_loan
+        && left.access == right.access;
+    let symmetric_bits: bool8 = match valid_indices {
+        true -> ((left.recurring_sibling_mask & (1u64 << right_index)) != 0u64) && ((right.recurring_sibling_mask & (1u64 << left_index)) != 0u64),
+        false -> false
+    };
+    valid_indices && same_lineage && symmetric_bits
 }
 
 public machine empty_position_loan_pair(
@@ -2514,7 +2535,8 @@ machine collect_narrower_retained_loans_step(
                                                 has_returned_by: true,
                                                 returned_by_invocation: invocation_identifier,
                                                 has_holder: false,
-                                                holder_place: 0u64
+                                                holder_place: 0u64,
+                                                recurring_sibling_mask: 0u64
                                             };
                                             collect_narrower_retained_loans_step(
                                                 argument_spec,
@@ -2696,7 +2718,8 @@ machine collect_call_loans_step(
                                                 has_returned_by: false,
                                                 returned_by_invocation: 0u64,
                                                 has_holder: false,
-                                                holder_place: 0u64
+                                                holder_place: 0u64,
+                                                recurring_sibling_mask: 0u64
                                             };
                                             let after_whole_retained: u64 = match whole_retained_matches && retained_index < retained_count {
                                                 true -> retained_index + 1u64,

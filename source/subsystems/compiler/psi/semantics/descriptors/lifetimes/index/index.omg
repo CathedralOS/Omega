@@ -70,6 +70,32 @@ public machine final_view_reborrow_eligible(
     )
 }
 
+public machine recurring_view_reborrow_cohort_eligible(
+    cohort_member_count: u64,
+    view_reborrow_access: u64,
+    all_same_access: bool8,
+    all_same_source_carrier: bool8,
+    pairwise_sole_active_carrier: bool8,
+    all_self_returning_without_sibling_chain: bool8,
+    any_member_escaped: bool8,
+    symmetric_cohort_must_transport: bool8,
+    previous_overlaps_reestablished_source: bool8,
+    has_non_release_exit_observation: bool8
+) -> bool8 {
+    |step_index_and_reborrow|::recurring_view_reborrow_cohort_eligible(
+        cohort_member_count,
+        view_reborrow_access,
+        all_same_access,
+        all_same_source_carrier,
+        pairwise_sole_active_carrier,
+        all_self_returning_without_sibling_chain,
+        any_member_escaped,
+        symmetric_cohort_must_transport,
+        previous_overlaps_reestablished_source,
+        has_non_release_exit_observation
+    )
+}
+
 // --- structural_type_index.omg ---
 
 public machine type_slot_empty(

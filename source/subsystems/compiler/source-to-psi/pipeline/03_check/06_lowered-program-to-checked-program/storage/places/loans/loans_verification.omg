@@ -832,6 +832,42 @@ machine region_has_backing(
     region_kind == |conflicts_mod|::REGION_STORAGE || region_kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE
 }
 
+// 1:1 port of `loans.rs::Formed::can_govern_same_use`, accounting for mutually
+// exclusive recurring view-reborrow siblings (`Formed::is_recurring_sibling_of`).
+public machine formed_can_govern_same_use_indexed(
+    child_loan: |sources_formation_mod|::FormedLoanRecord,
+    child_index: u64,
+    parent_loan: |sources_formation_mod|::FormedLoanRecord,
+    parent_index: u64,
+    child_region: LoanRegionFullSpec,
+    parent_region: LoanRegionFullSpec,
+    live_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> bool8
+    requires field_overlap_count <= field_overlaps.length
+{
+    let siblings: bool8 = |sources_formation_mod|::formed_records_are_recurring_siblings(child_loan, child_index, parent_loan, parent_index);
+    let outcome: bool8 = match siblings {
+        true -> false,
+        false ->
+            formed_can_govern_same_use(
+                child_loan,
+                parent_loan,
+                child_region,
+                parent_region,
+                live_positions,
+                holders,
+                segments,
+                field_overlaps,
+                field_overlap_count
+            )
+    };
+    outcome
+}
+
 // 1:1 port of `loans.rs::Formed::can_govern_same_use`.
 public machine formed_can_govern_same_use(
     child_loan: |sources_formation_mod|::FormedLoanRecord,
@@ -2734,106 +2770,54 @@ machine scan_concurrent_earlier_step(
                                     match earlier_descends != |ancestry_mod|::ANC_OK_TRUE && earlier_descends != |ancestry_mod|::ANC_OK_FALSE {
                                         true -> ancestry_error_outcome(),
                                         false -> {
-                                            let related_by_descent: bool8 = child_descends == |ancestry_mod|::ANC_OK_TRUE || earlier_descends == |ancestry_mod|::ANC_OK_TRUE;
-                                            let raw_conflict: u64 = match related_by_descent {
-                                                true -> |conflicts_mod|::CONFLICT_NONE,
-                                                false ->
-                                                    competing_borrows(
-                                                        current_loan.access,
-                                                        current_region,
-                                                        earlier_loan.access,
-                                                        earlier_region,
-                                                        segments,
-                                                        field_overlaps,
-                                                        field_overlap_count
-                                                    )
-                                            };
-                                            match raw_conflict == |conflicts_mod|::CONFLICT_NONE {
-                                                true ->
-                                                    scan_concurrent_earlier_step(
-                                                        loan_index,
-                                                        current_loan,
-                                                        current_region,
-                                                        earlier_candidates,
-                                                        candidate_count,
-                                                        candidate_offset + 1u64,
-                                                        formed_loans,
-                                                        formed_regions,
-                                                        formed_nodes,
-                                                        formed_count,
-                                                        stored_input_hints,
-                                                        window_element_queries,
-                                                        contents_steps,
-                                                        holders,
-                                                        segments,
-                                                        field_overlaps,
-                                                        field_overlap_count,
-                                                        holding_positions,
-                                                        holding_ranges,
-                                                        holding_indices,
-                                                        holding_bucket_count,
-                                                        selected_parents,
-                                                        by_obligation,
-                                                        visited,
-                                                        dfs_stack,
-                                                        oracle_entries,
-                                                        oracle_count
-                                                    ),
+                                            let sibling_descent: u64 = match child_descends == |ancestry_mod|::ANC_OK_TRUE || earlier_descends == |ancestry_mod|::ANC_OK_TRUE {
+                                                true -> |ancestry_mod|::ANC_OK_TRUE,
                                                 false -> {
-                                                    let current_hint: StoredInputSparingHint = stored_input_hints[loan_index];
-                                                    let earlier_hint: StoredInputSparingHint = stored_input_hints[earlier_index];
-                                                    let spared_by_stored_input: bool8 = check_stored_input_sparing_pair(
-                                                        current_loan,
-                                                        earlier_loan,
-                                                        current_hint,
-                                                        earlier_hint,
-                                                        contents_steps,
-                                                        holders,
-                                                        segments
-                                                    );
-                                                    let spared_by_view: bool8 = spared_by_stored_input || |sources_formation_mod|::borrows_stored_view_through(
+                                                    let forward_sib: u64 = |ancestry_mod|::check_descends_from_recurring_sibling(
                                                         loan_index,
                                                         earlier_index,
-                                                        formed_loans,
                                                         formed_nodes,
                                                         formed_count,
-                                                        contents_steps,
-                                                        holders,
-                                                        selected_parents,
-                                                        by_obligation,
-                                                        visited,
-                                                        dfs_stack
-                                                    ) || |sources_formation_mod|::borrows_stored_view_through(
-                                                        earlier_index,
-                                                        loan_index,
-                                                        formed_loans,
-                                                        formed_nodes,
-                                                        formed_count,
-                                                        contents_steps,
-                                                        holders,
                                                         selected_parents,
                                                         by_obligation,
                                                         visited,
                                                         dfs_stack
                                                     );
-                                                    let spared_by_write_only: bool8 = spared_by_view || |sources_formation_mod|::write_only_call_spares(
-                                                        current_loan,
-                                                        earlier_loan,
-                                                        contents_steps,
-                                                        segments
-                                                    ) || |sources_formation_mod|::write_only_call_spares(earlier_loan, current_loan, contents_steps, segments);
-                                                    let query_for_loan: WindowElementQuery = window_element_queries[loan_index];
-                                                    let spared_by_index_proof: bool8 = spared_by_write_only || proved_distinct_elements(
-                                                        current_region,
-                                                        earlier_region,
-                                                        segments,
-                                                        current_loan.at_block,
-                                                        current_loan.at_position,
-                                                        query_for_loan,
-                                                        oracle_entries,
-                                                        oracle_count
-                                                    );
-                                                    match spared_by_index_proof {
+                                                    match forward_sib == |ancestry_mod|::ANC_OK_FALSE {
+                                                        false -> forward_sib,
+                                                        true ->
+                                                            |ancestry_mod|::check_descends_from_recurring_sibling(
+                                                                earlier_index,
+                                                                loan_index,
+                                                                formed_nodes,
+                                                                formed_count,
+                                                                selected_parents,
+                                                                by_obligation,
+                                                                visited,
+                                                                dfs_stack
+                                                            )
+                                                    }
+                                                }
+                                            };
+                                            match sibling_descent != |ancestry_mod|::ANC_OK_TRUE && sibling_descent != |ancestry_mod|::ANC_OK_FALSE {
+                                                true -> ancestry_error_outcome(),
+                                                false -> {
+                                                    let related_by_descent: bool8 = child_descends == |ancestry_mod|::ANC_OK_TRUE || earlier_descends == |ancestry_mod|::ANC_OK_TRUE
+                                                        || sibling_descent == |ancestry_mod|::ANC_OK_TRUE;
+                                                    let raw_conflict: u64 = match related_by_descent {
+                                                        true -> |conflicts_mod|::CONFLICT_NONE,
+                                                        false ->
+                                                            competing_borrows(
+                                                                current_loan.access,
+                                                                current_region,
+                                                                earlier_loan.access,
+                                                                earlier_region,
+                                                                segments,
+                                                                field_overlaps,
+                                                                field_overlap_count
+                                                            )
+                                                    };
+                                                    match raw_conflict == |conflicts_mod|::CONFLICT_NONE {
                                                         true ->
                                                             scan_concurrent_earlier_step(
                                                                 loan_index,
@@ -2865,27 +2849,119 @@ machine scan_concurrent_earlier_step(
                                                                 oracle_count
                                                             ),
                                                         false -> {
-                                                            let record_earlier_loan: bool8 = !earlier_loan.has_invocation && earlier_loan.has_lifetime
-                                                                && holding_at_contains(
-                                                                holding_positions,
-                                                                holding_ranges,
-                                                                holding_indices,
-                                                                holding_bucket_count,
+                                                            let current_hint: StoredInputSparingHint = stored_input_hints[loan_index];
+                                                            let earlier_hint: StoredInputSparingHint = stored_input_hints[earlier_index];
+                                                            let spared_by_stored_input: bool8 = check_stored_input_sparing_pair(
+                                                                current_loan,
+                                                                earlier_loan,
+                                                                current_hint,
+                                                                earlier_hint,
+                                                                contents_steps,
+                                                                holders,
+                                                                segments
+                                                            );
+                                                            let spared_by_view: bool8 = spared_by_stored_input || |sources_formation_mod|::borrows_stored_view_through(
+                                                                loan_index,
+                                                                earlier_index,
+                                                                formed_loans,
+                                                                formed_nodes,
+                                                                formed_count,
+                                                                contents_steps,
+                                                                holders,
+                                                                selected_parents,
+                                                                by_obligation,
+                                                                visited,
+                                                                dfs_stack
+                                                            ) || |sources_formation_mod|::borrows_stored_view_through(
+                                                                earlier_index,
+                                                                loan_index,
+                                                                formed_loans,
+                                                                formed_nodes,
+                                                                formed_count,
+                                                                contents_steps,
+                                                                holders,
+                                                                selected_parents,
+                                                                by_obligation,
+                                                                visited,
+                                                                dfs_stack
+                                                            );
+                                                            let spared_by_write_only: bool8 = spared_by_view || |sources_formation_mod|::write_only_call_spares(
+                                                                current_loan,
+                                                                earlier_loan,
+                                                                contents_steps,
+                                                                segments
+                                                            ) || |sources_formation_mod|::write_only_call_spares(
+                                                                earlier_loan,
+                                                                current_loan,
+                                                                contents_steps,
+                                                                segments
+                                                            );
+                                                            let query_for_loan: WindowElementQuery = window_element_queries[loan_index];
+                                                            let spared_by_index_proof: bool8 = spared_by_write_only || proved_distinct_elements(
+                                                                current_region,
+                                                                earlier_region,
+                                                                segments,
                                                                 current_loan.at_block,
                                                                 current_loan.at_position,
-                                                                earlier_index
+                                                                query_for_loan,
+                                                                oracle_entries,
+                                                                oracle_count
                                                             );
-                                                            let captured_earlier_obligation: u64 = match record_earlier_loan {
-                                                                true -> earlier_loan.obligation,
-                                                                false -> 0u64
-                                                            };
-                                                            EarlierScanOutcome {
-                                                                status: |sources_formation_mod|::STATUS_OK,
-                                                                found: true,
-                                                                with_position: earlier_loan.argument_position,
-                                                                has_earlier_loan: record_earlier_loan,
-                                                                earlier_loan: captured_earlier_obligation,
-                                                                conflict: raw_conflict
+                                                            match spared_by_index_proof {
+                                                                true ->
+                                                                    scan_concurrent_earlier_step(
+                                                                        loan_index,
+                                                                        current_loan,
+                                                                        current_region,
+                                                                        earlier_candidates,
+                                                                        candidate_count,
+                                                                        candidate_offset + 1u64,
+                                                                        formed_loans,
+                                                                        formed_regions,
+                                                                        formed_nodes,
+                                                                        formed_count,
+                                                                        stored_input_hints,
+                                                                        window_element_queries,
+                                                                        contents_steps,
+                                                                        holders,
+                                                                        segments,
+                                                                        field_overlaps,
+                                                                        field_overlap_count,
+                                                                        holding_positions,
+                                                                        holding_ranges,
+                                                                        holding_indices,
+                                                                        holding_bucket_count,
+                                                                        selected_parents,
+                                                                        by_obligation,
+                                                                        visited,
+                                                                        dfs_stack,
+                                                                        oracle_entries,
+                                                                        oracle_count
+                                                                    ),
+                                                                false -> {
+                                                                    let record_earlier_loan: bool8 = !earlier_loan.has_invocation && earlier_loan.has_lifetime
+                                                                        && holding_at_contains(
+                                                                        holding_positions,
+                                                                        holding_ranges,
+                                                                        holding_indices,
+                                                                        holding_bucket_count,
+                                                                        current_loan.at_block,
+                                                                        current_loan.at_position,
+                                                                        earlier_index
+                                                                    );
+                                                                    let captured_earlier_obligation: u64 = match record_earlier_loan {
+                                                                        true -> earlier_loan.obligation,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    EarlierScanOutcome {
+                                                                        status: |sources_formation_mod|::STATUS_OK,
+                                                                        found: true,
+                                                                        with_position: earlier_loan.argument_position,
+                                                                        has_earlier_loan: record_earlier_loan,
+                                                                        earlier_loan: captured_earlier_obligation,
+                                                                        conflict: raw_conflict
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }

@@ -64,7 +64,8 @@ machine make_selected_loan_node(
         parent_obligation: 0u64,
         selected_start: selected_start,
         selected_count: selected_count,
-        co_live_mask: co_live_mask
+        co_live_mask: co_live_mask,
+        recurring_sibling_mask: 0u64
     }
 }
 
@@ -639,4 +640,68 @@ public machine test_action_cohort_csr_stable_sort_lookup_and_fail_closed()
     |loans_support_test|::assert_true(cohorts[0u64].obligation_id == 120u64 && cohorts[1u64].obligation_id == 121u64);
     |loans_support_test|::assert_true(cohorts[2u64].obligation_id == 20u64);
     |loans_support_test|::assert_true(cohorts[3u64].obligation_id == 31u64 && cohorts[4u64].obligation_id == 32u64 && cohorts[5u64].obligation_id == 33u64);
+
+    // Recurring view-reborrow sibling ancestry & mutual exclusion (`loans.md` Choice A):
+    // Loans 0 and 1 are mutually verified recurring siblings sharing incoming lender and mutable access;
+    // loan 2 descends from sibling 0.
+    mutable sib_0: |ancestry|::FormedLoanNode = |loans_support_test|::make_formed_loan_node(
+        10u64,
+        |conflicts|::REF_MUTABLE,
+        |conflicts|::LENDER_INCOMING,
+        0u64,
+        7u64
+    );
+    sib_0.recurring_sibling_mask = 2u64; // bit 1
+    mutable sib_1: |ancestry|::FormedLoanNode = |loans_support_test|::make_formed_loan_node(
+        11u64,
+        |conflicts|::REF_MUTABLE,
+        |conflicts|::LENDER_INCOMING,
+        0u64,
+        7u64
+    );
+    sib_1.recurring_sibling_mask = 1u64; // bit 0
+    let child_of_sib_0: |ancestry|::FormedLoanNode = |loans_support_test|::make_formed_loan_node(
+        12u64,
+        |conflicts|::REF_MUTABLE,
+        |conflicts|::LENDER_LOAN,
+        10u64,
+        7u64
+    );
+    // Asymmetric sibling (only points to 0, 0 does not point to 3) must fail closed.
+    mutable asym_sib: |ancestry|::FormedLoanNode = |loans_support_test|::make_formed_loan_node(
+        13u64,
+        |conflicts|::REF_MUTABLE,
+        |conflicts|::LENDER_INCOMING,
+        0u64,
+        15u64
+    );
+    asym_sib.recurring_sibling_mask = 1u64;
+    let sib_formed: [|ancestry|::FormedLoanNode; 4] = [sib_0, sib_1, child_of_sib_0, asym_sib];
+    let no_sel: [u64; 0] = [];
+    mutable sib_by_ob: [u64; 16];
+    _ = |ancestry|::build_obligation_index(@sib_formed[..], 4u64, @mutable sib_by_ob[..]);
+    mutable sib_visited: [u64; 4];
+    mutable sib_stack: [|ancestry|::DfsFrame; 4];
+    |loans_support_test|::assert_true(|ancestry|::nodes_are_recurring_siblings(sib_0, 0u64, sib_1, 1u64));
+    |loans_support_test|::assert_true(!|ancestry|::nodes_are_recurring_siblings(sib_0, 0u64, asym_sib, 3u64));
+    |loans_support_test|::assert_true(|ancestry|::check_descends_from_recurring_sibling(
+        2u64,
+        1u64,
+        @sib_formed[..],
+        4u64,
+        @no_sel[..],
+        @sib_by_ob[..],
+        @mutable sib_visited[..],
+        @mutable sib_stack[..]
+    ) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(|ancestry|::check_descends_from_recurring_sibling(
+        3u64,
+        0u64,
+        @sib_formed[..],
+        4u64,
+        @no_sel[..],
+        @sib_by_ob[..],
+        @mutable sib_visited[..],
+        @mutable sib_stack[..]
+    ) == |ancestry|::ANC_OK_FALSE);
 }

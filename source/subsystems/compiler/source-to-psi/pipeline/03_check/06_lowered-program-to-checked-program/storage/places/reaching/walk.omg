@@ -10,6 +10,7 @@
 
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {lowered_program_names}/values/bindings.omg as places;
 use {stage06_storage_log}/interning_and_index.omg as log_idx;
 use {stage06_storage_log}/store_log.omg as sl;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -1296,6 +1297,51 @@ machine dual_row_ended_by(
     }
 }
 
+machine lookup_exact_place(
+    table: @|places|::PlaceTable,
+    segments: @[|sl|::LoggedSegment],
+    span: |sl|::PlacePathSpan
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match {
+        span.seg_len == 0u32 -> span.root_place,
+        span.root_place == 0u64 || span.root_place > 4294967295u64 -> 0u64,
+        _ -> {
+            let root_handle: u32 = |places|::place_table_lookup_root(table, span.root_place as u32);
+            project_steps(table, segments, root_handle, span.seg_start as u64, span.seg_len as u64) as u64
+        }
+    };
+    outcome
+
+    machine project_steps(
+        table: @|places|::PlaceTable,
+        parts: @[|sl|::LoggedSegment],
+        parent: u32,
+        start: u64,
+        remaining: u64
+    ) -> u32
+        reaches none
+        terminates by remaining
+    {
+        let child: u32 = match start < parts.length && remaining > 0u64 && parent > 0u32 {
+            true -> {
+                let step: |sl|::LoggedSegment = parts[start];
+                match step.kind <= |sl|::LOG_SEG_EXTENT {
+                    true -> |places|::place_table_lookup_child(table, parent, |places|::PlaceSegment { kind: step.kind, value: step.value }),
+                    false -> 0u32
+                }
+            },
+            false -> 0u32
+        };
+        transition {
+            remaining == 0u64 && start <= parts.length -> parent,
+            remaining > 0u64 && child != 0u32 && start < parts.length -> project_steps(table, parts, child, start + 1u64, remaining - 1u64),
+            _ -> 0u32
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 6. Auxiliary lookup helpers over context slices (entry boundaries,
 // observations, cleanup writes, block-parameter transfers).
@@ -1637,6 +1683,7 @@ machine scan_last_reaching_write(
 // ---------------------------------------------------------------------------
 
 machine enqueue_or_reuse_query(
+    places_table: @|places|::PlaceTable,
     workspace: @mutable ReachingWorkspace,
     store_log: @|sl|::StoreLog,
     config: ReachingQueryConfig,
@@ -1754,9 +1801,14 @@ machine enqueue_or_reuse_query(
                                 },
                                 false -> {}
                             };
-                            let exact_id: u64 = match watched.place.seg_len == 0u32 {
-                                true -> watched.place.root_place,
-                                false -> 0u64
+                            let exact_id: u64 = match watched_in_scratch {
+                                true ->
+                                    lookup_exact_place(
+                                        places_table,
+                                        |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@workspace.walk.scratch_segments),
+                                        watched.place
+                                    ),
+                                false -> lookup_exact_place(places_table, |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments), watched.place)
                             };
                             let bnd_idx: u64 = match exact_id != 0u64 {
                                 true -> lookup_entry_boundary(entry_boundaries, exact_id, false, 0u64),
@@ -1889,6 +1941,7 @@ public machine reaching_with_solved(
                                 false -> {}
                             };
                             let root_supply: |lat|::Supply = enqueue_or_reuse_query(
+                                @tables.places,
                                 workspace,
                                 store_log,
                                 config,
@@ -2276,9 +2329,14 @@ public machine reaching_with_solved(
                             false -> {}
                         };
                         // 2. Check in-block scalar observation fresher than `last_scan`.
-                        let exact_place: u64 = match query.watched.place.seg_len == 0u32 {
-                            true -> query.watched.place.root_place,
-                            false -> 0u64
+                        let exact_place: u64 = match query.watched_in_scratch {
+                            true ->
+                                lookup_exact_place(
+                                    @wave.places,
+                                    |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@ws.walk.scratch_segments),
+                                    query.watched.place
+                                ),
+                            false -> lookup_exact_place(@wave.places, store_segs, query.watched.place)
                         };
                         let obs_idx: u64 = match cfg_opt.initialization == |lat|::INIT_NOT_ASKED && cfg_opt.observations == |lat|::OBS_ALL && query.asked.kind == |lat|::ASKED_CONTENTS
                                 && exact_place != 0u64 && !|sup|::bitset_words_contains(|dynamic_buffer|::as_slice::<u64>(@ws.walk.crossed_words), blk_slot) {
@@ -2330,6 +2388,7 @@ public machine reaching_with_solved(
                                     true -> {
                                         let applied: bool8 = apply_matched_row(
                                             prog,
+                                            @wave.places,
                                             cfg_ref,
                                             log_ref,
                                             ws,
@@ -2512,6 +2571,7 @@ public machine reaching_with_solved(
 
     machine apply_matched_row(
         prog: @|lp_ir|::LoweredProgram,
+        places_table: @|places|::PlaceTable,
         cfg_ref: @|sup|::ReachingCfg,
         log_ref: @|sl|::StoreLog,
         ws: @mutable ReachingWorkspace,
@@ -2548,6 +2608,7 @@ public machine reaching_with_solved(
                 workspace_add_supply(ws, dest_eq, |lat|::supply_boundary(step.boundary_value_id, step.boundary_depth), cfg_opt.initialization),
             |sup|::STEP_OUTCOME_FOLLOW_BACKING -> {
                 let child_sup: |lat|::Supply = enqueue_or_reuse_query(
+                    places_table,
                     ws,
                     log_ref,
                     cfg_opt,
@@ -2590,6 +2651,7 @@ public machine reaching_with_solved(
                     false -> {
                         let target_backing: |sl|::BackingSpan = |sl|::direct_backing(target_path, false);
                         let child_sup: |lat|::Supply = enqueue_or_reuse_query(
+                            places_table,
                             ws,
                             log_ref,
                             cfg_opt,
@@ -2657,6 +2719,7 @@ public machine reaching_with_solved(
                             false -> false,
                             true ->
                                 follow_block_param_transfers(
+                                    @wave.places,
                                     cfg_ref,
                                     log_ref,
                                     ws,
@@ -2780,6 +2843,7 @@ public machine reaching_with_solved(
     }
 
     machine follow_block_param_transfers(
+        places_table: @|places|::PlaceTable,
         cfg_ref: @|sup|::ReachingCfg,
         log_ref: @|sl|::StoreLog,
         ws: @mutable ReachingWorkspace,
@@ -2807,6 +2871,7 @@ public machine reaching_with_solved(
                 match xfer.target_block_slot == target_blk && xfer.param_root == query.watched.place.root_place {
                     false ->
                         follow_block_param_transfers(
+                            places_table,
                             cfg_ref,
                             log_ref,
                             ws,
@@ -2842,6 +2907,7 @@ public machine reaching_with_solved(
                             true -> false,
                             false -> {
                                 let child_sup: |lat|::Supply = enqueue_or_reuse_query(
+                                    places_table,
                                     ws,
                                     log_ref,
                                     cfg_opt,
@@ -2864,6 +2930,7 @@ public machine reaching_with_solved(
                                     false -> false,
                                     true ->
                                         follow_block_param_transfers(
+                                            places_table,
                                             cfg_ref,
                                             log_ref,
                                             ws,

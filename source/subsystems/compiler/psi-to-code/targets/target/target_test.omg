@@ -1573,6 +1573,48 @@ public machine test_image_request_and_entry_contract(
     );
     require_true(s_ios_bad_intent.error == |image_request|::IMAGE_META_ERR_INVALID_REQUEST);
 
+    // Canonical zero-hash WebAssembly `Build::export_provider` naming (`component_publication.md`).
+    let qualified_provider: |image_request|::WasmProviderExportNameResult = |tgt_ep|::tgt_wasm_provider_export_name(
+        true,
+        "output_api",
+        "Output",
+        "value",
+        @mutable bufs.out_buf[..]
+    );
+    require_true(qualified_provider.status == |image_request|::WASM_PROVIDER_EXPORT_OK && qualified_provider.written_length == 25u64 && |target_profile|::bytes_eq(
+        @bufs.out_buf[..25u64],
+        "output_api::Output::value"
+    ));
+    let generic_provider: |image_request|::WasmProviderExportNameResult = |image_request|::wasm_provider_export_name(
+        true,
+        "alpha",
+        "Output<u32>",
+        "emit",
+        @mutable bufs.out_buf[..]
+    );
+    require_true(generic_provider.status == |image_request|::WASM_PROVIDER_EXPORT_OK && generic_provider.written_length == 24u64 && |target_profile|::bytes_eq(
+        @bufs.out_buf[..24u64],
+        "alpha::Output<u32>::emit"
+    ));
+    let bare_provider: |image_request|::WasmProviderExportNameResult = |image_request|::wasm_provider_export_name(
+        false,
+        "",
+        "Output",
+        "value",
+        @mutable bufs.out_buf[..]
+    );
+    require_true(bare_provider.status == |image_request|::WASM_PROVIDER_EXPORT_OK && bare_provider.written_length == 13u64 && |target_profile|::bytes_eq(
+        @bufs.out_buf[..13u64],
+        "Output::value"
+    ));
+    // Negative twins: empty requirement, empty member, empty package, `::` in package, small buffer.
+    require_true(|image_request|::wasm_provider_export_name(true, "pkg", "", "value", @mutable bufs.out_buf[..]).status == |image_request|::WASM_PROVIDER_EXPORT_ERR_EMPTY_REQUIREMENT);
+    require_true(|image_request|::wasm_provider_export_name(true, "pkg", "Output", "", @mutable bufs.out_buf[..]).status == |image_request|::WASM_PROVIDER_EXPORT_ERR_EMPTY_MEMBER);
+    require_true(|image_request|::wasm_provider_export_name(true, "", "Output", "value", @mutable bufs.out_buf[..]).status == |image_request|::WASM_PROVIDER_EXPORT_ERR_INVALID_PACKAGE);
+    require_true(|image_request|::wasm_provider_export_name(true, "a::b", "Output", "value", @mutable bufs.out_buf[..]).status == |image_request|::WASM_PROVIDER_EXPORT_ERR_INVALID_PACKAGE);
+    mutable tiny_provider_buf: [u8; 8];
+    require_true(|image_request|::wasm_provider_export_name(false, "", "Output", "value", @mutable tiny_provider_buf[..]).status == |image_request|::WASM_PROVIDER_EXPORT_ERR_BUFFER_TOO_SMALL);
+
     // Entry contract digest computation and tamper rejection.
     let sample_source: @[u8] = "machine enter() {}";
     let d_lin: |entry_contract|::EntryContractDigest = |entry_contract|::entry_contract_digest_for_source(

@@ -101,6 +101,48 @@ public machine test_joins_residual_project_recurrence_and_fit_twins()
             let rec_over: u32 = |sj|::try_recurrence_bounds(@mutable arena, v2, lit0, true, p_common, 1u32);
             require_ok(rec_over == p_common);
 
+            // `propose_recurrence_bounds_from_ensures`: structural record field (`result.next`),
+            // guarded `Implication` conclusion, and guarded `Disjunction` propose `v1 <= v2`,
+            // whereas antecedent-only relations leave `existing` untouched!
+            let field_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 1u64 }];
+            let result_next_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(@mutable arena, 6u8, 0u8, 0u8, 77u64, int_u64, @field_path[..]);
+            require_ok(result_next_field != |sa|::SYMBOLIC_NONE);
+            let field_ensures: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v1, result_next_field);
+            let expected_lower: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v1, v2);
+            let truth_id: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+            let from_field: u32 = |sj|::propose_recurrence_bounds_from_ensures(@mutable arena, field_ensures, v1, v2, 0u32, 77u64, truth_id, 4u32);
+            require_ok(from_field == expected_lower);
+            // Guarded implication `p_arm_a => v1 <= result.next` proposes `v1 <= v2`;
+            // reversed antecedent-only `v1 <= result.next => p_arm_a` does NOT!
+            let guarded_impl: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, p_arm_a, field_ensures);
+            let from_guarded_impl: u32 = |sj|::propose_recurrence_bounds_from_ensures(@mutable arena, guarded_impl, v1, v2, 0u32, 77u64, truth_id, 4u32);
+            require_ok(from_guarded_impl == expected_lower);
+            let antecedent_only: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, field_ensures, p_arm_a);
+            let from_antecedent: u32 = |sj|::propose_recurrence_bounds_from_ensures(@mutable arena, antecedent_only, v1, v2, 0u32, 77u64, truth_id, 4u32);
+            require_ok(from_antecedent == truth_id);
+            // Unrelated structural root fails closed to `existing`.
+            let wrong_root: u32 = |sj|::propose_recurrence_bounds_from_ensures(@mutable arena, field_ensures, v1, v2, 0u32, 88u64, truth_id, 4u32);
+            require_ok(wrong_root == truth_id);
+
+            // `weaken_recurrence_trial`: preserves `p_common` untouched while keeping only
+            // provable trial conjuncts (`expected_lower`) and dropping unproved ones (`v2 <= v1`).
+            let unproved_upper: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v2, v1);
+            let trial_bounds: [u32; 2] = [expected_lower, unproved_upper];
+            let no_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+            let proved_premises: [u32; 1] = [expected_lower];
+            let no_hint: |sj|::EdgeArmHintLookup = |sj|::EdgeArmHintLookup {
+                found: false,
+                arm_index: 0u32,
+                hint_prop_id: |sa|::SYMBOLIC_NONE
+            };
+            let partial_kept: u32 = |sj|::weaken_recurrence_trial(@mutable arena, p_common, @trial_bounds[..], @no_substs[..], @proved_premises[..], no_hint);
+            let expected_partial_pair: [u32; 2] = [p_common, expected_lower];
+            let expected_partial: u32 = |sj|::join_intern_conjunction(@mutable arena, @expected_partial_pair[..]);
+            require_ok(partial_kept == expected_partial);
+            let empty_premises: [u32; 0] = [];
+            let all_dropped: u32 = |sj|::weaken_recurrence_trial(@mutable arena, p_common, @trial_bounds[..], @no_substs[..], @empty_premises[..], no_hint);
+            require_ok(all_dropped == p_common);
+
             // Simultaneous swap in `arrival_goal`: `v1 < v2` with `{1 -> v2, 2 -> v1}` becomes `v2 < v1`!
             let v1_lt_v2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v1, v2);
             let v2_lt_v1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v2, v1);

@@ -18,6 +18,7 @@ public const EXPORT_ERR_NO_EXPORTS: u64 = 4u64;
 public const EXPORT_ERR_MISSING_DECLARATION: u64 = 5u64;
 public const EXPORT_ERR_CAPACITY_EXCEEDED: u64 = 6u64;
 public const EXPORT_ERR_INVALID_RELOCATION_RANGE: u64 = 7u64;
+public const EXPORT_ERR_DUPLICATE_EXPORT_NAME: u64 = 8u64;
 public const EXPORT_COLLECTION_OK: u64 = 0u64;
 
 public const ENTRY_OK: u64 = 0u64;
@@ -2145,6 +2146,212 @@ public machine collect_foreign_export_calling_boundaries(
                                     written + 1u64
                                 )
                             }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data WasmProviderExportCandidate [copy] {
+    export_name_hash: u64;
+    machine_id: u64;
+}
+
+// Admits WebAssembly `Build::export_provider` roots for both `SharedLibrary`
+// and `Application` products per `component_publication.md` and `entry_roots.md`:
+// - Rejects any export name colliding with `reserved_export_name_hashes`
+//   (existing `WasmExport`s, `"memory"`, `"_start"`, `"cabi_realloc"`) or with
+//   another provider export (`EXPORT_ERR_DUPLICATE_EXPORT_NAME`).
+// - Registers each provider export machine and its checked proof declaration
+//   root (`EXPORT_ERR_MISSING_DECLARATION` if missing).
+// - Allows a Wasm `SharedLibrary` with zero foreign exports to anchor on its
+//   first provider export machine while still refusing `EXPORT_ERR_NO_EXPORTS`
+//   when neither foreign nor provider exports are present.
+public machine collect_wasm_provider_exports(
+    is_shared_library: bool8,
+    existing_entry_machine_id: u64,
+    reserved_export_name_hashes: @[u64],
+    reserved_name_count: u64,
+    provider_exports: @[WasmProviderExportCandidate],
+    provider_export_count: u64,
+    declaration_bindings: @[MachineDeclarationBinding],
+    binding_count: u64,
+    initial_export_machine_count: u64,
+    initial_root_count: u64,
+    out_export_machines: @mutable [u64],
+    out_roots: @mutable [u64]
+) -> SharedLibraryExportCollection
+    requires reserved_name_count <= reserved_export_name_hashes.length
+        && provider_export_count <= provider_exports.length
+        && binding_count <= declaration_bindings.length
+        && initial_export_machine_count <= out_export_machines.length
+        && initial_root_count <= out_roots.length
+{
+    let has_collision: bool8 = has_duplicate_export_name(reserved_export_name_hashes, reserved_name_count, provider_exports, provider_export_count, 0u64);
+    let outcome: SharedLibraryExportCollection = match {
+        has_collision ->
+            SharedLibraryExportCollection {
+                status: EXPORT_ERR_DUPLICATE_EXPORT_NAME,
+                entry_machine_id: 0u64,
+                export_machine_count: 0u64,
+                root_count: 0u64
+            },
+        is_shared_library && initial_export_machine_count == 0u64 && provider_export_count == 0u64 ->
+            SharedLibraryExportCollection {
+                status: EXPORT_ERR_NO_EXPORTS,
+                entry_machine_id: 0u64,
+                export_machine_count: 0u64,
+                root_count: 0u64
+            },
+        _ -> {
+            let registered: RegisterMachineResult = register_provider_loop(
+                provider_exports,
+                provider_export_count,
+                0u64,
+                declaration_bindings,
+                binding_count,
+                out_export_machines,
+                initial_export_machine_count,
+                out_roots,
+                initial_root_count
+            );
+            match registered.status != EXPORT_COLLECTION_OK {
+                true -> SharedLibraryExportCollection {
+                        status: registered.status,
+                        entry_machine_id: 0u64,
+                        export_machine_count: 0u64,
+                        root_count: 0u64
+                    },
+                false ->
+                    match registered.export_machine_count <= out_export_machines.length && registered.root_count <= out_roots.length {
+                        false ->
+                            SharedLibraryExportCollection {
+                                status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                entry_machine_id: 0u64,
+                                export_machine_count: 0u64,
+                                root_count: 0u64
+                            },
+                        true -> {
+                            sort_u64_slice(out_roots, registered.root_count);
+                            let deduped_roots: u64 = dedup_sorted_u64_slice(out_roots, registered.root_count);
+                            let chosen_entry: u64 = match existing_entry_machine_id != 0u64 {
+                                true -> existing_entry_machine_id,
+                                false ->
+                                    match registered.export_machine_count > 0u64 {
+                                        true -> out_export_machines[0u64],
+                                        false -> 0u64
+                                    }
+                            };
+                            SharedLibraryExportCollection {
+                                status: EXPORT_COLLECTION_OK,
+                                entry_machine_id: chosen_entry,
+                                export_machine_count: registered.export_machine_count,
+                                root_count: deduped_roots
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine matches_earlier_provider_name(
+        candidates: @[WasmProviderExportCandidate],
+        limit: u64,
+        target_hash: u64,
+        cursor: u64
+    ) -> bool8
+        requires limit <= candidates.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        transition {
+            cursor >= limit -> false,
+            candidates[cursor].export_name_hash == target_hash -> true,
+            _ -> matches_earlier_provider_name(candidates, limit, target_hash, cursor + 1u64)
+        }
+    }
+
+    machine has_duplicate_export_name(
+        reserved: @[u64],
+        reserved_count: u64,
+        candidates: @[WasmProviderExportCandidate],
+        candidate_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires reserved_count <= reserved.length && candidate_count <= candidates.length && cursor <= candidate_count
+        terminates by candidate_count - cursor
+    {
+        let collided: bool8 = match cursor < candidate_count {
+            false -> false,
+            true -> {
+                let name_hash: u64 = candidates[cursor].export_name_hash;
+                contains_u64(reserved, reserved_count, name_hash, 0u64) || matches_earlier_provider_name(candidates, cursor, name_hash, 0u64)
+            }
+        };
+        transition {
+            cursor >= candidate_count -> false,
+            collided -> true,
+            _ -> has_duplicate_export_name(reserved, reserved_count, candidates, candidate_count, cursor + 1u64)
+        }
+    }
+
+    machine register_provider_loop(
+        candidates: @[WasmProviderExportCandidate],
+        candidate_count: u64,
+        cursor: u64,
+        bindings: @[MachineDeclarationBinding],
+        binding_count: u64,
+        export_machines: @mutable [u64],
+        export_machine_count: u64,
+        roots: @mutable [u64],
+        root_count: u64
+    ) -> RegisterMachineResult
+        requires candidate_count <= candidates.length
+            && cursor <= candidate_count
+            && binding_count <= bindings.length
+            && export_machine_count <= export_machines.length
+            && root_count <= roots.length
+        terminates by candidate_count - cursor
+    {
+        let outcome: RegisterMachineResult = match cursor < candidate_count {
+            false -> RegisterMachineResult {
+                    status: EXPORT_COLLECTION_OK,
+                    export_machine_count: export_machine_count,
+                    root_count: root_count
+                },
+            true -> {
+                let step: RegisterMachineResult = register_shared_library_machine(
+                    candidates[cursor].machine_id,
+                    bindings,
+                    binding_count,
+                    export_machines,
+                    export_machine_count,
+                    roots,
+                    root_count
+                );
+                match step.status != EXPORT_COLLECTION_OK {
+                    true -> step,
+                    false ->
+                        match step.export_machine_count <= export_machines.length && step.root_count <= roots.length {
+                            false -> RegisterMachineResult {
+                                    status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                    export_machine_count: 0u64,
+                                    root_count: 0u64
+                                },
+                            true ->
+                                register_provider_loop(
+                                    candidates,
+                                    candidate_count,
+                                    cursor + 1u64,
+                                    bindings,
+                                    binding_count,
+                                    export_machines,
+                                    step.export_machine_count,
+                                    roots,
+                                    step.root_count
+                                )
                         }
                 }
             }

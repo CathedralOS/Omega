@@ -1416,4 +1416,73 @@ public machine test_write_only_and_invalid_provider_access_fail_closed()
         @overlaps[..],
         0u64
     ) == |conflicts|::CONFLICT_TWICE_EXCLUSIVE);
+
+    // Mutually exclusive recurring view-reborrow siblings cannot govern the same joined use;
+    // asymmetric sibling masks, differing access, or invocation loans fail closed to co-governing.
+    let no_positions: [|sources_and_formation|::DescriptorPosition; 0] = [];
+    let no_holders: [|sources_and_formation|::LifetimeHolderEntry; 0] = [];
+    mutable sibling_a: |sources_and_formation|::FormedLoanRecord = |loans_support_test|::make_storage_loan_record(
+        100u64,
+        |conflicts|::REF_MUTABLE,
+        1u64,
+        0u64,
+        1u64,
+        1u64,
+        1u64
+    );
+    sibling_a.lender_kind = |conflicts|::LENDER_INCOMING;
+    sibling_a.recurring_sibling_mask = 2u64;
+    mutable sibling_b: |sources_and_formation|::FormedLoanRecord = |loans_support_test|::make_storage_loan_record(
+        101u64,
+        |conflicts|::REF_MUTABLE,
+        1u64,
+        0u64,
+        1u64,
+        2u64,
+        1u64
+    );
+    sibling_b.lender_kind = |conflicts|::LENDER_INCOMING;
+    sibling_b.recurring_sibling_mask = 1u64;
+    |loans_support_test|::assert_true(!|loans_verification|::formed_can_govern_same_use_indexed(
+        sibling_a,
+        0u64,
+        sibling_b,
+        1u64,
+        storage_field_one,
+        storage_field_one,
+        @no_positions[..],
+        @no_holders[..],
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ));
+    sibling_b.recurring_sibling_mask = 0u64;
+    |loans_support_test|::assert_true(|loans_verification|::formed_can_govern_same_use_indexed(
+        sibling_a,
+        0u64,
+        sibling_b,
+        1u64,
+        storage_field_one,
+        storage_field_one,
+        @no_positions[..],
+        @no_holders[..],
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ));
+    sibling_b.recurring_sibling_mask = 1u64;
+    sibling_b.has_invocation = true;
+    |loans_support_test|::assert_true(|loans_verification|::formed_can_govern_same_use_indexed(
+        sibling_a,
+        0u64,
+        sibling_b,
+        1u64,
+        storage_field_one,
+        storage_field_one,
+        @no_positions[..],
+        @no_holders[..],
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ));
 }

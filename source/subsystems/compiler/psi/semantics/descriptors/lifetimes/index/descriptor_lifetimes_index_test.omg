@@ -325,6 +325,25 @@ public machine test_step_index_and_final_view_reborrow()
     assert_true(|step_index_and_reborrow|::final_view_reborrow_eligible(1u64, 1u64, true, false, true, true, false, false, false));
     assert_true(!|step_index_and_reborrow|::final_view_reborrow_eligible(1u64, 2u64, true, false, true, true, false, false, false));
     assert_true(|step_index_and_reborrow|::final_view_reborrow_eligible(1u64, 2u64, true, false, true, true, false, false, true));
+
+    // Choice A mutually exclusive recurring view-reborrow cohort admission:
+    // Positive: 2+ siblings sharing access & carrier, sole active carrier pairwise,
+    // self-returning without sibling chain, symmetric must-transport, no escape/overlap/exit-obs.
+    assert_true(|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, true, true, false, true, false, false));
+    assert_true(|index|::recurring_view_reborrow_cohort_eligible(3u64, 1u64, true, true, true, true, false, true, false, false));
+    // Negative twins: single member, unknown access, mixed access, mixed carrier,
+    // competing live copy, sibling chain, escape, asymmetric must-transport,
+    // overlap at re-established source, or real non-release exit observation all fail closed.
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(1u64, 2u64, true, true, true, true, false, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 3u64, true, true, true, true, false, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, false, true, true, true, false, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, false, true, true, false, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, false, true, false, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, true, false, false, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, true, true, true, true, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, true, true, false, false, false, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, true, true, false, true, true, false));
+    assert_true(!|index|::recurring_view_reborrow_cohort_eligible(2u64, 2u64, true, true, true, true, false, true, false, true));
 }
 
 public machine test_descriptor_index_fail_closed_soundness()

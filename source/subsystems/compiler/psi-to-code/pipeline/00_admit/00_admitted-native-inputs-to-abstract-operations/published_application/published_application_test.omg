@@ -222,6 +222,113 @@ public machine test_collect_shared_library_exports_and_relocations()
         @mutable output_roots[..]
     ).status == |published_application|::EXPORT_ERR_MISSING_DECLARATION);
 
+    // 5. Wasm `Build::export_provider` root admission:
+    // - Provider-only `SharedLibrary` succeeds without any `ForeignExport`s.
+    let reserved_names: [u64; 2] = [1001u64, 1002u64];
+    let provider_exports: [|published_application|::WasmProviderExportCandidate; 2] = [
+        |published_application|::WasmProviderExportCandidate { export_name_hash: 2001u64, machine_id: 11u64 },
+        |published_application|::WasmProviderExportCandidate { export_name_hash: 2002u64, machine_id: 12u64 }
+    ];
+    let provider_only: |published_application|::SharedLibraryExportCollection = |published_application|::collect_wasm_provider_exports(
+        true,
+        0u64,
+        @reserved_names[..],
+        2u64,
+        @provider_exports[..],
+        2u64,
+        @declarations[..],
+        3u64,
+        0u64,
+        0u64,
+        @mutable output_machines[..],
+        @mutable output_roots[..]
+    );
+    |test_support|::require_ok(provider_only.status == |published_application|::EXPORT_COLLECTION_OK && provider_only.entry_machine_id == 11u64
+        && provider_only.export_machine_count == 2u64 && provider_only.root_count == 2u64 && output_roots[0u64] == 700u64 && output_roots[1u64] == 900u64);
+    // - `Application` preserves its existing `_start` entry while adding provider roots.
+    output_machines[0u64] = 13u64;
+    output_roots[0u64] = 800u64;
+    let app_with_provider: |published_application|::SharedLibraryExportCollection = |published_application|::collect_wasm_provider_exports(
+        false,
+        13u64,
+        @reserved_names[..],
+        2u64,
+        @provider_exports[..],
+        1u64,
+        @declarations[..],
+        3u64,
+        1u64,
+        1u64,
+        @mutable output_machines[..],
+        @mutable output_roots[..]
+    );
+    |test_support|::require_ok(app_with_provider.status == |published_application|::EXPORT_COLLECTION_OK && app_with_provider.entry_machine_id == 13u64
+        && app_with_provider.export_machine_count == 2u64 && app_with_provider.root_count == 2u64 && output_roots[0u64] == 800u64 && output_roots[1u64] == 900u64);
+    // - Negative twins: empty SharedLibrary fails closed, reserved/WasmExport collision fails closed,
+    //   duplicate provider export name fails closed, missing declaration fails closed.
+    |test_support|::require_ok(|published_application|::collect_wasm_provider_exports(
+        true,
+        0u64,
+        @reserved_names[..],
+        2u64,
+        @provider_exports[..],
+        0u64,
+        @declarations[..],
+        3u64,
+        0u64,
+        0u64,
+        @mutable output_machines[..],
+        @mutable output_roots[..]
+    ).status == |published_application|::EXPORT_ERR_NO_EXPORTS);
+    let colliding_reserved: [|published_application|::WasmProviderExportCandidate; 1] = [|published_application|::WasmProviderExportCandidate { export_name_hash: 1001u64, machine_id: 11u64 }];
+    |test_support|::require_ok(|published_application|::collect_wasm_provider_exports(
+        true,
+        0u64,
+        @reserved_names[..],
+        2u64,
+        @colliding_reserved[..],
+        1u64,
+        @declarations[..],
+        3u64,
+        0u64,
+        0u64,
+        @mutable output_machines[..],
+        @mutable output_roots[..]
+    ).status == |published_application|::EXPORT_ERR_DUPLICATE_EXPORT_NAME);
+    let colliding_providers: [|published_application|::WasmProviderExportCandidate; 2] = [
+        |published_application|::WasmProviderExportCandidate { export_name_hash: 3001u64, machine_id: 11u64 },
+        |published_application|::WasmProviderExportCandidate { export_name_hash: 3001u64, machine_id: 12u64 }
+    ];
+    |test_support|::require_ok(|published_application|::collect_wasm_provider_exports(
+        true,
+        0u64,
+        @reserved_names[..],
+        2u64,
+        @colliding_providers[..],
+        2u64,
+        @declarations[..],
+        3u64,
+        0u64,
+        0u64,
+        @mutable output_machines[..],
+        @mutable output_roots[..]
+    ).status == |published_application|::EXPORT_ERR_DUPLICATE_EXPORT_NAME);
+    let missing_decl_provider: [|published_application|::WasmProviderExportCandidate; 1] = [|published_application|::WasmProviderExportCandidate { export_name_hash: 4001u64, machine_id: 13u64 }];
+    |test_support|::require_ok(|published_application|::collect_wasm_provider_exports(
+        true,
+        0u64,
+        @reserved_names[..],
+        2u64,
+        @missing_decl_provider[..],
+        1u64,
+        @declarations[..],
+        2u64,
+        0u64,
+        0u64,
+        @mutable output_machines[..],
+        @mutable output_roots[..]
+    ).status == |published_application|::EXPORT_ERR_MISSING_DECLARATION);
+
     machine collect_case(
         requests: @[|published_application|::SharedLibraryExportRequest],
         export_count: u64,
