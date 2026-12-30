@@ -2,6 +2,9 @@
 
 use diagnostics::{CheckingRefusalKind, Diagnostic, DriverRefusalKind, RefusalKind};
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
+use symbol_resolved_trees::const_eval::{
+    resolved_call_callee_symbol, resolved_call_callee_symbol_callee_first,
+};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -383,6 +386,43 @@ fn discover_type_arg_call_demands(
         ))
     };
 
+    let mut pending_const_call = |type_ref: TypeReferenceHandle| -> Option<(
+        syntax_trees::expression::ExpressionHandle,
+        u32,
+        u32,
+    )> {
+        let &TypeReferenceNode::ConstExpression(expr) =
+            syntax.type_references.type_reference(type_ref)
+        else {
+            return None;
+        };
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expr) else {
+            return None;
+        };
+        if !call.arguments.is_empty() || call.receiver.is_valid() {
+            return None;
+        }
+        if matches!(
+            resolved
+                .call_route_for_expression(dense_index, expr)
+                .map(|route| route.kind),
+            Some(
+                symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_)
+                    | symbol_resolved_trees::side_table::CallRouteKind::CpuSupports(_)
+            )
+        ) {
+            return None;
+        }
+        let callee_sym =
+            resolved_call_callee_symbol_callee_first(dense_index, resolved, expr, call)?;
+        let expr_slot = dense_index.expression_slot(expr)?;
+        if prepared.expression_const_value(expr_slot).is_some() || seen_slots.is_marked(expr_slot) {
+            return None;
+        }
+        seen_slots.mark(expr_slot);
+        Some((expr, expr_slot, callee_sym.raw()))
+    };
+
     let mut collect_type_ref = |enclosing_name: &str,
                                 enclosing_symbol: u32,
                                 root_ref: TypeReferenceHandle| {
@@ -398,38 +438,13 @@ fn discover_type_arg_call_demands(
                 } => {
                     stack.push(*element_type);
                     if let FixedArrayLength::Expression(len_ref) = length
-                        && let &TypeReferenceNode::ConstExpression(expr) =
-                            syntax.type_references.type_reference(*len_ref)
-                        && let ExpressionNode::Call(call) = syntax.expressions.expression(expr)
-                        && call.arguments.is_empty()
-                        && !call.receiver.is_valid()
-                        && !matches!(
-                            resolved
-                                .call_route_for_expression(dense_index, expr)
-                                .map(|route| route.kind),
-                            Some(
-                                symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_)
-                                    | symbol_resolved_trees::side_table::CallRouteKind::CpuSupports(
-                                        _
-                                    )
-                            )
-                        )
-                        && let Some(callee_sym) = call
-                            .callee
-                            .is_valid()
-                            .then(|| resolved.expression_symbol(dense_index, call.callee))
-                            .flatten()
-                            .or_else(|| resolved.expression_symbol(dense_index, expr))
-                        && let Some(expr_slot) = dense_index.expression_slot(expr)
-                        && prepared.expression_const_value(expr_slot).is_none()
-                        && !seen_slots.is_marked(expr_slot)
+                        && let Some((expr, expr_slot, callee_symbol)) = pending_const_call(*len_ref)
                     {
-                        seen_slots.mark(expr_slot);
                         demands.push(CompileTimeDemand {
                             kind: CompileTimeDemandKind::TypeArgCall {
                                 expression_handle: expr,
                                 expression_slot: expr_slot,
-                                callee_symbol: callee_sym.raw(),
+                                callee_symbol,
                                 enclosing_machine_symbol: enclosing_symbol,
                             },
                             description: format!("the array extent in `{enclosing_name}`").into(),
@@ -446,31 +461,8 @@ fn discover_type_arg_call_demands(
                     > = None;
                     for (arg_index, &arg_ref) in argument_handles.iter().enumerate() {
                         stack.push(arg_ref);
-                        if let &TypeReferenceNode::ConstExpression(expr) =
-                            syntax.type_references.type_reference(arg_ref)
-                            && let ExpressionNode::Call(call) = syntax.expressions.expression(expr)
-                            && call.arguments.is_empty()
-                            && !call.receiver.is_valid()
-                            && !matches!(
-                                resolved
-                                    .call_route_for_expression(dense_index, expr)
-                                    .map(|route| route.kind),
-                                Some(
-                                    symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_)
-                                        | symbol_resolved_trees::side_table::CallRouteKind::CpuSupports(_)
-                                )
-                            )
-                            && let Some(callee_sym) = call
-                                .callee
-                                .is_valid()
-                                .then(|| resolved.expression_symbol(dense_index, call.callee))
-                                .flatten()
-                                .or_else(|| resolved.expression_symbol(dense_index, expr))
-                            && let Some(expr_slot) = dense_index.expression_slot(expr)
-                            && prepared.expression_const_value(expr_slot).is_none()
-                            && !seen_slots.is_marked(expr_slot)
+                        if let Some((expr, expr_slot, callee_symbol)) = pending_const_call(arg_ref)
                         {
-                            seen_slots.mark(expr_slot);
                             let resolved_owner =
                                 owner_info.get_or_insert_with(|| lookup_owner_info(type_ref));
                             let description = if let Some((owner_name, params)) = resolved_owner
@@ -487,7 +479,7 @@ fn discover_type_arg_call_demands(
                                 kind: CompileTimeDemandKind::TypeArgCall {
                                     expression_handle: expr,
                                     expression_slot: expr_slot,
-                                    callee_symbol: callee_sym.raw(),
+                                    callee_symbol,
                                     enclosing_machine_symbol: enclosing_symbol,
                                 },
                                 description: description.into(),
@@ -579,10 +571,63 @@ fn find_demand_cycle(deps: &[Vec<usize>]) -> Option<Vec<usize>> {
     None
 }
 
+fn build_root_item_symbol_index(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+) -> Vec<(u32, syntax_trees::item::ItemHandle)> {
+    let mut rows: Vec<(u32, syntax_trees::item::ItemHandle)> = syntax
+        .roots
+        .items
+        .iter()
+        .copied()
+        .filter_map(|item_handle| {
+            resolved
+                .item_symbol(dense_index, item_handle)
+                .map(|symbol| (symbol.raw(), item_handle))
+        })
+        .collect();
+    // Stable sort keeps the first declaration when multiple items share a symbol.
+    rows.sort_by_key(|row| row.0);
+    rows.dedup_by_key(|row| row.0);
+    rows
+}
+
+#[inline]
+fn lookup_root_item_by_symbol(
+    index: &[(u32, syntax_trees::item::ItemHandle)],
+    symbol: u32,
+) -> Option<syntax_trees::item::ItemHandle> {
+    index
+        .binary_search_by_key(&symbol, |row| row.0)
+        .ok()
+        .map(|position| index[position].1)
+}
+
+fn annotate_const_eval_diagnostics(
+    diagnostics: &mut [Diagnostic],
+    name: &str,
+    span: source_text::SourceSpan,
+) {
+    for diagnostic in diagnostics {
+        diagnostic.source_span.get_or_insert(span);
+        let context = match diagnostic.refusal_kind {
+            Some(RefusalKind::Checking(CheckingRefusalKind::UnprovedCrashCoverage)) => {
+                "constant evaluation requires proof that no crash route can occur before execution: "
+            }
+            _ => "",
+        };
+        diagnostic
+            .message
+            .insert_str(0, &format!("constant `{name}` evaluation: {context}"));
+    }
+}
+
 fn order_and_check_demand_cycles(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
+    root_items_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
     demands: &[CompileTimeDemand],
 ) -> Result<Vec<usize>, Vec<Diagnostic>> {
     use syntax_trees::expression::ExpressionNode;
@@ -615,13 +660,9 @@ fn order_and_check_demand_cycles(
                     }
                 }
                 ExpressionNode::Call(call) => {
-                    let callee = call
-                        .callee
-                        .is_valid()
-                        .then(|| resolved.expression_symbol(dense_index, call.callee))
-                        .flatten()
-                        .or_else(|| resolved.expression_symbol(dense_index, expr));
-                    if let Some(sym) = callee {
+                    if let Some(sym) =
+                        resolved_call_callee_symbol_callee_first(dense_index, resolved, expr, call)
+                    {
                         let raw = sym.raw();
                         if !visited.contains(&raw) {
                             visited.push(raw);
@@ -675,11 +716,8 @@ fn order_and_check_demand_cycles(
                     deps[demand_index].push(other_idx);
                 }
             }
-            if let Some(&item_handle) = syntax.roots.items.iter().find(|&&item_handle| {
-                resolved
-                    .item_symbol(dense_index, item_handle)
-                    .is_some_and(|symbol| symbol.raw() == machine_sym)
-            }) && let Item::Machine(machine) = syntax.items.item(item_handle)
+            if let Some(item_handle) = lookup_root_item_by_symbol(root_items_by_symbol, machine_sym)
+                && let Item::Machine(machine) = syntax.items.item(item_handle)
             {
                 visit_machine_expressions(syntax, machine, None, &|_| None, &mut |expr| {
                     record_expr(
@@ -795,7 +833,18 @@ pub fn prepare_constants_from_side_tables(
         });
     }
 
-    let settlement_order = order_and_check_demand_cycles(syntax, dense_index, resolved, &demands)?;
+    let root_items_by_symbol = if demands.is_empty() {
+        Vec::new()
+    } else {
+        build_root_item_symbol_index(syntax, dense_index, resolved)
+    };
+    let settlement_order = order_and_check_demand_cycles(
+        syntax,
+        dense_index,
+        resolved,
+        &root_items_by_symbol,
+        &demands,
+    )?;
 
     let mut settled_calls = false;
     let mut pending_values = false;
@@ -817,6 +866,7 @@ pub fn prepare_constants_from_side_tables(
                     dense_index,
                     resolved,
                     prepared,
+                    &root_items_by_symbol,
                     expression_handle,
                     0,
                     provider_inputs,
@@ -890,6 +940,7 @@ pub fn prepare_constants_from_side_tables(
                     dense_index,
                     resolved,
                     prepared,
+                    &root_items_by_symbol,
                     constant.value(),
                     symbol_id,
                     provider_inputs,
@@ -913,22 +964,11 @@ pub fn prepare_constants_from_side_tables(
                     ) {
                         Ok(value) => value,
                         Err(mut diagnostics) => {
-                            for diagnostic in &mut diagnostics {
-                                diagnostic
-                                    .source_span
-                                    .get_or_insert(constant.name.source_span());
-                                let context = match diagnostic.refusal_kind {
-                                    Some(RefusalKind::Checking(
-                                        CheckingRefusalKind::UnprovedCrashCoverage,
-                                    )) => {
-                                        "constant evaluation requires proof that no crash route can occur before execution: "
-                                    }
-                                    _ => "",
-                                };
-                                diagnostic
-                                    .message
-                                    .insert_str(0, &format!("constant `{name}` evaluation: {context}"));
-                            }
+                            annotate_const_eval_diagnostics(
+                                &mut diagnostics,
+                                name,
+                                constant.name.source_span(),
+                            );
                             return Err(diagnostics);
                         }
                     };
@@ -977,22 +1017,11 @@ pub fn prepare_constants_from_side_tables(
                     prepared,
                     &[request],
                 ) {
-                    for diagnostic in &mut diagnostics {
-                        diagnostic
-                            .source_span
-                            .get_or_insert(constant.name.source_span());
-                        let context = match diagnostic.refusal_kind {
-                            Some(RefusalKind::Checking(
-                                CheckingRefusalKind::UnprovedCrashCoverage,
-                            )) => {
-                                "constant evaluation requires proof that no crash route can occur before execution: "
-                            }
-                            _ => "",
-                        };
-                        diagnostic
-                            .message
-                            .insert_str(0, &format!("constant `{name}` evaluation: {context}"));
-                    }
+                    annotate_const_eval_diagnostics(
+                        &mut diagnostics,
+                        name,
+                        constant.name.source_span(),
+                    );
                     return Err(diagnostics);
                 }
                 settled_calls = true;
@@ -1074,6 +1103,7 @@ fn collect_constant_provider_plan(
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     prepared: &PreparedSideTable,
+    root_items_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
     initializer_expression: syntax_trees::expression::ExpressionHandle,
     constant_symbol: u32,
     provider_inputs: ConstantProviderInputs<'_>,
@@ -1121,15 +1151,7 @@ fn collect_constant_provider_plan(
         let ExpressionNode::Call(call) = syntax.expressions.expression(expr) else {
             return None;
         };
-        let callee_symbol = resolved
-            .expression_symbol(dense_index, expr)
-            .or_else(|| {
-                call.callee
-                    .is_valid()
-                    .then(|| resolved.expression_symbol(dense_index, call.callee))
-                    .flatten()
-            })?
-            .raw();
+        let callee_symbol = resolved_call_callee_symbol(dense_index, resolved, expr, call)?.raw();
         boundary_members
             .binary_search_by_key(&callee_symbol, |row| row.member_symbol)
             .ok()
@@ -1148,19 +1170,14 @@ fn collect_constant_provider_plan(
             }
             return;
         }
-        if let ExpressionNode::Call(call) = syntax.expressions.expression(expr) {
-            let callee = call
-                .callee
-                .is_valid()
-                .then(|| resolved.expression_symbol(dense_index, call.callee))
-                .flatten()
-                .or_else(|| resolved.expression_symbol(dense_index, expr));
-            if let Some(sym) = callee {
-                let raw = sym.raw();
-                if !visited.contains(&raw) {
-                    visited.push(raw);
-                    queue.push(raw);
-                }
+        if let ExpressionNode::Call(call) = syntax.expressions.expression(expr)
+            && let Some(sym) =
+                resolved_call_callee_symbol_callee_first(dense_index, resolved, expr, call)
+        {
+            let raw = sym.raw();
+            if !visited.contains(&raw) {
+                visited.push(raw);
+                queue.push(raw);
             }
         }
     };
@@ -1173,11 +1190,8 @@ fn collect_constant_provider_plan(
         );
     });
     while let Some(machine_sym) = local_machine_queue.pop() {
-        if let Some(&machine_handle) = syntax.roots.items.iter().find(|&&handle| {
-            resolved
-                .item_symbol(dense_index, handle)
-                .is_some_and(|sym| sym.raw() == machine_sym)
-        }) && let Item::Machine(machine) = syntax.items.item(machine_handle)
+        if let Some(machine_handle) = lookup_root_item_by_symbol(root_items_by_symbol, machine_sym)
+            && let Item::Machine(machine) = syntax.items.item(machine_handle)
         {
             visit_machine_expressions(syntax, machine, None, &|_| None, &mut |expr| {
                 inspect_expr(
@@ -1193,11 +1207,9 @@ fn collect_constant_provider_plan(
         let Some(spec) = prepared.specialization(spec_id) else {
             continue;
         };
-        let Some(&machine_handle) = syntax.roots.items.iter().find(|&&handle| {
-            resolved
-                .item_symbol(dense_index, handle)
-                .is_some_and(|sym| sym.raw() == spec.declaration_symbol_id)
-        }) else {
+        let Some(machine_handle) =
+            lookup_root_item_by_symbol(root_items_by_symbol, spec.declaration_symbol_id)
+        else {
             continue;
         };
         if let Item::Machine(machine) = syntax.items.item(machine_handle) {
@@ -1312,11 +1324,8 @@ fn collect_constant_provider_plan(
         };
 
         let conf_symbol = chosen.provider.symbol.raw();
-        let Some(&conf_handle) = syntax.roots.items.iter().find(|&&handle| {
-            resolved
-                .item_symbol(dense_index, handle)
-                .is_some_and(|sym| sym.raw() == conf_symbol)
-        }) else {
+        let Some(conf_handle) = lookup_root_item_by_symbol(root_items_by_symbol, conf_symbol)
+        else {
             return Err(vec![
                 Diagnostic::error(format!(
                     "constant `{constant_name}` requires a checked provider for `{requirement}`; `{anchor_target}` has no unique checked implementation"

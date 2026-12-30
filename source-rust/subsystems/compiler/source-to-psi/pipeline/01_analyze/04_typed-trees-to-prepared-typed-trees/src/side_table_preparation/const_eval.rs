@@ -1,4 +1,7 @@
 use super::*;
+use symbol_resolved_trees::const_eval::{
+    resolved_call_callee_symbol_callee_first, unconditional_value_result,
+};
 
 /// Calls can supply elements of a previously unfinished aggregate. Reopen
 /// only declarations still missing a value, preserving evaluated helpers,
@@ -181,9 +184,8 @@ fn extent_result(
         };
         let machine = match syntax.expressions.identifier_path_members(*members) {
             [_] => {
-                let symbol = resolved
-                    .expression_symbol(dense, call.callee)
-                    .or_else(|| resolved.expression_symbol(dense, expression))?;
+                let symbol =
+                    resolved_call_callee_symbol_callee_first(dense, resolved, expression, call)?;
                 index.machine_syntax(syntax, index.machine_by_symbol(symbol.raw())?)?
             }
             [owner, method] => {
@@ -262,34 +264,7 @@ fn extent_result(
         let [statement] = syntax.items.statements(state.statements) else {
             return None;
         };
-        expression = match syntax.statements.statement(*statement) {
-            StatementNode::Expression(value) => *value,
-            StatementNode::Transition(transition_handle)
-                if {
-                    let transition = syntax.statements.transition(*transition_handle);
-                    matches!(transition.guard, TransitionGuardNode::Always)
-                        && transition.patterns.is_empty()
-                        && !transition.continuation.is_valid()
-                } =>
-            {
-                let transition = syntax.statements.transition(*transition_handle);
-                match syntax.statements.transition_target(transition.target) {
-                    syntax_trees::statement::TransitionTargetNode::Value(value) => *value,
-                    syntax_trees::statement::TransitionTargetNode::Named(_)
-                    | syntax_trees::statement::TransitionTargetNode::Terminal => return None,
-                }
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::LocalData(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => return None,
-        };
+        expression = unconditional_value_result(syntax, *statement, false)?;
     }
 }
 
@@ -393,6 +368,272 @@ pub(super) fn evaluate_const_expression_in_env(
     evaluate_const_expression_inner(inputs, prepared, expression, expression_slot, context)
 }
 
+enum FoldedIntegerLiteral {
+    Scalar(PreparedConstValue),
+    Wide(PreparedPayload),
+    Overflow,
+}
+
+fn fold_integer_literal_value(
+    literal: &numeric_literals::IntegerLiteral,
+    expression_type: Option<TypeId>,
+    typed: &TypedSideTable,
+) -> FoldedIntegerLiteral {
+    let is_signed = expression_type.is_some_and(|type_id| {
+        unwrap_carrier_type_row(type_id, typed)
+            .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
+    });
+    let bit_width = expression_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+    let (signed, fast_value) = if is_signed || literal.is_negative() {
+        (true, literal.value_i64().map(PreparedConstValue::Int))
+    } else {
+        (false, literal.value_u64().map(PreparedConstValue::Uint))
+    };
+    if let Some(value) = fast_value {
+        FoldedIntegerLiteral::Scalar(value)
+    } else if let Some(encoded) = wide_integer_literal(literal, signed, bit_width) {
+        FoldedIntegerLiteral::Wide(encoded)
+    } else {
+        FoldedIntegerLiteral::Overflow
+    }
+}
+
+fn fold_float_literal_value(
+    syntax: &SyntaxTrees,
+    spelling: &syntax_trees::FloatSpelling,
+    expression_type: Option<TypeId>,
+    typed: &TypedSideTable,
+) -> Option<PreparedConstValue> {
+    let literal = spelling.literal(syntax)?;
+    let format = literal.landing().or_else(|| {
+        let ty = expression_type?;
+        let row = typed.type_pool.row(ty)?;
+        if row.kind == TypeKind::Float {
+            match row.data_first {
+                32 => Some(numeric_literals::FloatFormat::F32),
+                64 => Some(numeric_literals::FloatFormat::F64),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    })?;
+    Some(PreparedConstValue::FloatBits(
+        literal.with_landing(format).landed_f64().to_bits(),
+    ))
+}
+
+#[inline]
+fn const_index_usize(value: PreparedConstValue) -> Option<usize> {
+    match value {
+        PreparedConstValue::Uint(index) => usize::try_from(index).ok(),
+        PreparedConstValue::Int(index) => usize::try_from(index).ok(),
+        PreparedConstValue::Bool(_)
+        | PreparedConstValue::FloatBits(_)
+        | PreparedConstValue::NullaryCase { .. }
+        | PreparedConstValue::EvaluatedRef { .. } => None,
+    }
+}
+
+fn resolve_const_array_elements(
+    inputs: IndexedPreparationInputs<'_>,
+    collection: ExpressionHandle,
+) -> Option<(arena::HandleSpan<ExpressionHandle>, bool)> {
+    if !collection.is_valid() {
+        return None;
+    }
+    match inputs.syntax.expressions.expression(collection) {
+        ExpressionNode::ArrayLiteral(elements) => Some((*elements, true)),
+        ExpressionNode::Name { .. } => inputs
+            .resolved
+            .expression_symbol(inputs.dense_index, collection)
+            .and_then(|symbol| inputs.index.const_by_symbol(symbol.raw()))
+            .and_then(|const_decl| {
+                match inputs.syntax.expressions.expression(const_decl.initializer) {
+                    ExpressionNode::ArrayLiteral(elements) => Some((*elements, false)),
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Name { .. }
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
+                }
+            }),
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
+    }
+}
+
+fn resolve_const_struct_field_expression(
+    inputs: IndexedPreparationInputs<'_>,
+    member: &syntax_trees::expression::TableMemberExpression,
+) -> Option<(ExpressionHandle, bool)> {
+    if !member.receiver.is_valid() {
+        return None;
+    }
+    let (literal_fields, in_body) = match inputs.syntax.expressions.expression(member.receiver) {
+        ExpressionNode::StructLiteral(literal_handle) => (
+            inputs
+                .syntax
+                .expressions
+                .struct_literal(*literal_handle)
+                .fields,
+            true,
+        ),
+        ExpressionNode::Name { .. } => inputs
+            .resolved
+            .expression_symbol(inputs.dense_index, member.receiver)
+            .and_then(|symbol| inputs.index.const_by_symbol(symbol.raw()))
+            .and_then(|const_decl| {
+                match inputs.syntax.expressions.expression(const_decl.initializer) {
+                    ExpressionNode::StructLiteral(literal_handle) => Some((
+                        inputs
+                            .syntax
+                            .expressions
+                            .struct_literal(*literal_handle)
+                            .fields,
+                        false,
+                    )),
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Name { .. }
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
+                }
+            })?,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => return None,
+    };
+    let fields = inputs.syntax.expressions.struct_fields(literal_fields);
+    let target_field = if let Some(position) = member.position {
+        fields.get(position as usize)
+    } else {
+        let target_name = member.member.as_str(inputs.syntax);
+        fields
+            .iter()
+            .find(|field| field.name.as_str(inputs.syntax) == target_name)
+    }?;
+    Some((target_field.value, in_body))
+}
+
+fn fold_data_layout_query_call(
+    inputs: IndexedPreparationInputs<'_>,
+    prepared: &mut PreparedSideTable,
+    expression: ExpressionHandle,
+    expression_slot: u32,
+    call: &syntax_trees::expression::TableCallExpression,
+    query: DataLayoutQueryKind,
+    owner_symbol_id: u32,
+) -> Option<ConstValueId> {
+    let Some(operand) = layout_type_operand(inputs.syntax, call) else {
+        let (span_start, span_end) = expression_span_bounds(inputs.syntax, expression);
+        prepared.record_refusal(PrepareRefusal {
+            kind: PrepareRefusalKind::StaticArityMismatch,
+            span_start,
+            span_end,
+            related_symbol_id: owner_symbol_id,
+            specialization: None,
+        });
+        return None;
+    };
+    let geometry = layout_queries::geometry(
+        inputs.syntax,
+        inputs.dense_index,
+        expression_slot,
+        inputs.typed,
+        inputs.index,
+        prepared,
+        operand,
+    );
+    let value_id = if let Some(layout) = geometry {
+        let bytes = match query {
+            DataLayoutQueryKind::Size => layout.byte_size,
+            DataLayoutQueryKind::Alignment => layout.byte_alignment,
+        };
+        prepared.push_const_value(PreparedConstValue::Uint(bytes))
+    } else {
+        prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot })
+    };
+    prepared.record_expression_const(expression_slot, value_id);
+    prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
+    Some(value_id)
+}
+
 pub(super) fn evaluate_const_expression_inner(
     inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
@@ -415,16 +656,10 @@ pub(super) fn evaluate_const_expression_inner(
     let folded_value: Option<PreparedConstValue> = match syntax.expressions.expression(expression) {
         ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
         ExpressionNode::Integer(literal) => {
-            let expr_type = typed.expression_type(expression_slot);
-            let is_signed = expr_type.is_some_and(|type_id| {
-                unwrap_carrier_type_row(type_id, typed)
-                    .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
-            });
-            let bit_width = expr_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
-            if is_signed || literal.is_negative() {
-                if let Some(signed_value) = literal.value_i64() {
-                    Some(PreparedConstValue::Int(signed_value))
-                } else if let Some(encoded) = wide_integer_literal(literal, true, bit_width) {
+            match fold_integer_literal_value(literal, typed.expression_type(expression_slot), typed)
+            {
+                FoldedIntegerLiteral::Scalar(value) => Some(value),
+                FoldedIntegerLiteral::Wide(encoded) => {
                     let value_id = prepared.push_payload(encoded);
                     if spec_const_env.is_empty() {
                         prepared.record_expression_const(expression_slot, value_id);
@@ -432,7 +667,8 @@ pub(super) fn evaluate_const_expression_inner(
                     prepared.metrics.const_folded_count =
                         prepared.metrics.const_folded_count.saturating_add(1);
                     return Some(value_id);
-                } else {
+                }
+                FoldedIntegerLiteral::Overflow => {
                     if require_const {
                         let (span_start, span_end) = expression_span_bounds(syntax, expression);
                         prepared.record_refusal(PrepareRefusal {
@@ -445,49 +681,14 @@ pub(super) fn evaluate_const_expression_inner(
                     }
                     None
                 }
-            } else if let Some(unsigned_value) = literal.value_u64() {
-                Some(PreparedConstValue::Uint(unsigned_value))
-            } else if let Some(encoded) = wide_integer_literal(literal, false, bit_width) {
-                let value_id = prepared.push_payload(encoded);
-                if spec_const_env.is_empty() {
-                    prepared.record_expression_const(expression_slot, value_id);
-                }
-                prepared.metrics.const_folded_count =
-                    prepared.metrics.const_folded_count.saturating_add(1);
-                return Some(value_id);
-            } else {
-                if require_const {
-                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                    prepared.record_refusal(PrepareRefusal {
-                        kind: PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        related_symbol_id: owner_symbol_id,
-                        specialization: None,
-                    });
-                }
-                None
             }
         }
-        ExpressionNode::Float(spelling) => {
-            let literal = spelling.literal(syntax)?;
-            let format = literal.landing().or_else(|| {
-                let ty = typed.expression_type(expression_slot)?;
-                let row = typed.type_pool.row(ty)?;
-                if row.kind == TypeKind::Float {
-                    match row.data_first {
-                        32 => Some(numeric_literals::FloatFormat::F32),
-                        64 => Some(numeric_literals::FloatFormat::F64),
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            })?;
-            Some(PreparedConstValue::FloatBits(
-                literal.with_landing(format).landed_f64().to_bits(),
-            ))
-        }
+        ExpressionNode::Float(spelling) => fold_float_literal_value(
+            syntax,
+            spelling,
+            typed.expression_type(expression_slot),
+            typed,
+        ),
         ExpressionNode::UndeterminedNaN(format) => {
             let value_id =
                 prepared.push_evaluated_constant(EvaluatedConstant::UndeterminedNaN(*format));
@@ -580,15 +781,7 @@ pub(super) fn evaluate_const_expression_inner(
         ExpressionNode::Indexed(indexed) => {
             let index_id =
                 evaluate_const_expression_in_env(inputs, prepared, indexed.index, context)?;
-            let index_val = match prepared.const_value(index_id)? {
-                PreparedConstValue::Uint(value) => usize::try_from(value).ok(),
-                PreparedConstValue::Int(value) => usize::try_from(value).ok(),
-                PreparedConstValue::Bool(_)
-                | PreparedConstValue::FloatBits(_)
-                | PreparedConstValue::NullaryCase { .. }
-                | PreparedConstValue::EvaluatedRef { .. } => None,
-            };
-            let Some(element_index) = index_val else {
+            let Some(element_index) = const_index_usize(prepared.const_value(index_id)?) else {
                 if require_const {
                     let (span_start, span_end) = expression_span_bounds(syntax, expression);
                     record_const_refusal_if_required(
@@ -602,67 +795,7 @@ pub(super) fn evaluate_const_expression_inner(
                 }
                 return None;
             };
-            let resolved_collection = if indexed.collection.is_valid() {
-                match syntax.expressions.expression(indexed.collection) {
-                    ExpressionNode::ArrayLiteral(elements) => Some(*elements),
-                    ExpressionNode::Name { .. } => resolved
-                        .expression_symbol(dense_index, indexed.collection)
-                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
-                        .and_then(|const_decl| {
-                            match syntax.expressions.expression(const_decl.initializer) {
-                                ExpressionNode::ArrayLiteral(elements) => Some(*elements),
-                                ExpressionNode::Match(_)
-                                | ExpressionNode::Block(_)
-                                | ExpressionNode::SavedSubject(_)
-                                | ExpressionNode::Atomic(_)
-                                | ExpressionNode::Binary(_)
-                                | ExpressionNode::Boolean(_)
-                                | ExpressionNode::Cast(_)
-                                | ExpressionNode::Call(_)
-                                | ExpressionNode::Float(_)
-                                | ExpressionNode::UndeterminedNaN(_)
-                                | ExpressionNode::Indexed(_)
-                                | ExpressionNode::Integer(_)
-                                | ExpressionNode::Membership(_)
-                                | ExpressionNode::Member(_)
-                                | ExpressionNode::Borrow(_)
-                                | ExpressionNode::Name { .. }
-                                | ExpressionNode::Range(_)
-                                | ExpressionNode::RequirementBinding(_)
-                                | ExpressionNode::StructLiteral(_)
-                                | ExpressionNode::String(_)
-                                | ExpressionNode::Unary(_)
-                                | ExpressionNode::TypeExpression(_)
-                                | ExpressionNode::ZeroValue(_) => None,
-                            }
-                        }),
-                    ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
-                    | ExpressionNode::SavedSubject(_)
-                    | ExpressionNode::Atomic(_)
-                    | ExpressionNode::Binary(_)
-                    | ExpressionNode::Boolean(_)
-                    | ExpressionNode::Cast(_)
-                    | ExpressionNode::Call(_)
-                    | ExpressionNode::Float(_)
-                    | ExpressionNode::UndeterminedNaN(_)
-                    | ExpressionNode::Indexed(_)
-                    | ExpressionNode::Integer(_)
-                    | ExpressionNode::Membership(_)
-                    | ExpressionNode::Member(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::Range(_)
-                    | ExpressionNode::RequirementBinding(_)
-                    | ExpressionNode::StructLiteral(_)
-                    | ExpressionNode::String(_)
-                    | ExpressionNode::Unary(_)
-                    | ExpressionNode::TypeExpression(_)
-                    | ExpressionNode::ZeroValue(_) => None,
-                }
-            } else {
-                None
-            };
-            if let Some(elements) = resolved_collection {
+            if let Some((elements, _)) = resolve_const_array_elements(inputs, indexed.collection) {
                 let handles = syntax.expressions.expression_handles(elements);
                 let Some(&element_expr) = handles.get(element_index) else {
                     if require_const {
@@ -720,90 +853,15 @@ pub(super) fn evaluate_const_expression_inner(
         }
         ExpressionNode::Member(member_handle) => {
             let member = syntax.expressions.member(*member_handle);
-            let resolved_struct = if member.receiver.is_valid() {
-                match syntax.expressions.expression(member.receiver) {
-                    ExpressionNode::StructLiteral(literal_handle) => {
-                        Some(syntax.expressions.struct_literal(*literal_handle).fields)
-                    }
-                    ExpressionNode::Name { .. } => resolved
-                        .expression_symbol(dense_index, member.receiver)
-                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
-                        .and_then(|const_decl| {
-                            match syntax.expressions.expression(const_decl.initializer) {
-                                ExpressionNode::StructLiteral(literal_handle) => {
-                                    Some(syntax.expressions.struct_literal(*literal_handle).fields)
-                                }
-                                ExpressionNode::Match(_)
-                                | ExpressionNode::Block(_)
-                                | ExpressionNode::SavedSubject(_)
-                                | ExpressionNode::ArrayLiteral(_)
-                                | ExpressionNode::Atomic(_)
-                                | ExpressionNode::Binary(_)
-                                | ExpressionNode::Boolean(_)
-                                | ExpressionNode::Cast(_)
-                                | ExpressionNode::Call(_)
-                                | ExpressionNode::Float(_)
-                                | ExpressionNode::UndeterminedNaN(_)
-                                | ExpressionNode::Indexed(_)
-                                | ExpressionNode::Integer(_)
-                                | ExpressionNode::Membership(_)
-                                | ExpressionNode::Member(_)
-                                | ExpressionNode::Borrow(_)
-                                | ExpressionNode::Name { .. }
-                                | ExpressionNode::Range(_)
-                                | ExpressionNode::RequirementBinding(_)
-                                | ExpressionNode::String(_)
-                                | ExpressionNode::Unary(_)
-                                | ExpressionNode::TypeExpression(_)
-                                | ExpressionNode::ZeroValue(_) => None,
-                            }
-                        }),
-                    ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
-                    | ExpressionNode::SavedSubject(_)
-                    | ExpressionNode::ArrayLiteral(_)
-                    | ExpressionNode::Atomic(_)
-                    | ExpressionNode::Binary(_)
-                    | ExpressionNode::Boolean(_)
-                    | ExpressionNode::Cast(_)
-                    | ExpressionNode::Call(_)
-                    | ExpressionNode::Float(_)
-                    | ExpressionNode::UndeterminedNaN(_)
-                    | ExpressionNode::Indexed(_)
-                    | ExpressionNode::Integer(_)
-                    | ExpressionNode::Membership(_)
-                    | ExpressionNode::Member(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::Range(_)
-                    | ExpressionNode::RequirementBinding(_)
-                    | ExpressionNode::String(_)
-                    | ExpressionNode::Unary(_)
-                    | ExpressionNode::TypeExpression(_)
-                    | ExpressionNode::ZeroValue(_) => None,
+            if let Some((field_expr, _)) = resolve_const_struct_field_expression(inputs, member) {
+                let field_id =
+                    evaluate_const_expression_in_env(inputs, prepared, field_expr, context)?;
+                if spec_const_env.is_empty() {
+                    prepared.record_expression_const(expression_slot, field_id);
                 }
-            } else {
-                None
-            };
-            if let Some(literal_fields) = resolved_struct {
-                let fields = syntax.expressions.struct_fields(literal_fields);
-                let target_field = if let Some(position) = member.position {
-                    fields.get(position as usize)
-                } else {
-                    let target_name = member.member.as_str(syntax);
-                    fields
-                        .iter()
-                        .find(|field| field.name.as_str(syntax) == target_name)
-                };
-                if let Some(field) = target_field {
-                    let field_id =
-                        evaluate_const_expression_in_env(inputs, prepared, field.value, context)?;
-                    if spec_const_env.is_empty() {
-                        prepared.record_expression_const(expression_slot, field_id);
-                    }
-                    prepared.metrics.projection_folded_count =
-                        prepared.metrics.projection_folded_count.saturating_add(1);
-                    return Some(field_id);
-                }
+                prepared.metrics.projection_folded_count =
+                    prepared.metrics.projection_folded_count.saturating_add(1);
+                return Some(field_id);
             }
             if !spec_const_env.is_empty()
                 && member.receiver.is_valid()
@@ -873,19 +931,7 @@ pub(super) fn evaluate_const_expression_inner(
         ExpressionNode::Unary(unary) => {
             let operand_id =
                 evaluate_const_expression_in_env(inputs, prepared, unary.operand, context)?;
-            let operand_value = prepared.const_value(operand_id)?;
-            match (unary.operator, operand_value) {
-                (UnaryOperator::LogicalNot, PreparedConstValue::Bool(flag)) => {
-                    Some(PreparedConstValue::Bool(!flag))
-                }
-                (UnaryOperator::BitwiseNot, PreparedConstValue::Uint(value)) => {
-                    Some(PreparedConstValue::Uint(!value))
-                }
-                (UnaryOperator::BitwiseNot, PreparedConstValue::Int(value)) => {
-                    Some(PreparedConstValue::Int(!value))
-                }
-                _ => None,
-            }
+            evaluate_unary_const(unary.operator, prepared.const_value(operand_id)?)
         }
         ExpressionNode::Binary(binary) => {
             let mut fractional = false;
@@ -1023,39 +1069,15 @@ pub(super) fn evaluate_const_expression_inner(
                 .map(|route| route.kind)
                 && call.arguments.is_empty()
             {
-                let Some(operand) = layout_type_operand(syntax, call) else {
-                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                    prepared.record_refusal(PrepareRefusal {
-                        kind: PrepareRefusalKind::StaticArityMismatch,
-                        span_start,
-                        span_end,
-                        related_symbol_id: owner_symbol_id,
-                        specialization: None,
-                    });
-                    return None;
-                };
-                let geometry = layout_queries::geometry(
-                    syntax,
-                    dense_index,
-                    expression_slot,
-                    typed,
-                    index,
+                return fold_data_layout_query_call(
+                    inputs,
                     prepared,
-                    operand,
+                    expression,
+                    expression_slot,
+                    call,
+                    query,
+                    owner_symbol_id,
                 );
-                let value_id = if let Some(layout) = geometry {
-                    let bytes = match query {
-                        DataLayoutQueryKind::Size => layout.byte_size,
-                        DataLayoutQueryKind::Alignment => layout.byte_alignment,
-                    };
-                    prepared.push_const_value(PreparedConstValue::Uint(bytes))
-                } else {
-                    prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot })
-                };
-                prepared.record_expression_const(expression_slot, value_id);
-                prepared.metrics.const_folded_count =
-                    prepared.metrics.const_folded_count.saturating_add(1);
-                return Some(value_id);
             }
             if !require_const {
                 return None;
@@ -1484,59 +1506,31 @@ fn fold_body_expression_const_in<S: ConstFoldStore>(
         ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
 
         ExpressionNode::Integer(literal) => {
-            let is_signed = expression_type.is_some_and(|type_id| {
-                unwrap_carrier_type_row(type_id, typed)
-                    .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
-            });
-            let bit_width =
-                expression_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
-            let (signed, fast_value) = if is_signed || literal.is_negative() {
-                (true, literal.value_i64().map(PreparedConstValue::Int))
-            } else {
-                (false, literal.value_u64().map(PreparedConstValue::Uint))
-            };
-            if let Some(value) = fast_value {
-                Some(value)
-            } else if let Some(encoded) = wide_integer_literal(literal, signed, bit_width) {
-                let Some(prepared) = store.prepared_mut() else {
-                    return BodyFoldStep::NeedsSerial;
-                };
-                let value_id = prepared.push_payload(encoded);
-                prepared.metrics.const_folded_count =
-                    prepared.metrics.const_folded_count.saturating_add(1);
-                return BodyFoldStep::Folded {
-                    raw_id: value_id.raw(),
-                    const_folded_delta: 1,
-                    projection_folded_delta: 0,
-                };
-            } else {
-                None
+            match fold_integer_literal_value(literal, expression_type, typed) {
+                FoldedIntegerLiteral::Scalar(value) => Some(value),
+                FoldedIntegerLiteral::Wide(encoded) => {
+                    let Some(prepared) = store.prepared_mut() else {
+                        return BodyFoldStep::NeedsSerial;
+                    };
+                    let value_id = prepared.push_payload(encoded);
+                    prepared.metrics.const_folded_count =
+                        prepared.metrics.const_folded_count.saturating_add(1);
+                    return BodyFoldStep::Folded {
+                        raw_id: value_id.raw(),
+                        const_folded_delta: 1,
+                        projection_folded_delta: 0,
+                    };
+                }
+                FoldedIntegerLiteral::Overflow => None,
             }
         }
 
         ExpressionNode::Float(spelling) => {
-            let Some(literal) = spelling.literal(syntax) else {
+            let Some(value) = fold_float_literal_value(syntax, spelling, expression_type, typed)
+            else {
                 return BodyFoldStep::None;
             };
-            let format = literal.landing().or_else(|| {
-                let ty = expression_type?;
-                let row = typed.type_pool.row(ty)?;
-                if row.kind == TypeKind::Float {
-                    match row.data_first {
-                        32 => Some(numeric_literals::FloatFormat::F32),
-                        64 => Some(numeric_literals::FloatFormat::F64),
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            });
-            let Some(format) = format else {
-                return BodyFoldStep::None;
-            };
-            Some(PreparedConstValue::FloatBits(
-                literal.with_landing(format).landed_f64().to_bits(),
-            ))
+            Some(value)
         }
 
         ExpressionNode::UndeterminedNaN(format) => {
@@ -1676,24 +1670,9 @@ fn fold_body_expression_const_in<S: ConstFoldStore>(
             let Some(operand_value) = store.resolve_value(operand_raw) else {
                 return BodyFoldStep::None;
             };
-            match unary.operator {
-                UnaryOperator::LogicalNot => match operand_value {
-                    PreparedConstValue::Bool(flag) => Some(PreparedConstValue::Bool(!flag)),
-                    PreparedConstValue::Uint(_)
-                    | PreparedConstValue::Int(_)
-                    | PreparedConstValue::FloatBits(_)
-                    | PreparedConstValue::NullaryCase { .. }
-                    | PreparedConstValue::EvaluatedRef { .. } => return BodyFoldStep::None,
-                },
-                UnaryOperator::BitwiseNot => match operand_value {
-                    PreparedConstValue::Uint(value) => Some(PreparedConstValue::Uint(!value)),
-                    PreparedConstValue::Int(value) => Some(PreparedConstValue::Int(!value)),
-                    PreparedConstValue::Bool(_)
-                    | PreparedConstValue::FloatBits(_)
-                    | PreparedConstValue::NullaryCase { .. }
-                    | PreparedConstValue::EvaluatedRef { .. } => return BodyFoldStep::None,
-                },
-                UnaryOperator::Dereference => return BodyFoldStep::None,
+            match evaluate_unary_const(unary.operator, operand_value) {
+                Some(value) => Some(value),
+                None => return BodyFoldStep::None,
             }
         }
 
@@ -1906,81 +1885,14 @@ fn fold_body_expression_const_in<S: ConstFoldStore>(
             ) else {
                 return BodyFoldStep::None;
             };
-            let Some(index_val) = store.resolve_value(index_raw) else {
+            let Some(element_index) = store.resolve_value(index_raw).and_then(const_index_usize)
+            else {
                 return BodyFoldStep::None;
             };
-            let element_index = match index_val {
-                PreparedConstValue::Uint(value) => match usize::try_from(value) {
-                    Ok(index) => index,
-                    Err(_) => return BodyFoldStep::None,
-                },
-                PreparedConstValue::Int(value) => match usize::try_from(value) {
-                    Ok(index) => index,
-                    Err(_) => return BodyFoldStep::None,
-                },
-                PreparedConstValue::Bool(_)
-                | PreparedConstValue::FloatBits(_)
-                | PreparedConstValue::NullaryCase { .. }
-                | PreparedConstValue::EvaluatedRef { .. } => return BodyFoldStep::None,
-            };
             if indexed.collection.is_valid() {
-                let resolved_collection = match syntax.expressions.expression(indexed.collection) {
-                    ExpressionNode::ArrayLiteral(elements) => Some((*elements, true)),
-                    ExpressionNode::Name { .. } => resolved
-                        .expression_symbol(dense_index, indexed.collection)
-                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
-                        .and_then(|const_decl| {
-                            match syntax.expressions.expression(const_decl.initializer) {
-                                ExpressionNode::ArrayLiteral(elements) => Some((*elements, false)),
-                                ExpressionNode::Match(_)
-                                | ExpressionNode::Block(_)
-                                | ExpressionNode::SavedSubject(_)
-                                | ExpressionNode::Atomic(_)
-                                | ExpressionNode::Binary(_)
-                                | ExpressionNode::Boolean(_)
-                                | ExpressionNode::Cast(_)
-                                | ExpressionNode::Call(_)
-                                | ExpressionNode::Float(_)
-                                | ExpressionNode::UndeterminedNaN(_)
-                                | ExpressionNode::Indexed(_)
-                                | ExpressionNode::Integer(_)
-                                | ExpressionNode::Membership(_)
-                                | ExpressionNode::Member(_)
-                                | ExpressionNode::Borrow(_)
-                                | ExpressionNode::Name { .. }
-                                | ExpressionNode::Range(_)
-                                | ExpressionNode::RequirementBinding(_)
-                                | ExpressionNode::StructLiteral(_)
-                                | ExpressionNode::String(_)
-                                | ExpressionNode::Unary(_)
-                                | ExpressionNode::TypeExpression(_)
-                                | ExpressionNode::ZeroValue(_) => None,
-                            }
-                        }),
-                    ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
-                    | ExpressionNode::SavedSubject(_)
-                    | ExpressionNode::Atomic(_)
-                    | ExpressionNode::Binary(_)
-                    | ExpressionNode::Boolean(_)
-                    | ExpressionNode::Cast(_)
-                    | ExpressionNode::Call(_)
-                    | ExpressionNode::Float(_)
-                    | ExpressionNode::UndeterminedNaN(_)
-                    | ExpressionNode::Indexed(_)
-                    | ExpressionNode::Integer(_)
-                    | ExpressionNode::Membership(_)
-                    | ExpressionNode::Member(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::Range(_)
-                    | ExpressionNode::RequirementBinding(_)
-                    | ExpressionNode::StructLiteral(_)
-                    | ExpressionNode::String(_)
-                    | ExpressionNode::Unary(_)
-                    | ExpressionNode::TypeExpression(_)
-                    | ExpressionNode::ZeroValue(_) => None,
-                };
-                if let Some((elements, in_body)) = resolved_collection {
+                if let Some((elements, in_body)) =
+                    resolve_const_array_elements(inputs, indexed.collection)
+                {
                     let Some(&element_expr) = syntax
                         .expressions
                         .expression_handles(elements)
@@ -2029,98 +1941,27 @@ fn fold_body_expression_const_in<S: ConstFoldStore>(
         ExpressionNode::Member(member_handle) => {
             let member = syntax.expressions.member(*member_handle);
             if member.receiver.is_valid() {
-                let resolved_struct = match syntax.expressions.expression(member.receiver) {
-                    ExpressionNode::StructLiteral(literal_handle) => Some((
-                        syntax.expressions.struct_literal(*literal_handle).fields,
-                        true,
-                    )),
-                    ExpressionNode::Name { .. } => resolved
-                        .expression_symbol(dense_index, member.receiver)
-                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
-                        .and_then(|const_decl| {
-                            match syntax.expressions.expression(const_decl.initializer) {
-                                ExpressionNode::StructLiteral(literal_handle) => Some((
-                                    syntax.expressions.struct_literal(*literal_handle).fields,
-                                    false,
-                                )),
-                                ExpressionNode::Match(_)
-                                | ExpressionNode::Block(_)
-                                | ExpressionNode::SavedSubject(_)
-                                | ExpressionNode::ArrayLiteral(_)
-                                | ExpressionNode::Atomic(_)
-                                | ExpressionNode::Binary(_)
-                                | ExpressionNode::Boolean(_)
-                                | ExpressionNode::Cast(_)
-                                | ExpressionNode::Call(_)
-                                | ExpressionNode::Float(_)
-                                | ExpressionNode::UndeterminedNaN(_)
-                                | ExpressionNode::Indexed(_)
-                                | ExpressionNode::Integer(_)
-                                | ExpressionNode::Membership(_)
-                                | ExpressionNode::Member(_)
-                                | ExpressionNode::Borrow(_)
-                                | ExpressionNode::Name { .. }
-                                | ExpressionNode::Range(_)
-                                | ExpressionNode::RequirementBinding(_)
-                                | ExpressionNode::String(_)
-                                | ExpressionNode::Unary(_)
-                                | ExpressionNode::TypeExpression(_)
-                                | ExpressionNode::ZeroValue(_) => None,
-                            }
-                        }),
-                    ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
-                    | ExpressionNode::SavedSubject(_)
-                    | ExpressionNode::ArrayLiteral(_)
-                    | ExpressionNode::Atomic(_)
-                    | ExpressionNode::Binary(_)
-                    | ExpressionNode::Boolean(_)
-                    | ExpressionNode::Cast(_)
-                    | ExpressionNode::Call(_)
-                    | ExpressionNode::Float(_)
-                    | ExpressionNode::UndeterminedNaN(_)
-                    | ExpressionNode::Indexed(_)
-                    | ExpressionNode::Integer(_)
-                    | ExpressionNode::Membership(_)
-                    | ExpressionNode::Member(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::Range(_)
-                    | ExpressionNode::RequirementBinding(_)
-                    | ExpressionNode::String(_)
-                    | ExpressionNode::Unary(_)
-                    | ExpressionNode::TypeExpression(_)
-                    | ExpressionNode::ZeroValue(_) => None,
-                };
-                if let Some((literal_fields, in_body)) = resolved_struct {
-                    let fields = syntax.expressions.struct_fields(literal_fields);
-                    let target_field = if let Some(position) = member.position {
-                        fields.get(position as usize)
-                    } else {
-                        let target_name = member.member.as_str(syntax);
-                        fields
-                            .iter()
-                            .find(|field| field.name.as_str(syntax) == target_name)
-                    };
-                    if let Some(field) = target_field {
-                        if !in_body {
-                            return fold_external_projection(
-                                inputs,
-                                store,
-                                field.value,
-                                owner_symbol_id,
-                            );
-                        }
-                        let Some(raw_id) = body_child_raw_const_id(
-                            dense_index,
-                            spec_base,
-                            spec_count,
-                            folded_consts,
-                            field.value,
-                        ) else {
-                            return BodyFoldStep::None;
-                        };
-                        return store.record_passthrough_projection(raw_id);
+                if let Some((field_expr, in_body)) =
+                    resolve_const_struct_field_expression(inputs, member)
+                {
+                    if !in_body {
+                        return fold_external_projection(
+                            inputs,
+                            store,
+                            field_expr,
+                            owner_symbol_id,
+                        );
                     }
+                    let Some(raw_id) = body_child_raw_const_id(
+                        dense_index,
+                        spec_base,
+                        spec_count,
+                        folded_consts,
+                        field_expr,
+                    ) else {
+                        return BodyFoldStep::None;
+                    };
+                    return store.record_passthrough_projection(raw_id);
                 }
                 if !store.spec_const_env_is_empty()
                     && let Some(receiver_raw) = body_child_raw_const_id(
@@ -2159,38 +2000,17 @@ fn fold_body_expression_const_in<S: ConstFoldStore>(
                 let Some(prepared) = store.prepared_mut() else {
                     return BodyFoldStep::NeedsSerial;
                 };
-                let Some(operand) = layout_type_operand(syntax, call) else {
-                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                    prepared.record_refusal(PrepareRefusal {
-                        kind: PrepareRefusalKind::StaticArityMismatch,
-                        span_start,
-                        span_end,
-                        related_symbol_id: owner_symbol_id,
-                        specialization: None,
-                    });
+                let Some(value_id) = fold_data_layout_query_call(
+                    inputs,
+                    prepared,
+                    expression,
+                    expression_slot,
+                    call,
+                    query,
+                    owner_symbol_id,
+                ) else {
                     return BodyFoldStep::None;
                 };
-                let geometry = layout_queries::geometry(
-                    syntax,
-                    dense_index,
-                    expression_slot,
-                    typed,
-                    index,
-                    prepared,
-                    operand,
-                );
-                let value_id = if let Some(layout) = geometry {
-                    let bytes = match query {
-                        DataLayoutQueryKind::Size => layout.byte_size,
-                        DataLayoutQueryKind::Alignment => layout.byte_alignment,
-                    };
-                    prepared.push_const_value(PreparedConstValue::Uint(bytes))
-                } else {
-                    prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot })
-                };
-                prepared.record_expression_const(expression_slot, value_id);
-                prepared.metrics.const_folded_count =
-                    prepared.metrics.const_folded_count.saturating_add(1);
                 return BodyFoldStep::Folded {
                     raw_id: value_id.raw(),
                     const_folded_delta: 1,

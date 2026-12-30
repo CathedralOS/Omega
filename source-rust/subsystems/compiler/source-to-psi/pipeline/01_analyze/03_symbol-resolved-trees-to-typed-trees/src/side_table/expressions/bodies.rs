@@ -84,16 +84,11 @@ impl<'input> SideTableTyper<'input> {
         ) {
             return self.eval_const_u64(expression, 0);
         }
-        let maximum = match self.typed.type_pool.row(carrier) {
-            Some(row)
-                if row.kind == TypeKind::Int
-                    && row.data_first == 0
-                    && (1..64).contains(&row.data_second) =>
-            {
-                (1u64 << row.data_second) - 1
-            }
-            _ => u64::MAX,
-        };
+        let width = self.typed.type_pool.row(carrier).and_then(|row| {
+            (row.kind == TypeKind::Int && row.data_first == 0 && row.data_second > 0)
+                .then_some(row.data_second)
+        });
+        let maximum = symbol_resolved_trees::const_eval::unsigned_width_max(width);
         let folded = match self.fold_unsigned(expression, 0, maximum) {
             Ok(value) => value,
             Err(error) => {

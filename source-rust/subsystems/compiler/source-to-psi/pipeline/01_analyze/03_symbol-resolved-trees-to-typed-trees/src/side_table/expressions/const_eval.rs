@@ -1,6 +1,11 @@
 // Evaluates compile-time `u64` constant expressions and closed integer-supplier machines, recognizes `u`/`i` generic-width integers, and extracts case-level type equations from contract conjunctions.
 
 use super::*;
+use symbol_resolved_trees::const_eval::{
+    ConstFoldError, SignedConstEnv, UnsignedConstEnv, call_static_arguments,
+    eval_signed_i128_const_expr, fold_unsigned_const_expr, resolved_call_callee_symbol,
+    unconditional_transition, unconditional_value_result,
+};
 
 pub(super) enum FoldError {
     Overflow(SourceSpan),
@@ -23,13 +28,7 @@ impl<'input> SideTableTyper<'input> {
         {
             return None;
         }
-        let symbol = self
-            .resolved
-            .expression_symbol(self.dense_index, handle)
-            .or_else(|| {
-                self.resolved
-                    .expression_symbol(self.dense_index, call.callee)
-            })?;
+        let symbol = resolved_call_callee_symbol(self.dense_index, self.resolved, handle, call)?;
         let machine = self.find_machine_for_symbol(symbol)?;
         let &[state] = self.ast.items.state_handles(machine.states) else {
             return None;
@@ -46,11 +45,7 @@ impl<'input> SideTableTyper<'input> {
         let &[statement] = self.ast.items.statements(state.statements) else {
             return None;
         };
-        let StatementNode::Transition(transfer_handle) = self.ast.statements.statement(statement)
-        else {
-            return None;
-        };
-        let transfer = self.ast.statements.transition(*transfer_handle);
+        let transfer = unconditional_transition(self.ast, statement)?;
         if matches!(
             transfer.exit,
             syntax_trees::statement::TransitionExit::Ordinary
@@ -58,10 +53,7 @@ impl<'input> SideTableTyper<'input> {
         {
             return None;
         }
-        (matches!(transfer.guard, TransitionGuardNode::Always)
-            && transfer.patterns.is_empty()
-            && !transfer.continuation.is_valid())
-        .then_some(transfer)
+        Some(transfer)
     }
 
     pub(super) fn eval_const_u64_machine_call(
@@ -73,31 +65,8 @@ impl<'input> SideTableTyper<'input> {
         if depth >= 32 || !call.arguments.is_empty() {
             return None;
         }
-        let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
-            if !call.machine_arguments.is_empty() {
-                &call.machine_arguments
-            } else if call.callee.is_valid()
-                && let ExpressionNode::Name {
-                    application: Some(app),
-                    ..
-                } = self.ast.expressions.expression(call.callee)
-            {
-                &app.arguments
-            } else {
-                &[]
-            };
-        let symbol = self
-            .resolved
-            .expression_symbol(self.dense_index, handle)
-            .or_else(|| {
-                call.callee
-                    .is_valid()
-                    .then(|| {
-                        self.resolved
-                            .expression_symbol(self.dense_index, call.callee)
-                    })
-                    .flatten()
-            })?;
+        let static_arguments = call_static_arguments(self.ast, call);
+        let symbol = resolved_call_callee_symbol(self.dense_index, self.resolved, handle, call)?;
         let machine = self.find_machine_for_symbol(symbol)?;
         if machine.name.as_str(self.ast) == "width_bits"
             && let [arg] = static_arguments
@@ -174,39 +143,7 @@ impl<'input> SideTableTyper<'input> {
         }
         let statements = self.ast.items.statements(state.statements);
         let (&last_stmt, prefix) = statements.split_last()?;
-        let result_expression = match self.ast.statements.statement(last_stmt) {
-            StatementNode::Transition(transfer_handle)
-                if {
-                    let transfer = self.ast.statements.transition(*transfer_handle);
-                    matches!(
-                        transfer.exit,
-                        syntax_trees::statement::TransitionExit::Ordinary
-                    ) && matches!(transfer.guard, TransitionGuardNode::Always)
-                        && transfer.patterns.is_empty()
-                        && !transfer.continuation.is_valid()
-                        && transfer.target.is_valid()
-                } =>
-            {
-                let transfer = self.ast.statements.transition(*transfer_handle);
-                let TransitionTargetNode::Value(result_expression) =
-                    self.ast.statements.transition_target(transfer.target)
-                else {
-                    return None;
-                };
-                *result_expression
-            }
-            StatementNode::Expression(expr) => *expr,
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::LocalData(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Transition(_)
-            | StatementNode::AuthoredAssembly(_) => return None,
-        };
+        let result_expression = unconditional_value_result(self.ast, last_stmt, true)?;
         let mut local_types: Vec<(SymbolId, TypeReferenceHandle)> = Vec::new();
         for &stmt_handle in prefix {
             let StatementNode::LocalData(local_handle) = self.ast.statements.statement(stmt_handle)
@@ -426,50 +363,16 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn eval_const_i128(&self, handle: ExpressionHandle, depth: usize) -> Option<i128> {
-        if !handle.is_valid() || depth >= 32 {
-            return None;
-        }
-        match self.ast.expressions.expression(handle) {
-            ExpressionNode::Integer(literal) => literal.value_u64().map(i128::from),
-            ExpressionNode::Binary(binary) => {
-                let left = self.eval_const_i128(binary.left, depth + 1)?;
-                let right = self.eval_const_i128(binary.right, depth + 1)?;
-                match binary.operator {
-                    BinaryOperator::Add => left.checked_add(right),
-                    BinaryOperator::Subtract => left.checked_sub(right),
-                    BinaryOperator::Multiply => left.checked_mul(right),
-                    BinaryOperator::Divide if right != 0 => left.checked_div(right),
-                    BinaryOperator::Modulo if right != 0 => left.checked_rem(right),
-                    BinaryOperator::And
-                    | BinaryOperator::BitwiseAnd
-                    | BinaryOperator::BitwiseOr
-                    | BinaryOperator::BitwiseXor
-                    | BinaryOperator::Divide
-                    | BinaryOperator::Equal
-                    | BinaryOperator::Greater
-                    | BinaryOperator::GreaterOrEqual
-                    | BinaryOperator::Less
-                    | BinaryOperator::LessOrEqual
-                    | BinaryOperator::Modulo
-                    | BinaryOperator::NotEqual
-                    | BinaryOperator::Or
-                    | BinaryOperator::ShiftLeft
-                    | BinaryOperator::ShiftRight => None,
-                }
-            }
-            ExpressionNode::Cast(cast_handle) => {
-                self.eval_const_i128(self.ast.expressions.cast(*cast_handle).value, depth + 1)
-            }
-            ExpressionNode::Block(block) => {
-                if self.ast.items.statements(block.statements).is_empty() && block.tail.is_valid() {
-                    self.eval_const_i128(block.tail, depth + 1)
-                } else {
-                    None
-                }
-            }
-            ExpressionNode::Call(call) => {
+        struct TyperSignedEnv<'a, 'input>(&'a SideTableTyper<'input>);
+        impl SignedConstEnv for TyperSignedEnv<'_, '_> {
+            fn resolve_nullary_machine_result(
+                &self,
+                handle: ExpressionHandle,
+                call: &syntax_trees::expression::TableCallExpression,
+            ) -> Option<ExpressionHandle> {
+                let typer = self.0;
                 if !call.callee.is_valid()
-                    || !self
+                    || !typer
                         .ast
                         .expressions
                         .expression_handles(call.arguments)
@@ -477,56 +380,31 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return None;
                 }
-                let callee_symbol = self
-                    .resolved
-                    .expression_symbol(self.dense_index, handle)
-                    .or_else(|| {
-                        self.resolved
-                            .expression_symbol(self.dense_index, call.callee)
-                    })?;
-                let machine = self.find_machine_for_symbol(callee_symbol)?;
-                let &entry_state = self.ast.items.state_handles(machine.states).first()?;
-                let statements = self
+                let callee_symbol =
+                    resolved_call_callee_symbol(typer.dense_index, typer.resolved, handle, call)?;
+                let machine = typer.find_machine_for_symbol(callee_symbol)?;
+                let &entry_state = typer.ast.items.state_handles(machine.states).first()?;
+                let statements = typer
                     .ast
                     .items
-                    .statements(self.ast.items.state(entry_state).statements);
+                    .statements(typer.ast.items.state(entry_state).statements);
                 let (&last, _) = statements.split_last()?;
                 let StatementNode::Transition(transfer_handle) =
-                    self.ast.statements.statement(last)
+                    typer.ast.statements.statement(last)
                 else {
                     return None;
                 };
-                let transfer = self.ast.statements.transition(*transfer_handle);
+                let transfer = typer.ast.statements.transition(*transfer_handle);
                 if !transfer.target.is_valid() {
                     return None;
                 }
-                let TransitionTargetNode::Value(result_expr) =
-                    self.ast.statements.transition_target(transfer.target)
-                else {
-                    return None;
-                };
-                self.eval_const_i128(*result_expr, depth + 1)
+                match typer.ast.statements.transition_target(transfer.target) {
+                    TransitionTargetNode::Value(result_expr) => Some(*result_expr),
+                    TransitionTargetNode::Named(_) | TransitionTargetNode::Terminal => None,
+                }
             }
-            ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Match(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::ZeroValue(_) => None,
         }
+        eval_signed_i128_const_expr(self.ast, &TyperSignedEnv(self), handle, depth)
     }
 
     // A symbolic extent may be resolved by a later substitution. A known
@@ -545,130 +423,58 @@ impl<'input> SideTableTyper<'input> {
         depth: usize,
         maximum: u64,
     ) -> Result<Option<u64>, FoldError> {
-        if !handle.is_valid() || depth >= 32 {
-            return Ok(None);
-        }
-        let value = match self.ast.expressions.expression(handle) {
-            ExpressionNode::Integer(literal) => literal.value_u64(),
-            ExpressionNode::Call(call) => {
-                if let Some(transfer) = self.integer_supplier_exit(handle)
+        struct TyperUnsignedEnv<'a, 'input>(&'a SideTableTyper<'input>);
+        impl UnsignedConstEnv for TyperUnsignedEnv<'_, '_> {
+            fn lookup_symbol_u64(&self, symbol: SymbolId) -> Option<u64> {
+                let typer = self.0;
+                typer.const_value_for_symbol(symbol).or_else(|| {
+                    typer
+                        .active_const_param_values
+                        .iter()
+                        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value))
+                })
+            }
+
+            fn eval_call_u64(
+                &self,
+                handle: ExpressionHandle,
+                call: &syntax_trees::expression::TableCallExpression,
+                depth: usize,
+            ) -> Option<u64> {
+                let typer = self.0;
+                if let Some(transfer) = typer.integer_supplier_exit(handle)
                     && matches!(
                         transfer.exit,
                         syntax_trees::statement::TransitionExit::Ordinary
                     )
                     && transfer.target.is_valid()
                     && let TransitionTargetNode::Value(value) =
-                        self.ast.statements.transition_target(transfer.target)
+                        typer.ast.statements.transition_target(transfer.target)
                     && let ExpressionNode::Integer(literal) =
-                        self.ast.expressions.expression(*value)
+                        typer.ast.expressions.expression(*value)
                 {
-                    return Ok(literal.value_u64());
+                    return literal.value_u64();
                 }
-                self.eval_const_u64_machine_call(handle, call, depth + 1)
+                typer.eval_const_u64_machine_call(handle, call, depth)
             }
-            ExpressionNode::Name { .. } => {
-                // A missing binding or a dependency still waiting to fold has no value yet.
-                let Some(symbol) = self.resolved.expression_symbol(self.dense_index, handle) else {
-                    return Ok(None);
-                };
-                self.const_value_for_symbol(symbol).or_else(|| {
-                    self.active_const_param_values
-                        .iter()
-                        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value))
-                })
-            }
-            ExpressionNode::Binary(binary) => {
-                let left = self.fold_unsigned(binary.left, depth + 1, maximum)?;
-                let right = self.fold_unsigned(binary.right, depth + 1, maximum)?;
-                if matches!(
-                    binary.operator,
-                    BinaryOperator::Divide | BinaryOperator::Modulo
-                ) && right == Some(0)
-                {
-                    return Err(FoldError::ZeroDivisor(
-                        self.ast.expressions.source_span(binary.right),
-                    ));
-                }
-                let (Some(left), Some(right)) = (left, right) else {
-                    return Ok(None);
-                };
-                let checked = |value: Option<u64>| {
-                    if value.is_none()
-                        && binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
-                    {
-                        Err(FoldError::Overflow(
-                            self.ast.expressions.source_span(handle),
-                        ))
-                    } else {
-                        Ok(value)
-                    }
-                };
-                match binary.operator {
-                    BinaryOperator::Add => checked(left.checked_add(right))?,
-                    BinaryOperator::Subtract => checked(left.checked_sub(right))?,
-                    BinaryOperator::Multiply => checked(left.checked_mul(right))?,
-                    BinaryOperator::Divide => left.checked_div(right),
-                    BinaryOperator::Modulo => left.checked_rem(right),
-                    BinaryOperator::BitwiseAnd => Some(left & right),
-                    BinaryOperator::BitwiseOr => Some(left | right),
-                    BinaryOperator::BitwiseXor => Some(left ^ right),
-                    BinaryOperator::ShiftLeft => u32::try_from(right)
-                        .ok()
-                        .and_then(|shift| left.checked_shl(shift)),
-                    BinaryOperator::ShiftRight => u32::try_from(right)
-                        .ok()
-                        .and_then(|shift| left.checked_shr(shift)),
-                    BinaryOperator::And
-                    | BinaryOperator::Equal
-                    | BinaryOperator::Greater
-                    | BinaryOperator::GreaterOrEqual
-                    | BinaryOperator::Less
-                    | BinaryOperator::LessOrEqual
-                    | BinaryOperator::NotEqual
-                    | BinaryOperator::Or => None,
-                }
-            }
-            ExpressionNode::Cast(cast_handle) => {
-                self.fold_const_u64(self.ast.expressions.cast(*cast_handle).value, depth + 1)?
-            }
-            ExpressionNode::Block(block) => {
-                if self
-                    .ast
-                    .statements
-                    .block_statements(block.statements)
-                    .is_empty()
-                    && block.tail.is_valid()
-                {
-                    self.fold_unsigned(block.tail, depth + 1, maximum)?
-                } else {
-                    None
-                }
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        };
-        if value.is_some_and(|value| value > maximum) {
-            return Err(FoldError::Overflow(
-                self.ast.expressions.source_span(handle),
-            ));
         }
-        Ok(value)
+        fold_unsigned_const_expr(
+            self.ast,
+            self.dense_index,
+            self.resolved,
+            &TyperUnsignedEnv(self),
+            handle,
+            depth,
+            maximum,
+        )
+        .map_err(|error| match error {
+            ConstFoldError::UnsignedOverflow { span, .. }
+            | ConstFoldError::SignedOverflow(span)
+            | ConstFoldError::ShiftOverflow(span)
+            | ConstFoldError::CastOverflow(span)
+            | ConstFoldError::FractionalUntypedDivision(span) => FoldError::Overflow(span),
+            ConstFoldError::ZeroDivisor(span) => FoldError::ZeroDivisor(span),
+        })
     }
 
     pub(super) fn expression_references_const_generic_param(
@@ -1207,20 +1013,7 @@ impl<'input> SideTableTyper<'input> {
                 | BinaryOperator::ShiftRight => None,
             },
             ExpressionNode::Call(call) => {
-                let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
-                    if !call.machine_arguments.is_empty() {
-                        &call.machine_arguments
-                    } else if call.callee.is_valid()
-                        && let ExpressionNode::Name {
-                            application: Some(app),
-                            ..
-                        } = self.ast.expressions.expression(call.callee)
-                    {
-                        &app.arguments
-                    } else {
-                        &[]
-                    };
-                let [arg0] = static_arguments else {
+                let [arg0] = call_static_arguments(self.ast, call) else {
                     return None;
                 };
                 let argument_matches = if arg0.type_reference.is_valid() {
@@ -1234,18 +1027,8 @@ impl<'input> SideTableTyper<'input> {
                 if !argument_matches {
                     return None;
                 }
-                let callee_sym = self
-                    .resolved
-                    .expression_symbol(self.dense_index, expression)
-                    .or_else(|| {
-                        call.callee
-                            .is_valid()
-                            .then(|| {
-                                self.resolved
-                                    .expression_symbol(self.dense_index, call.callee)
-                            })
-                            .flatten()
-                    })?;
+                let callee_sym =
+                    resolved_call_callee_symbol(self.dense_index, self.resolved, expression, call)?;
                 let machine = self.find_machine_for_symbol(callee_sym)?;
                 if machine.name.source_span().source_id == self.ast.source_id {
                     return None;
@@ -1268,20 +1051,7 @@ impl<'input> SideTableTyper<'input> {
                         .and_then(|sym| self.resolved.intrinsic(sym.raw()))
                         == Some(IntrinsicDeclaration::IntegerCarrier)
                 {
-                    let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
-                        if !call.machine_arguments.is_empty() {
-                            &call.machine_arguments
-                        } else if call.callee.is_valid()
-                            && let ExpressionNode::Name {
-                                application: Some(app),
-                                ..
-                            } = self.ast.expressions.expression(call.callee)
-                        {
-                            &app.arguments
-                        } else {
-                            &[]
-                        };
-                    let [arg0] = static_arguments else {
+                    let [arg0] = call_static_arguments(self.ast, call) else {
                         return None;
                     };
                     let argument_matches = if arg0.type_reference.is_valid() {
@@ -1664,13 +1434,8 @@ impl<'input> SideTableTyper<'input> {
         if !call.callee.is_valid() {
             return Some(true);
         }
-        let symbol = self
-            .resolved
-            .expression_symbol(self.dense_index, expression)
-            .or_else(|| {
-                self.resolved
-                    .expression_symbol(self.dense_index, call.callee)
-            })?;
+        let symbol =
+            resolved_call_callee_symbol(self.dense_index, self.resolved, expression, call)?;
         let item = self.root_handle(symbol)?;
         let Item::Machine(machine) = self.ast.items.item(item) else {
             return Some(true);
