@@ -681,8 +681,9 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         root_item_set.insert((handle.arena_index(), handle.generation()), ());
     }
     let mut declarations = Vec::with_capacity(signatures.len());
-    let mut member_path_scratch = String::with_capacity(128);
-    for plan in &context.machine_plans {
+    let declare = |member_path_scratch: &mut String,
+                   plan: &context::LoweredMachinePlan|
+     -> Checked<PlannedDeclaration> {
         let machine = context.machine_decl(plan.source).ok_or_else(|| {
             Unserved::Machine("planned machine has no source declaration")
                 .at_machine(plan.machine_id)
@@ -800,14 +801,14 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
                             owner.identity(Some(state)),
                             machine.name.source_span().span.start
                         );
-                        std::sync::Arc::from(access::applied_path(&member_path_scratch, &arguments))
+                        std::sync::Arc::from(access::applied_path(member_path_scratch, &arguments))
                     },
                 )
             }
             _ => None,
         };
 
-        declarations.push(PlannedDeclaration {
+        Ok(PlannedDeclaration {
             // A separately compiled provider has different local MachineIds.
             // Use the qualified declaration and source position for a concrete
             // member. Instantiations still require their specialization identity.
@@ -818,7 +819,25 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
             name: std::sync::Arc::from(name),
             state: std::sync::Arc::from(state),
             nominal,
-        });
+        })
+    };
+    let workers = worker_budget::current_workers();
+    if workers > 1 && context.machine_plans.len() >= 256 {
+        use worker_budget::prelude::*;
+        // Resolve refusals only after indexed collection restores plan order.
+        let results: Vec<Checked<PlannedDeclaration>> = context
+            .machine_plans
+            .par_iter()
+            .map_init(|| String::with_capacity(128), declare)
+            .collect();
+        for result in results {
+            declarations.push(result?);
+        }
+    } else {
+        let mut scratch = String::with_capacity(128);
+        for plan in &context.machine_plans {
+            declarations.push(declare(&mut scratch, plan)?);
+        }
     }
     for (init_id, name, span) in deferred_const_declarations {
         declarations.push(PlannedDeclaration {
