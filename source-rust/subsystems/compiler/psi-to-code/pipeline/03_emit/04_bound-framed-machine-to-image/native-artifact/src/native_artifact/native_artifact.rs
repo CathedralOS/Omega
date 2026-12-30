@@ -1013,6 +1013,18 @@ impl RetainedNativeArtifact {
         self.parts.parallel_drop();
     }
 
+    /// Clones the installable executable image bytes, synchronously releases the
+    /// emitted `ExecutableImage` (retiring all mapped section views so `bytes`
+    /// holds exclusive ownership before installation), and returns the heavy IR
+    /// and object remainder so callers can drop it concurrently with disk install.
+    pub fn into_install_bytes_and_drop_remainder(
+        self,
+    ) -> (image::ImageBytes, RetainedNativeArtifactDropRemainder) {
+        let bytes = self.parts.image.output().bytes.clone();
+        let remainder = self.parts.with_image(());
+        (bytes, RetainedNativeArtifactDropRemainder(remainder))
+    }
+
     pub fn selected_provider_plans(&self) -> &[NativeSelectedProviderPlan] {
         &self.parts.selected_provider_plans
     }
@@ -1121,9 +1133,59 @@ impl NativePhysicalEvidenceScope {
     }
 }
 
+/// Heavy IR, proof-evidence, and placed-object tables detached from a
+/// `RetainedNativeArtifact` after releasing its `ExecutableImage`, ready to be
+/// dropped concurrently with executable installation.
+pub struct RetainedNativeArtifactDropRemainder(NativeArtifactParts<()>);
+
+impl RetainedNativeArtifactDropRemainder {
+    pub fn parallel_drop(self) {
+        self.0.parallel_drop();
+    }
+}
+
 impl<Image: Send> NativeArtifactParts<Image> {
     pub(crate) fn parallel_drop(self) {
-        drop(self);
+        let Self {
+            target: _,
+            psi_artifact,
+            object,
+            image,
+            selected_provider_closure_report_identity: _,
+            selected_provider_closure_digest: _,
+            selected_provider_plans,
+            provider_executions,
+            native_bindings,
+            native_calling,
+            terminal_authority_policy_identity: _,
+            terminal_authority_permission_policy_identity: _,
+            terminal_authority_closure_review,
+            behavior_exclusion_receipt,
+            boundary_application_coverage,
+            physical_evidence_scope,
+        } = self;
+        worker_budget::join(
+            move || {
+                worker_budget::join(move || drop(psi_artifact), move || drop(object));
+            },
+            move || {
+                worker_budget::join(
+                    move || drop(image),
+                    move || {
+                        drop((
+                            selected_provider_plans,
+                            provider_executions,
+                            native_bindings,
+                            native_calling,
+                            terminal_authority_closure_review,
+                            behavior_exclusion_receipt,
+                            boundary_application_coverage,
+                            physical_evidence_scope,
+                        ));
+                    },
+                );
+            },
+        );
     }
 }
 

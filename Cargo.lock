@@ -384,6 +384,7 @@ dependencies = [
  "tokens",
  "typed-trees-to-prepared-typed-trees",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -1089,6 +1090,7 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -1725,6 +1727,7 @@ dependencies = [
  "target",
  "target-bound-proposal",
  "terminal-codec",
+ "worker-budget",
 ]
 
 [[package]]
@@ -2014,6 +2017,7 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3135,6 +3139,7 @@ dependencies = [
  "terminal-semantics",
  "terminal-wire",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3275,6 +3280,7 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]

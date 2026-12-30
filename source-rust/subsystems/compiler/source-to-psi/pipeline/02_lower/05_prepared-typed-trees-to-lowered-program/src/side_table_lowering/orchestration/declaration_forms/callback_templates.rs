@@ -8,6 +8,73 @@ use semantic_vocabulary::ScalarType;
 use symbol_resolved_trees::side_table::SymbolId;
 use syntax_trees::item::{Item, TypeParameterKind};
 
+fn resolve_callback_bound_signature_handle_read_only(
+    input: &SideTableLoweringInput<'_>,
+    symbol_items: &[(u32, syntax_trees::item::ItemHandle)],
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+    depth: usize,
+) -> Option<syntax_trees::item::StateSignatureHandle> {
+    if !type_reference.is_valid() || depth > 32 {
+        return None;
+    }
+    match input.syntax.type_references.type_reference(type_reference) {
+        syntax_trees::types::TypeReferenceNode::Callable { signature } => Some(*signature),
+        syntax_trees::types::TypeReferenceNode::Named(_)
+        | syntax_trees::types::TypeReferenceNode::Generic { .. }
+        | syntax_trees::types::TypeReferenceNode::StaticSelection(_) => {
+            let symbol = input
+                .resolved
+                .type_symbol(input.dense_index, type_reference)?;
+            if let Some((owner, ordinal)) = input.resolved.trait_method(symbol) {
+                let trait_pos = symbol_items
+                    .binary_search_by_key(&owner.raw(), |&(sym, _)| sym)
+                    .ok()?;
+                let Item::Trait(definition) = input.syntax.items.item(symbol_items[trait_pos].1)
+                else {
+                    return None;
+                };
+                return input
+                    .syntax
+                    .items
+                    .state_signatures(definition.machines)
+                    .get(ordinal as usize)
+                    .copied();
+            }
+            let item_pos = symbol_items
+                .binary_search_by_key(&symbol.raw(), |&(sym, _)| sym)
+                .ok()?;
+            let target = match input.syntax.items.item(symbol_items[item_pos].1) {
+                Item::Data(data) => data.generic_instance?,
+                Item::TypeAlias(alias) if alias.expansion.is_valid() => alias.expansion,
+                Item::TypeAlias(alias) => alias.authored_expansion,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Domain(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::Use(_) => return None,
+            };
+            resolve_callback_bound_signature_handle_read_only(
+                input,
+                symbol_items,
+                target,
+                depth + 1,
+            )
+        }
+        syntax_trees::types::TypeReferenceNode::Reference { .. }
+        | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+        | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+        | syntax_trees::types::TypeReferenceNode::Slice { .. }
+        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+        | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+        | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+        | syntax_trees::types::TypeReferenceNode::Unit => None,
+    }
+}
+
 pub(super) fn lower_open_callback_template_forms(
     scope: &DeclarationFormsScope<'_>,
     forms: &mut Vec<terminal_check_tables::compilation::GenericForms>,
@@ -20,6 +87,7 @@ pub(super) fn lower_open_callback_template_forms(
     // 1d. Open static-callback generic template checks (requirements, ensures,
     // crash ceilings, and opaque `F::ensures(...)` result relations).
     if !primary_generic_machines.is_empty() {
+        let mut symbol_items_cache: Option<Vec<(u32, syntax_trees::item::ItemHandle)>> = None;
         for &(idx, handle) in primary_generic_machines {
             let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
                 continue;
@@ -42,6 +110,48 @@ pub(super) fn lower_open_callback_template_forms(
             if state_handles.len() != 1 {
                 continue;
             }
+            // Hoist callback-binder check BEFORE allocating `SideTableContext`,
+            // indexing all `root_items`, and lowering every primary monomorphic `Data` item.
+            let symbol_items = symbol_items_cache.get_or_insert_with(|| {
+                let mut rows: Vec<(u32, syntax_trees::item::ItemHandle)> = input
+                    .syntax
+                    .roots
+                    .items
+                    .iter()
+                    .filter_map(|&root_item| {
+                        let sym = input.resolved.item_symbol(input.dense_index, root_item)?;
+                        Some((sym.raw(), root_item))
+                    })
+                    .collect();
+                rows.sort_unstable_by_key(|&(sym, _)| sym);
+                rows
+            });
+            let mut all_callback_binders = true;
+            for tp in type_parameters {
+                let TypeParameterKind::Const { type_reference } = tp.kind else {
+                    all_callback_binders = false;
+                    break;
+                };
+                if input
+                    .resolved
+                    .parameter_symbol(tp.name.source_span())
+                    .is_none()
+                    || resolve_callback_bound_signature_handle_read_only(
+                        input,
+                        symbol_items,
+                        type_reference,
+                        0,
+                    )
+                    .is_none()
+                {
+                    all_callback_binders = false;
+                    break;
+                }
+            }
+            if !all_callback_binders {
+                continue;
+            }
+
             let mut context = SideTableContext::new(
                 input.syntax,
                 input.dense_index,
@@ -97,21 +207,21 @@ pub(super) fn lower_open_callback_template_forms(
                 SymbolId,
                 String,
                 syntax_trees::item::StateSignatureHandle,
-            )> = Vec::new();
-            let mut all_callback_binders = true;
+            )> = Vec::with_capacity(type_parameters.len());
+            let mut resolved_all_binders = true;
             for tp in type_parameters {
                 let TypeParameterKind::Const { type_reference } = tp.kind else {
-                    all_callback_binders = false;
+                    resolved_all_binders = false;
                     break;
                 };
                 let Some(param_sym) = input.resolved.parameter_symbol(tp.name.source_span()) else {
-                    all_callback_binders = false;
+                    resolved_all_binders = false;
                     break;
                 };
                 let Some(sig_handle) =
                     declarations::resolve_callback_bound_signature_handle(&context, type_reference)
                 else {
-                    all_callback_binders = false;
+                    resolved_all_binders = false;
                     break;
                 };
                 binder_entries.push((
@@ -120,7 +230,7 @@ pub(super) fn lower_open_callback_template_forms(
                     sig_handle,
                 ));
             }
-            if !all_callback_binders || binder_entries.is_empty() {
+            if !resolved_all_binders || binder_entries.is_empty() {
                 continue;
             }
 

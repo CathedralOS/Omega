@@ -601,6 +601,8 @@ pub(super) const TILE_ROWS: usize =
 #[derive(Default)]
 struct CloseScratch {
     constants: Vec<(SymbolId, ConstValueId)>,
+    overlay_constants: Vec<(SymbolId, u32)>,
+    const_remap: Vec<u32>,
     arguments: Vec<u32>,
     call_types: Vec<u32>,
     parameters: Vec<TypeParameter>,
@@ -728,43 +730,106 @@ pub(super) fn close_specializations(
                 templates.insert(symbol, Some(body));
             }
         }
-        let plans: Vec<_> = wave
-            .par_iter()
-            .map_init(CloseScratch::default, |local, &(id, _)| {
-                plan_body(inputs, index, prepared, id, local, &templates)
-            })
-            .collect();
-        for ((caller_spec, depth), plan) in wave.into_iter().zip(plans) {
-            worklist.child_depth = depth;
-            if let Some(plan) = plan {
-                commit_body(
-                    inputs,
-                    index,
-                    prepared,
-                    worklist,
-                    SpecializationClosureConfig { has_trait_defaults },
-                    caller_spec,
-                    &mut scratch,
-                    plan,
-                );
-            }
+        let worker_count = worker_budget::current_workers().max(1);
+        let chunk_size = if wave.len() <= 16 || worker_count <= 1 {
+            wave.len().max(1)
+        } else {
+            wave.len().div_ceil(worker_count * 4).max(8)
+        };
+        let chunk_plans: Vec<ChunkPlan<'_>> = if wave.len() <= chunk_size || worker_count <= 1 {
+            vec![plan_chunk(
+                inputs,
+                index,
+                prepared,
+                &wave,
+                has_trait_defaults,
+                &templates,
+            )]
+        } else {
+            wave.par_chunks(chunk_size)
+                .map(|chunk| {
+                    plan_chunk(
+                        inputs,
+                        index,
+                        prepared,
+                        chunk,
+                        has_trait_defaults,
+                        &templates,
+                    )
+                })
+                .collect()
+        };
+        for chunk_plan in chunk_plans {
+            commit_chunk(
+                inputs,
+                index,
+                prepared,
+                worklist,
+                SpecializationClosureConfig { has_trait_defaults },
+                &mut scratch,
+                &chunk_plan,
+            );
+            drop(chunk_plan);
         }
     }
 }
 
 type TemplateBody<'a> = (Vec<(ExpressionHandle, u32, &'a ExpressionNode)>, u32, u32);
-type BodyPlan<'a> = (
-    u32,
-    u32,
-    Vec<(
-        ExpressionHandle,
-        u32,
-        &'a ExpressionNode,
-        Option<PreparedConstValue>,
-        u32,
-        u32,
-    )>,
-);
+
+struct BodyChunkHeader {
+    caller_spec: SpecId,
+    depth: u16,
+    body_expression_base: u32,
+    body_expression_count: u32,
+    is_generic: bool,
+    needs_serial_fold: bool,
+    local_consts_start: u32,
+    local_consts_end: u32,
+    folded_slots_start: u32,
+    folded_slots_end: u32,
+    spec_types_start: u32,
+    spec_types_end: u32,
+    calls_start: u32,
+    calls_end: u32,
+    deferred_rows_start: u32,
+    deferred_rows_end: u32,
+    const_folded_delta: u32,
+    projection_folded_delta: u32,
+    conformance_checks_delta: u32,
+}
+
+enum PlannedCall<'a> {
+    PreResolved {
+        local_index: u32,
+        target: PreparedCallTarget,
+    },
+    SerialCall {
+        expression: ExpressionHandle,
+        global_slot: u32,
+        local_index: u32,
+        specialized_symbol: u32,
+        call: &'a syntax_trees::expression::TableCallExpression,
+    },
+    SerialNameApplication {
+        expression: ExpressionHandle,
+        global_slot: u32,
+        local_index: u32,
+        specialized_symbol: u32,
+        members: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+        application: &'a syntax_trees::expression::StaticSymbolApplication,
+    },
+}
+
+/// Flat per-chunk output buffer eliminating per-body heap allocations across
+/// parallel Stage 04 waves while preserving exact deterministic commit order.
+struct ChunkPlan<'a> {
+    bodies: Vec<BodyChunkHeader>,
+    local_consts: Vec<PreparedConstValue>,
+    folded_slots: Vec<(u32, u32)>,
+    spec_types: Vec<(u32, u32)>,
+    planned_calls: Vec<PlannedCall<'a>>,
+    deferred_rows: Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+}
 
 fn walk_template<'a>(
     inputs: PreparationInputs<'a>,
@@ -773,6 +838,30 @@ fn walk_template<'a>(
     guard: &impl Fn(ExpressionHandle) -> Option<bool>,
 ) -> TemplateBody<'a> {
     let mut result = (Vec::new(), u32::MAX, 0);
+    walk_template_into(
+        inputs,
+        index,
+        symbol,
+        guard,
+        &mut result.0,
+        &mut result.1,
+        &mut result.2,
+    );
+    result
+}
+
+fn walk_template_into<'a>(
+    inputs: PreparationInputs<'a>,
+    index: &DeclarationIndex,
+    symbol: u32,
+    guard: &impl Fn(ExpressionHandle) -> Option<bool>,
+    out: &mut Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+    minimum: &mut u32,
+    maximum: &mut u32,
+) {
+    out.clear();
+    *minimum = u32::MAX;
+    *maximum = 0;
     let syntax = inputs.syntax;
     if let Some(template) = index.machine_by_symbol(symbol)
         && let Some(machine) = index.machine_syntax(syntax, template)
@@ -789,95 +878,507 @@ fn walk_template<'a>(
             machine,
             default_body,
             Some(guard),
-            &mut result.0,
-            &mut result.1,
-            &mut result.2,
+            out,
+            minimum,
+            maximum,
         );
     }
-    result
 }
 
-fn plan_body<'a>(
+enum ReadonlyCallResolution {
+    Resolved {
+        target: PreparedCallTarget,
+        conformance_check: bool,
+    },
+    NeedsSerial,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_resolve_call_site_readonly(
+    inputs: PreparationInputs<'_>,
+    index: &DeclarationIndex,
+    prepared: &PreparedSideTable,
+    has_trait_defaults: bool,
+    spec_header: &prepared_source::side_table::SpecializationEntry,
+    template_record: MachineTemplateRecord,
+    active_spec_args: &[u32],
+    effective_caller_type_parameters: &[TypeParameter],
+    global_slot: u32,
+    specialized_symbol: u32,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> ReadonlyCallResolution {
+    let PreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+    } = inputs;
+    if let Some(route) = resolved.call_route_for_slot(global_slot)
+        && route.is_selection()
+    {
+        return ReadonlyCallResolution::Resolved {
+            target: PreparedCallTarget::Selection {
+                request_id: u32::from(route.operation),
+            },
+            conformance_check: false,
+        };
+    }
+
+    let mut pre_resolved_direct: Option<MachineTemplateRecord> = None;
+    if has_trait_defaults {
+        if typed.trait_default_call(global_slot).is_some() {
+            return ReadonlyCallResolution::NeedsSerial;
+        }
+        if !call.receiver.is_valid()
+            && call.callee.is_valid()
+            && !typed.inherited_conformance_defaults.is_empty()
+        {
+            if specialized_symbol != NONE_SENTINEL {
+                pre_resolved_direct = index.machine_by_symbol(specialized_symbol);
+                if pre_resolved_direct.is_none() {
+                    return ReadonlyCallResolution::NeedsSerial;
+                }
+            } else {
+                return ReadonlyCallResolution::NeedsSerial;
+            }
+        }
+    }
+
+    let mut callee_symbol_id = if specialized_symbol != NONE_SENTINEL {
+        specialized_symbol
+    } else {
+        call.callee
+            .is_valid()
+            .then(|| resolved.expression_symbol(dense_index, call.callee))
+            .flatten()
+            .map_or(NONE_SENTINEL, |symbol| symbol.raw())
+    };
+
+    if !active_spec_args.is_empty()
+        && !call.receiver.is_valid()
+        && call.callee.is_valid()
+        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+        && let [ident] = syntax.expressions.identifier_path_members(*members)
+        && let Some(param_idx) = effective_caller_type_parameters
+            .iter()
+            .position(|tp| tp.name.as_str(syntax) == ident.as_str(syntax))
+        && let Some(&raw_bound) = active_spec_args.get(param_idx)
+    {
+        if let Some(target_spec) = prepared_source::side_table::decode_spec_callable(raw_bound) {
+            return ReadonlyCallResolution::Resolved {
+                target: PreparedCallTarget::Machine {
+                    spec_id: target_spec,
+                },
+                conformance_check: false,
+            };
+        }
+        if prepared_source::side_table::decode_spec_symbol(raw_bound).is_some()
+            || matches!(
+                prepared.decode_syntax_argument(raw_bound),
+                Some(prepared_source::side_table::StaticSyntaxArgument::RequirementBinding { .. })
+            )
+        {
+            return ReadonlyCallResolution::NeedsSerial;
+        }
+    }
+
+    if callee_symbol_id == NONE_SENTINEL
+        && call.receiver.is_valid()
+        && call.target_is_static
+        && let Some(receiver_symbol) = resolved.expression_symbol(dense_index, call.receiver)
+        && let Some((template, _)) = index.find_conformance_method_by_symbol(
+            syntax,
+            receiver_symbol.raw(),
+            call.target.as_str(syntax),
+        )
+    {
+        callee_symbol_id = template.symbol_id;
+        pre_resolved_direct = Some(template);
+    }
+
+    if callee_symbol_id == NONE_SENTINEL {
+        if call.callee.is_valid()
+            && let Some(callee_slot) = dense_index.expression_slot(call.callee)
+            && let Some(callee_type) = typed.expression_type(callee_slot)
+        {
+            let specialized_callee = substitute_type_id(callee_type, typed, active_spec_args);
+            if is_callable_type(specialized_callee, typed) {
+                return ReadonlyCallResolution::Resolved {
+                    target: PreparedCallTarget::Boundary { application_id: 0 },
+                    conformance_check: false,
+                };
+            }
+        }
+        if call.receiver.is_valid() {
+            if call.target_is_static {
+                return ReadonlyCallResolution::Resolved {
+                    target: PreparedCallTarget::Boundary { application_id: 0 },
+                    conformance_check: false,
+                };
+            }
+            let method_name = call.target.as_str(syntax);
+            let receiver_type = dense_index
+                .expression_slot(call.receiver)
+                .and_then(|slot| typed.expression_type(slot))
+                .map(|raw_type| substitute_type_id(raw_type, typed, active_spec_args))
+                .and_then(|ty| unwrap_reference_carrier(ty, typed));
+            if let Some(carrier_type) = receiver_type
+                && let Some(carrier_row) = typed.type_pool.row(carrier_type)
+            {
+                let is_data_carrier =
+                    matches!(carrier_row.kind, TypeKind::Data | TypeKind::GenericInstance);
+                if is_data_carrier
+                    && ((index.is_atomic_type_symbol(carrier_row.data_first)
+                        && is_builtin_atomic_method(method_name))
+                        || typed.build_method(global_slot).is_some()
+                        || data_symbol_has_callable_field(
+                            syntax,
+                            dense_index,
+                            typed,
+                            index,
+                            carrier_row.data_first,
+                            method_name,
+                        )
+                        || trait_symbol_has_method(
+                            syntax,
+                            dense_index,
+                            resolved,
+                            index,
+                            carrier_row.data_first,
+                            method_name,
+                        ))
+                {
+                    return ReadonlyCallResolution::Resolved {
+                        target: PreparedCallTarget::Boundary { application_id: 0 },
+                        conformance_check: false,
+                    };
+                }
+            }
+        }
+        return ReadonlyCallResolution::NeedsSerial;
+    }
+
+    let has_explicit_static_arguments = !call.machine_arguments.is_empty()
+        || (call.callee.is_valid()
+            && matches!(
+                syntax.expressions.expression(call.callee),
+                ExpressionNode::Name {
+                    application: Some(application),
+                    ..
+                } if !application.arguments.is_empty()
+            ));
+    if !has_explicit_static_arguments {
+        let direct_template = if let Some(found) = pre_resolved_direct
+            && found.symbol_id == callee_symbol_id
+        {
+            Some(found)
+        } else {
+            index.machine_by_symbol(callee_symbol_id)
+        };
+        if let Some(callee_template) = direct_template
+            && !callee_template.is_bodyless
+            && callee_template.generic_param_count == 0
+            && callee_template.enclosing_generic_param_count == 0
+            && let Some(callee_spec_id) = callee_template.monomorphic_spec_id
+            && !(callee_template.is_nested
+                && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
+                && (matches!(
+                    template_record.body_source,
+                    MachineBodySource::TraitDefault { .. }
+                        | MachineBodySource::ConformanceMember { .. }
+                ) || spec_header.enclosing_method.is_some()))
+        {
+            return ReadonlyCallResolution::Resolved {
+                target: PreparedCallTarget::Machine {
+                    spec_id: callee_spec_id,
+                },
+                conformance_check: matches!(
+                    callee_template.body_source,
+                    MachineBodySource::ConformanceMember { .. }
+                ),
+            };
+        }
+    }
+
+    ReadonlyCallResolution::NeedsSerial
+}
+
+fn plan_chunk<'a>(
     inputs: PreparationInputs<'a>,
     index: &DeclarationIndex,
     prepared: &PreparedSideTable,
-    id: SpecId,
-    scratch: &mut CloseScratch,
+    chunk: &[(SpecId, u16)],
+    has_trait_defaults: bool,
     templates: &arena::FlatFnvMap<u32, Option<TemplateBody<'a>>>,
-) -> Option<BodyPlan<'a>> {
-    let symbol = prepared.specialization(id)?.declaration_symbol_id;
-    let template = index.machine_by_symbol(symbol)?;
-    let machine = index.machine_syntax(inputs.syntax, template)?;
-    let arguments = prepared.specialization_type_args(id);
-    scratch.parameters.clear();
-    scratch
-        .parameters
-        .extend_from_slice(enclosing_conf_params_for(inputs.syntax, index, template));
-    scratch
-        .parameters
-        .extend_from_slice(inputs.syntax.items.type_parameters(machine.type_parameters));
-    let owned;
-    let (expressions, minimum, maximum) = if let Some(Some(cached)) = templates.get(symbol) {
-        cached
-    } else {
-        owned = walk_template(inputs, index, symbol, &|guard| {
-            if arguments.is_empty() {
-                None
-            } else {
-                specialized_type_guard(inputs, guard, &scratch.parameters, arguments)
-            }
-        });
-        &owned
+) -> ChunkPlan<'a> {
+    let PreparationInputs {
+        syntax,
+        resolved,
+        typed,
+        ..
+    } = inputs;
+    let indexed_inputs = inputs.with_index(index);
+    let mut plan = ChunkPlan {
+        bodies: Vec::with_capacity(chunk.len()),
+        local_consts: Vec::new(),
+        folded_slots: Vec::new(),
+        spec_types: Vec::new(),
+        planned_calls: Vec::new(),
+        deferred_rows: Vec::new(),
     };
-    if expressions.is_empty() {
-        return None;
-    }
-    let typed = inputs.typed;
-    let rows = expressions
-        .iter()
-        .map(|&(expression, slot, node)| {
-            let ty = typed.expression_type(slot);
-            let folded = if let ExpressionNode::Boolean(value) = node {
-                Some(PreparedConstValue::Bool(*value))
-            } else if let ExpressionNode::Integer(literal) = node {
-                if literal.is_negative()
-                    || ty
-                        .and_then(|id| unwrap_carrier_type_row(id, typed))
-                        .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
-                {
-                    literal.value_i64().map(PreparedConstValue::Int)
-                } else {
-                    literal.value_u64().map(PreparedConstValue::Uint)
+    let mut scratch = CloseScratch::default();
+    let mut walked_expressions: Vec<(ExpressionHandle, u32, &'a ExpressionNode)> = Vec::new();
+    let mut reverse_calls: Vec<(ExpressionHandle, u32, u32, &'a ExpressionNode)> = Vec::new();
+
+    for &(caller_spec, depth) in chunk {
+        let Some(spec_header) = prepared.specialization(caller_spec) else {
+            continue;
+        };
+        let symbol = spec_header.declaration_symbol_id;
+        let Some(template_record) = index.machine_by_symbol(symbol) else {
+            continue;
+        };
+        let Some(machine) = index.machine_syntax(syntax, template_record) else {
+            continue;
+        };
+        let arguments = prepared.specialization_type_args(caller_spec);
+        let enclosing_conf_parameters = enclosing_conf_params_for(syntax, index, template_record);
+        let machine_type_parameters = syntax.items.type_parameters(machine.type_parameters);
+        scratch.parameters.clear();
+        scratch
+            .parameters
+            .extend_from_slice(enclosing_conf_parameters);
+        scratch
+            .parameters
+            .extend_from_slice(machine_type_parameters);
+
+        let (expressions, spec_base, maximum): (
+            &[(ExpressionHandle, u32, &'a ExpressionNode)],
+            u32,
+            u32,
+        ) = if let Some(Some(cached)) = templates.get(symbol) {
+            (&cached.0, cached.1, cached.2)
+        } else {
+            let mut min_slot = u32::MAX;
+            let mut max_slot = 0;
+            walk_template_into(
+                inputs,
+                index,
+                symbol,
+                &|guard| {
+                    if arguments.is_empty() {
+                        None
+                    } else {
+                        specialized_type_guard(inputs, guard, &scratch.parameters, arguments)
+                    }
+                },
+                &mut walked_expressions,
+                &mut min_slot,
+                &mut max_slot,
+            );
+            (&walked_expressions, min_slot, max_slot)
+        };
+        if expressions.is_empty() {
+            continue;
+        }
+        let spec_count = maximum - spec_base + 1;
+        let is_generic = !arguments.is_empty();
+
+        let local_consts_start = plan.local_consts.len();
+        let folded_slots_start = plan.folded_slots.len();
+        let spec_types_start = plan.spec_types.len();
+        let calls_start = plan.planned_calls.len();
+        let deferred_rows_start = plan.deferred_rows.len();
+
+        let mut needs_serial_fold = !build_spec_const_env_overlay(
+            &mut scratch.overlay_constants,
+            resolved,
+            typed,
+            enclosing_conf_parameters,
+            machine_type_parameters,
+            arguments,
+            &mut plan.local_consts,
+            local_consts_start,
+        );
+
+        scratch.folded_consts.clear();
+        scratch
+            .folded_consts
+            .resize(spec_count as usize, NONE_SENTINEL);
+        reverse_calls.clear();
+        let mut const_folded_delta = 0u32;
+        let mut projection_folded_delta = 0u32;
+        let mut conformance_checks_delta = 0u32;
+
+        // Reverse preorder folds children before parents in 128 KiB L2 tiles.
+        let mut end = expressions.len();
+        while end != 0 {
+            let start = end.saturating_sub(TILE_ROWS);
+            for position in (start..end).rev() {
+                let (expression, global_slot, expr_node) = expressions[position];
+                let Some(local_index) = global_slot
+                    .checked_sub(spec_base)
+                    .filter(|&local| local < spec_count)
+                else {
+                    continue;
+                };
+                let expression_type = typed.expression_type(global_slot);
+                if !needs_serial_fold {
+                    let expression_symbol =
+                        resolved_expression_symbol_by_slot(resolved, global_slot);
+                    match fold_body_expression_const_overlay(
+                        indexed_inputs,
+                        prepared,
+                        expression,
+                        global_slot,
+                        expr_node,
+                        OverlayBodyConstEvalScope {
+                            expression_type,
+                            expression_symbol,
+                            spec_base,
+                            spec_count,
+                            folded_consts: &scratch.folded_consts,
+                            owner_symbol_id: spec_header.declaration_symbol_id,
+                            spec_const_env: &scratch.overlay_constants,
+                            local_const_base: local_consts_start,
+                        },
+                        &mut plan.local_consts,
+                    ) {
+                        OverlayFoldOutcome::None => {}
+                        OverlayFoldOutcome::Folded {
+                            raw_id,
+                            const_folded_delta: folded_add,
+                            projection_folded_delta: proj_add,
+                        } => {
+                            scratch.folded_consts[local_index as usize] = raw_id;
+                            plan.folded_slots.push((local_index, raw_id));
+                            const_folded_delta = const_folded_delta.saturating_add(folded_add);
+                            projection_folded_delta =
+                                projection_folded_delta.saturating_add(proj_add);
+                        }
+                        OverlayFoldOutcome::NeedsSerial => {
+                            needs_serial_fold = true;
+                        }
+                    }
                 }
-            } else {
-                None
-            };
-            let specialized = if !arguments.is_empty()
-                && let Some(raw) = ty
-            {
-                substitute_type_id_with_params(
-                    raw,
-                    Some(inputs.resolved),
-                    typed,
-                    &scratch.parameters,
+                if is_generic && let Some(raw) = expression_type {
+                    let specialized = substitute_type_id_with_params(
+                        raw,
+                        Some(resolved),
+                        typed,
+                        &scratch.parameters,
+                        arguments,
+                        Some(&mut scratch.compound_types),
+                    );
+                    if specialized != NONE_SENTINEL {
+                        plan.spec_types.push((local_index, specialized));
+                    }
+                }
+                if matches!(expr_node, ExpressionNode::Call(_))
+                    || matches!(expr_node, ExpressionNode::Name { application: Some(application), .. }
+                    if !application.arguments.is_empty())
+                {
+                    reverse_calls.push((expression, global_slot, local_index, expr_node));
+                }
+            }
+            end = start;
+        }
+
+        if needs_serial_fold {
+            // Discard partial local consts / folded slots for this rare body and
+            // defer its full fold pass to serial `commit_chunk` using the exact
+            // mutating `fold_body_expression_const`.
+            plan.local_consts.truncate(local_consts_start);
+            plan.folded_slots.truncate(folded_slots_start);
+            const_folded_delta = 0;
+            projection_folded_delta = 0;
+            plan.deferred_rows.extend_from_slice(expressions);
+        }
+
+        // Resolve calls in forward discovery order (reverse of `reverse_calls`).
+        for &(expression, global_slot, local_index, expr_node) in reverse_calls.iter().rev() {
+            if let ExpressionNode::Call(call) = expr_node {
+                let specialized_symbol = typed
+                    .call_target_for_expression(global_slot)
+                    .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
+                    .unwrap_or(NONE_SENTINEL);
+                match try_resolve_call_site_readonly(
+                    inputs,
+                    index,
+                    prepared,
+                    has_trait_defaults,
+                    spec_header,
+                    template_record,
                     arguments,
-                    Some(&mut scratch.compound_types),
-                )
-            } else {
-                NONE_SENTINEL
-            };
-            let target = if matches!(node, ExpressionNode::Call(_)) {
-                typed
-                    .call_target_for_expression(slot)
-                    .or_else(|| resolved_expression_symbol_by_slot(inputs.resolved, slot))
-                    .unwrap_or(NONE_SENTINEL)
-            } else {
-                resolved_expression_symbol_by_slot(inputs.resolved, slot).unwrap_or(NONE_SENTINEL)
-            };
-            (expression, slot, node, folded, specialized, target)
-        })
-        .collect();
-    Some((*minimum, maximum - minimum + 1, rows))
+                    &scratch.parameters,
+                    global_slot,
+                    specialized_symbol,
+                    call,
+                ) {
+                    ReadonlyCallResolution::Resolved {
+                        target,
+                        conformance_check,
+                    } => {
+                        if conformance_check {
+                            conformance_checks_delta = conformance_checks_delta.saturating_add(1);
+                        }
+                        plan.planned_calls.push(PlannedCall::PreResolved {
+                            local_index,
+                            target,
+                        });
+                    }
+                    ReadonlyCallResolution::NeedsSerial => {
+                        plan.planned_calls.push(PlannedCall::SerialCall {
+                            expression,
+                            global_slot,
+                            local_index,
+                            specialized_symbol,
+                            call,
+                        });
+                    }
+                }
+            } else if let ExpressionNode::Name {
+                members,
+                application: Some(application),
+            } = expr_node
+                && !application.arguments.is_empty()
+            {
+                let specialized_symbol = resolved_expression_symbol_by_slot(resolved, global_slot)
+                    .unwrap_or(NONE_SENTINEL);
+                plan.planned_calls.push(PlannedCall::SerialNameApplication {
+                    expression,
+                    global_slot,
+                    local_index,
+                    specialized_symbol,
+                    members: *members,
+                    application,
+                });
+            }
+        }
+
+        plan.bodies.push(BodyChunkHeader {
+            caller_spec,
+            depth,
+            body_expression_base: spec_base,
+            body_expression_count: spec_count,
+            is_generic,
+            needs_serial_fold,
+            local_consts_start: local_consts_start as u32,
+            local_consts_end: plan.local_consts.len() as u32,
+            folded_slots_start: folded_slots_start as u32,
+            folded_slots_end: plan.folded_slots.len() as u32,
+            spec_types_start: spec_types_start as u32,
+            spec_types_end: plan.spec_types.len() as u32,
+            calls_start: calls_start as u32,
+            calls_end: plan.planned_calls.len() as u32,
+            deferred_rows_start: deferred_rows_start as u32,
+            deferred_rows_end: plan.deferred_rows.len() as u32,
+            const_folded_delta,
+            projection_folded_delta,
+            conformance_checks_delta,
+        });
+    }
+    plan
 }
 
 pub(super) struct SpecializationClosureConfig {
@@ -907,15 +1408,14 @@ struct CallExpressionSite {
     specialized_symbol: u32,
 }
 
-fn commit_body<'a>(
+fn commit_chunk<'a>(
     inputs: PreparationInputs<'a>,
-    index: &DeclarationIndex,
+    index: &'a DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
     config: SpecializationClosureConfig,
-    caller_spec: SpecId,
     scratch: &mut CloseScratch,
-    plan: BodyPlan<'a>,
+    chunk_plan: &ChunkPlan<'a>,
 ) {
     let SpecializationClosureConfig { has_trait_defaults } = config;
     let PreparationInputs {
@@ -924,181 +1424,274 @@ fn commit_body<'a>(
         typed,
         ..
     } = inputs;
-    let Some(spec_header) = prepared.specialization(caller_spec).copied() else {
-        return;
-    };
-    let caller_conformance_owner = caller_conformance_owner_for(prepared, &spec_header);
-    let Some(template_record) = index.machine_by_symbol(spec_header.declaration_symbol_id) else {
-        return;
-    };
-    let Some(machine) = index.machine_syntax(syntax, template_record) else {
-        return;
-    };
-
-    // Copy active specialization type arguments into a reused scratch buffer so
-    // `prepared` can be mutated freely while visiting the frozen body.
-    scratch.arguments.clear();
-    scratch
-        .arguments
-        .extend_from_slice(prepared.specialization_type_args(caller_spec));
-    let enclosing_conf_parameters = enclosing_conf_params_for(syntax, index, template_record);
-    let machine_type_parameters = syntax.items.type_parameters(machine.type_parameters);
-    scratch.parameters.clear();
-    scratch
-        .parameters
-        .extend_from_slice(enclosing_conf_parameters);
-    scratch
-        .parameters
-        .extend_from_slice(machine_type_parameters);
-    build_spec_const_env(
-        &mut scratch.constants,
-        resolved,
-        typed,
-        prepared,
-        enclosing_conf_parameters,
-        machine_type_parameters,
-        &scratch.arguments,
-    );
-
-    let (body_expression_base, body_expression_count, mut rows) = plan;
-    let is_generic = !scratch.arguments.is_empty();
-    let Some(spec_header) = prepared.initialize_specialization_body_span_selective(
-        caller_spec,
-        body_expression_base,
-        body_expression_count,
-        is_generic,
-    ) else {
-        return;
-    };
-    let spec_base = spec_header.body_expression_base;
-    let spec_count = spec_header.body_expression_count;
-    let types_offset = spec_header.specialized_types.offset as usize;
-    let has_types_slice = spec_header.specialized_types.length == spec_count;
-
-    // Fold constants into a reused per-specialization scratch buffer and commit
-    // to `prepared.spec_expr_consts` only when at least one expression folds.
-    scratch.folded_consts.clear();
-    scratch
-        .folded_consts
-        .resize(spec_count as usize, NONE_SENTINEL);
-    let mut has_folded_const = false;
-
-    // Reverse preorder folds children before parents. Compact pending calls into
-    // the consumed suffix of the same scratch, retaining discovery order.
     let indexed_inputs = inputs.with_index(index);
-    let mut calls_start = rows.len();
-    // Limit each reverse sweep to 128 KiB of traversal records so syntax, typed
-    // inputs, and destination slices stay L2-resident.
-    let mut end = calls_start;
-    while end != 0 {
-        let start = end.saturating_sub(TILE_ROWS);
-        for position in (start..end).rev() {
-            let (expression, global_slot, expr_node, folded, specialized_type, _) = rows[position];
-            let Some(local_index) = global_slot
-                .checked_sub(spec_base)
-                .filter(|&local| local < spec_count)
-            else {
-                continue;
-            };
-            let local_usize = local_index as usize;
-            let expression_type = typed.expression_type(global_slot);
-            let expression_symbol = resolved_expression_symbol_by_slot(resolved, global_slot);
-            if let Some(value) = folded {
-                scratch.folded_consts[local_usize] = prepared.push_const_value(value).raw();
-                prepared.metrics.const_folded_count =
-                    prepared.metrics.const_folded_count.saturating_add(1);
-                has_folded_const = true;
-            } else if let Some(const_id) = fold_body_expression_const(
-                indexed_inputs,
-                prepared,
-                expression,
-                global_slot,
-                expr_node,
-                BodyConstEvalScope {
-                    expression_type,
-                    expression_symbol,
-                    spec_base,
-                    spec_count,
-                    folded_consts: &scratch.folded_consts,
-                    owner_symbol_id: spec_header.declaration_symbol_id,
-                    spec_const_env: &scratch.constants,
-                },
-            ) {
-                scratch.folded_consts[local_usize] = const_id.raw();
-                has_folded_const = true;
-            }
 
-            // Specialized types are only allocated when generic parameters can
-            // substitute a type; monomorphic bodies fall back to `TypedSideTable`.
-            if has_types_slice && specialized_type != NONE_SENTINEL {
-                prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
-            }
-            if matches!(expr_node, ExpressionNode::Call(_))
-                || matches!(expr_node, ExpressionNode::Name { application: Some(application), .. }
-                if !application.arguments.is_empty())
+    for body in &chunk_plan.bodies {
+        worklist.child_depth = body.depth;
+        let caller_spec = body.caller_spec;
+        let Some(spec_header) = prepared.initialize_specialization_body_span_selective(
+            caller_spec,
+            body.body_expression_base,
+            body.body_expression_count,
+            body.is_generic,
+        ) else {
+            continue;
+        };
+        let spec_base = spec_header.body_expression_base;
+        let spec_count = spec_header.body_expression_count;
+        let types_offset = spec_header.specialized_types.offset as usize;
+        let has_types_slice = spec_header.specialized_types.length == spec_count;
+
+        if has_types_slice {
+            for &(local_index, specialized_type) in
+                &chunk_plan.spec_types[body.spec_types_start as usize..body.spec_types_end as usize]
             {
-                calls_start -= 1;
-                rows[calls_start] = rows[position];
+                prepared.spec_expr_types[types_offset + local_index as usize] = specialized_type;
             }
         }
-        end = start;
-    }
-    if has_folded_const {
-        prepared.commit_specialized_consts(caller_spec, &scratch.folded_consts);
-    }
 
-    for &(expression, global_slot, expr_node, _, _, specialized_symbol) in &rows[calls_start..] {
-        let local_index = global_slot - spec_base;
-        if let ExpressionNode::Call(call) = expr_node {
-            close_call_site(
-                CallSiteTables {
-                    inputs,
-                    index,
-                    prepared,
-                    worklist,
-                },
-                CallerSpecializationContext {
-                    has_trait_defaults,
-                    caller_spec,
-                    spec_header: &spec_header,
-                    caller_conformance_owner,
-                    template_record,
-                    machine,
-                },
-                CallExpressionSite {
+        let mut env_prepared = false;
+        let mut caller_context_cache: Option<(u32, MachineTemplateRecord, &'a Machine)> = None;
+        let prepare_caller_env =
+            |prepared: &mut PreparedSideTable,
+             scratch: &mut CloseScratch,
+             env_prepared: &mut bool,
+             caller_context_cache: &mut Option<(u32, MachineTemplateRecord, &'a Machine)>|
+             -> Option<(u32, MachineTemplateRecord, &'a Machine)> {
+                if let Some(cached) = *caller_context_cache {
+                    return Some(cached);
+                }
+                let caller_conformance_owner = caller_conformance_owner_for(prepared, &spec_header);
+                let template_record = index.machine_by_symbol(spec_header.declaration_symbol_id)?;
+                let machine = index.machine_syntax(syntax, template_record)?;
+                if !*env_prepared {
+                    scratch.arguments.clear();
+                    scratch
+                        .arguments
+                        .extend_from_slice(prepared.specialization_type_args(caller_spec));
+                    let enclosing_conf_parameters =
+                        enclosing_conf_params_for(syntax, index, template_record);
+                    let machine_type_parameters =
+                        syntax.items.type_parameters(machine.type_parameters);
+                    scratch.parameters.clear();
+                    scratch
+                        .parameters
+                        .extend_from_slice(enclosing_conf_parameters);
+                    scratch
+                        .parameters
+                        .extend_from_slice(machine_type_parameters);
+                    build_spec_const_env(
+                        &mut scratch.constants,
+                        resolved,
+                        typed,
+                        prepared,
+                        enclosing_conf_parameters,
+                        machine_type_parameters,
+                        &scratch.arguments,
+                    );
+                    *env_prepared = true;
+                }
+                let cached = (caller_conformance_owner, template_record, machine);
+                *caller_context_cache = Some(cached);
+                Some(cached)
+            };
+
+        if body.needs_serial_fold {
+            if prepare_caller_env(
+                prepared,
+                scratch,
+                &mut env_prepared,
+                &mut caller_context_cache,
+            )
+            .is_none()
+            {
+                continue;
+            }
+            scratch.folded_consts.clear();
+            scratch
+                .folded_consts
+                .resize(spec_count as usize, NONE_SENTINEL);
+            let mut has_folded_const = false;
+            let deferred_rows = &chunk_plan.deferred_rows
+                [body.deferred_rows_start as usize..body.deferred_rows_end as usize];
+            let mut end = deferred_rows.len();
+            while end != 0 {
+                let start = end.saturating_sub(TILE_ROWS);
+                for position in (start..end).rev() {
+                    let (expression, global_slot, expr_node) = deferred_rows[position];
+                    let Some(local_index) = global_slot
+                        .checked_sub(spec_base)
+                        .filter(|&local| local < spec_count)
+                    else {
+                        continue;
+                    };
+                    let expression_type = typed.expression_type(global_slot);
+                    let expression_symbol =
+                        resolved_expression_symbol_by_slot(resolved, global_slot);
+                    if let Some(const_id) = fold_body_expression_const(
+                        indexed_inputs,
+                        prepared,
+                        expression,
+                        global_slot,
+                        expr_node,
+                        BodyConstEvalScope {
+                            expression_type,
+                            expression_symbol,
+                            spec_base,
+                            spec_count,
+                            folded_consts: &scratch.folded_consts,
+                            owner_symbol_id: spec_header.declaration_symbol_id,
+                            spec_const_env: &scratch.constants,
+                        },
+                    ) {
+                        scratch.folded_consts[local_index as usize] = const_id.raw();
+                        has_folded_const = true;
+                    }
+                }
+                end = start;
+            }
+            if has_folded_const {
+                prepared.commit_specialized_consts(caller_spec, &scratch.folded_consts);
+            }
+        } else {
+            let local_consts = &chunk_plan.local_consts
+                [body.local_consts_start as usize..body.local_consts_end as usize];
+            scratch.const_remap.clear();
+            scratch.const_remap.reserve(local_consts.len());
+            for &value in local_consts {
+                scratch
+                    .const_remap
+                    .push(prepared.push_const_value(value).raw());
+            }
+            let folded_slots = &chunk_plan.folded_slots
+                [body.folded_slots_start as usize..body.folded_slots_end as usize];
+            if !folded_slots.is_empty() {
+                scratch.folded_consts.clear();
+                scratch
+                    .folded_consts
+                    .resize(spec_count as usize, NONE_SENTINEL);
+                for &(local_index, raw_id) in folded_slots {
+                    let committed = if (raw_id & LOCAL_CONST_TAG) != 0 {
+                        scratch.const_remap[(raw_id & !LOCAL_CONST_TAG) as usize]
+                    } else {
+                        raw_id
+                    };
+                    scratch.folded_consts[local_index as usize] = committed;
+                }
+                prepared.commit_specialized_consts(caller_spec, &scratch.folded_consts);
+            }
+            if body.const_folded_delta != 0 {
+                prepared.metrics.const_folded_count = prepared
+                    .metrics
+                    .const_folded_count
+                    .saturating_add(body.const_folded_delta);
+            }
+            if body.projection_folded_delta != 0 {
+                prepared.metrics.projection_folded_count = prepared
+                    .metrics
+                    .projection_folded_count
+                    .saturating_add(body.projection_folded_delta);
+            }
+        }
+
+        if body.conformance_checks_delta != 0 {
+            prepared.metrics.conformance_checks_count = prepared
+                .metrics
+                .conformance_checks_count
+                .saturating_add(body.conformance_checks_delta);
+        }
+
+        let planned_calls =
+            &chunk_plan.planned_calls[body.calls_start as usize..body.calls_end as usize];
+        for planned in planned_calls {
+            match *planned {
+                PlannedCall::PreResolved {
+                    local_index,
+                    target,
+                } => {
+                    prepared.record_closed_call(caller_spec, local_index, target);
+                }
+                PlannedCall::SerialCall {
                     expression,
                     global_slot,
                     local_index,
                     specialized_symbol,
-                },
-                call,
-                scratch,
-            );
-        } else if let ExpressionNode::Name {
-            members,
-            application: Some(app),
-        } = expr_node
-            && !app.arguments.is_empty()
-        {
-            close_name_application(
-                CallSiteTables {
-                    inputs,
-                    index,
-                    prepared,
-                    worklist,
-                },
-                caller_spec,
-                &spec_header,
-                CallExpressionSite {
+                    call,
+                } => {
+                    let Some((caller_conformance_owner, template_record, machine)) =
+                        prepare_caller_env(
+                            prepared,
+                            scratch,
+                            &mut env_prepared,
+                            &mut caller_context_cache,
+                        )
+                    else {
+                        break;
+                    };
+                    close_call_site(
+                        CallSiteTables {
+                            inputs,
+                            index,
+                            prepared,
+                            worklist,
+                        },
+                        CallerSpecializationContext {
+                            has_trait_defaults,
+                            caller_spec,
+                            spec_header: &spec_header,
+                            caller_conformance_owner,
+                            template_record,
+                            machine,
+                        },
+                        CallExpressionSite {
+                            expression,
+                            global_slot,
+                            local_index,
+                            specialized_symbol,
+                        },
+                        call,
+                        scratch,
+                    );
+                }
+                PlannedCall::SerialNameApplication {
                     expression,
                     global_slot,
                     local_index,
                     specialized_symbol,
-                },
-                *members,
-                app,
-                scratch,
-            );
+                    members,
+                    application,
+                } => {
+                    if prepare_caller_env(
+                        prepared,
+                        scratch,
+                        &mut env_prepared,
+                        &mut caller_context_cache,
+                    )
+                    .is_none()
+                    {
+                        break;
+                    }
+                    close_name_application(
+                        CallSiteTables {
+                            inputs,
+                            index,
+                            prepared,
+                            worklist,
+                        },
+                        caller_spec,
+                        &spec_header,
+                        CallExpressionSite {
+                            expression,
+                            global_slot,
+                            local_index,
+                            specialized_symbol,
+                        },
+                        members,
+                        application,
+                        scratch,
+                    );
+                }
+            }
         }
     }
 }

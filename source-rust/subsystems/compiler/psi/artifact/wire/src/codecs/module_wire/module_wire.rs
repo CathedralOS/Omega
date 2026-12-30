@@ -122,15 +122,42 @@ macro_rules! module_wire_record {
     ($model:ident $layout:tt; $vocabulary:ident, $machines:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
         impl Module {
-            fn write_headers(
-                tables: &mut Tables<Writer>,
+            fn write_headers_parallel(
                 module: &$model,
-            ) -> Result<(), CodecError> {
+            ) -> Result<[(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes); 3], CodecError>
+            {
                 let $model $layout = module;
                 let _ = $vocabulary;
                 let _ = $machines;
-                $(<$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;)*
-                Ok(())
+                let write_column = |target_column: usize| -> Result<
+                    (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+                    CodecError,
+                > {
+                    let mut writer = Writer::default();
+                    $(
+                        if columns::$table == target_column {
+                            <$codec as Field<_>>::write(&mut writer, $field)?;
+                        }
+                    )*
+                    Ok(writer.finish_with_integer_types())
+                };
+                if worker_budget::current_workers() <= 1 {
+                    return Ok([
+                        write_column(columns::IDENTITIES)?,
+                        write_column(columns::DECLARATIONS)?,
+                        write_column(columns::PROOFS)?,
+                    ]);
+                }
+                let (identities, (declarations, proofs)) = worker_budget::join(
+                    || write_column(columns::IDENTITIES),
+                    || {
+                        worker_budget::join(
+                            || write_column(columns::DECLARATIONS),
+                            || write_column(columns::PROOFS),
+                        )
+                    },
+                );
+                Ok([identities?, declarations?, proofs?])
             }
 
             // Exercise exactly the same field codecs for admission and integer
@@ -718,26 +745,17 @@ impl StreamingFormat330Encoder {
         writer.bytes(MAGIC);
         writer.u16(FORMAT_MARKER);
         Vocabulary::write(&mut writer, &module.vocabulary_marker)?;
-        let mut header_tables = Tables::default();
-        Module::write_headers(&mut header_tables, module)?;
         let [
-            identities_writer,
-            declarations_writer,
-            proofs_writer,
-            _,
-            _,
-            _,
-        ] = header_tables;
-        let (identities_bytes, identities_types) = identities_writer.finish_with_integer_types();
+            (identities_bytes, identities_types),
+            (declarations_bytes, declarations_types),
+            (proofs_bytes, proofs_types),
+        ] = Module::write_headers_parallel(module)?;
         let identities_col = packed::StreamingPackedColumn::from_vec(identities_bytes);
         self.integers.merge(identities_types);
 
-        let (declarations_bytes, declarations_types) =
-            declarations_writer.finish_with_integer_types();
         let declarations_col = packed::StreamingPackedColumn::from_vec(declarations_bytes);
         self.integers.merge(declarations_types);
 
-        let (proofs_bytes, proofs_types) = proofs_writer.finish_with_integer_types();
         let proofs_col = packed::StreamingPackedColumn::from_vec(proofs_bytes);
         self.integers.merge(proofs_types);
 
@@ -773,9 +791,6 @@ pub(crate) fn encode_raw_closed(
         encoder.push_machines_slice(wave)?;
     }
     let result = encoder.finish(module)?;
-    if total_machines >= 512 {
-        terminal_semantics::ordered_work::purge_phase_memory();
-    }
     Ok(result)
 }
 
@@ -798,7 +813,6 @@ pub(crate) fn encode_raw_closed_consuming(
     let total_machines = machines.len();
     let mut encoder = StreamingFormat330Encoder::new(total_machines)?;
     let mut drain = machines.into_iter();
-    let mut wave_index = 0usize;
     loop {
         let mut wave_chunks: Vec<Vec<terminal_psi::TerminalMachine>> =
             Vec::with_capacity(STREAM_WAVE_MACHINES / CHUNK_MACHINES);
@@ -816,16 +830,9 @@ pub(crate) fn encode_raw_closed_consuming(
             break;
         }
         encoder.push_owned_machines_wave(wave_chunks, wave_count)?;
-        wave_index += 1;
-        if total_machines >= 1024 && wave_index.is_multiple_of(4) {
-            terminal_semantics::ordered_work::purge_phase_memory();
-        }
     }
     drop(drain);
     let (bytes, mut types) = encoder.finish(&module)?;
-    if total_machines >= 512 {
-        terminal_semantics::ordered_work::purge_phase_memory();
-    }
     types.record_callables(&module);
     let identity = terminal_psi::TerminalPsiIdentity {
         vocabulary_marker: module.vocabulary_marker,

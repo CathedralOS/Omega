@@ -2602,22 +2602,30 @@ pub(in super::super) fn compile_product_for_extent_target(
                 targets: source.product.targets,
                 reusable_analyses: std::cell::Cell::new(reusable_analyses),
             };
-            let admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)> = admitted_targets
-                .iter()
-                .map(|&target| {
-                    // Keep `reusable_analyses` inside `inputs` across every target so
-                    // later targets never rebuild shared module analyses from scratch.
-                    match inputs.admit_target(target, retain_reaches, false) {
-                        Ok(settled) => {
-                            if let Some(reach) = settled {
-                                settled_reaches.push(reach);
+            let admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)> =
+                if admitted_targets.len() > 1 {
+                    let (admissions, reaches) =
+                        inputs.admit_targets_parallel(admitted_targets, retain_reaches);
+                    settled_reaches.extend(reaches);
+                    admissions
+                } else {
+                    admitted_targets
+                        .iter()
+                        .map(|&target| {
+                            // Keep `reusable_analyses` inside `inputs` across every target so
+                            // later targets never rebuild shared module analyses from scratch.
+                            match inputs.admit_target(target, retain_reaches, false) {
+                                Ok(settled) => {
+                                    if let Some(reach) = settled {
+                                        settled_reaches.push(reach);
+                                    }
+                                    (Box::from(target), Ok(()))
+                                }
+                                Err(diagnostics) => (Box::from(target), Err(diagnostics)),
                             }
-                            (Box::from(target), Ok(()))
-                        }
-                        Err(diagnostics) => (Box::from(target), Err(diagnostics)),
-                    }
-                })
-                .collect();
+                        })
+                        .collect()
+                };
             if retain_reaches
                 && let Some(mut analyses) = inputs.reusable_analyses.take()
                 && let Some(reach) = settled_reaches.iter().find(|reach| {

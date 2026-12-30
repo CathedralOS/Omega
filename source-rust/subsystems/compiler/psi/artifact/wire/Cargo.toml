@@ -25,6 +25,7 @@ numerics = { path = "../../../foundation/numerics" }
 mathematical-kernel = { path = "../../semantics/proofs/mathematical" }
 terminal-psi = { path = "../.." }
 terminal-semantics = { path = "../../semantics" }
+worker-budget = { path = "../../../foundation/worker-budget" }
 
 layout-plans = { path = "../../layouts/geometry" }
 

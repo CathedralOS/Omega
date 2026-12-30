@@ -49,6 +49,7 @@ terminal-semantics = { path = "../../../../../psi/semantics" }
 terminal-codec = { path = "../../../../../psi/artifact/codec" }
 provider-admission = { path = "../../../../verification/provider-admission" }
 diagnostics = { path = "../../../../../../../foundation/diagnostics" }
+worker-budget = { path = "../../../../../foundation/worker-budget" }
 
 [dev-dependencies]
 language-core = { path = "../../../../../foundation/language-core" }

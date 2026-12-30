@@ -256,17 +256,7 @@ enum ScannedRow {
     Unsupported,
 }
 
-/// Lazily populated, target-independent CSR summary of direct machine calls,
-/// boundary calls, simple `CallMachine` sites, native-borrow authorities, and
-/// local service bitsets for one immutable `TerminalModule`.
-pub(crate) struct DirectModuleCache<'module> {
-    service_parents: DirectServiceParents<'module>,
-    service_word_count: usize,
-    machine_has_callable_param: Box<[bool]>,
-    boundary_has_callable_param: Box<[bool]>,
-    boundary_step_activation: Box<[bool]>,
-    atom_service_slots: [Option<usize>; 4],
-    rows: Box<[ScannedRow]>,
+struct DirectScanScratch {
     block_queue: Vec<usize>,
     block_epoch: Vec<u32>,
     epoch: u32,
@@ -276,8 +266,166 @@ pub(crate) struct DirectModuleCache<'module> {
     service_stack: Vec<usize>,
 }
 
-impl<'module> DirectModuleCache<'module> {
-    pub(crate) fn new(module: &'module TerminalModule) -> Option<Self> {
+impl DirectScanScratch {
+    fn new(service_count: usize) -> Self {
+        Self {
+            block_queue: Vec::new(),
+            block_epoch: Vec::new(),
+            epoch: 0,
+            block_index_pairs: Vec::new(),
+            service_marks: vec![0u32; service_count],
+            service_gen: 0,
+            service_stack: Vec::new(),
+        }
+    }
+}
+
+struct DirectModuleMeta<'module> {
+    service_parents: DirectServiceParents<'module>,
+    service_word_count: usize,
+    machine_has_callable_param: Box<[bool]>,
+    boundary_has_callable_param: Box<[bool]>,
+    boundary_step_activation: Box<[bool]>,
+    atom_service_slots: [Option<usize>; 4],
+}
+
+/// Immutable, pre-scanned, target-independent CSR summary of direct machine
+/// calls, boundary calls, simple `CallMachine` sites, native-borrow
+/// authorities, and local service bitsets for one `TerminalModule`.
+///
+/// Built once in parallel across `worker_budget` and shared read-only across
+/// all concurrent target admissions without locks or redundant body scans.
+pub struct SharedDirectModuleCache<'module> {
+    meta: DirectModuleMeta<'module>,
+    rows: Box<[ScannedRow]>,
+}
+
+impl<'module> SharedDirectModuleCache<'module> {
+    pub fn new(module: &'module TerminalModule) -> Option<Self> {
+        let meta = DirectModuleMeta::new(module)?;
+        let machine_count = module.machines.len();
+        let service_count = module.interfaces.services.len();
+        let workers = worker_budget::current_workers().max(1);
+        let rows: Vec<ScannedRow> = if machine_count < 64 || workers <= 1 {
+            let mut scratch = DirectScanScratch::new(service_count);
+            (0..machine_count)
+                .map(
+                    |machine_pos| match meta.scan_machine(module, machine_pos, &mut scratch) {
+                        Some(row) => ScannedRow::Ready(row),
+                        None => ScannedRow::Unsupported,
+                    },
+                )
+                .collect()
+        } else {
+            use worker_budget::prelude::*;
+            let chunk_size = machine_count.div_ceil(workers * 4).max(16);
+            let chunk_count = machine_count.div_ceil(chunk_size);
+            let scanned_chunks: Vec<Vec<ScannedRow>> = (0..chunk_count)
+                .into_par_iter()
+                .map(|chunk_index| {
+                    let start = chunk_index * chunk_size;
+                    let end = (start + chunk_size).min(machine_count);
+                    let mut scratch = DirectScanScratch::new(service_count);
+                    let mut local = Vec::with_capacity(end - start);
+                    for machine_pos in start..end {
+                        local.push(match meta.scan_machine(module, machine_pos, &mut scratch) {
+                            Some(row) => ScannedRow::Ready(row),
+                            None => ScannedRow::Unsupported,
+                        });
+                    }
+                    local
+                })
+                .collect();
+            let mut flat = Vec::with_capacity(machine_count);
+            for chunk in scanned_chunks {
+                flat.extend(chunk);
+            }
+            flat
+        };
+        Some(Self {
+            meta,
+            rows: rows.into_boxed_slice(),
+        })
+    }
+}
+
+pub(crate) enum DirectCacheAccess<'a, 'module> {
+    Lazy(&'a mut DirectModuleCache<'module>),
+    Shared(&'a SharedDirectModuleCache<'module>),
+}
+
+impl<'module> DirectCacheAccess<'_, 'module> {
+    #[inline]
+    pub(crate) fn service_word_count(&self) -> usize {
+        match self {
+            Self::Lazy(cache) => cache.meta.service_word_count,
+            Self::Shared(cache) => cache.meta.service_word_count,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn service_position(&self, service: ServiceId) -> Option<usize> {
+        match self {
+            Self::Lazy(cache) => cache.meta.service_parents.position(service),
+            Self::Shared(cache) => cache.meta.service_parents.position(service),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_step_activation(&self, boundary_slot: usize) -> bool {
+        match self {
+            Self::Lazy(cache) => cache.meta.boundary_step_activation[boundary_slot],
+            Self::Shared(cache) => cache.meta.boundary_step_activation[boundary_slot],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn machine_has_callable_param(&self, machine_pos: usize) -> bool {
+        match self {
+            Self::Lazy(cache) => cache.meta.machine_has_callable_param[machine_pos],
+            Self::Shared(cache) => cache.meta.machine_has_callable_param[machine_pos],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn row_if_ready(&self, machine_pos: usize) -> Option<&MachineDirectRow> {
+        let rows = match self {
+            Self::Lazy(cache) => &cache.rows,
+            Self::Shared(cache) => &cache.rows,
+        };
+        match &rows[machine_pos] {
+            ScannedRow::Ready(row) => Some(row),
+            ScannedRow::Pending | ScannedRow::Unsupported => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ensure_machine(
+        &mut self,
+        module: &'module TerminalModule,
+        machine_pos: usize,
+    ) -> Option<()> {
+        match self {
+            Self::Lazy(cache) => cache.ensure_machine(module, machine_pos),
+            Self::Shared(cache) => match cache.rows[machine_pos] {
+                ScannedRow::Ready(_) => Some(()),
+                ScannedRow::Pending | ScannedRow::Unsupported => None,
+            },
+        }
+    }
+}
+
+/// Lazily populated, target-independent CSR summary of direct machine calls,
+/// boundary calls, simple `CallMachine` sites, native-borrow authorities, and
+/// local service bitsets for one immutable `TerminalModule`.
+pub(crate) struct DirectModuleCache<'module> {
+    meta: DirectModuleMeta<'module>,
+    rows: Box<[ScannedRow]>,
+    scratch: DirectScanScratch,
+}
+
+impl<'module> DirectModuleMeta<'module> {
+    fn new(module: &'module TerminalModule) -> Option<Self> {
         if module
             .machines
             .windows(2)
@@ -340,9 +488,6 @@ impl<'module> DirectModuleCache<'module> {
                 .ok()
                 .and_then(|service| service_parents.position(service.id));
         }
-        let rows: Box<[ScannedRow]> = (0..module.machines.len())
-            .map(|_| ScannedRow::Pending)
-            .collect();
         let service_count = module.interfaces.services.len();
         Some(Self {
             service_parents,
@@ -351,93 +496,42 @@ impl<'module> DirectModuleCache<'module> {
             boundary_has_callable_param,
             boundary_step_activation,
             atom_service_slots,
-            rows,
-            block_queue: Vec::new(),
-            block_epoch: Vec::new(),
-            epoch: 0,
-            block_index_pairs: Vec::new(),
-            service_marks: vec![0u32; service_count],
-            service_gen: 0,
-            service_stack: Vec::new(),
         })
     }
 
-    #[inline]
-    pub(crate) fn service_word_count(&self) -> usize {
-        self.service_word_count
-    }
-
-    #[inline]
-    pub(crate) fn service_position(&self, service: ServiceId) -> Option<usize> {
-        self.service_parents.position(service)
-    }
-
-    #[inline]
-    pub(crate) fn is_step_activation(&self, boundary_slot: usize) -> bool {
-        self.boundary_step_activation[boundary_slot]
-    }
-
-    #[inline]
-    pub(crate) fn machine_has_callable_param(&self, machine_pos: usize) -> bool {
-        self.machine_has_callable_param[machine_pos]
-    }
-
-    #[inline]
-    pub(crate) fn row_if_ready(&self, machine_pos: usize) -> Option<&MachineDirectRow> {
-        match &self.rows[machine_pos] {
-            ScannedRow::Ready(row) => Some(row),
-            ScannedRow::Pending | ScannedRow::Unsupported => None,
-        }
-    }
-
-    /// Scans `module.machines[machine_pos]` at most once across all queries on
-    /// this `ProviderReach`, returning `None` (fail closed) if the machine uses
-    /// an unsupported dynamic callable pattern or fails structural checks.
-    pub(crate) fn ensure_machine(
-        &mut self,
-        module: &'module TerminalModule,
-        machine_pos: usize,
-    ) -> Option<()> {
-        match self.rows[machine_pos] {
-            ScannedRow::Ready(_) => return Some(()),
-            ScannedRow::Unsupported => return None,
-            ScannedRow::Pending => {}
-        }
-        let Some(row) = self.scan_machine(module, machine_pos) else {
-            self.rows[machine_pos] = ScannedRow::Unsupported;
-            return None;
-        };
-        self.rows[machine_pos] = ScannedRow::Ready(row);
-        Some(())
-    }
-
-    fn expand_service_slot(&mut self, start: usize, row_bits: &mut [u64]) {
+    fn expand_service_slot(
+        &self,
+        start: usize,
+        row_bits: &mut [u64],
+        scratch: &mut DirectScanScratch,
+    ) {
         row_bits[start / 64] |= 1u64 << (start % 64);
         if self.service_parents.parents(start).is_empty() {
             return;
         }
-        self.service_gen = self.service_gen.wrapping_add(1);
-        if self.service_gen == 0 {
-            self.service_marks.fill(0);
-            self.service_gen = 1;
+        scratch.service_gen = scratch.service_gen.wrapping_add(1);
+        if scratch.service_gen == 0 {
+            scratch.service_marks.fill(0);
+            scratch.service_gen = 1;
         }
-        self.service_marks[start] = self.service_gen;
-        self.service_stack.push(start);
-        while let Some(slot) = self.service_stack.pop() {
+        scratch.service_marks[start] = scratch.service_gen;
+        scratch.service_stack.push(start);
+        while let Some(slot) = scratch.service_stack.pop() {
             row_bits[slot / 64] |= 1u64 << (slot % 64);
             for &parent in self.service_parents.parents(slot) {
-                if self.service_marks[parent] != self.service_gen {
-                    self.service_marks[parent] = self.service_gen;
-                    self.service_stack.push(parent);
+                if scratch.service_marks[parent] != scratch.service_gen {
+                    scratch.service_marks[parent] = scratch.service_gen;
+                    scratch.service_stack.push(parent);
                 }
             }
         }
     }
 
     fn scan_machine(
-        &mut self,
+        &self,
         module: &'module TerminalModule,
         machine_pos: usize,
+        scratch: &mut DirectScanScratch,
     ) -> Option<MachineDirectRow> {
         let machine = &module.machines[machine_pos];
         let blocks = &machine.blocks;
@@ -449,64 +543,68 @@ impl<'module> DirectModuleCache<'module> {
             .iter()
             .enumerate()
             .all(|(block_position, block)| block.id.get() as usize == block_position + 1);
-        if self.block_epoch.len() < block_count {
-            self.block_epoch.resize(block_count, 0);
+        if scratch.block_epoch.len() < block_count {
+            scratch.block_epoch.resize(block_count, 0);
         }
-        self.epoch = self.epoch.wrapping_add(1);
-        if self.epoch == 0 {
-            self.block_epoch.fill(0);
-            self.epoch = 1;
+        scratch.epoch = scratch.epoch.wrapping_add(1);
+        if scratch.epoch == 0 {
+            scratch.block_epoch.fill(0);
+            scratch.epoch = 1;
         }
-        let epoch = self.epoch;
+        let epoch = scratch.epoch;
         let entry_pos = if dense_blocks {
             let raw = machine.entry.get() as usize;
             (raw >= 1 && raw <= block_count).then_some(raw - 1)
         } else {
-            self.block_index_pairs.clear();
-            self.block_index_pairs.extend(
+            scratch.block_index_pairs.clear();
+            scratch.block_index_pairs.extend(
                 blocks
                     .iter()
                     .enumerate()
                     .map(|(block_position, block)| (block.id, block_position)),
             );
-            if self.block_index_pairs.len() > 1
-                && !self.block_index_pairs.is_sorted_by_key(|&(id, _)| id)
+            if scratch.block_index_pairs.len() > 1
+                && !scratch.block_index_pairs.is_sorted_by_key(|&(id, _)| id)
             {
-                self.block_index_pairs.sort_unstable_by_key(|&(id, _)| id);
+                scratch
+                    .block_index_pairs
+                    .sort_unstable_by_key(|&(id, _)| id);
             }
-            if self
+            if scratch
                 .block_index_pairs
                 .windows(2)
                 .any(|pair| pair[0].0 == pair[1].0)
             {
                 return None;
             }
-            self.block_index_pairs
+            scratch
+                .block_index_pairs
                 .binary_search_by_key(&machine.entry, |&(id, _)| id)
                 .ok()
-                .map(|entry_index| self.block_index_pairs[entry_index].1)
+                .map(|entry_index| scratch.block_index_pairs[entry_index].1)
         }?;
-        self.block_queue.clear();
-        self.block_epoch[entry_pos] = epoch;
-        self.block_queue.push(entry_pos);
+        scratch.block_queue.clear();
+        scratch.block_epoch[entry_pos] = epoch;
+        scratch.block_queue.push(entry_pos);
         let mut block_cursor = 0usize;
-        while block_cursor < self.block_queue.len() {
-            let block_position = self.block_queue[block_cursor];
+        while block_cursor < scratch.block_queue.len() {
+            let block_position = scratch.block_queue[block_cursor];
             block_cursor += 1;
             for (_, successor) in blocks[block_position].terminator.successor_edge_iter() {
                 let succ_pos = if dense_blocks {
                     let raw = successor.get() as usize;
                     (raw >= 1 && raw <= block_count).then_some(raw - 1)
                 } else {
-                    self.block_index_pairs
+                    scratch
+                        .block_index_pairs
                         .binary_search_by_key(&successor, |&(id, _)| id)
                         .ok()
-                        .map(|entry_index| self.block_index_pairs[entry_index].1)
+                        .map(|entry_index| scratch.block_index_pairs[entry_index].1)
                 };
                 let successor_position = succ_pos?;
-                if self.block_epoch[successor_position] != epoch {
-                    self.block_epoch[successor_position] = epoch;
-                    self.block_queue.push(successor_position);
+                if scratch.block_epoch[successor_position] != epoch {
+                    scratch.block_epoch[successor_position] = epoch;
+                    scratch.block_queue.push(successor_position);
                 }
             }
         }
@@ -519,7 +617,7 @@ impl<'module> DirectModuleCache<'module> {
         let mut call_machines: Vec<DirectCallMachineSite> = Vec::new();
 
         for (block_pos, block) in blocks.iter().enumerate() {
-            let is_reachable = self.block_epoch[block_pos] == epoch;
+            let is_reachable = scratch.block_epoch[block_pos] == epoch;
             for operation in &block.operations {
                 if let Some((name, atoms)) =
                     terminal_semantics::storage::native_borrows::required_authority(
@@ -532,14 +630,14 @@ impl<'module> DirectModuleCache<'module> {
                     }
                     for &atom in atoms {
                         let slot = self.atom_service_slots[unsafe_atom_slot_index(atom)]?;
-                        self.expand_service_slot(slot, &mut local_service_bits);
+                        self.expand_service_slot(slot, &mut local_service_bits, scratch);
                     }
                 }
                 if let Some(ExternalReach::InstructionService(Some(service))) =
                     operation.kind.external_reach()
                 {
                     let slot = self.service_parents.position(service)?;
-                    self.expand_service_slot(slot, &mut local_service_bits);
+                    self.expand_service_slot(slot, &mut local_service_bits, scratch);
                 }
 
                 if let OperationKind::CallMachine {
@@ -564,7 +662,7 @@ impl<'module> DirectModuleCache<'module> {
                     }
                     if is_reachable {
                         let resolver =
-                            &MachineCallableResolver::new(machine, &self.block_epoch, epoch);
+                            &MachineCallableResolver::new(machine, &scratch.block_epoch, epoch);
                         let callee_sources = resolver.resolve(*callee)?;
                         let mut callable_args = Vec::new();
                         for (param_index, (formal, &actual)) in contract_row
@@ -608,7 +706,7 @@ impl<'module> DirectModuleCache<'module> {
                                 if is_reachable && self.machine_has_callable_param[callee_pos] {
                                     let resolver = &MachineCallableResolver::new(
                                         machine,
-                                        &self.block_epoch,
+                                        &scratch.block_epoch,
                                         epoch,
                                     );
                                     collect_machine_callable_args(
@@ -648,7 +746,7 @@ impl<'module> DirectModuleCache<'module> {
                             {
                                 let resolver = &MachineCallableResolver::new(
                                     machine,
-                                    &self.block_epoch,
+                                    &scratch.block_epoch,
                                     epoch,
                                 );
                                 collect_boundary_callable_args(
@@ -695,7 +793,7 @@ impl<'module> DirectModuleCache<'module> {
                             && self.boundary_has_callable_param[boundary_slot]
                         {
                             let resolver =
-                                &MachineCallableResolver::new(machine, &self.block_epoch, epoch);
+                                &MachineCallableResolver::new(machine, &scratch.block_epoch, epoch);
                             collect_boundary_callable_args(
                                 resolver,
                                 boundary,
@@ -726,7 +824,7 @@ impl<'module> DirectModuleCache<'module> {
                             && self.machine_has_callable_param[callee_pos]
                         {
                             let resolver =
-                                &MachineCallableResolver::new(machine, &self.block_epoch, epoch);
+                                &MachineCallableResolver::new(machine, &scratch.block_epoch, epoch);
                             collect_machine_callable_args(
                                 resolver,
                                 callee_machine,
@@ -776,6 +874,45 @@ impl<'module> DirectModuleCache<'module> {
             local_service_bits: local_service_bits.into_boxed_slice(),
             native_authorities: native_authorities.into_boxed_slice(),
         })
+    }
+}
+
+impl<'module> DirectModuleCache<'module> {
+    pub(crate) fn new(module: &'module TerminalModule) -> Option<Self> {
+        let meta = DirectModuleMeta::new(module)?;
+        let rows: Box<[ScannedRow]> = (0..module.machines.len())
+            .map(|_| ScannedRow::Pending)
+            .collect();
+        let service_count = module.interfaces.services.len();
+        Some(Self {
+            meta,
+            rows,
+            scratch: DirectScanScratch::new(service_count),
+        })
+    }
+
+    /// Scans `module.machines[machine_pos]` at most once across all queries on
+    /// this `ProviderReach`, returning `None` (fail closed) if the machine uses
+    /// an unsupported dynamic callable pattern or fails structural checks.
+    pub(crate) fn ensure_machine(
+        &mut self,
+        module: &'module TerminalModule,
+        machine_pos: usize,
+    ) -> Option<()> {
+        match self.rows[machine_pos] {
+            ScannedRow::Ready(_) => return Some(()),
+            ScannedRow::Unsupported => return None,
+            ScannedRow::Pending => {}
+        }
+        let Some(row) = self
+            .meta
+            .scan_machine(module, machine_pos, &mut self.scratch)
+        else {
+            self.rows[machine_pos] = ScannedRow::Unsupported;
+            return None;
+        };
+        self.rows[machine_pos] = ScannedRow::Ready(row);
+        Some(())
     }
 }
 

@@ -1,4 +1,7 @@
-use super::super::dependency_reach::close_and_check_target_dependency_reach;
+use super::super::dependency_reach::{
+    SharedTargetDependencyReachInputs, close_and_check_target_dependency_reach,
+    close_and_check_target_dependency_reach_shared,
+};
 use super::super::{
     Arc, CompletedProductSource, Diagnostic, DriverRefusalKind, LoweredExport, LoweredRequirement,
     ProductSourceInputs, SideTableAuthoredBehaviorExclusion, SideTableAuthoredRootGrant,
@@ -44,6 +47,20 @@ impl DependencyAdmissionInputs<'_> {
         let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
             return Ok(Vec::new());
+        }
+        if targets.len() > 1 {
+            let (admissions, reaches) = self.admit_targets_parallel(targets, retain_reaches);
+            for (_, verdict) in admissions {
+                verdict?;
+            }
+            if retain_reaches
+                && let Some(analyses) = self.reusable_analyses.take()
+                && let Some(last_reach) = reaches.last()
+                && let Ok(mut slot) = last_reach.analyses.lock()
+            {
+                *slot = Some(analyses);
+            }
+            return Ok(reaches);
         }
         let module = self.summary.module();
         let identity = self
@@ -104,6 +121,164 @@ impl DependencyAdmissionInputs<'_> {
             }
         }
         Ok(reaches)
+    }
+
+    /// Admits all `targets` concurrently over one shared pre-scanned
+    /// `SharedDirectModuleCache` and one shared `ModuleAnalyses`, overlapping
+    /// `canonical_identity()` with the parallel target admissions and keeping
+    /// deterministic target order.
+    pub(in super::super) fn admit_targets_parallel(
+        &self,
+        targets: &[&str],
+        retain_reaches: bool,
+    ) -> (
+        Vec<(Box<str>, Result<(), Vec<Diagnostic>>)>,
+        Vec<super::super::SettledTargetReach>,
+    ) {
+        let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
+        if self.reach_policy.edges.is_empty() && !has_unsafe_services {
+            let admissions = targets
+                .iter()
+                .map(|&target| (Box::from(target), Ok(())))
+                .collect();
+            return (admissions, Vec::new());
+        }
+        let module = self.summary.module();
+        let shared_analyses = self
+            .reusable_analyses
+            .take()
+            .and_then(|bundle| {
+                terminal_semantics::module_analyses::ModuleAnalyses::from_reusable(
+                    module,
+                    bundle,
+                    &[],
+                )
+                .ok()
+            })
+            .or_else(|| terminal_semantics::synchronous_calls::call_analyses(module).ok());
+        let mut req_by_owner: Vec<(
+            symbol_resolved_trees::side_table::SymbolId,
+            semantic_vocabulary::BoundaryMachineId,
+        )> = self
+            .lowered_requirements
+            .iter()
+            .map(|row| (row.requirement.owner, row.boundary))
+            .collect();
+        req_by_owner.sort_unstable_by_key(|&(owner, _)| owner);
+        let imported_calls = if self.reach_policy.edges.is_empty() {
+            Default::default()
+        } else {
+            self.summary.dependency_calls()
+        };
+        let placeholder_identity = terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: module.vocabulary_marker,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([0; 32]),
+        };
+
+        let (identity_result, target_outcomes) = worker_budget::join(
+            || self.summary.closure().canonical_identity(),
+            || {
+                use worker_budget::prelude::*;
+                let shared_direct_cache =
+                    psi_provider_selections::SharedDirectModuleCache::new(module);
+                let run_target = |target: &str| {
+                    let numeric_support = self
+                        .targets
+                        .iter()
+                        .find(|candidate| candidate.numeric_support.target == target)
+                        .map(|candidate| &candidate.numeric_support);
+                    close_and_check_target_dependency_reach_shared(
+                        module,
+                        placeholder_identity,
+                        target,
+                        SharedTargetDependencyReachInputs {
+                            exports: self.exports,
+                            side_table_explicit_providers: self.providers,
+                            req_by_owner: &req_by_owner,
+                            numeric_support,
+                            reach_policy: self.reach_policy,
+                            unsafe_services: self.unsafe_services,
+                            imported_calls: &imported_calls,
+                            shared_analyses: shared_analyses.as_ref(),
+                            shared_direct_cache: shared_direct_cache.as_ref(),
+                            audit: false,
+                        },
+                    )
+                };
+                if targets.len() > 1 && worker_budget::current_workers() > 1 {
+                    targets
+                        .par_iter()
+                        .map(|&target| (target, run_target(target)))
+                        .collect::<Vec<_>>()
+                } else {
+                    targets
+                        .iter()
+                        .map(|&target| (target, run_target(target)))
+                        .collect::<Vec<_>>()
+                }
+            },
+        );
+        self.reusable_analyses.set(
+            shared_analyses.map(terminal_semantics::module_analyses::ModuleAnalyses::into_reusable),
+        );
+
+        let identity = match identity_result {
+            Ok(identity) => identity,
+            Err(error) => {
+                let diagnostic = vec![
+                    Diagnostic::error(format!(
+                        "provider closure lost its canonical identity: {error}"
+                    ))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ];
+                let admissions = targets
+                    .iter()
+                    .map(|&target| (Box::from(target), Err(diagnostic.clone())))
+                    .collect();
+                return (admissions, Vec::new());
+            }
+        };
+
+        let mut admissions = Vec::with_capacity(targets.len());
+        let mut reaches = if retain_reaches {
+            Vec::with_capacity(targets.len())
+        } else {
+            Vec::new()
+        };
+        for (target, outcome_result) in target_outcomes {
+            match outcome_result {
+                Ok(mut outcome) => {
+                    if retain_reaches {
+                        match outcome.closed.seal_for_module(module, identity) {
+                            Ok(sealed) => {
+                                outcome.closed = sealed;
+                                reaches.push(super::super::SettledTargetReach {
+                                    identity,
+                                    target: Box::from(target),
+                                    demand_roots: outcome.demand_roots.to_vec(),
+                                    selected_requirements: outcome.selected_requirements.to_vec(),
+                                    selected_covered_by_entries: outcome
+                                        .selected_covered_by_entries,
+                                    numeric_support: outcome.numeric_support,
+                                    closed: outcome.closed,
+                                    analyses: Default::default(),
+                                });
+                                admissions.push((Box::from(target), Ok(())));
+                            }
+                            Err(diagnostics) => {
+                                admissions.push((Box::from(target), Err(diagnostics)));
+                            }
+                        }
+                    } else {
+                        admissions.push((Box::from(target), Ok(())));
+                    }
+                }
+                Err(diagnostics) => {
+                    admissions.push((Box::from(target), Err(diagnostics)));
+                }
+            }
+        }
+        (admissions, reaches)
     }
 
     pub(in super::super) fn admit_target(

@@ -57,14 +57,20 @@ impl Timeline {
     }
 
     fn print(&self) {
+        if self.spans.is_empty() {
+            return;
+        }
+        let mut buffer = String::with_capacity(self.spans.len() * 64);
         for &(label, start, end) in &self.spans {
-            eprintln!(
+            let _ = writeln!(
+                buffer,
                 "{:>8.3}..{:>8.3} ms ({:>8.3} ms)  timeline / {label}",
                 start as f64 / 1_000.0,
                 end as f64 / 1_000.0,
                 end.saturating_sub(start) as f64 / 1_000.0,
             );
         }
+        let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), buffer.as_bytes());
     }
 }
 
@@ -530,7 +536,12 @@ fn boundary_summary(phase: &PhaseTiming) -> impl std::fmt::Display + '_ {
 }
 
 pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
-    for phase in timings.phases() {
+    let phases = timings.phases();
+    if phases.is_empty() {
+        return;
+    }
+    let mut buffer = String::with_capacity(phases.len() * 96);
+    for phase in phases {
         // Keep the established stage identity while showing where the
         // named preparation stage fits in the human Product trace.
         let stage = if scope == "Product (source)"
@@ -541,7 +552,8 @@ pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
             ""
         };
         if has_boundary_summary(phase) {
-            eprintln!(
+            let _ = writeln!(
+                buffer,
                 "{:>10.3} ms  {scope} / {stage}{}  [n={}]  ({})",
                 phase.microseconds as f64 / 1_000.0,
                 phase.phase,
@@ -549,7 +561,8 @@ pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
                 boundary_summary(phase)
             );
         } else {
-            eprintln!(
+            let _ = writeln!(
+                buffer,
                 "{:>10.3} ms  {scope} / {stage}{}  [n={}]",
                 phase.microseconds as f64 / 1_000.0,
                 phase.phase,
@@ -557,6 +570,7 @@ pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
             );
         }
     }
+    let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), buffer.as_bytes());
 }
 
 fn print_work_counters() {

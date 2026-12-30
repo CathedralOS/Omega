@@ -841,6 +841,11 @@ struct DirectReachedInvocation {
     is_direct_declaration: bool,
 }
 
+struct CachedScalarRoots<'a> {
+    checked_roots: &'a [semantic_vocabulary::MachineId],
+    scalar_roots: &'a [Callable],
+}
+
 /// Fast direct-edge reachability + service-reach computation for
 /// `check_provider_reach_roots`, backed by the shared `DirectModuleCache` on
 /// `ProviderReach` (reusing machines already scanned by `logical_reach::close`
@@ -849,6 +854,7 @@ struct DirectReachedInvocation {
 fn try_direct_collect_reach_and_services<'a>(
     provider_reach: &super::logical_reach::ProviderReach<'_>,
     graph: Option<&terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>>,
+    cached_scalars: Option<CachedScalarRoots<'_>>,
     entries: &[Callable],
     implementations: &[CallableBoundaryImplementation],
     implementations_sorted: bool,
@@ -1148,7 +1154,24 @@ fn try_direct_collect_reach_and_services<'a>(
                     break;
                 }
                 let graph = graph?;
-                let batch_scalars = graph.scalar_evaluation_roots(&new_batch, target).ok()?;
+                let batch_scalars = if let Some(ref cached) = cached_scalars
+                    && new_batch
+                        .iter()
+                        .all(|id| cached.checked_roots.binary_search(id).is_ok())
+                {
+                    if cached.scalar_roots.is_empty() {
+                        // Monotonicity: a subset of `checked_roots` cannot demand any
+                        // scalar evaluation roots when `checked_roots` demanded none.
+                        break;
+                    }
+                    if new_batch.len() == cached.checked_roots.len() {
+                        cached.scalar_roots.to_vec()
+                    } else {
+                        graph.scalar_evaluation_roots(&new_batch, target).ok()?
+                    }
+                } else {
+                    graph.scalar_evaluation_roots(&new_batch, target).ok()?
+                };
                 if batch_scalars.is_empty() {
                     break;
                 }
@@ -1346,11 +1369,14 @@ pub fn check_provider_reach_with_overlay(
     // Build the synchronous call graph overlay lazily when scalar applications
     // are absent; the direct CSR path only consults `graph` for scalar roots.
     let has_scalar_apps = !module.scalars.scalar_applications.declarations().is_empty();
-    let mut graph_holder = overlay
-        .filter(|overlay| {
-            std::ptr::eq(module, overlay.module) && overlay.bindings.as_ref() == implementations
-        })
-        .map(|overlay| overlay.graph);
+    let matched_overlay = overlay.filter(|overlay| {
+        std::ptr::eq(module, overlay.module) && overlay.bindings.as_ref() == implementations
+    });
+    let overlay_scalar_cache = matched_overlay
+        .as_ref()
+        .filter(|overlay| target == Some(overlay.target.as_ref()))
+        .map(|overlay| (overlay.checked_roots.clone(), overlay.scalar_roots.clone()));
+    let mut graph_holder = matched_overlay.map(|overlay| overlay.graph);
     if has_scalar_apps && graph_holder.is_none() {
         let analyses = provider_reach.analyses().map_err(error)?;
         graph_holder = Some(
@@ -1365,9 +1391,16 @@ pub fn check_provider_reach_with_overlay(
         );
     }
     let accessor_boundaries = collect_generated_accessor_boundaries(module);
+    let cached_scalars = overlay_scalar_cache
+        .as_ref()
+        .map(|(checked_roots, scalar_roots)| CachedScalarRoots {
+            checked_roots,
+            scalar_roots,
+        });
     let direct_fast = try_direct_collect_reach_and_services(
         provider_reach,
         graph_holder.as_ref(),
+        cached_scalars,
         entries,
         implementations,
         implementations_sorted,

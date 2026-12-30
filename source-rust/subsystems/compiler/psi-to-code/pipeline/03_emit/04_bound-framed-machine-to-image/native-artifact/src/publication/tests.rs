@@ -111,3 +111,70 @@ fn publication_digests_without_recheck_reports_detect_substitution() {
     substituted.inventory_report_fingerprint += 1;
     assert!(!substituted.has_consistent_installation_identity());
 }
+
+#[test]
+fn parallel_publication_digests_match_serial_domain_encoder_bit_for_bit() {
+    let target = target::NativeTarget::linux_x64();
+    let artifact_identity = [0x3c; 32];
+    let symbol_digest = image::FinalImageSymbolDigest::from_digest([0x5a; 32]);
+    let inventory_digest = image::PlacedExecutableRegionInventoryDigest::from_digest([0x7e; 32]);
+    let inventory_fingerprint = 0x1122_3344_5566_7788u64;
+
+    // Exercise small, exact chunk-boundary, and large (>= 256 KiB) inputs so
+    // chunk 0 prefix framing, parallel middle chunks, and non-empty suffixes
+    // match serial `DomainDigestEncoder` bit-for-bit.
+    for size in [
+        0usize,
+        1024,
+        128 * 1024 - 55,
+        128 * 1024,
+        256 * 1024 - 55,
+        256 * 1024 - 54,
+        256 * 1024 - 82,
+        256 * 1024,
+        300 * 1024 + 17,
+    ] {
+        let payload: Vec<u8> = (0..size)
+            .map(|index| ((index.wrapping_mul(131) ^ (index >> 5)) & 0xff) as u8)
+            .collect();
+
+        let expected_container = DomainDigestEncoder::content(
+            b"omega.published-executable-container.blake3.v1\0",
+            &payload,
+        );
+        assert_eq!(
+            *executable_container_digest(&payload).as_bytes(),
+            expected_container,
+            "container digest mismatch at size {size}"
+        );
+
+        let mut serial_inputs =
+            DomainDigestEncoder::new(b"omega.native-publication-inputs.blake3.v3\0");
+        let mut prefix = [0u8; 40];
+        prefix[0..32].copy_from_slice(&artifact_identity);
+        prefix[32..40].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+        serial_inputs.raw(&prefix);
+        serial_inputs.raw(&payload);
+        let mut suffix = [0u8; 90];
+        suffix[0..18].copy_from_slice(&target.wire_identity_bytes());
+        suffix[18..50].copy_from_slice(symbol_digest.as_bytes());
+        suffix[50..82].copy_from_slice(inventory_digest.as_bytes());
+        suffix[82..90].copy_from_slice(&inventory_fingerprint.to_le_bytes());
+        serial_inputs.raw(&suffix);
+        let expected_inputs = serial_inputs.finish();
+
+        let actual_inputs = native_publication_inputs_digest(
+            &artifact_identity,
+            &payload,
+            target,
+            symbol_digest,
+            inventory_digest,
+            inventory_fingerprint,
+        );
+        assert_eq!(
+            *actual_inputs.as_bytes(),
+            expected_inputs,
+            "publication inputs digest mismatch at size {size}"
+        );
+    }
+}

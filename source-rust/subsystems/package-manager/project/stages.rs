@@ -20,6 +20,7 @@ impl SourceHost<'_, '_> {
         if ready.len() < 2 {
             return;
         }
+        let empty_backing = project_build::build_execution::DependencyBacking::default();
         let mut jobs = Vec::new();
         for child in ready {
             if self.find_settled_by_source(&child).is_some()
@@ -34,10 +35,40 @@ impl SourceHost<'_, '_> {
             {
                 continue;
             }
+            let is_eligible_bundled =
+                super::bundled_store::is_eligible_bundled_child(&child, &empty_backing);
+            if is_eligible_bundled && super::bundled_store::has_retained_records() {
+                // Skip speculative Build compilation when the in-process bundled
+                // store already holds this exact package's settled record.
+                let already_stored = self.toolchain_identity().ok().is_some_and(
+                    |(toolchain_identity, toolchain_root)| {
+                        super::bundled_store::compute_bundled_store_key(
+                            &child,
+                            super::DependencyPurpose::Product,
+                            self.profile,
+                            self.profile,
+                            &self.target_profiles,
+                            self.staged,
+                            &toolchain_identity,
+                            &toolchain_root,
+                            &empty_backing,
+                        )
+                        .is_some_and(|key| super::bundled_store::load_record(key).is_some())
+                    },
+                );
+                if already_stored {
+                    continue;
+                }
+            }
+            let child_bundled_prep =
+                is_eligible_bundled.then(|| self.preparation.with_shared_parsed_table());
+            let preparation = child_bundled_prep
+                .clone()
+                .unwrap_or_else(|| self.preparation.clone());
             let assembled = (|| -> Result<_, PackageCommandError> {
                 let execution = self.execution_inputs(
                     &child,
-                    Some((super::DependencyPurpose::Product, &Default::default())),
+                    Some((super::DependencyPurpose::Product, &empty_backing)),
                     None,
                 )?;
                 Ok(project_build::assemble_in_project(
@@ -50,22 +81,18 @@ impl SourceHost<'_, '_> {
                         execution,
                         artifact_only: false,
                     },
-                    self.preparation.clone(),
+                    preparation,
                     &mut self.project_core,
                     planning_timings(self.timings),
                 )?)
             })();
-            jobs.push((child, assembled));
+            jobs.push(((child, child_bundled_prep), assembled));
         }
-        self.ready_builds.extend(project_build::map_dependency_wave(
-            jobs,
-            |(child, assembled)| {
-                let stage = assembled.and_then(|stage| {
-                    project_build::finish_assembled_in_project(stage).map_err(Into::into)
-                });
-                (child, stage)
-            },
-        ));
+        self.ready_builds.extend(
+            project_build::finish_assembled_wave(jobs)
+                .into_iter()
+                .map(|((child, bundled_prep), stage)| (child, bundled_prep, stage)),
+        );
     }
 
     fn execution_inputs(
@@ -171,13 +198,17 @@ impl SourceHost<'_, '_> {
             }) {
             self.ready_builds
                 .iter()
-                .position(|(child, _)| child.same_source(acquired))
+                .position(|(child, _, _)| child.same_source(acquired))
                 .and_then(|index| self.ready_builds.remove(index))
         } else {
             None
         };
+        let bundled_preparation = ready
+            .as_mut()
+            .and_then(|(_, ready_prep, _)| ready_prep.take())
+            .or(bundled_preparation);
         loop {
-            let stage = if let Some((child, stage)) = ready.take() {
+            let stage = if let Some((child, _, stage)) = ready.take() {
                 acquired.verify_reused_capture(&child)?;
                 stage?
             } else {

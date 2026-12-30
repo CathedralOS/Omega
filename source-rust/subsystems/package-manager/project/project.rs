@@ -521,6 +521,7 @@ struct SourceHost<'session, 'policy> {
     project_core: package_compilation::source_assembly::ProjectCore,
     ready_builds: std::collections::VecDeque<(
         AcquiredBuildSource,
+        Option<project_build::SourcePreparation>,
         Result<project_build::PreparedPlanningStage, PackageCommandError>,
     )>,
     bundled_timings: CompileTimings,

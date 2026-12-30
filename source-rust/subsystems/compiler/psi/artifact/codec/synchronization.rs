@@ -68,7 +68,49 @@ pub(crate) struct ClosedSynchronization {
 impl ClosedSynchronization {
     pub fn inspect(module: &TerminalModule) -> Self {
         let root = preparation_root(module);
-        let inventory = HardwareInventory::inspect(module, Admission::Native);
+        let worker_count = if module.machines.len() >= 256 {
+            worker_budget::current_workers().max(1)
+        } else {
+            1
+        };
+        let (inventory, local) = if worker_count > 1 {
+            worker_budget::join(
+                || HardwareInventory::inspect(module, Admission::Native),
+                || {
+                    let descriptors = &module.execution.callables.descriptors;
+                    if descriptors.is_empty() {
+                        false
+                    } else {
+                        let mut ids: Vec<_> =
+                            module.machines.iter().map(|machine| machine.id).collect();
+                        if !ids.is_sorted() {
+                            ids.sort_unstable();
+                        }
+                        descriptors
+                            .iter()
+                            .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
+                    }
+                },
+            )
+        } else {
+            let inventory = HardwareInventory::inspect(module, Admission::Native);
+            let local = {
+                let descriptors = &module.execution.callables.descriptors;
+                if descriptors.is_empty() {
+                    false
+                } else {
+                    let mut ids: Vec<_> =
+                        module.machines.iter().map(|machine| machine.id).collect();
+                    if !ids.is_sorted() {
+                        ids.sort_unstable();
+                    }
+                    descriptors
+                        .iter()
+                        .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
+                }
+            };
+            (inventory, local)
+        };
         let same_root = root == module.entry;
         let caller = matches!(module.entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
         let transfer = std::sync::OnceLock::new();
@@ -80,27 +122,48 @@ impl ClosedSynchronization {
             *dormant_crossings
                 .get_or_init(|| transfers::dormant_portable_provider_calls(module, module.entry))
         };
-        let native_providers =
-            BoundaryProviderIndex::new(module, Admission::Native, inventory.interrupts);
-        let pub_providers =
-            BoundaryProviderIndex::new(module, Admission::Publication, inventory.interrupts);
-        let prep_providers = (!same_root).then(|| {
-            BoundaryProviderIndex::new(module, Admission::Preparation, inventory.interrupts)
-        });
-
-        let local = {
-            let descriptors = &module.execution.callables.descriptors;
-            if descriptors.is_empty() {
-                false
-            } else {
-                let mut ids: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
-                if !ids.is_sorted() {
-                    ids.sort_unstable();
-                }
-                descriptors
-                    .iter()
-                    .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
-            }
+        let (native_providers, (pub_providers, prep_providers)) = if worker_count > 1 {
+            worker_budget::join(
+                || BoundaryProviderIndex::new(module, Admission::Native, inventory.interrupts),
+                || {
+                    worker_budget::join(
+                        || {
+                            BoundaryProviderIndex::new(
+                                module,
+                                Admission::Publication,
+                                inventory.interrupts,
+                            )
+                        },
+                        || {
+                            (!same_root).then(|| {
+                                BoundaryProviderIndex::new(
+                                    module,
+                                    Admission::Preparation,
+                                    inventory.interrupts,
+                                )
+                            })
+                        },
+                    )
+                },
+            )
+        } else {
+            (
+                BoundaryProviderIndex::new(module, Admission::Native, inventory.interrupts),
+                (
+                    BoundaryProviderIndex::new(
+                        module,
+                        Admission::Publication,
+                        inventory.interrupts,
+                    ),
+                    (!same_root).then(|| {
+                        BoundaryProviderIndex::new(
+                            module,
+                            Admission::Preparation,
+                            inventory.interrupts,
+                        )
+                    }),
+                ),
+            )
         };
 
         let native_policy = SyncReviewPolicy {
@@ -163,11 +226,6 @@ impl ClosedSynchronization {
             &mut observe_global,
         );
 
-        let worker_count = if module.machines.len() >= 256 {
-            std::thread::available_parallelism().map_or(1, |workers| workers.get())
-        } else {
-            1
-        };
         let ranges = weighted_sync_machine_ranges(&module.machines, worker_count);
         let inspect_range = |range: std::ops::Range<usize>| {
             let mut rows = 0usize;

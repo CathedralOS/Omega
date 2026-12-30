@@ -381,7 +381,9 @@ pub struct ProviderReach<'m> {
     module: &'m TerminalModule,
     identity: Option<terminal_psi::TerminalPsiIdentity>,
     analyses: OnceCell<Result<ModuleAnalyses<'m>, std::sync::Arc<str>>>,
+    shared_analyses: Option<&'m ModuleAnalyses<'m>>,
     direct_cache: std::cell::RefCell<Option<Option<crate::direct_reach::DirectModuleCache<'m>>>>,
+    shared_direct_cache: Option<&'m crate::direct_reach::SharedDirectModuleCache<'m>>,
 }
 
 impl<'m> ProviderReach<'m> {
@@ -390,7 +392,9 @@ impl<'m> ProviderReach<'m> {
             module,
             identity: None,
             analyses: OnceCell::new(),
+            shared_analyses: None,
             direct_cache: std::cell::RefCell::new(None),
+            shared_direct_cache: None,
         }
     }
 
@@ -405,7 +409,9 @@ impl<'m> ProviderReach<'m> {
             module,
             identity: Some(identity),
             analyses: OnceCell::new(),
+            shared_analyses: None,
             direct_cache: std::cell::RefCell::new(None),
+            shared_direct_cache: None,
         }
     }
 
@@ -426,19 +432,46 @@ impl<'m> ProviderReach<'m> {
             module,
             identity: Some(identity),
             analyses,
+            shared_analyses: None,
             direct_cache: std::cell::RefCell::new(None),
+            shared_direct_cache: None,
+        }
+    }
+
+    /// Borrow a shared read-only `ModuleAnalyses` and pre-scanned
+    /// `SharedDirectModuleCache` across concurrent per-target admissions over
+    /// the exact same immutable module.
+    pub fn with_shared(
+        module: &'m TerminalModule,
+        identity: terminal_psi::TerminalPsiIdentity,
+        shared_analyses: Option<&'m ModuleAnalyses<'m>>,
+        shared_direct_cache: Option<&'m crate::direct_reach::SharedDirectModuleCache<'m>>,
+    ) -> Self {
+        Self {
+            module,
+            identity: Some(identity),
+            analyses: OnceCell::new(),
+            shared_analyses: shared_analyses
+                .filter(|provided| std::ptr::eq(provided.module(), module)),
+            direct_cache: std::cell::RefCell::new(None),
+            shared_direct_cache,
         }
     }
 
     pub(crate) fn with_direct_cache<R>(
         &self,
-        visit: impl FnOnce(&mut crate::direct_reach::DirectModuleCache<'m>) -> Option<R>,
+        visit: impl FnOnce(&mut crate::direct_reach::DirectCacheAccess<'_, 'm>) -> Option<R>,
     ) -> Option<R> {
+        if let Some(shared) = self.shared_direct_cache {
+            let mut access = crate::direct_reach::DirectCacheAccess::Shared(shared);
+            return visit(&mut access);
+        }
         let mut slot = self.direct_cache.borrow_mut();
         let cache = slot
             .get_or_insert_with(|| crate::direct_reach::DirectModuleCache::new(self.module))
             .as_mut()?;
-        visit(cache)
+        let mut access = crate::direct_reach::DirectCacheAccess::Lazy(cache);
+        visit(&mut access)
     }
 
     pub(crate) fn module(&self) -> &'m TerminalModule {
@@ -446,6 +479,9 @@ impl<'m> ProviderReach<'m> {
     }
 
     pub(crate) fn analyses(&self) -> Result<&ModuleAnalyses<'m>, &str> {
+        if let Some(shared) = self.shared_analyses {
+            return Ok(shared);
+        }
         self.analyses
             .get_or_init(|| {
                 terminal_semantics::synchronous_calls::call_analyses(self.module)
@@ -512,6 +548,14 @@ pub struct BoundaryOverlay<'a> {
     pub(crate) graph: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
     pub(crate) module: &'a TerminalModule,
     pub(crate) bindings: Box<[CallableBoundaryImplementation]>,
+    pub(crate) target: Box<str>,
+    /// Sorted unique set of reached machines checked by the final stabilized
+    /// `scalar_evaluation_roots` query for `(target, bindings)`.
+    pub(crate) checked_roots: Box<[MachineId]>,
+    /// Exact scalar-evaluation roots returned by that final query so
+    /// `dependency_reach` avoids repeating `scalar_evaluation_roots` on the
+    /// same (or subset) batch.
+    pub(crate) scalar_roots: Box<[semantic_vocabulary::TargetMachineCallable]>,
 }
 
 impl ProviderReach<'_> {
@@ -1036,7 +1080,7 @@ fn try_direct_close_roots<'a>(
                     let bindings_sorted =
                         bindings.len() > 16 && bindings.is_sorted_by_key(|row| row.boundary);
                     let mut discovered_scalar = false;
-                    for root in scalar_roots {
+                    for &root in &scalar_roots {
                         match root {
                             semantic_vocabulary::TargetMachineCallable::Machine(machine) => {
                                 if invoked_machines.insert(machine) {
@@ -1076,10 +1120,20 @@ fn try_direct_close_roots<'a>(
                     if discovered_scalar {
                         continue;
                     }
+                    let mut checked_roots = walked_roots.clone();
+                    if checked_roots.len() > 1 {
+                        if !checked_roots.is_sorted() {
+                            checked_roots.sort_unstable();
+                        }
+                        checked_roots.dedup();
+                    }
                     *overlay = Some(BoundaryOverlay {
                         graph,
                         module,
                         bindings: bindings.clone().into_boxed_slice(),
+                        target: Box::from(target),
+                        checked_roots: checked_roots.into_boxed_slice(),
+                        scalar_roots: scalar_roots.into_boxed_slice(),
                     });
                 }
                 return Some((

@@ -9,6 +9,7 @@ use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees_to_symbol_resolved_trees::BuildPreludeSymbols;
 
 pub(crate) struct BuildPrelude {
+    fingerprint: [u8; 32],
     files: Vec<SourceFile>,
     imports: Vec<SourceScopedTopLevelBinding>,
     symbols: BuildPreludeSymbols,
@@ -59,6 +60,7 @@ impl BuildPrelude {
 
     fn compile(
         parsed: &ParsedStageSources,
+        fingerprint: [u8; 32],
         imports: Vec<SourceScopedTopLevelBinding>,
         timings: &mut CompileTimings,
     ) -> Option<Self> {
@@ -130,6 +132,7 @@ impl BuildPrelude {
                 &program.typed,
             );
         Some(Self {
+            fingerprint,
             files,
             imports,
             symbols: index,
@@ -144,7 +147,183 @@ impl BuildPrelude {
     }
 }
 
+fn prelude_fingerprint<'a>(
+    files: &crate::source_inputs::SourceMap,
+    syntax: &crate::SourceSyntax,
+    imports: impl Iterator<Item = &'a SourceScopedTopLevelBinding>,
+) -> Option<[u8; 32]> {
+    let mut hasher = wire::crypto::blake3::Hasher::new();
+    hasher.update(b"omega.build_prelude.key.v1\0");
+    let mut file_count = 0u64;
+    for unit in &syntax.deferred {
+        let file = files.get(unit.id)?;
+        if file.origin != SourceOrigin::Toolchain {
+            continue;
+        }
+        file_count += 1;
+        hasher.update(&(file.source_id.0 as u64).to_le_bytes());
+        let path = file.path.to_string_lossy();
+        hasher.update(&(path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        let text = file.source.as_bytes();
+        hasher.update(&(text.len() as u64).to_le_bytes());
+        hasher.update(text);
+    }
+    hasher.update(&file_count.to_le_bytes());
+    let mut writer = record_storage::RecordWriter::new(record_storage::RecordLimits::default());
+    let collected: Vec<SourceScopedTopLevelBinding> = imports.cloned().collect();
+    record_storage::Record::write(&collected, &mut writer).ok()?;
+    let import_bytes = writer.finish();
+    hasher.update(&(import_bytes.len() as u64).to_le_bytes());
+    hasher.update(&import_bytes);
+    Some(*hasher.finalize().as_bytes())
+}
+
 impl BuildStageSource {
+    /// Returns the canonical prelude key when this Build stage is eligible to
+    /// share a compiled `BuildPrelude`, or `None` when it must take the full
+    /// side-table path.
+    pub fn build_prelude_key(&self) -> Option<[u8; 32]> {
+        if !self.can_share_build_prelude() {
+            return None;
+        }
+        let parsed = &self.parsed;
+        let source = self.entry.source_id;
+        let files = &parsed.files;
+        let syntax = &parsed.syntax;
+        let installed = |id| {
+            files
+                .get(id)
+                .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
+        };
+        let entry_file = files.get(source)?;
+        if !files.source_is_selected(source)
+            || !parsed.roots.iter().all(|id| files.source_is_selected(*id))
+            || entry_file.origin != SourceOrigin::User
+            || syntax.trees.syntax_node_count() != 0
+            || files.selected_files().any(|file| {
+                file.dependency_scope != source_provenance::DependencyScope::Build
+                    || (file.source_id != source
+                        && !(matches!(
+                            file.origin,
+                            SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary
+                        ) && file.package_identity.is_none())
+                        && !(file.origin == SourceOrigin::User
+                            && file.package_identity == entry_file.package_identity))
+            })
+            || syntax.deferred.iter().any(|unit| {
+                !files.source_is_selected(unit.id)
+                    || files.bundled_core_file(unit.id)
+                        == Some(language_core::bundled_files::BundledFile::CoreFloatOperations)
+            })
+        {
+            return None;
+        }
+        let mut has_entry_unit = false;
+        for unit in syntax.deferred.iter().filter(|unit| !installed(unit.id)) {
+            if !unit.unit.simple_build_entry() {
+                return None;
+            }
+            if unit.id == source {
+                has_entry_unit = true;
+            }
+        }
+        if !has_entry_unit {
+            return None;
+        }
+        let imports = parsed
+            .imports
+            .iter()
+            .filter(|binding| installed(binding.reference_source()));
+        if imports.clone().any(|binding| {
+            binding
+                .file_alias_target()
+                .or_else(|| binding.prelude_module_alias())
+                .is_some_and(|(_, target)| !installed(target))
+        }) {
+            return None;
+        }
+        prelude_fingerprint(files, syntax, imports)
+    }
+
+    /// Returns whether `frontends` already holds the compiled `BuildPrelude`
+    /// matching this stage's `fingerprint`.
+    pub fn has_warm_build_prelude(
+        &self,
+        frontends: &crate::SourceFrontends,
+        fingerprint: [u8; 32],
+    ) -> bool {
+        let parsed = &self.parsed;
+        let files = &parsed.files;
+        let syntax = &parsed.syntax;
+        let installed = |id| {
+            files
+                .get(id)
+                .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
+        };
+        let imports = parsed
+            .imports
+            .iter()
+            .filter(|binding| installed(binding.reference_source()));
+        frontends
+            .find_build_prelude(|prefix: &BuildPrelude| {
+                prefix.fingerprint == fingerprint
+                    && imports.clone().eq(&prefix.imports)
+                    && syntax
+                        .deferred
+                        .iter()
+                        .filter(|unit| installed(unit.id))
+                        .map(|unit| files.get(unit.id))
+                        .eq(prefix.files.iter().map(Some))
+            })
+            .is_some()
+    }
+
+    /// Pre-compiles and registers this stage's shared `BuildPrelude` into
+    /// `frontends` when missing so sibling wave members reuse it without a
+    /// concurrent compile herd.
+    pub fn warm_build_prelude(
+        &self,
+        frontends: &crate::SourceFrontends,
+        fingerprint: [u8; 32],
+        timings: &mut CompileTimings,
+    ) -> bool {
+        let parsed = &self.parsed;
+        let files = &parsed.files;
+        let syntax = &parsed.syntax;
+        let installed = |id| {
+            files
+                .get(id)
+                .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
+        };
+        let imports = parsed
+            .imports
+            .iter()
+            .filter(|binding| installed(binding.reference_source()));
+        let matches_prelude = |prefix: &BuildPrelude| {
+            prefix.fingerprint == fingerprint
+                && imports.clone().eq(&prefix.imports)
+                && syntax
+                    .deferred
+                    .iter()
+                    .filter(|unit| installed(unit.id))
+                    .map(|unit| files.get(unit.id))
+                    .eq(prefix.files.iter().map(Some))
+        };
+        if frontends.find_build_prelude(matches_prelude).is_some() {
+            return true;
+        }
+        let Some(compiled) = BuildPrelude::compile(
+            parsed,
+            fingerprint,
+            imports.clone().cloned().collect(),
+            timings,
+        ) else {
+            return false;
+        };
+        let _ = frontends.insert_build_prelude(matches_prelude, Arc::new(compiled));
+        true
+    }
     pub fn prepare_in_project(
         mut self,
         frontends: &crate::SourceFrontends,
@@ -236,8 +415,10 @@ impl BuildStageSource {
         }) {
             return None;
         }
+        let fingerprint = prelude_fingerprint(files, syntax, imports.clone())?;
         let matches_prelude = |prefix: &BuildPrelude| {
-            imports.clone().eq(&prefix.imports)
+            prefix.fingerprint == fingerprint
+                && imports.clone().eq(&prefix.imports)
                 && syntax
                     .deferred
                     .iter()
@@ -250,6 +431,7 @@ impl BuildStageSource {
             None => {
                 let compiled = Arc::new(BuildPrelude::compile(
                     parsed,
+                    fingerprint,
                     imports.clone().cloned().collect(),
                     timings,
                 )?);

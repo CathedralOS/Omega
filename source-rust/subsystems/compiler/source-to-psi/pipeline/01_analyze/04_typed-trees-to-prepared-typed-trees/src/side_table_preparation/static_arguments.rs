@@ -1,5 +1,73 @@
 use super::*;
 
+/// Read-only overlay variant of [`build_spec_const_env`] used by parallel Stage 04
+/// chunk workers. Pushes `ConstInteger` values into `local_consts` (tagged with
+/// `LOCAL_CONST_TAG`) in exact parameter order so serial commit replays identical IDs.
+pub(super) fn build_spec_const_env_overlay(
+    env: &mut Vec<(SymbolId, u32)>,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    enclosing_conf_parameters: &[TypeParameter],
+    machine_type_parameters: &[TypeParameter],
+    active_spec_arguments: &[u32],
+    local_consts: &mut Vec<PreparedConstValue>,
+    local_const_base: usize,
+) -> bool {
+    env.clear();
+    let total_parameters = enclosing_conf_parameters.len() + machine_type_parameters.len();
+    if total_parameters == 0 || active_spec_arguments.is_empty() {
+        return true;
+    }
+    let all_parameters = enclosing_conf_parameters
+        .iter()
+        .chain(machine_type_parameters.iter());
+    for (param, &raw_arg) in all_parameters.zip(active_spec_arguments.iter()) {
+        if !matches!(
+            param.kind,
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+        ) {
+            continue;
+        }
+        let Some(parameter) = resolved.parameter_symbol(param.name.source_span()) else {
+            continue;
+        };
+        if let Some(const_id) = decode_spec_const_value(raw_arg) {
+            env.push((parameter, const_id.raw()));
+            continue;
+        }
+        if TypeId::new(raw_arg)
+            .and_then(|argument| typed.type_pool.row(argument))
+            .is_some_and(|row| row.kind == TypeKind::Data)
+        {
+            continue;
+        }
+        if let Some(type_id) = TypeId::new(raw_arg)
+            && let Some(row) = typed.type_pool.row(type_id)
+            && row.kind == TypeKind::ConstInteger
+        {
+            let raw_bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
+            let is_signed = TypeId::new(row.data_first)
+                .and_then(|carrier| typed.type_pool.row(carrier))
+                .is_some_and(|carrier_row| {
+                    carrier_row.kind == TypeKind::Int && carrier_row.data_first == 1
+                });
+            let const_val = if is_signed {
+                PreparedConstValue::Int(raw_bits as i64)
+            } else {
+                PreparedConstValue::Uint(raw_bits)
+            };
+            let local_offset = (local_consts.len() - local_const_base) as u32;
+            if local_offset >= LOCAL_CONST_TAG {
+                return false;
+            }
+            local_consts.push(const_val);
+            env.push((parameter, LOCAL_CONST_TAG | local_offset));
+            continue;
+        }
+    }
+    true
+}
+
 pub(super) fn build_spec_const_env(
     env: &mut Vec<(SymbolId, ConstValueId)>,
     resolved: &ResolvedSideTable,

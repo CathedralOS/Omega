@@ -57,6 +57,7 @@ pub(crate) struct RawSealHeader<'payload> {
 pub(crate) struct PropositionBytePool {
     data: Vec<u8>,
     end_offsets: Vec<u32>,
+    hashes: Vec<u64>,
     buckets: Box<[u32]>,
 }
 
@@ -74,6 +75,7 @@ impl PropositionBytePool {
         Self {
             data: Vec::with_capacity(expected_bytes),
             end_offsets: Vec::with_capacity(expected_entries),
+            hashes: Vec::with_capacity(expected_entries),
             buckets: if bucket_count == 0 {
                 Box::default()
             } else {
@@ -83,7 +85,7 @@ impl PropositionBytePool {
     }
 
     #[inline]
-    fn hash_bytes(bytes: &[u8]) -> u64 {
+    pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
         let mut hash =
             0x517c_c1b7_2722_0a95u64 ^ (bytes.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let (chunks, remainder) = bytes.as_chunks::<8>();
@@ -117,12 +119,8 @@ impl PropositionBytePool {
         let next_capacity = (self.buckets.len() * 2).max(64);
         let mask = next_capacity - 1;
         let mut buckets = vec![0u32; next_capacity].into_boxed_slice();
-        let mut start = 0usize;
-        for (entry_index, &end_offset) in self.end_offsets.iter().enumerate() {
-            let end = end_offset as usize;
-            let raw = &self.data[start..end];
-            start = end;
-            let mut slot = (Self::hash_bytes(raw) as usize) & mask;
+        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+            let mut slot = (hash as usize) & mask;
             while buckets[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
@@ -132,11 +130,15 @@ impl PropositionBytePool {
     }
 
     pub(crate) fn intern(&mut self, raw: &[u8]) -> Result<usize, CodecError> {
+        self.intern_prehashed(raw, Self::hash_bytes(raw))
+    }
+
+    pub(crate) fn intern_prehashed(&mut self, raw: &[u8], hash: u64) -> Result<usize, CodecError> {
         if self.end_offsets.len() * 10 >= self.buckets.len() * 7 {
             self.grow();
         }
         let mask = self.buckets.len() - 1;
-        let mut slot = (Self::hash_bytes(raw) as usize) & mask;
+        let mut slot = (hash as usize) & mask;
         loop {
             let stored = self.buckets[slot];
             if stored == 0 {
@@ -151,11 +153,12 @@ impl PropositionBytePool {
                     .ok_or(CodecError::CollectionTooLong("proposition pool bytes"))?;
                 self.data.extend_from_slice(raw);
                 self.end_offsets.push(next_end);
+                self.hashes.push(hash);
                 self.buckets[slot] = stored_id;
                 return Ok(entry_index);
             }
             let existing_index = (stored - 1) as usize;
-            if self.entry_slice(existing_index) == raw {
+            if self.hashes[existing_index] == hash && self.entry_slice(existing_index) == raw {
                 return Ok(existing_index);
             }
             slot = (slot + 1) & mask;
@@ -346,6 +349,27 @@ pub(crate) fn write_hypothesis_pool_refs_from_indices(
     previous.clear();
     previous.extend_from_slice(indices);
     Ok(())
+}
+
+fn write_hypothesis_pool_refs_prehashed(
+    writer: &mut Writer,
+    slices: &[(&[u8], u64)],
+    pool: &mut PropositionBytePool,
+    next_expected_new_id: &mut usize,
+    previous: &mut Vec<usize>,
+    scratch_indices: &mut Vec<usize>,
+) -> Result<(), CodecError> {
+    if slices.is_empty() {
+        write_usize(writer, 0)?;
+        previous.clear();
+        return Ok(());
+    }
+    scratch_indices.clear();
+    scratch_indices.reserve(slices.len());
+    for &(raw_slice, hash) in slices {
+        scratch_indices.push(pool.intern_prehashed(raw_slice, hash)?);
+    }
+    write_hypothesis_pool_refs_from_indices(writer, scratch_indices, next_expected_new_id, previous)
 }
 
 /// Interns `slices` into `pool` using caller-owned `scratch_indices` and writes
@@ -1062,9 +1086,30 @@ pub(crate) fn write_seal_chunks(
 
     let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
 
-    // Verify all seal fingerprints (parallelized when large).
-    let verify_chunks = |chunk_batch: &[&[ObligationEvidenceSeal]]| -> Result<(), CodecError> {
-        for chunk in chunk_batch {
+    let single_threaded =
+        total_seals < 256 || chunks.len() <= 1 || worker_budget::current_workers() <= 1;
+
+    // Build deduplicated proposition pool + columnar metadata/bits/literals.
+    let mut pool = PropositionBytePool::with_capacity(total_seals, total_seals.saturating_mul(24));
+    let mut next_expected_new_id = 0usize;
+    let mut prev_assumptions = Vec::new();
+    let mut prev_axioms = Vec::new();
+    let mut scratch_indices = Vec::new();
+    let mut machines_col = Writer::with_capacity(total_seals.saturating_mul(2));
+    let mut obligations_col = Writer::with_capacity(total_seals.saturating_mul(2));
+    let mut identities_col = Writer::with_capacity(total_seals);
+    let mut markers_col = Writer::with_capacity(total_seals);
+    let mut bit_lens_col = Writer::with_capacity(total_seals.saturating_mul(2));
+    let mut literal_lens_col = Writer::with_capacity(total_seals.saturating_mul(2));
+    let mut pool_refs_col = Writer::with_capacity(total_seals.saturating_mul(8));
+    let mut bits_column = Vec::with_capacity(total_seals.saturating_mul(16));
+    let mut literals_column = Vec::with_capacity(total_seals.saturating_mul(16));
+    let mut fingerprints = Vec::with_capacity(total_seals.saturating_mul(32));
+
+    if single_threaded {
+        let mut scratch_assumptions = Vec::new();
+        let mut scratch_axioms = Vec::new();
+        for chunk in &chunks {
             for seal in *chunk {
                 if compute_seal_fingerprint(
                     &base_digest,
@@ -1077,16 +1122,64 @@ pub(crate) fn write_seal_chunks(
                         "operation evidence seal fingerprint mismatch",
                     ));
                 }
+                let raw =
+                    parse_raw_seal_parts_into(seal, &mut scratch_assumptions, &mut scratch_axioms)?;
+                write_uleb128(&mut machines_col, seal.machine.get());
+                write_uleb128(&mut obligations_col, seal.obligation.get());
+                write_uleb128(&mut identities_col, raw.identity.get());
+                write_uleb128(
+                    &mut markers_col,
+                    u64::from(raw.proof_system_marker.get() - 1),
+                );
+                write_usize(&mut bit_lens_col, raw.bit_bytes.len())?;
+                write_usize(&mut literal_lens_col, raw.literal_bytes.len())?;
+
+                let goal_idx = pool.intern(raw.goal_bytes)?;
+                write_hybrid_pool_index(&mut pool_refs_col, goal_idx, &mut next_expected_new_id)?;
+                write_hypothesis_pool_refs_with_scratch(
+                    &mut pool_refs_col,
+                    &scratch_assumptions,
+                    &mut pool,
+                    &mut next_expected_new_id,
+                    &mut prev_assumptions,
+                    &mut scratch_indices,
+                )?;
+                write_hypothesis_pool_refs_with_scratch(
+                    &mut pool_refs_col,
+                    &scratch_axioms,
+                    &mut pool,
+                    &mut next_expected_new_id,
+                    &mut prev_axioms,
+                    &mut scratch_indices,
+                )?;
+                bits_column.extend_from_slice(raw.bit_bytes);
+                literals_column.extend_from_slice(raw.literal_bytes);
+                fingerprints.extend_from_slice(&seal.fingerprint);
             }
         }
-        Ok(())
-    };
-    let single_threaded = total_seals < 256
-        || chunks.len() <= 1
-        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1;
-    if single_threaded {
-        verify_chunks(&chunks)?;
     } else {
+        struct PreparsedSeal<'a> {
+            goal_bytes: &'a [u8],
+            goal_hash: u64,
+            assumptions_start: u32,
+            assumptions_end: u32,
+            axioms_start: u32,
+            axioms_end: u32,
+        }
+        struct PreparsedSealBatch<'a> {
+            seals: Vec<PreparsedSeal<'a>>,
+            hashed_hyps: Vec<(&'a [u8], u64)>,
+            machines_col: Vec<u8>,
+            obligations_col: Vec<u8>,
+            identities_col: Vec<u8>,
+            markers_col: Vec<u8>,
+            bit_lens_col: Vec<u8>,
+            literal_lens_col: Vec<u8>,
+            bits_column: Vec<u8>,
+            literals_column: Vec<u8>,
+            fingerprints: Vec<u8>,
+        }
+
         const TARGET_BATCH_SEALS: usize = 256;
         let mut batches: Vec<std::ops::Range<usize>> = Vec::new();
         let mut batch_start = 0usize;
@@ -1107,65 +1200,126 @@ pub(crate) fn write_seal_chunks(
         }
         let slice_batches: Vec<&[&[ObligationEvidenceSeal]]> =
             batches.into_iter().map(|range| &chunks[range]).collect();
-        for result in terminal_semantics::ordered_work::map_batches(slice_batches, verify_chunks) {
-            result?;
-        }
-    }
+        let preparsed_batches = terminal_semantics::ordered_work::map_batches(
+            slice_batches,
+            |chunk_batch| -> Result<PreparsedSealBatch<'_>, CodecError> {
+                let batch_count: usize = chunk_batch.iter().map(|chunk| chunk.len()).sum();
+                let mut seals = Vec::with_capacity(batch_count);
+                let mut hashed_hyps = Vec::with_capacity(batch_count.saturating_mul(4));
+                let mut scratch_assumptions = Vec::new();
+                let mut scratch_axioms = Vec::new();
+                let mut local_machines = Writer::with_capacity(batch_count.saturating_mul(2));
+                let mut local_obligations = Writer::with_capacity(batch_count.saturating_mul(2));
+                let mut local_identities = Writer::with_capacity(batch_count);
+                let mut local_markers = Writer::with_capacity(batch_count);
+                let mut local_bit_lens = Writer::with_capacity(batch_count.saturating_mul(2));
+                let mut local_literal_lens = Writer::with_capacity(batch_count.saturating_mul(2));
+                let mut local_bits = Vec::with_capacity(batch_count.saturating_mul(16));
+                let mut local_literals = Vec::with_capacity(batch_count.saturating_mul(16));
+                let mut local_fingerprints = Vec::with_capacity(batch_count.saturating_mul(32));
 
-    // Build deduplicated proposition pool + columnar metadata/bits/literals.
-    let mut pool = PropositionBytePool::with_capacity(total_seals, total_seals.saturating_mul(24));
-    let mut next_expected_new_id = 0usize;
-    let mut prev_assumptions = Vec::new();
-    let mut prev_axioms = Vec::new();
-    let mut scratch_assumptions = Vec::new();
-    let mut scratch_axioms = Vec::new();
-    let mut scratch_indices = Vec::new();
-    let mut machines_col = Writer::with_capacity(total_seals.saturating_mul(2));
-    let mut obligations_col = Writer::with_capacity(total_seals.saturating_mul(2));
-    let mut identities_col = Writer::with_capacity(total_seals);
-    let mut markers_col = Writer::with_capacity(total_seals);
-    let mut bit_lens_col = Writer::with_capacity(total_seals.saturating_mul(2));
-    let mut literal_lens_col = Writer::with_capacity(total_seals.saturating_mul(2));
-    let mut pool_refs_col = Writer::with_capacity(total_seals.saturating_mul(8));
-    let mut bits_column = Vec::with_capacity(total_seals.saturating_mul(16));
-    let mut literals_column = Vec::with_capacity(total_seals.saturating_mul(16));
-    let mut fingerprints = Vec::with_capacity(total_seals.saturating_mul(32));
+                for chunk in chunk_batch {
+                    for seal in *chunk {
+                        if compute_seal_fingerprint(
+                            &base_digest,
+                            seal.machine,
+                            seal.obligation,
+                            &seal.payload,
+                        )? != seal.fingerprint
+                        {
+                            return Err(CodecError::MalformedMathematicalProofEvidence(
+                                "operation evidence seal fingerprint mismatch",
+                            ));
+                        }
+                        let raw = parse_raw_seal_parts_into(
+                            seal,
+                            &mut scratch_assumptions,
+                            &mut scratch_axioms,
+                        )?;
+                        write_uleb128(&mut local_machines, seal.machine.get());
+                        write_uleb128(&mut local_obligations, seal.obligation.get());
+                        write_uleb128(&mut local_identities, raw.identity.get());
+                        write_uleb128(
+                            &mut local_markers,
+                            u64::from(raw.proof_system_marker.get() - 1),
+                        );
+                        write_usize(&mut local_bit_lens, raw.bit_bytes.len())?;
+                        write_usize(&mut local_literal_lens, raw.literal_bytes.len())?;
+                        local_bits.extend_from_slice(raw.bit_bytes);
+                        local_literals.extend_from_slice(raw.literal_bytes);
+                        local_fingerprints.extend_from_slice(&seal.fingerprint);
 
-    for chunk in &chunks {
-        for seal in *chunk {
-            let raw =
-                parse_raw_seal_parts_into(seal, &mut scratch_assumptions, &mut scratch_axioms)?;
-            write_uleb128(&mut machines_col, seal.machine.get());
-            write_uleb128(&mut obligations_col, seal.obligation.get());
-            write_uleb128(&mut identities_col, raw.identity.get());
-            write_uleb128(
-                &mut markers_col,
-                u64::from(raw.proof_system_marker.get() - 1),
-            );
-            write_usize(&mut bit_lens_col, raw.bit_bytes.len())?;
-            write_usize(&mut literal_lens_col, raw.literal_bytes.len())?;
+                        let goal_hash = PropositionBytePool::hash_bytes(raw.goal_bytes);
+                        let assumptions_start = u32::try_from(hashed_hyps.len())
+                            .map_err(|_| CodecError::CollectionTooLong("seal hypotheses"))?;
+                        for &slice in &scratch_assumptions {
+                            hashed_hyps.push((slice, PropositionBytePool::hash_bytes(slice)));
+                        }
+                        let assumptions_end = u32::try_from(hashed_hyps.len())
+                            .map_err(|_| CodecError::CollectionTooLong("seal hypotheses"))?;
+                        for &slice in &scratch_axioms {
+                            hashed_hyps.push((slice, PropositionBytePool::hash_bytes(slice)));
+                        }
+                        let axioms_end = u32::try_from(hashed_hyps.len())
+                            .map_err(|_| CodecError::CollectionTooLong("seal hypotheses"))?;
+                        seals.push(PreparsedSeal {
+                            goal_bytes: raw.goal_bytes,
+                            goal_hash,
+                            assumptions_start,
+                            assumptions_end,
+                            axioms_start: assumptions_end,
+                            axioms_end,
+                        });
+                    }
+                }
+                Ok(PreparsedSealBatch {
+                    seals,
+                    hashed_hyps,
+                    machines_col: local_machines.finish(),
+                    obligations_col: local_obligations.finish(),
+                    identities_col: local_identities.finish(),
+                    markers_col: local_markers.finish(),
+                    bit_lens_col: local_bit_lens.finish(),
+                    literal_lens_col: local_literal_lens.finish(),
+                    bits_column: local_bits,
+                    literals_column: local_literals,
+                    fingerprints: local_fingerprints,
+                })
+            },
+        );
 
-            let goal_idx = pool.intern(raw.goal_bytes)?;
-            write_hybrid_pool_index(&mut pool_refs_col, goal_idx, &mut next_expected_new_id)?;
-            write_hypothesis_pool_refs_with_scratch(
-                &mut pool_refs_col,
-                &scratch_assumptions,
-                &mut pool,
-                &mut next_expected_new_id,
-                &mut prev_assumptions,
-                &mut scratch_indices,
-            )?;
-            write_hypothesis_pool_refs_with_scratch(
-                &mut pool_refs_col,
-                &scratch_axioms,
-                &mut pool,
-                &mut next_expected_new_id,
-                &mut prev_axioms,
-                &mut scratch_indices,
-            )?;
-            bits_column.extend_from_slice(raw.bit_bytes);
-            literals_column.extend_from_slice(raw.literal_bytes);
-            fingerprints.extend_from_slice(&seal.fingerprint);
+        for batch_result in preparsed_batches {
+            let batch = batch_result?;
+            machines_col.bytes(&batch.machines_col);
+            obligations_col.bytes(&batch.obligations_col);
+            identities_col.bytes(&batch.identities_col);
+            markers_col.bytes(&batch.markers_col);
+            bit_lens_col.bytes(&batch.bit_lens_col);
+            literal_lens_col.bytes(&batch.literal_lens_col);
+            bits_column.extend_from_slice(&batch.bits_column);
+            literals_column.extend_from_slice(&batch.literals_column);
+            fingerprints.extend_from_slice(&batch.fingerprints);
+            for seal in &batch.seals {
+                let goal_idx = pool.intern_prehashed(seal.goal_bytes, seal.goal_hash)?;
+                write_hybrid_pool_index(&mut pool_refs_col, goal_idx, &mut next_expected_new_id)?;
+                write_hypothesis_pool_refs_prehashed(
+                    &mut pool_refs_col,
+                    &batch.hashed_hyps
+                        [seal.assumptions_start as usize..seal.assumptions_end as usize],
+                    &mut pool,
+                    &mut next_expected_new_id,
+                    &mut prev_assumptions,
+                    &mut scratch_indices,
+                )?;
+                write_hypothesis_pool_refs_prehashed(
+                    &mut pool_refs_col,
+                    &batch.hashed_hyps[seal.axioms_start as usize..seal.axioms_end as usize],
+                    &mut pool,
+                    &mut next_expected_new_id,
+                    &mut prev_axioms,
+                    &mut scratch_indices,
+                )?;
+            }
         }
     }
 

@@ -288,13 +288,16 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         self.retain_source(acquired)
     }
 
-    /// Freeze sibling local requests in authored order. The normal resolution
-    /// cursor still checks every edge and reports acquisition errors in order.
+    /// Freeze sibling local and bundled requests in authored order, capturing
+    /// uncached filesystem trees in parallel before retaining them in exact
+    /// authored order. The normal resolution cursor still checks every edge
+    /// and reports acquisition errors in order.
     pub(crate) fn local_product_wave(
         &mut self,
         root: &AcquiredBuildSource,
         declaration: &DeclaredBuildSource,
     ) -> Vec<AcquiredBuildSource> {
+        use build_consent::source_acquisition::capture::canonicalize_in_workspace;
         use package_compilation::build_declarations::DependencyPurpose;
         if self.is_locked()
             || self.local_members.is_some()
@@ -311,20 +314,210 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         let requests = declaration
             .custody
             .dependency_requests(DependencyPurpose::Product);
+        if requests.len() <= 1 {
+            return Vec::new();
+        }
+        let origin = root.acquisition_origin();
+        let SourceLineage::ExternalLocal(root_lineage) = origin.lineage else {
+            return Vec::new();
+        };
+        enum CaptureWaveJob {
+            Local {
+                canonical_root: PathBuf,
+                requested_root: PathBuf,
+                limits: LocalSourceLimits,
+                context: ExternalSourceContext,
+            },
+            Bundled {
+                slot: usize,
+                library_root: PathBuf,
+                directory_name: String,
+                limits: LocalSourceLimits,
+            },
+        }
+        enum CaptureWaveOutput {
+            Local {
+                canonical_root: PathBuf,
+                captured: Result<AcquiredBuildSource, String>,
+            },
+            Bundled {
+                slot: usize,
+                captured: Result<CapturedLocalSource, String>,
+            },
+        }
+
+        let mut capture_jobs: Vec<CaptureWaveJob> = Vec::new();
+        let mut planned_local_roots: Vec<PathBuf> = Vec::new();
+        let mut planned_bundled_slots: Vec<usize> = Vec::new();
+        for request in requests {
+            match &request.source {
+                DependencySourceRequest::Path { location, .. } => {
+                    let Ok(requested_root) = super::external_local_dependency_root(
+                        root_lineage.canonical_absolute_path(),
+                        location,
+                    ) else {
+                        break;
+                    };
+                    if self
+                        .local_requests
+                        .binary_search_by(|(path, source_context, _)| {
+                            path.as_os_str()
+                                .cmp(requested_root.as_os_str())
+                                .then_with(|| source_context.cmp(root_lineage.source_context()))
+                        })
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                    let Ok(canonical_lineage) = (match canonicalize_in_workspace(&requested_root) {
+                        Ok(Some(path)) => path
+                            .into_os_string()
+                            .into_string()
+                            .map_err(|_| "local package path is not UTF-8".to_owned())
+                            .and_then(|utf8| {
+                                ExternalLocalLineage::from_canonical_path(
+                                    utf8,
+                                    root_lineage.source_context().clone(),
+                                )
+                                .map_err(|error| error.to_string())
+                            }),
+                        Ok(None) => ExternalLocalLineage::canonicalize(
+                            &requested_root,
+                            root_lineage.source_context().clone(),
+                        )
+                        .map_err(|error| error.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    }) else {
+                        break;
+                    };
+                    let lineage = SourceLineage::ExternalLocal(canonical_lineage.clone());
+                    if self
+                        .lookup_source(&lineage, &super::PackageSourceNavigation::Root)
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                    if matches!(
+                        self.project_local(&canonical_lineage, origin.limits.compiler_bounded()),
+                        Ok(Some(_))
+                    ) {
+                        continue;
+                    }
+                    let canonical_root = canonical_lineage.canonical_absolute_path().to_path_buf();
+                    if !planned_local_roots.contains(&canonical_root) {
+                        planned_local_roots.push(canonical_root.clone());
+                        capture_jobs.push(CaptureWaveJob::Local {
+                            canonical_root,
+                            requested_root,
+                            limits: origin.limits,
+                            context: root_lineage.source_context().clone(),
+                        });
+                    }
+                }
+                DependencySourceRequest::Bundled { name, .. } => {
+                    let Ok(pending) = self.prepare_bundled_capture_slot(name, origin.limits) else {
+                        break;
+                    };
+                    if let Some((slot, library_root, directory_name, limits)) = pending
+                        && !planned_bundled_slots.contains(&slot)
+                    {
+                        planned_bundled_slots.push(slot);
+                        capture_jobs.push(CaptureWaveJob::Bundled {
+                            slot,
+                            library_root,
+                            directory_name,
+                            limits,
+                        });
+                    }
+                }
+                DependencySourceRequest::Git { .. } => continue,
+            }
+        }
+
+        let mut captured_locals: Vec<(PathBuf, AcquiredBuildSource)> = Vec::new();
+        if !capture_jobs.is_empty() {
+            let outputs = project_build::map_dependency_wave(capture_jobs, |job| match job {
+                CaptureWaveJob::Local {
+                    canonical_root,
+                    requested_root,
+                    limits,
+                    context,
+                } => CaptureWaveOutput::Local {
+                    canonical_root,
+                    captured: AcquiredBuildSource::capture_local(&requested_root, limits, context)
+                        .map_err(|error| error.to_string()),
+                },
+                CaptureWaveJob::Bundled {
+                    slot,
+                    library_root,
+                    directory_name,
+                    limits,
+                } => CaptureWaveOutput::Bundled {
+                    slot,
+                    captured: package_compilation::toolchain_library::capture_member(
+                        &library_root,
+                        &directory_name,
+                        limits,
+                    )
+                    .map_err(|error| error.to_string()),
+                },
+            });
+            for output in outputs {
+                match output {
+                    CaptureWaveOutput::Local {
+                        canonical_root,
+                        captured: Ok(source),
+                    } => {
+                        captured_locals.push((canonical_root, source));
+                    }
+                    CaptureWaveOutput::Bundled {
+                        slot,
+                        captured: Ok(member),
+                    } => {
+                        self.install_bundled_member_capture(slot, member);
+                    }
+                    CaptureWaveOutput::Local {
+                        captured: Err(_), ..
+                    }
+                    | CaptureWaveOutput::Bundled {
+                        captured: Err(_), ..
+                    } => {}
+                }
+            }
+        }
+
         let mut ready: Vec<AcquiredBuildSource> = Vec::new();
-        if requests.len() > 1 {
-            for request in requests {
-                if !matches!(request.source, DependencySourceRequest::Path { .. }) {
-                    continue;
+        for request in requests {
+            let child = match &request.source {
+                DependencySourceRequest::Path { location, .. } => {
+                    let Ok(requested_root) = super::external_local_dependency_root(
+                        root_lineage.canonical_absolute_path(),
+                        location,
+                    ) else {
+                        break;
+                    };
+                    let Ok(acquired) = self.acquire_local_with_precaptured(
+                        requested_root,
+                        root_lineage.source_context(),
+                        origin.limits,
+                        &mut captured_locals,
+                    ) else {
+                        break;
+                    };
+                    acquired
                 }
-                let Ok(AcquiredSourceSelection::Source(child)) =
-                    self.acquire_source(root.acquisition_origin(), &request.source)
-                else {
-                    break;
-                };
-                if !ready.iter().any(|prior| prior.same_source(&child)) {
-                    ready.push(child);
+                DependencySourceRequest::Bundled { .. } => {
+                    let Ok(AcquiredSourceSelection::Source(child)) =
+                        self.acquire_source(root.acquisition_origin(), &request.source)
+                    else {
+                        break;
+                    };
+                    child
                 }
+                DependencySourceRequest::Git { .. } => continue,
+            };
+            if !ready.iter().any(|prior| prior.same_source(&child)) {
+                ready.push(child);
             }
         }
         ready
@@ -542,6 +735,16 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         context: &ExternalSourceContext,
         limits: LocalSourceLimits,
     ) -> Result<AcquiredBuildSource, String> {
+        self.acquire_local_with_precaptured(root, context, limits, &mut Vec::new())
+    }
+
+    fn acquire_local_with_precaptured(
+        &mut self,
+        root: PathBuf,
+        context: &ExternalSourceContext,
+        limits: LocalSourceLimits,
+        precaptured: &mut Vec<(PathBuf, AcquiredBuildSource)>,
+    ) -> Result<AcquiredBuildSource, String> {
         use build_consent::source_acquisition::capture::canonicalize_in_workspace;
 
         let insert_at = match self
@@ -574,8 +777,18 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 };
                 let acquired = match self.project_local(local, limits.compiler_bounded())? {
                     Some(source) => source,
-                    None => AcquiredBuildSource::capture_local(&root, limits, context.clone())
-                        .map_err(|error| error.to_string())?,
+                    None => {
+                        let target_canonical = local.canonical_absolute_path();
+                        if let Some(found_index) = precaptured
+                            .iter()
+                            .position(|(path, _)| path.as_path() == target_canonical)
+                        {
+                            precaptured.swap_remove(found_index).1
+                        } else {
+                            AcquiredBuildSource::capture_local(&root, limits, context.clone())
+                                .map_err(|error| error.to_string())?
+                        }
+                    }
                 };
                 if acquired.lineage != lineage {
                     return Err("local package root changed during acquisition".into());

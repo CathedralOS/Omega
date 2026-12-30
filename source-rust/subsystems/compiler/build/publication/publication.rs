@@ -142,15 +142,22 @@ fn publish_executable(
         intent,
         name,
     } = product;
-    let publication = PreparedExecutablePublication::new(artifact)?;
+    let (publication_result, (dir_result, symbol_map)) = worker_budget::join(
+        || PreparedExecutablePublication::new(artifact),
+        || {
+            let dir_result = std::fs::create_dir_all(build_dir).map_err(|error| {
+                format!(
+                    "failed to create output directory {}: {error}",
+                    build_dir.display()
+                )
+            });
+            let symbol_map = artifact.machine_symbol_map_tsv();
+            (dir_result, symbol_map)
+        },
+    );
+    let publication = publication_result?;
     let output = artifact.image().output();
-
-    std::fs::create_dir_all(build_dir).map_err(|error| {
-        format!(
-            "failed to create output directory {}: {error}",
-            build_dir.display()
-        )
-    })?;
+    dir_result?;
 
     let macho_platform = artifact
         .object()
@@ -173,7 +180,6 @@ fn publish_executable(
         return Err("Apple app v1 output only allows its executable and plist; companion components require a separate package".into());
     }
     let mut component_receipts = Vec::new();
-    let symbol_map = artifact.machine_symbol_map_tsv();
     let output_path = if let Some(package_platform) = package_platform {
         let application_name = name.ok_or_else(|| {
             "Apple application package publication requires the retained authored application name"

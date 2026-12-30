@@ -38,6 +38,7 @@ terminal-check-tables = { path = "../../../representations/lowered-program" }
 terminal-codec = { path = "../../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
 
 [dev-dependencies]
 syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees" }
