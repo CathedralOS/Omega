@@ -369,6 +369,7 @@ mod refusal_tests {
         );
         let align_err = scope
             .structural_read(
+                Version::Current,
                 PlaceId::new(1).unwrap(),
                 &[semantic_vocabulary::ScalarReadProjection::Alignment],
                 u64_ty,

@@ -512,6 +512,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
             restated.extend_from_slice(&storage.prefix);
             restated.extend(path.iter().copied().map(ScalarReadProjection::from));
             return Ok(ScalarTerm::StructuralRead {
+                version,
                 root: storage.root,
                 path: restated,
                 scalar_type,
@@ -544,10 +545,14 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: semantic_vocabulary::PlaceId,
         path: &[ScalarReadProjection],
         scalar_type: semantic_vocabulary::ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err("a restated clause cannot name a prior invocation's storage snapshot");
+        }
         // Selectors are already renamed; the checker reads the storage at the call or arrival.
         if matches!(path.last(), Some(ScalarReadProjection::Alignment))
             && !self.place(root)?.same_location_view
@@ -556,6 +561,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
         }
         let (root, path) = self.read_path(root, path)?;
         Ok(ScalarTerm::StructuralRead {
+            version,
             root,
             path,
             scalar_type,
@@ -721,6 +727,7 @@ mod tests {
         let guard = |root, path: Vec<ScalarReadProjection>, selector| {
             Proposition::Equal(
                 ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: PlaceId::new(root).unwrap(),
                     path,
                     scalar_type: integer_type,
@@ -763,6 +770,7 @@ mod tests {
         let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), integer_type);
         let index = |id| ScalarReadProjection::Index(Box::new(value(id)));
         let read = |root, path: Vec<ScalarReadProjection>| ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root: PlaceId::new(root).unwrap(),
             path,
             scalar_type: integer_type,

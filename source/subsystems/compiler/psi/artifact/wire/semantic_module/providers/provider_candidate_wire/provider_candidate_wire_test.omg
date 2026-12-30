@@ -45,7 +45,7 @@ public machine test_provider_candidate_record_and_markers()
     let after_record: |provider_candidate_wire|::WireCursor = |provider_candidate_wire|::encode_provider_candidate_record(@mutable buffer[..], record);
     assert_true(after_record.code == |provider_candidate_wire|::OK);
     assert_true(after_record.offset == 68u64);
-    assert_true(|provider_candidate_wire|::FORMAT_MARKER == 332u16 && buffer[0] == 76u8 && buffer[1] == 1u8);
+    assert_true(|provider_candidate_wire|::FORMAT_MARKER == 333u16 && buffer[0] == 77u8 && buffer[1] == 1u8);
 
     let provider_candidate_record_decoding: |provider_candidate_wire|::DecodedCandidateRecord = |provider_candidate_wire|::decode_provider_candidate_record(@buffer[..]);
     assert_true(provider_candidate_record_decoding.code == |provider_candidate_wire|::OK);

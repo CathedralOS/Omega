@@ -1277,6 +1277,7 @@ mod no_normal_result_tests {
         invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::Boolean(false);
         assert!(validate_caller(&module, &caller, &query).is_err());
         invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root: semantic_vocabulary::PlaceId::new(1).unwrap(),
             path: Vec::new(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),

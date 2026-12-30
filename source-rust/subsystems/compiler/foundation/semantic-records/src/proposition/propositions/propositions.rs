@@ -1229,8 +1229,8 @@ impl PropositionContext {
                 ScalarTerm::Value { id, scalar_type } => {
                     self.check_value_type(*id, *scalar_type)?;
                 }
-                ScalarTerm::StructuralRead { root, .. } => {
-                    self.check_place_exists(*root)?;
+                ScalarTerm::StructuralRead { root, version, .. } => {
+                    self.check_field_place(*root, Some(*version))?;
                     term.push_operands_reversed(&mut pending);
                 }
                 crate::scalar_term_predicate_quint_pattern!(root, ..) => {
@@ -1577,6 +1577,7 @@ mod fused_validation_tests {
         // StructuralRead: unknown place AND empty path -> EmptyStructuralReadPath wins.
         let bad_read = Proposition::Equal(
             ScalarTerm::StructuralRead {
+                version: crate::ContentPlaceVersion::Current,
                 root: unknown_place,
                 path: Vec::new(),
                 scalar_type: ScalarType::Integer(i32_ty),

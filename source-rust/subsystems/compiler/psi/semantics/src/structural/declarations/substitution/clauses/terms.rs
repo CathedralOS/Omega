@@ -128,10 +128,11 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                 align_computed_parameter_widths(&mut term);
                 match &term {
                     ScalarTerm::StructuralRead {
+                        version,
                         root,
                         path,
                         scalar_type,
-                    } => bindings.structural_read(*root, path, *scalar_type)?,
+                    } => bindings.structural_read(*version, *root, path, *scalar_type)?,
                     ScalarTerm::DeclarationApplication { .. } => term,
                     _ => bindings.computed(term)?,
                 }

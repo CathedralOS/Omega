@@ -600,6 +600,7 @@ impl Lowering<'_> {
                     root,
                     path,
                     scalar_type,
+                    ..
                 } = term
                 else {
                     return;

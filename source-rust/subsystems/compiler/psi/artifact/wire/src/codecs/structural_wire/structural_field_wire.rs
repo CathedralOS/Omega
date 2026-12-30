@@ -216,6 +216,7 @@ mod reference_path_wire_tests {
         );
         assert_eq!(reader.remaining(), 0);
         let term = ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path: path.into_iter().map(ScalarReadProjection::from).collect(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),

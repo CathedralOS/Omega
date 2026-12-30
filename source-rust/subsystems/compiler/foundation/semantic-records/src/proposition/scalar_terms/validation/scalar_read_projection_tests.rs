@@ -19,6 +19,7 @@ fn predicate_reference_step_becomes_one_explicit_scalar_read_step() {
 #[test]
 fn scalar_read_rejects_the_duplicate_static_reference_spelling() {
     let term = ScalarTerm::StructuralRead {
+        version: crate::ContentPlaceVersion::Current,
         root: PlaceId::new(1).unwrap(),
         path: vec![ScalarReadProjection::Static(
             CanonicalStructuralPathSegment::Referent,

@@ -74,6 +74,7 @@ fn cloning_mathematical_terms_and_indexed_reads_preserves_nested_operands() {
         let mut index = literal(5);
         for _ in 0..DEPTH {
             index = ScalarTerm::StructuralRead {
+                version: semantic_vocabulary::ContentPlaceVersion::Entry,
                 root,
                 path: vec![
                     ScalarReadProjection::Index(Box::new(literal(2))),
@@ -103,6 +104,7 @@ fn cloning_mathematical_terms_and_indexed_reads_preserves_nested_operands() {
             let mut read = std::mem::replace(read.as_mut(), literal(0));
             for _ in 0..DEPTH {
                 let ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Entry,
                     root: place,
                     path,
                     scalar_type,
@@ -180,6 +182,7 @@ fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
             let mut index = literal(seed);
             for _ in 0..DEPTH {
                 index = ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root,
                     path: vec![
                         ScalarReadProjection::Referent,
@@ -217,6 +220,7 @@ fn deep_integer_math_terms_compare_order_and_hash_on_one_megabyte_stack() {
             let mut index = literal(seed);
             for _ in 0..DEPTH {
                 index = ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root,
                     path: vec![ScalarReadProjection::Index(Box::new(index))],
                     scalar_type: ScalarType::Integer(integer()),

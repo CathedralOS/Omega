@@ -475,7 +475,7 @@ dirty_tables! {
     21 pow2_literal_eqs pow2_literal_eqs_mut: FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>;
     22 math_terms math_terms_mut: FlatIndexMap<MathTermKey, u32>;
     23 scalar_integer_terms scalar_integer_terms_mut: FlatIndexMap<ScalarTerm, u32>;
-    24 indexed_reads indexed_reads_mut: FlatIndexMap<(semantic_vocabulary::PlaceId, ScalarType, Vec<IndexedReadStep>), u32>;
+    24 indexed_reads indexed_reads_mut: FlatIndexMap<(semantic_vocabulary::ContentPlaceVersion, semantic_vocabulary::PlaceId, ScalarType, Vec<IndexedReadStep>), u32>;
     25 integer_operations integer_operations_mut: FlatIndexMap<IntegerOperation, u32>;
     26 integer_operation_by_decl integer_operation_by_decl_mut: FlatIndexMap<u32, IntegerOperation>;
     27 carrier_bounds carrier_bounds_mut: FlatIndexMap<(ScalarTerm, bool), u32>;

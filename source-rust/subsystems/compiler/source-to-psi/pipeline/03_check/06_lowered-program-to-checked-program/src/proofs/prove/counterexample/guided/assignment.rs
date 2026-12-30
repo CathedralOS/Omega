@@ -712,6 +712,7 @@ impl Prover<'_> {
                 // Resolved structural read binding (`Value(id) == StructuralRead { .. }`).
                 for (val_side, read_side) in [(left, right), (right, left)] {
                     if let ScalarTerm::StructuralRead {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root,
                         path,
                         scalar_type,
@@ -1029,6 +1030,7 @@ impl Prover<'_> {
             _ => return None,
         };
         let ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
             scalar_type,

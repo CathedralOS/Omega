@@ -1019,6 +1019,7 @@ fn scalar_cow<'a>(
     }
     match original {
         ScalarTerm::StructuralRead {
+            version,
             root,
             path,
             scalar_type,
@@ -1046,6 +1047,7 @@ fn scalar_cow<'a>(
             }
             if let Some(path) = owned_path {
                 Ok(Cow::Owned(ScalarTerm::StructuralRead {
+                    version: *version,
                     root: *root,
                     path,
                     scalar_type: *scalar_type,

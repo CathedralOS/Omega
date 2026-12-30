@@ -64,10 +64,10 @@ mod proof_only_contract_identity;
 
 #[path = "storage/captured_array_cells.rs"]
 mod captured_array_cells;
-#[path = "storage/indexed_entry.rs"]
-mod indexed_entry;
 #[path = "storage/evaluated_array_lengths.rs"]
 mod evaluated_array_lengths;
+#[path = "storage/indexed_entry.rs"]
+mod indexed_entry;
 #[path = "storage/indexed_slice_reads.rs"]
 mod indexed_slice_reads;
 #[path = "storage/placed_stable_transfers.rs"]

@@ -544,10 +544,17 @@ impl crate::Bindings for Held<'_, '_> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
+                "a data predicate has no invocation-entry contents",
+            )));
+        }
         let actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
@@ -583,10 +590,17 @@ impl crate::Bindings for Held<'_, '_> {
 
     fn structural_read_alternatives(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
+                "a data predicate has no invocation-entry contents",
+            )));
+        }
         let actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
@@ -725,10 +739,14 @@ impl crate::Bindings for Named<'_> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err(self.foreign("a data predicate has no invocation-entry contents"));
+        }
         let mut prefix = Vec::with_capacity(path.len());
         for step in path {
             match step {
@@ -745,6 +763,7 @@ impl crate::Bindings for Named<'_> {
         }
         self.beneath(root, &prefix)?;
         Ok(ScalarTerm::StructuralRead {
+            version,
             root,
             path: path.to_vec(),
             scalar_type: value_type,
@@ -865,6 +884,7 @@ impl crate::Bindings for Observed<'_, '_> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
@@ -875,13 +895,7 @@ impl crate::Bindings for Observed<'_, '_> {
                 "a scalar read provides no non-fixed structural projection premise",
             ));
         };
-        crate::Bindings::field(
-            self,
-            semantic_vocabulary::ContentPlaceVersion::Current,
-            root,
-            &fixed,
-            value_type,
-        )
+        crate::Bindings::field(self, version, root, &fixed, value_type)
     }
 
     fn extent(

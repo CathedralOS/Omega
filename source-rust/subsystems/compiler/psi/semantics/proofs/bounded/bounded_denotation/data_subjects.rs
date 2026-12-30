@@ -334,6 +334,7 @@ impl Denotation {
         term: &ScalarTerm,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
             scalar_type,

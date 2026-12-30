@@ -1892,6 +1892,7 @@ mod dominance_row_index_tests {
                     ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 ),
                 ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: semantic_vocabulary::PlaceId::new(1).unwrap(),
                     path: Vec::new(),
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),

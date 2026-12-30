@@ -584,6 +584,7 @@ fn validate_terms_in_place(
             root,
             path,
             scalar_type,
+            ..
         } = term
         {
             let Some(root) = root_type(*root) else {

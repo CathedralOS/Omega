@@ -1364,6 +1364,7 @@ mod tests {
             ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, ScalarReadProjection,
         };
         let read = ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Entry,
             root: PlaceId::new(2).unwrap(),
             path: vec![
                 ScalarReadProjection::Referent,

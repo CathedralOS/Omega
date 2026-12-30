@@ -62,12 +62,13 @@ impl From<bool> for CaseAnswer {
 /// selector has a concrete position in the receiving scope.
 pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
     bindings: &mut B,
+    version: ContentPlaceVersion,
     root: PlaceId,
     path: &[ScalarReadProjection],
     value_type: ScalarType,
 ) -> Result<ScalarTerm, B::Error> {
     if path.is_empty() {
-        return bindings.field(ContentPlaceVersion::Current, root, &[], value_type);
+        return bindings.field(version, root, &[], value_type);
     }
     let mut fixed = Vec::with_capacity(path.len());
     for step in path {
@@ -76,9 +77,7 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
             ScalarReadProjection::Static(step) => *step,
             ScalarReadProjection::Index(index) => {
                 let (_, literal) = index.integer_value().ok_or_else(|| {
-                    B::Error::from(
-                        "indexed clause needs a current observation of its selected storage",
-                    )
+                    B::Error::from("indexed clause needs an observation of its selected storage")
                 })?;
                 let index = match literal {
                     semantic_vocabulary::IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
@@ -99,7 +98,7 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
         };
         fixed.push(segment);
     }
-    bindings.field(ContentPlaceVersion::Current, root, &fixed, value_type)
+    bindings.field(version, root, &fixed, value_type)
 }
 
 /// What each name of a clause stands for where the clause is used. A clause
@@ -167,11 +166,12 @@ pub trait ClauseBindings {
     /// selector is concrete, the ordinary field observation owns the read.
     fn structural_read(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        bind_fixed_read(self, root, path, value_type)
+        bind_fixed_read(self, version, root, path, value_type)
     }
 
     /// A conservative set of values this same scalar cell may hold. Goal
@@ -193,11 +193,12 @@ pub trait ClauseBindings {
     /// substitution, never for ordinary substitution or knowledge publication.
     fn structural_read_alternatives(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, Self::Error> {
-        self.structural_read(root, path, value_type)
+        self.structural_read(version, root, path, value_type)
             .map(|value| vec![value])
     }
 
@@ -404,20 +405,19 @@ pub fn substitute_callback_ensures(
                     }
                 });
             }
-            if version != ContentPlaceVersion::Current
-                || matches!(scalar_type, ScalarType::Callable(_))
-            {
-                return Err("indexed callback field requires a current scalar observation");
+            if matches!(scalar_type, ScalarType::Callable(_)) {
+                return Err("callback relation cannot observe a callable field");
             }
             let path = path
                 .iter()
                 .copied()
                 .map(ScalarReadProjection::from)
                 .collect::<Vec<_>>();
-            self.structural_read(root, &path, scalar_type)
+            self.structural_read(version, root, &path, scalar_type)
         }
         fn structural_read(
             &mut self,
+            version: ContentPlaceVersion,
             root: PlaceId,
             path: &[ScalarReadProjection],
             ty: ScalarType,
@@ -429,6 +429,7 @@ pub fn substitute_callback_ensures(
             let mut combined = actual.path.clone();
             combined.extend_from_slice(path);
             Ok(ScalarTerm::StructuralRead {
+                version,
                 root: actual.root,
                 path: combined,
                 scalar_type: ty,

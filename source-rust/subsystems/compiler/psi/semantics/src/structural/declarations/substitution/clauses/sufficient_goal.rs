@@ -150,7 +150,12 @@ enum GoalObservation {
         Vec<CanonicalStructuralPathSegment>,
         ScalarType,
     ),
-    StructuralRead(PlaceId, Vec<ScalarReadProjection>, ScalarType),
+    StructuralRead(
+        ContentPlaceVersion,
+        PlaceId,
+        Vec<ScalarReadProjection>,
+        ScalarType,
+    ),
 }
 
 struct GoalAlternatives<'a, B: ?Sized> {
@@ -239,11 +244,13 @@ impl<B: ClauseBindings + ?Sized> ClauseBindings for GoalAlternatives<'_, B> {
 
     fn structural_read(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, B::Error> {
-        if let Some((GoalObservation::StructuralRead(sr, sp, st), values)) = &self.observation
+        if let Some((GoalObservation::StructuralRead(sv, sr, sp, st), values)) = &self.observation
+            && *sv == version
             && *sr == root
             && *st == value_type
             && sp.as_slice() == path
@@ -252,9 +259,9 @@ impl<B: ClauseBindings + ?Sized> ClauseBindings for GoalAlternatives<'_, B> {
         }
         let values = self
             .bindings
-            .structural_read_alternatives(root, path, value_type)?;
+            .structural_read_alternatives(version, root, path, value_type)?;
         self.select(
-            || GoalObservation::StructuralRead(root, path.to_vec(), value_type),
+            || GoalObservation::StructuralRead(version, root, path.to_vec(), value_type),
             value_type,
             values,
         )

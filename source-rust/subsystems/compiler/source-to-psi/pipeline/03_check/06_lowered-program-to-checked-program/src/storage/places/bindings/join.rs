@@ -377,6 +377,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
@@ -387,7 +388,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
         )
         .is_some()
         {
-            self.inputs.structural_read(root, path, value_type)
+            self.inputs.structural_read(version, root, path, value_type)
         } else {
             if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
                 path.split_last()
@@ -404,13 +405,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 );
             }
             if let Some(fixed) = super::fixed_read_segments(path) {
-                return crate::Bindings::field(
-                    self,
-                    semantic_vocabulary::ContentPlaceVersion::Current,
-                    root,
-                    &fixed,
-                    value_type,
-                );
+                return crate::Bindings::field(self, version, root, &fixed, value_type);
             }
             // A cell of this machine's shared input that no fixed
             // position names keeps its entry contents at every arrival,
@@ -627,6 +622,7 @@ mod tests {
 
         let fixed_read = crate::Bindings::structural_read(
             &mut at_join,
+            ContentPlaceVersion::Current,
             root,
             &[semantic_vocabulary::ScalarReadProjection::Static(path[0])],
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
@@ -649,6 +645,7 @@ mod tests {
             )));
         let non_fixed = crate::Bindings::structural_read(
             &mut at_join,
+            ContentPlaceVersion::Current,
             root,
             &[runtime_index],
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),

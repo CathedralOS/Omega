@@ -163,7 +163,8 @@ fn clone_scalar_term_bounded(term: &ScalarTerm, depth: u8) -> ScalarTerm {
                     },
                 ScalarTerm::Boolean(value) => ScalarTerm::Boolean(*value),
                 ScalarTerm::IeeeFloatLiteral(value) => ScalarTerm::IeeeFloatLiteral(*value),
-                ScalarTerm::StructuralRead { root, path, scalar_type } => ScalarTerm::StructuralRead {
+                ScalarTerm::StructuralRead { version, root, path, scalar_type } => ScalarTerm::StructuralRead {
+                    version: *version,
                     root: *root,
                     path: path.iter().map(|segment| match segment {
                         ScalarReadProjection::Index(index) => {
@@ -277,7 +278,8 @@ impl ScalarTerm {
                         },
                     Self::Boolean(value) => Self::Boolean(*value),
                     Self::IeeeFloatLiteral(value) => Self::IeeeFloatLiteral(*value),
-                    Self::StructuralRead { root, path, scalar_type } => Self::StructuralRead {
+                    Self::StructuralRead { version, root, path, scalar_type } => Self::StructuralRead {
+                        version: *version,
                         root: *root,
                         path: path.iter().map(|segment| match segment {
                             ScalarReadProjection::Index(_) => ScalarReadProjection::Index(take_operand(copies)),

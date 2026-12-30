@@ -1260,7 +1260,17 @@ machine write_scalar_term_row(
             }
         },
         tag_result.value == 40u8 -> {
-            write_operand_id(cursor, output_bytes, reader, bytes, "StructuralRead { root: PlaceId(");
+            let version: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match {
+                version.status != |codec|::CODEC_OK -> {
+                    cursor.ok = false;
+                },
+                version.value == 1u8 -> write_operand_id(cursor, output_bytes, reader, bytes, "EntryStructuralRead { root: PlaceId("),
+                version.value == 2u8 -> write_operand_id(cursor, output_bytes, reader, bytes, "StructuralRead { root: PlaceId("),
+                _ -> {
+                    cursor.ok = false;
+                }
+            };
             write_scalar_type_field(cursor, output_bytes, reader, bytes, ", scalar_type: ");
             let seg_count: |wire|::ReadU64Result = match cursor.ok {
                 true -> |wire|::read_bounded_count(reader, bytes, 1u64),

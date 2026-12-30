@@ -372,10 +372,12 @@ machine decode_scalar_term_row(
                     }
                 },
                 row_tag == 40u8 -> {
+                    let version: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
                     let root_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    match root_result.status != |codec|::CODEC_OK {
-                        true -> root_result.status,
-                        false -> {
+                    match {
+                        version.status != |codec|::CODEC_OK -> version.status,
+                        root_result.status != |codec|::CODEC_OK -> root_result.status,
+                        _ -> {
                             let scalar_type: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
                             match record_integer(result, scalar_type) != |codec|::CODEC_OK {
                                 true -> scalar_type.status,

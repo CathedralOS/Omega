@@ -116,6 +116,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
 
     fn structural_read(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,

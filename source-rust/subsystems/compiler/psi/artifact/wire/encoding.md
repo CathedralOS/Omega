@@ -33,14 +33,15 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 332
+### Flat tables in format 333
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 332 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers (extending format 331's flat machine rows
-with explicit widths on every Boolean scalar and single-encoding wire forms).
+Format 333 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. Scalar tag 40 carries the same
+content place version as scalar fields. Its selectors are separate terms,
+each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 331 and older payloads must be
+of otherwise distinct records. Marker 332 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with a `u32` count including the required empty string
@@ -1037,7 +1038,7 @@ A scalar term is a [term table](#term-tables) of scalar rows. Each row is a
 | 37 | IeeeFloatLiteral | IEEE format tag + exact format-width bits |
 | 38 | IeeeFloatField | content place version (`1` Entry, `2` Current) + root place id + counted canonical path segments + IEEE format |
 | 39 | ByteSequencePredicate | predicate `u8` + root place id + counted canonical path segments |
-| 40 | StructuralRead | root place id + scalar type + counted scalar-read projections |
+| 40 | StructuralRead | content place version + root place id + scalar type + counted scalar-read projections |
 | 41 | Application | scalar application id + scalar type |
 | 42 | retired | former EntryBooleanField; rejected (tag 34 carries content place version) |
 | 43 | retired | former EntryIntegerField; rejected (tag 35 carries content place version) |
@@ -2010,7 +2011,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 332 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINE_INDEX`, `MACHINE_BODIES`, and `MACHINE_CONTRACTS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 333 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINE_INDEX`, `MACHINE_BODIES`, and `MACHINE_CONTRACTS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.

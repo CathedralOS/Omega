@@ -483,6 +483,7 @@ impl Observation {
                 root,
                 path,
                 scalar_type,
+                ..
             } => {
                 use semantic_vocabulary::{IntegerValue, ScalarReadProjection as Read};
                 let mut canonical = Vec::with_capacity(path.len());

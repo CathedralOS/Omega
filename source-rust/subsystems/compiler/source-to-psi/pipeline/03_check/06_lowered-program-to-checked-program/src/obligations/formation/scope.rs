@@ -404,6 +404,7 @@ impl Scope<'_, '_> {
 
     pub(super) fn descriptor_extent(
         &mut self,
+        version: Version,
         index: usize,
         root: Root,
         path: Vec<Segment>,
@@ -433,7 +434,9 @@ impl Scope<'_, '_> {
         // before a completion clause can use it as an index bound.
         let stable = root.access == StructuralAccess::SharedBorrow
             || (root.access == StructuralAccess::Owned && !path.contains(&Segment::Referent));
-        let version = if root.parameter_position.is_some() && (!self.completion || stable) {
+        let version = if root.parameter_position.is_some()
+            && (!self.completion || stable || version == Version::Entry)
+        {
             Version::Entry
         } else {
             Version::Current

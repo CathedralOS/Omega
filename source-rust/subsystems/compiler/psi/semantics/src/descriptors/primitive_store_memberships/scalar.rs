@@ -107,6 +107,7 @@ fn bind_subject(
                         format,
                     } => Some((*root, path.is_empty(), ScalarType::IeeeFloat(*format))),
                     ScalarTerm::StructuralRead {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root,
                         path,
                         scalar_type,

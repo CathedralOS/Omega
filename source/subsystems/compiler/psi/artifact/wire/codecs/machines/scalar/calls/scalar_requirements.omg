@@ -301,11 +301,13 @@ machine term(
                 },
                 index.width == 0 || index.width > 64 || !|scalar|::same_type(index, |scalar|::unsigned_type(index.width)) -> Term::Invalid,
                 _ -> {
+                    let version: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                     let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let element: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
                     mutable path: |homes|::FieldPath;
                     let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
                     match {
+                        version.status != |err|::CODEC_OK || version.value != 2u8 -> Term::Invalid,
                         root.status != |err|::CODEC_OK || element.status != |err|::CODEC_OK || status != |err|::CODEC_OK -> Term::Invalid,
                         !|scalar|::same_type(scalar_type, |scalar|::admitted_type(element.value)) -> Term::Invalid,
                         _ -> array_field(locals, formals, field_end, |homes|::local_id(locals, root.value), @mutable path, scalar_type, id.value, index.width)

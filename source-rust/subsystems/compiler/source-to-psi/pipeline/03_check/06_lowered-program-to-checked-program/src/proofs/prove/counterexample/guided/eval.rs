@@ -865,6 +865,7 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
                     if let (
                         ScalarTerm::Value { id, .. },
                         ScalarTerm::StructuralRead {
+                            version: semantic_vocabulary::ContentPlaceVersion::Current,
                             root,
                             path,
                             scalar_type,

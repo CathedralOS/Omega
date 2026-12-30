@@ -706,11 +706,13 @@ impl ClauseBindings for Subjects<'_> {
     }
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         Ok(ScalarTerm::StructuralRead {
+            version,
             root: self.sum(root)?,
             path: path.to_vec(),
             scalar_type,

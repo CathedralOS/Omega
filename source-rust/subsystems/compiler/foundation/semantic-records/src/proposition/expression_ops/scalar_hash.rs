@@ -33,10 +33,12 @@ fn hash_scalar_term_bounded<H: Hasher>(term: &ScalarTerm, state: &mut H, depth: 
             scalar_type.hash(state);
         }
         StructuralRead {
+            version,
             root,
             path,
             scalar_type,
         } => {
+            version.hash(state);
             root.hash(state);
             path.len().hash(state);
             scalar_type.hash(state);
@@ -324,10 +326,12 @@ fn hash_scalar_term_iterative<H: Hasher>(root: &ScalarTerm, state: &mut H) {
                 scalar_type.hash(state);
             }
             StructuralRead {
+                version,
                 root,
                 path,
                 scalar_type,
             } => {
+                version.hash(state);
                 root.hash(state);
                 path.len().hash(state);
                 scalar_type.hash(state);

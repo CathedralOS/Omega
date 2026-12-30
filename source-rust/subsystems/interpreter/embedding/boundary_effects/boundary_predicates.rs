@@ -406,10 +406,18 @@ impl ArgumentObservations<'_, '_, '_> {
         }
         let observed = match term {
             ScalarTerm::StructuralRead {
+                version,
                 root,
                 path,
                 scalar_type,
             } => {
+                // At completion only a shared input is still its entry image.
+                // A result has no entry image, even when it reuses input storage.
+                if *version == semantic_vocabulary::ContentPlaceVersion::Entry
+                    && self.observed_argument(*root)?.is_none()
+                {
+                    return Err(malformed());
+                }
                 let mut selected = Vec::with_capacity(path.len());
                 let selectors = match path.as_slice() {
                     [

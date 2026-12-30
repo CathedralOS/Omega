@@ -1724,6 +1724,7 @@ pub(super) fn lower_scalar_term(
                 path.push(ScalarReadProjection::Alignment);
                 return Ok((
                     ScalarTerm::StructuralRead {
+                        version: ContentPlaceVersion::Current,
                         root,
                         path,
                         scalar_type,

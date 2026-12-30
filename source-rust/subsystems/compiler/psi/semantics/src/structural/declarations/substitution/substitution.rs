@@ -819,10 +819,12 @@ pub(crate) fn substitute_scalar_term_values_with<'input>(
     match term {
         ScalarTerm::Value { id, .. } => substitutions(*id).cloned().unwrap_or_else(|| term.clone()),
         ScalarTerm::StructuralRead {
+            version,
             root,
             path,
             scalar_type,
         } => ScalarTerm::StructuralRead {
+            version: *version,
             root: *root,
             path: path
                 .iter()

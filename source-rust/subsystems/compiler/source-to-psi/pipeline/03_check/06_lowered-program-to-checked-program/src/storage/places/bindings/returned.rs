@@ -348,10 +348,21 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
     }
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
+        if version == semantic_vocabulary::ContentPlaceVersion::Entry {
+            if self.result_place(root).is_some() {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "a result has no invocation-entry contents",
+                )));
+            }
+            self.formal_access(root)?;
+            return self.inputs.structural_read(version, root, path, value_type);
+        }
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
         {
@@ -415,7 +426,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             }
             // A loan keeps its location through completion. The input binding
             // accepts the correspondence only if the selected address is stable.
-            return self.inputs.structural_read(root, path, value_type);
+            return self.inputs.structural_read(version, root, path, value_type);
         }
         // The selectors have already been substituted into this activation.
         // Resolve the returned storage or the actual borrowed input at completion.
@@ -424,7 +435,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         } else {
             let access = self.formal_access(root)?;
             if access == StructuralAccess::Owned {
-                return self.inputs.structural_read(root, path, value_type);
+                return self.inputs.structural_read(version, root, path, value_type);
             }
             (
                 self.inputs.input_place(root, &[])?,
@@ -442,7 +453,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, value_type));
         match observed {
             Err(crate::Unbound::Unproved(_)) if shared_input => {
-                self.inputs.structural_read(root, path, value_type)
+                self.inputs.structural_read(version, root, path, value_type)
             }
             other => other,
         }

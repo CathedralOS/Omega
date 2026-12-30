@@ -680,6 +680,7 @@ impl crate::Bindings for AtCall<'_, '_> {
 
     fn structural_read(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
@@ -823,12 +824,13 @@ impl crate::Bindings for AtCall<'_, '_> {
 
     fn structural_read_alternatives(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
         const MAX_FIXED_ARRAY_ALTERNATIVES: u64 = 64;
-        match self.structural_read(root, path, value_type) {
+        match self.structural_read(version, root, path, value_type) {
             Ok(value) => Ok(vec![value]),
             Err(error @ crate::Unbound::Unproved(_)) => {
                 let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
