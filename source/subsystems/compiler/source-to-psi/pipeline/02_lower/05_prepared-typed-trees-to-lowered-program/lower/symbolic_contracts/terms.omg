@@ -1,0 +1,2428 @@
+// Stage 05 general symbolic contract lowering: scalar terms (`ScalarTermNode`)
+// and unbounded mathematical integer terms (`MathTermNode`) lowered directly
+// into `SymbolicPropArena` using iterative `DynamicBuffer` worklists.
+//
+// Zero fixed capacity caps, zero stack-sized scratch arrays, zero non-tail
+// recursion, strict fail-closed on unsupported expressions or non-integer embeds.
+
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as arith;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as reloc;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/float_spelling.omg as float_spell;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
+use lower/symbolic_contracts/scope.omg as sc;
+
+// Result of lowering a scalar contract expression into `SymbolicPropArena`.
+public data ScalarLowerResult [copy] {
+    ok: bool8;
+    error_kind: u8;
+    term_id: u32;
+    type_id: u32;
+}
+
+// Result of lowering an unbounded mathematical integer expression (`Int`/`Nat`/`embed`).
+public data MathLowerResult [copy] {
+    ok: bool8;
+    error_kind: u8;
+    math_id: u32;
+}
+
+// Iterative worklist item for `lower_scalar_term`.
+const SCALAR_WORK_VISIT: u8 = 0u8;
+const SCALAR_WORK_UNARY: u8 = 1u8;
+const SCALAR_WORK_BINARY: u8 = 2u8;
+const SCALAR_WORK_CAST: u8 = 3u8;
+const SCALAR_WORK_CALL_FINISH: u8 = 4u8;
+const SCALAR_WORK_POP_OLD: u8 = 5u8;
+const SCALAR_WORK_INDEX_FINISH: u8 = 6u8;
+
+data ScalarWorkItem [copy] {
+    kind: u8;
+    expr_handle: |reloc|::PageHandle;
+    op_tag: u8;
+    policy: u8;
+    aux_type_id: u32;
+    aux_u32: u32;
+    aux_u64: u64;
+    saved_flag: bool8;
+}
+
+data ScalarEvalSlot [copy] {
+    term_id: u32;
+    type_id: u32;
+}
+
+// Iterative worklist item for `lower_integer_math_term`.
+const MATH_WORK_VISIT: u8 = 0u8;
+const MATH_WORK_BINARY: u8 = 1u8;
+const MATH_WORK_POP_OLD: u8 = 2u8;
+
+data MathWorkItem [copy] {
+    kind: u8;
+    expr_handle: |reloc|::PageHandle;
+    math_op: u8;
+    saved_flag: bool8;
+}
+
+machine scalar_err(
+    error_kind: u8
+) -> ScalarLowerResult
+    reaches none
+{
+    ScalarLowerResult {
+        ok: false,
+        error_kind: error_kind,
+        term_id: |sa|::SYMBOLIC_NONE,
+        type_id: |typed_side|::TYPE_NONE
+    }
+}
+
+machine math_err(
+    error_kind: u8
+) -> MathLowerResult
+    reaches none
+{
+    MathLowerResult {
+        ok: false,
+        error_kind: error_kind,
+        math_id: |sa|::SYMBOLIC_NONE
+    }
+}
+
+// Lower a prepared `ConstValue` into a `ScalarTermNode` inside `arena`.
+public machine intern_const_value_scalar(
+    arena: @mutable |sa|::SymbolicPropArena,
+    pool: @|typed_side|::TypePool,
+    const_val: |prepared_side|::ConstValue,
+    type_id: u32
+) -> ScalarLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScalarLowerResult = match {
+        const_val.kind == |prepared_side|::CONST_BOOL -> {
+            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, const_val.u64_val != 0u64);
+            match term_id != |sa|::SYMBOLIC_NONE {
+                true -> ScalarLowerResult {
+                        ok: true,
+                        error_kind: |sc|::SYM_LOWER_OK,
+                        term_id: term_id,
+                        type_id: |typed_side|::TYPE_BOOL
+                    },
+                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        const_val.kind == |prepared_side|::CONST_UINT -> {
+            let effective_type: u32 = match |sc|::is_any_integer_type(pool, type_id) {
+                true -> type_id,
+                false -> |typed_side|::TYPE_U64
+            };
+            let int_type_id: u32 = |sc|::intern_typed_int_type(arena, pool, effective_type);
+            match int_type_id == |sa|::SYMBOLIC_NONE {
+                true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                false -> {
+                    let term_id: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_type_id, const_val.u64_val, false);
+                    match term_id != |sa|::SYMBOLIC_NONE {
+                        true -> ScalarLowerResult {
+                                ok: true,
+                                error_kind: |sc|::SYM_LOWER_OK,
+                                term_id: term_id,
+                                type_id: effective_type
+                            },
+                        false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                    }
+                }
+            }
+        },
+        const_val.kind == |prepared_side|::CONST_INT -> {
+            let effective_type: u32 = match |sc|::is_any_integer_type(pool, type_id) {
+                true -> type_id,
+                false -> |typed_side|::TYPE_I64
+            };
+            let int_type_id: u32 = |sc|::intern_typed_int_type(arena, pool, effective_type);
+            match int_type_id == |sa|::SYMBOLIC_NONE {
+                true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                false -> {
+                    let is_neg: bool8 = const_val.i64_val < 0i64;
+                    let mag: u64 = match is_neg {
+                        false -> const_val.i64_val as u64,
+                        true ->
+                            match const_val.i64_val == -9223372036854775808i64 {
+                                true -> 9223372036854775808u64,
+                                false -> (0i64 - const_val.i64_val) as u64
+                            }
+                    };
+                    let term_id: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_type_id, mag, is_neg);
+                    match term_id != |sa|::SYMBOLIC_NONE {
+                        true -> ScalarLowerResult {
+                                ok: true,
+                                error_kind: |sc|::SYM_LOWER_OK,
+                                term_id: term_id,
+                                type_id: effective_type
+                            },
+                        false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                    }
+                }
+            }
+        },
+        const_val.kind == |prepared_side|::CONST_INTEGER128 -> {
+            let effective_type: u32 = match |sc|::is_any_integer_type(pool, type_id) {
+                true -> type_id,
+                false -> |typed_side|::TYPE_I64
+            };
+            let int_type_id: u32 = |sc|::intern_typed_int_type(arena, pool, effective_type);
+            match int_type_id == |sa|::SYMBOLIC_NONE {
+                true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                false -> {
+                    let is_neg: bool8 = const_val.i64_val < 0i64;
+                    let hi_limb: u64 = match is_neg {
+                        false -> const_val.i64_val as u64,
+                        true ->
+                            match const_val.i64_val == -9223372036854775808i64 {
+                                true -> 9223372036854775808u64,
+                                false -> (0i64 - const_val.i64_val) as u64
+                            }
+                    };
+                    match hi_limb == 0u64 {
+                        true -> {
+                            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_type_id, const_val.u64_val, is_neg);
+                            match term_id != |sa|::SYMBOLIC_NONE {
+                                true -> ScalarLowerResult {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        term_id: term_id,
+                                        type_id: effective_type
+                                    },
+                                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                            }
+                        },
+                        false -> {
+                            let limbs: [u64; 2] = [const_val.u64_val, hi_limb];
+                            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(arena, int_type_id, is_neg, @limbs[..]);
+                            match term_id != |sa|::SYMBOLIC_NONE {
+                                true -> ScalarLowerResult {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        term_id: term_id,
+                                        type_id: effective_type
+                                    },
+                                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        const_val.kind == |prepared_side|::CONST_FLOAT -> {
+            let format: u8 = match |sc|::float_format_for_type(pool, type_id) {
+                0u8 -> |scalar_desc|::IEEE_FMT_BINARY64,
+                known -> known
+            };
+            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(arena, format, const_val.u64_val);
+            match term_id != |sa|::SYMBOLIC_NONE {
+                true -> ScalarLowerResult {
+                        ok: true,
+                        error_kind: |sc|::SYM_LOWER_OK,
+                        term_id: term_id,
+                        type_id: type_id
+                    },
+                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        _ -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+    };
+    outcome
+}
+
+// Lower a resolved place into a `ScalarTermNode` (`VALUE`, `BOOLEAN_FIELD`,
+// `INTEGER_FIELD`, `IEEE_FLOAT_FIELD`, or `VIEW_EXTENT`).
+public machine lower_resolved_place_scalar(
+    arena: @mutable |sa|::SymbolicPropArena,
+    pool: @|typed_side|::TypePool,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    resolved_place: |sc|::ResolvedContractPlace
+) -> ScalarLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScalarLowerResult = match !resolved_place.ok {
+        true -> scalar_err(resolved_place.error_kind),
+        false -> {
+            _ = |sc|::record_prop_input_value(scratch, (resolved_place.root_place & 4294967295u64) as u32);
+            let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
+            let segs_ok: bool8 = resolved_place.path_start <= segs_all.length && resolved_place.path_len <= segs_all.length - resolved_place.path_start;
+            match !segs_ok {
+                true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                false -> {
+                    let path_slice: @[|sa|::PathSegmentRow] = @segs_all[resolved_place.path_start..(resolved_place.path_start + resolved_place.path_len)];
+                    let value_type: u32 = |sc|::unwrap_reference_and_policy(pool, resolved_place.raw_type_id);
+                    match {
+                        resolved_place.has_extent -> {
+                            let int_type_id: u32 = |sc|::intern_typed_int_type(arena, pool, |typed_side|::TYPE_U64);
+                            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                arena,
+                                |st|::SCALAR_KIND_VIEW_EXTENT,
+                                0u8,
+                                0u8,
+                                resolved_place.root_place,
+                                int_type_id,
+                                path_slice
+                            );
+                            match term_id != |sa|::SYMBOLIC_NONE {
+                                true -> ScalarLowerResult {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        term_id: term_id,
+                                        type_id: |typed_side|::TYPE_U64
+                                    },
+                                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                            }
+                        },
+                        resolved_place.is_bare_value -> {
+                            let scalar_type_id: u32 = |sc|::intern_typed_scalar_type(arena, pool, value_type);
+                            match scalar_type_id == |sa|::SYMBOLIC_NONE {
+                                true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                                false -> {
+                                    let term_id: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, resolved_place.bare_value_id, scalar_type_id);
+                                    match term_id != |sa|::SYMBOLIC_NONE {
+                                        true -> ScalarLowerResult {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                term_id: term_id,
+                                                type_id: value_type
+                                            },
+                                        false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    }
+                                }
+                            }
+                        },
+                        |sc|::is_bool_type(pool, value_type) -> {
+                            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                arena,
+                                |st|::SCALAR_KIND_BOOLEAN_FIELD,
+                                resolved_place.version,
+                                0u8,
+                                resolved_place.root_place,
+                                0u32,
+                                path_slice
+                            );
+                            match term_id != |sa|::SYMBOLIC_NONE {
+                                true -> ScalarLowerResult {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        term_id: term_id,
+                                        type_id: |typed_side|::TYPE_BOOL
+                                    },
+                                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                            }
+                        },
+                        |sc|::is_any_integer_type(pool, value_type) -> {
+                            let int_type_id: u32 = |sc|::intern_typed_int_type(arena, pool, value_type);
+                            let term_id: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                arena,
+                                |st|::SCALAR_KIND_INTEGER_FIELD,
+                                resolved_place.version,
+                                0u8,
+                                resolved_place.root_place,
+                                int_type_id,
+                                path_slice
+                            );
+                            match term_id != |sa|::SYMBOLIC_NONE {
+                                true -> ScalarLowerResult {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        term_id: term_id,
+                                        type_id: value_type
+                                    },
+                                false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                            }
+                        },
+                        |sc|::is_float_type(pool, value_type) -> {
+                            let format: u8 = |sc|::float_format_for_type(pool, value_type);
+                            match path_slice.length == 0u64 {
+                                true -> {
+                                    // Bare float parameter under `old(...)`: intern as scalar value on entry place.
+                                    let scalar_type_id: u32 = |sc|::intern_typed_scalar_type(arena, pool, value_type);
+                                    let term_id: u32 = |sa|::symbolic_arena_intern_scalar_value(
+                                        arena,
+                                        (resolved_place.root_place & 4294967295u64) as u32,
+                                        scalar_type_id
+                                    );
+                                    match term_id != |sa|::SYMBOLIC_NONE {
+                                        true -> ScalarLowerResult {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                term_id: term_id,
+                                                type_id: value_type
+                                            },
+                                        false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    }
+                                },
+                                false -> {
+                                    let term_id: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                        arena,
+                                        |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
+                                        resolved_place.version,
+                                        format,
+                                        resolved_place.root_place,
+                                        0u32,
+                                        path_slice
+                                    );
+                                    match term_id != |sa|::SYMBOLIC_NONE {
+                                        true -> ScalarLowerResult {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                term_id: term_id,
+                                                type_id: value_type
+                                            },
+                                        false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Map a written binary operator + arithmetic policy to `SCALAR_KIND_*`.
+machine scalar_binary_kind(
+    operator: |exprs|::BinaryOperator,
+    policy: u8,
+    is_bool_operands: bool8
+) -> u8
+    reaches none
+{
+    let is_wrap: bool8 = policy == |arith|::ARITH_WRAPPING;
+    let is_sat: bool8 = policy == |arith|::ARITH_SATURATING;
+    let outcome: u8 = match operator {
+        |exprs|::BinaryOperator::Add ->
+            match {
+                is_wrap -> |st|::SCALAR_KIND_WRAPPING_ADD,
+                is_sat -> |st|::SCALAR_KIND_SATURATING_ADD,
+                _ -> |st|::SCALAR_KIND_EXACT_ADD
+            },
+        |exprs|::BinaryOperator::Subtract ->
+            match {
+                is_wrap -> |st|::SCALAR_KIND_WRAPPING_SUBTRACT,
+                is_sat -> |st|::SCALAR_KIND_SATURATING_SUBTRACT,
+                _ -> |st|::SCALAR_KIND_EXACT_SUBTRACT
+            },
+        |exprs|::BinaryOperator::Multiply ->
+            match {
+                is_wrap -> |st|::SCALAR_KIND_WRAPPING_MULTIPLY,
+                is_sat -> |st|::SCALAR_KIND_SATURATING_MULTIPLY,
+                _ -> |st|::SCALAR_KIND_EXACT_MULTIPLY
+            },
+        |exprs|::BinaryOperator::Divide ->
+            match {
+                is_wrap -> |st|::SCALAR_KIND_WRAPPING_DIVIDE,
+                is_sat -> |st|::SCALAR_KIND_SATURATING_DIVIDE,
+                _ -> |st|::SCALAR_KIND_EXACT_DIVIDE
+            },
+        |exprs|::BinaryOperator::Modulo ->
+            match {
+                is_wrap -> |st|::SCALAR_KIND_WRAPPING_REMAINDER,
+                is_sat -> |st|::SCALAR_KIND_SATURATING_REMAINDER,
+                _ -> |st|::SCALAR_KIND_EXACT_REMAINDER
+            },
+        |exprs|::BinaryOperator::BitwiseAnd -> |st|::SCALAR_KIND_INTEGER_BITWISE_AND,
+        |exprs|::BinaryOperator::BitwiseOr -> |st|::SCALAR_KIND_INTEGER_BITWISE_OR,
+        |exprs|::BinaryOperator::BitwiseXor -> |st|::SCALAR_KIND_INTEGER_BITWISE_XOR,
+        |exprs|::BinaryOperator::ShiftLeft ->
+            match is_wrap {
+                true -> |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT,
+                false -> |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+            },
+        |exprs|::BinaryOperator::ShiftRight ->
+            match is_wrap {
+                true -> |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT,
+                false -> |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+            },
+        |exprs|::BinaryOperator::Equal ->
+            match is_bool_operands {
+                true -> |st|::SCALAR_KIND_BOOLEAN_EQUAL,
+                false -> |st|::SCALAR_KIND_INTEGER_EQUAL
+            },
+        |exprs|::BinaryOperator::NotEqual -> 250u8,
+        |exprs|::BinaryOperator::Less -> |st|::SCALAR_KIND_INTEGER_LESS_THAN,
+        |exprs|::BinaryOperator::LessOrEqual -> |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL,
+        |exprs|::BinaryOperator::Greater -> 251u8,
+        |exprs|::BinaryOperator::GreaterOrEqual -> 252u8,
+        |exprs|::BinaryOperator::And -> 255u8,
+        |exprs|::BinaryOperator::Or -> 255u8
+    };
+    outcome
+}
+
+machine is_shift_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+        || kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+}
+
+// Lower any scalar contract expression iteratively into `arena`.
+public machine lower_scalar_term(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    expr_handle: |reloc|::PageHandle
+) -> ScalarLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScalarLowerResult = match |dynamic_buffer|::allocate::<ScalarWorkItem>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+            match |dynamic_buffer|::allocate::<ScalarEvalSlot>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ScalarWorkItem>(move work_init);
+                    scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_init } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<ScalarWorkItem> = move work_init;
+                    mutable eval_stack: |dynamic_buffer|::DynamicBuffer<ScalarEvalSlot> = move vals_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                        @mutable work_stack,
+                        ScalarWorkItem {
+                            kind: SCALAR_WORK_VISIT,
+                            expr_handle: expr_handle,
+                            op_tag: 0u8,
+                            policy: 0u8,
+                            aux_type_id: 0u32,
+                            aux_u32: 0u32,
+                            aux_u64: 0u64,
+                            saved_flag: false
+                        }
+                    );
+                    let fuel: u64 = (tables.expressions.count *| 8u64) +| 64u64;
+                    let lowered: ScalarLowerResult = match pushed {
+                        false -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                        true -> run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, @mutable work_stack, @mutable eval_stack, fuel)
+                    };
+                    |dynamic_buffer|::release::<ScalarEvalSlot>(move eval_stack);
+                    |dynamic_buffer|::release::<ScalarWorkItem>(move work_stack);
+                    lowered
+                }
+            }
+    };
+    outcome
+
+    machine push_args_reverse(
+        tables: @|trees|::SyntaxTreeTables,
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<ScalarWorkItem>,
+        args_span: |reloc|::PageHandleSpan,
+        remaining: u32
+    ) -> bool8
+        requires remaining <= args_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let handle_index: u64 = ((args_span.start.arena_index as u64) -| 1u64) +| ((remaining - 1u32) as u64);
+                match args_span.start.arena_index == 0u32 || handle_index >= tables.expressions.expression_handles.length {
+                    true -> false,
+                    false -> {
+                        let arg_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, handle_index);
+                        let ok: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                            work_stack,
+                            ScalarWorkItem {
+                                kind: SCALAR_WORK_VISIT,
+                                expr_handle: arg_handle,
+                                op_tag: 0u8,
+                                policy: 0u8,
+                                aux_type_id: 0u32,
+                                aux_u32: 0u32,
+                                aux_u64: 0u64,
+                                saved_flag: false
+                            }
+                        );
+                        match ok {
+                            false -> false,
+                            true -> push_args_reverse(tables, work_stack, args_span, remaining - 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_eval_args(
+        eval_stack: @[ScalarEvalSlot],
+        start_index: u64,
+        count: u64,
+        offset: u64,
+        out_handles: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= count && start_index <= eval_stack.length && count <= eval_stack.length - start_index
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u32>(out_handles, eval_stack[start_index + offset].term_id) {
+                    false -> false,
+                    true -> collect_eval_args(eval_stack, start_index, count, offset + 1u64, out_handles)
+                }
+        };
+        outcome
+    }
+
+    machine run_scalar_worklist(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @mutable |sc|::ClauseScope,
+        scratch: @mutable |sc|::SymbolicContractScratch,
+        arena: @mutable |sa|::SymbolicPropArena,
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<ScalarWorkItem>,
+        eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<ScalarEvalSlot>,
+        fuel: u64
+    ) -> ScalarLowerResult
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = work_stack.length;
+        let outcome: ScalarLowerResult = match {
+            pending == 0u64 -> {
+                let vals: @[ScalarEvalSlot] = |dynamic_buffer|::as_slice::<ScalarEvalSlot>(@$eval_stack);
+                match vals.length == 1u64 {
+                    true -> ScalarLowerResult {
+                            ok: true,
+                            error_kind: |sc|::SYM_LOWER_OK,
+                            term_id: vals[0u64].term_id,
+                            type_id: vals[0u64].type_id
+                        },
+                    false -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE)
+                }
+            },
+            fuel == 0u64 -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+            _ -> {
+                let work_slice: @[ScalarWorkItem] = |dynamic_buffer|::as_slice::<ScalarWorkItem>(@$work_stack);
+                let item: ScalarWorkItem = work_slice[pending - 1u64];
+                |dynamic_buffer|::truncate::<ScalarWorkItem>(work_stack, pending - 1u64);
+                match {
+                    item.kind == SCALAR_WORK_POP_OLD -> {
+                        scope.in_old_version = item.saved_flag;
+                        run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                    },
+                    item.kind == SCALAR_WORK_UNARY -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen == 0u64 {
+                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let vals: @[ScalarEvalSlot] = |dynamic_buffer|::as_slice::<ScalarEvalSlot>(@$eval_stack);
+                                let operand: ScalarEvalSlot = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<ScalarEvalSlot>(eval_stack, vlen - 1u64);
+                                let term_id: u32 = match item.op_tag == |st|::SCALAR_KIND_BOOLEAN_NOT {
+                                    true -> |sa|::symbolic_arena_intern_scalar_unary(arena, |st|::SCALAR_KIND_BOOLEAN_NOT, operand.term_id, 0u32, 0u32),
+                                    false -> {
+                                        let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, item.aux_type_id);
+                                        |sa|::symbolic_arena_intern_scalar_unary(arena, item.op_tag, operand.term_id, int_tid, 0u32)
+                                    }
+                                };
+                                match term_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                        eval_stack,
+                                        ScalarEvalSlot { term_id: term_id, type_id: item.aux_type_id }
+                                    ) {
+                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                                    false -> run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    item.kind == SCALAR_WORK_BINARY -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < 2u64 {
+                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let vals: @[ScalarEvalSlot] = |dynamic_buffer|::as_slice::<ScalarEvalSlot>(@$eval_stack);
+                                let left_val: ScalarEvalSlot = vals[vlen - 2u64];
+                                let right_val: ScalarEvalSlot = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<ScalarEvalSlot>(eval_stack, vlen - 2u64);
+                                let op_kind: u8 = item.op_tag;
+                                let result_type: u32 = item.aux_type_id;
+                                let operand_type: u32 = match |sc|::is_any_integer_type(@typed.pool, left_val.type_id) {
+                                    true -> left_val.type_id,
+                                    false -> result_type
+                                };
+                                let built_id: u32 = match {
+                                    op_kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL ->
+                                        |sa|::symbolic_arena_intern_scalar_binary(
+                                            arena,
+                                            |st|::SCALAR_KIND_BOOLEAN_EQUAL,
+                                            left_val.term_id,
+                                            right_val.term_id,
+                                            0u32
+                                        ),
+                                    op_kind == 250u8 -> {
+                                        // `!=`: `BOOLEAN_NOT(EQUAL(left, right))`
+                                        let eq_id: u32 = match |sc|::is_bool_type(@typed.pool, left_val.type_id) {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_scalar_binary(
+                                                    arena,
+                                                    |st|::SCALAR_KIND_BOOLEAN_EQUAL,
+                                                    left_val.term_id,
+                                                    right_val.term_id,
+                                                    0u32
+                                                ),
+                                            false -> {
+                                                let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, operand_type);
+                                                |sa|::symbolic_arena_intern_scalar_binary(
+                                                    arena,
+                                                    |st|::SCALAR_KIND_INTEGER_EQUAL,
+                                                    left_val.term_id,
+                                                    right_val.term_id,
+                                                    int_tid
+                                                )
+                                            }
+                                        };
+                                        |sa|::symbolic_arena_intern_scalar_unary(arena, |st|::SCALAR_KIND_BOOLEAN_NOT, eq_id, 0u32, 0u32)
+                                    },
+                                    op_kind == 251u8 -> {
+                                        // `>`: swap operands into `LESS_THAN(right, left)`
+                                        let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, operand_type);
+                                        |sa|::symbolic_arena_intern_scalar_binary(
+                                            arena,
+                                            |st|::SCALAR_KIND_INTEGER_LESS_THAN,
+                                            right_val.term_id,
+                                            left_val.term_id,
+                                            int_tid
+                                        )
+                                    },
+                                    op_kind == 252u8 -> {
+                                        // `>=`: swap operands into `LESS_OR_EQUAL(right, left)`
+                                        let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, operand_type);
+                                        |sa|::symbolic_arena_intern_scalar_binary(
+                                            arena,
+                                            |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL,
+                                            right_val.term_id,
+                                            left_val.term_id,
+                                            int_tid
+                                        )
+                                    },
+                                    is_shift_scalar_kind(op_kind) -> {
+                                        let val_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, operand_type);
+                                        let cnt_type: u32 = match |sc|::is_any_integer_type(@typed.pool, right_val.type_id) {
+                                            true -> right_val.type_id,
+                                            false -> operand_type
+                                        };
+                                        let cnt_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, cnt_type);
+                                        let pair_id: u32 = |sa|::symbolic_arena_intern_int_type_pair(arena, val_tid, cnt_tid);
+                                        |sa|::symbolic_arena_intern_scalar_binary(arena, op_kind, left_val.term_id, right_val.term_id, pair_id)
+                                    },
+                                    _ -> {
+                                        let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, operand_type);
+                                        |sa|::symbolic_arena_intern_scalar_binary(arena, op_kind, left_val.term_id, right_val.term_id, int_tid)
+                                    }
+                                };
+                                match built_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                        eval_stack,
+                                        ScalarEvalSlot { term_id: built_id, type_id: result_type }
+                                    ) {
+                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                                    false -> run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    item.kind == SCALAR_WORK_CAST -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen == 0u64 {
+                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let vals: @[ScalarEvalSlot] = |dynamic_buffer|::as_slice::<ScalarEvalSlot>(@$eval_stack);
+                                let src_val: ScalarEvalSlot = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<ScalarEvalSlot>(eval_stack, vlen - 1u64);
+                                let dst_type: u32 = |sc|::unwrap_policy_type(@typed.pool, item.aux_type_id);
+                                let src_type: u32 = |sc|::unwrap_policy_type(@typed.pool, src_val.type_id);
+                                let cast_term: u32 = match {
+                                    // Domain entry/exit cast (`as +Domain`, `as -Domain`, `as =Domain`) preserves scalar value.
+                                    item.op_tag == |semantics|::CAST_FORM_ENTRY || src_type == dst_type -> src_val.term_id,
+                                    |sc|::is_any_integer_type(@typed.pool, src_type) && |sc|::is_any_integer_type(@typed.pool, dst_type) -> {
+                                        let src_row: |sc|::IntTypeRowOutcome = |sc|::typed_to_int_type_row(@typed.pool, src_type);
+                                        let dst_row: |sc|::IntTypeRowOutcome = |sc|::typed_to_int_type_row(@typed.pool, dst_type);
+                                        let src_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, src_type);
+                                        let dst_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, dst_type);
+                                        let is_widen: bool8 = src_row.ok && dst_row.ok && src_row.row.carrier == |scalar_desc|::INT_CARRIER_FIXED
+                                            && dst_row.row.carrier == |scalar_desc|::INT_CARRIER_FIXED && ((src_row.row.sign == dst_row.row.sign
+                                            && dst_row.row.bits > src_row.row.bits) || (src_row.row.sign == 0u8 && dst_row.row.sign == 1u8 && dst_row.row.bits > src_row.row.bits));
+                                        let cast_kind: u8 = match is_widen {
+                                            true -> |st|::SCALAR_KIND_INTEGER_WIDEN,
+                                            false -> |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                        };
+                                        |sa|::symbolic_arena_intern_scalar_unary(arena, cast_kind, src_val.term_id, src_tid, dst_tid)
+                                    },
+                                    |sc|::is_float_type(@typed.pool, src_type) && |sc|::is_any_integer_type(@typed.pool, dst_type) -> {
+                                        let fmt: u8 = |sc|::float_format_for_type(@typed.pool, src_type);
+                                        |sa|::symbolic_arena_intern_scalar_unary(arena, |st|::SCALAR_KIND_IEEE_FLOAT_BITS, src_val.term_id, fmt as u32, 0u32)
+                                    },
+                                    _ -> |sa|::SYMBOLIC_NONE
+                                };
+                                match cast_term == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                        eval_stack,
+                                        ScalarEvalSlot { term_id: cast_term, type_id: dst_type }
+                                    ) {
+                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CAST),
+                                    false -> run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    item.kind == SCALAR_WORK_CALL_FINISH -> {
+                        let arg_count: u64 = item.aux_u32 as u64;
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < arg_count {
+                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let start_idx: u64 = vlen - arg_count;
+                                let mark: u64 = scratch.child_handles.length;
+                                let collected: bool8 = collect_eval_args(
+                                    |dynamic_buffer|::as_slice::<ScalarEvalSlot>(@$eval_stack),
+                                    start_idx,
+                                    arg_count,
+                                    0u64,
+                                    @mutable scratch.child_handles
+                                );
+                                |dynamic_buffer|::truncate::<ScalarEvalSlot>(eval_stack, start_idx);
+                                let scalar_type_id: u32 = |sc|::intern_typed_scalar_type(arena, @typed.pool, item.aux_type_id);
+                                let children_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.child_handles);
+                                let built_id: u32 = match collected && scalar_type_id != |sa|::SYMBOLIC_NONE && mark <= children_all.length {
+                                    false -> |sa|::SYMBOLIC_NONE,
+                                    true ->
+                                        match arg_count == 0u64 {
+                                            true -> |sa|::symbolic_arena_intern_scalar_application(arena, item.aux_u64, scalar_type_id),
+                                            false ->
+                                                |sa|::symbolic_arena_intern_scalar_decl_app(
+                                                    arena,
+                                                    item.aux_u64,
+                                                    scalar_type_id,
+                                                    @children_all[mark..children_all.length]
+                                                )
+                                        }
+                                };
+                                |dynamic_buffer|::truncate::<u32>(@mutable scratch.child_handles, mark);
+                                match built_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                        eval_stack,
+                                        ScalarEvalSlot { term_id: built_id, type_id: item.aux_type_id }
+                                    ) {
+                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                                    false -> run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    item.kind == SCALAR_WORK_INDEX_FINISH -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen == 0u64 {
+                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let vals: @[ScalarEvalSlot] = |dynamic_buffer|::as_slice::<ScalarEvalSlot>(@$eval_stack);
+                                let index_term: u32 = vals[vlen - 1u64].term_id;
+                                |dynamic_buffer|::truncate::<ScalarEvalSlot>(eval_stack, vlen - 1u64);
+                                let scalar_type_id: u32 = |sc|::intern_typed_scalar_type(arena, @typed.pool, item.aux_type_id);
+                                let step_row: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: index_term }];
+                                let term_id: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, item.aux_u64, scalar_type_id, @step_row[..]);
+                                match term_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                        eval_stack,
+                                        ScalarEvalSlot { term_id: term_id, type_id: item.aux_type_id }
+                                    ) {
+                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH),
+                                    false -> run_scalar_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    item.kind == SCALAR_WORK_VISIT -> {
+                        let slot: u64 = |sc|::valid_expr_slot(tables, item.expr_handle, scope.generation);
+                        match slot == 4294967295u64 {
+                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                            false -> {
+                                let expr_type: u32 = |sc|::expr_type_at(typed, slot);
+                                // Fast path: prepared folded constant for literal/const expressions.
+                                let expr_const: |prepared_side|::ConstValue = match slot < prepared.expr_const.length {
+                                    true -> |prepared_side|::expr_const_get(prepared, slot),
+                                    false -> |prepared_side|::const_none()
+                                };
+                                let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+                                match node {
+                                    |exprs|::ExpressionNode::Boolean { value } -> {
+                                        let term_id: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, value);
+                                        match term_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                eval_stack,
+                                                ScalarEvalSlot { term_id: term_id, type_id: |typed_side|::TYPE_BOOL }
+                                            ) {
+                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
+                                        let lowered_const: ScalarLowerResult = match expr_const.kind != |prepared_side|::CONST_NONE {
+                                            true -> intern_const_value_scalar(arena, @typed.pool, expr_const, expr_type),
+                                            false -> {
+                                                let int_expr: |exprs|::TableIntegerExpression = |exprs|::integer_at(@tables.expressions, int_slot);
+                                                let effective_type: u32 = match |sc|::is_any_integer_type(@typed.pool, expr_type) {
+                                                    true -> expr_type,
+                                                    false ->
+                                                        match int_expr.value.negative {
+                                                            true -> |typed_side|::TYPE_I64,
+                                                            false -> |typed_side|::TYPE_U64
+                                                        }
+                                                };
+                                                let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, effective_type);
+                                                let term_id: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                    arena,
+                                                    int_tid,
+                                                    int_expr.value.magnitude,
+                                                    int_expr.value.negative
+                                                );
+                                                match term_id != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        ScalarLowerResult {
+                                                            ok: true,
+                                                            error_kind: |sc|::SYM_LOWER_OK,
+                                                            term_id: term_id,
+                                                            type_id: effective_type
+                                                        },
+                                                    false -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH)
+                                                }
+                                            }
+                                        };
+                                        match !lowered_const.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                eval_stack,
+                                                ScalarEvalSlot {
+                                                    term_id: lowered_const.term_id,
+                                                    type_id: lowered_const.type_id
+                                                }
+                                            ) {
+                                            true -> scalar_err(lowered_const.error_kind),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Float { slot as float_slot } -> {
+                                        let flt_expr: |float_spell|::FloatSpelling = |exprs|::float_at(@tables.expressions, float_slot);
+                                        let format: u8 = match |sc|::float_format_for_type(@typed.pool, expr_type) {
+                                            0u8 ->
+                                                match flt_expr.format == |float_spell|::FLOAT_FMT_F32 {
+                                                    true -> |scalar_desc|::IEEE_FMT_BINARY32,
+                                                    false -> |scalar_desc|::IEEE_FMT_BINARY64
+                                                },
+                                            known -> known
+                                        };
+                                        let bits: u64 = match expr_const.kind == |prepared_side|::CONST_FLOAT {
+                                            true -> expr_const.u64_val,
+                                            false -> flt_expr.presented_bits
+                                        };
+                                        let term_id: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(arena, format, bits);
+                                        match term_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                eval_stack,
+                                                ScalarEvalSlot { term_id: term_id, type_id: expr_type }
+                                            ) {
+                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::ZeroValue { .. } -> {
+                                        let zero_res: ScalarLowerResult = match {
+                                            |sc|::is_bool_type(@typed.pool, expr_type) -> {
+                                                let tid: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, false);
+                                                ScalarLowerResult {
+                                                    ok: tid != 0u32,
+                                                    error_kind: |sc|::SYM_LOWER_ERR_CAPACITY,
+                                                    term_id: tid,
+                                                    type_id: |typed_side|::TYPE_BOOL
+                                                }
+                                            },
+                                            |sc|::is_any_integer_type(@typed.pool, expr_type) -> {
+                                                let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, expr_type);
+                                                let tid: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_tid, 0u64, false);
+                                                ScalarLowerResult {
+                                                    ok: tid != 0u32,
+                                                    error_kind: |sc|::SYM_LOWER_ERR_CAPACITY,
+                                                    term_id: tid,
+                                                    type_id: expr_type
+                                                }
+                                            },
+                                            |sc|::is_float_type(@typed.pool, expr_type) -> {
+                                                let fmt: u8 = |sc|::float_format_for_type(@typed.pool, expr_type);
+                                                let tid: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(arena, fmt, 0u64);
+                                                ScalarLowerResult {
+                                                    ok: tid != 0u32,
+                                                    error_kind: |sc|::SYM_LOWER_ERR_CAPACITY,
+                                                    term_id: tid,
+                                                    type_id: expr_type
+                                                }
+                                            },
+                                            _ -> scalar_err(|sc|::SYM_LOWER_ERR_TYPE_MISMATCH)
+                                        };
+                                        match !zero_res.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                eval_stack,
+                                                ScalarEvalSlot { term_id: zero_res.term_id, type_id: zero_res.type_id }
+                                            ) {
+                                            true -> scalar_err(zero_res.error_kind),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Name { .. } -> {
+                                        let sym_id: u32 = |sc|::expr_symbol_at(resolved, slot);
+                                        let subst: |sc|::SubstitutionLookup = |sc|::substitution_frames_lookup(@scope.substitutions, sym_id);
+                                        let sym_const: |prepared_side|::ConstValue = match sym_id != |resolved_side|::SYMBOL_NONE {
+                                            true -> |prepared_side|::get_sym_const(prepared, sym_id),
+                                            false -> |prepared_side|::const_none()
+                                        };
+                                        let res: ScalarLowerResult = match {
+                                            subst.found && subst.entry.kind == |sc|::SUBST_KIND_SCALAR_TERM ->
+                                                ScalarLowerResult {
+                                                    ok: true,
+                                                    error_kind: |sc|::SYM_LOWER_OK,
+                                                    term_id: subst.entry.term_or_prop_id,
+                                                    type_id: subst.entry.type_id
+                                                },
+                                            expr_const.kind != |prepared_side|::CONST_NONE ->
+                                                intern_const_value_scalar(arena, @typed.pool, expr_const, expr_type),
+                                            sym_const.kind != |prepared_side|::CONST_NONE -> intern_const_value_scalar(arena, @typed.pool, sym_const, expr_type),
+                                            _ -> {
+                                                let seg_mark: u64 = scratch.path_segments.length;
+                                                let resolved_place: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    @$scope,
+                                                    scratch,
+                                                    item.expr_handle
+                                                );
+                                                let place_res: ScalarLowerResult = lower_resolved_place_scalar(arena, @typed.pool, scratch, resolved_place);
+                                                |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                                                place_res
+                                            }
+                                        };
+                                        match !res.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                eval_stack,
+                                                ScalarEvalSlot { term_id: res.term_id, type_id: res.type_id }
+                                            ) {
+                                            true -> scalar_err(res.error_kind),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Member { .. } -> {
+                                        let seg_mark: u64 = scratch.path_segments.length;
+                                        let resolved_place: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            @$scope,
+                                            scratch,
+                                            item.expr_handle
+                                        );
+                                        let place_res: ScalarLowerResult = lower_resolved_place_scalar(arena, @typed.pool, scratch, resolved_place);
+                                        |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                                        match !place_res.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                eval_stack,
+                                                ScalarEvalSlot { term_id: place_res.term_id, type_id: place_res.type_id }
+                                            ) {
+                                            true -> scalar_err(place_res.error_kind),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Indexed { expression as indexed_expr } -> {
+                                        // Try constant-index place first; otherwise dynamic `STRUCTURAL_READ` with `PROJ_INDEX`.
+                                        let seg_mark: u64 = scratch.path_segments.length;
+                                        let resolved_place: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            @$scope,
+                                            scratch,
+                                            item.expr_handle
+                                        );
+                                        match resolved_place.ok {
+                                            true -> {
+                                                let place_res: ScalarLowerResult = lower_resolved_place_scalar(arena, @typed.pool, scratch, resolved_place);
+                                                |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                                                match !place_res.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                        eval_stack,
+                                                        ScalarEvalSlot { term_id: place_res.term_id, type_id: place_res.type_id }
+                                                    ) {
+                                                    true -> scalar_err(place_res.error_kind),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            false -> {
+                                                |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                                                let coll_place: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    @$scope,
+                                                    scratch,
+                                                    indexed_expr.collection
+                                                );
+                                                |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                                                match !coll_place.ok {
+                                                    true -> scalar_err(coll_place.error_kind),
+                                                    false -> {
+                                                        _ = |sc|::record_prop_input_value(scratch, (coll_place.root_place & 4294967295u64) as u32);
+                                                        let ok_fin: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                            work_stack,
+                                                            ScalarWorkItem {
+                                                                kind: SCALAR_WORK_INDEX_FINISH,
+                                                                expr_handle: item.expr_handle,
+                                                                op_tag: 0u8,
+                                                                policy: 0u8,
+                                                                aux_type_id: expr_type,
+                                                                aux_u32: 0u32,
+                                                                aux_u64: coll_place.root_place,
+                                                                saved_flag: false
+                                                            }
+                                                        );
+                                                        let ok_idx: bool8 = ok_fin && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                            work_stack,
+                                                            ScalarWorkItem {
+                                                                kind: SCALAR_WORK_VISIT,
+                                                                expr_handle: indexed_expr.index,
+                                                                op_tag: 0u8,
+                                                                policy: 0u8,
+                                                                aux_type_id: 0u32,
+                                                                aux_u32: 0u32,
+                                                                aux_u64: 0u64,
+                                                                saved_flag: false
+                                                            }
+                                                        );
+                                                        match !ok_idx {
+                                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_scalar_worklist(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Unary { expression as unary_expr } ->
+                                        match unary_expr.operator {
+                                            |exprs|::UnaryOperator::Dereference -> {
+                                                let seg_mark: u64 = scratch.path_segments.length;
+                                                let resolved_place: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    @$scope,
+                                                    scratch,
+                                                    item.expr_handle
+                                                );
+                                                let place_res: ScalarLowerResult = lower_resolved_place_scalar(arena, @typed.pool, scratch, resolved_place);
+                                                |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                                                match !place_res.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                        eval_stack,
+                                                        ScalarEvalSlot { term_id: place_res.term_id, type_id: place_res.type_id }
+                                                    ) {
+                                                    true -> scalar_err(place_res.error_kind),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            |exprs|::UnaryOperator::LogicalNot -> {
+                                                let ok_u: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_UNARY,
+                                                        expr_handle: item.expr_handle,
+                                                        op_tag: |st|::SCALAR_KIND_BOOLEAN_NOT,
+                                                        policy: 0u8,
+                                                        aux_type_id: |typed_side|::TYPE_BOOL,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_v: bool8 = ok_u && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_VISIT,
+                                                        expr_handle: unary_expr.operand,
+                                                        op_tag: 0u8,
+                                                        policy: 0u8,
+                                                        aux_type_id: 0u32,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_v {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            |exprs|::UnaryOperator::BitwiseNot -> {
+                                                let ok_u: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_UNARY,
+                                                        expr_handle: item.expr_handle,
+                                                        op_tag: |st|::SCALAR_KIND_INTEGER_BITWISE_NOT,
+                                                        policy: 0u8,
+                                                        aux_type_id: expr_type,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_v: bool8 = ok_u && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_VISIT,
+                                                        expr_handle: unary_expr.operand,
+                                                        op_tag: 0u8,
+                                                        policy: 0u8,
+                                                        aux_type_id: 0u32,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_v {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        },
+                                    |exprs|::ExpressionNode::Binary { expression as bin_expr } -> {
+                                        let left_slot: u64 = |sc|::valid_expr_slot(tables, bin_expr.left, scope.generation);
+                                        let left_type: u32 = match left_slot != 4294967295u64 {
+                                            true -> |sc|::expr_type_at(typed, left_slot),
+                                            false -> expr_type
+                                        };
+                                        let op_kind: u8 = scalar_binary_kind(bin_expr.operator, bin_expr.policy, |sc|::is_bool_type(@typed.pool, left_type));
+                                        match op_kind == 255u8 {
+                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                            false -> {
+                                                let ok_b: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_BINARY,
+                                                        expr_handle: item.expr_handle,
+                                                        op_tag: op_kind,
+                                                        policy: bin_expr.policy,
+                                                        aux_type_id: expr_type,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_r: bool8 = ok_b && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_VISIT,
+                                                        expr_handle: bin_expr.right,
+                                                        op_tag: 0u8,
+                                                        policy: 0u8,
+                                                        aux_type_id: 0u32,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_l: bool8 = ok_r && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_VISIT,
+                                                        expr_handle: bin_expr.left,
+                                                        op_tag: 0u8,
+                                                        policy: 0u8,
+                                                        aux_type_id: 0u32,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_l {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                                        let cast_expr: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                                        let ok_c: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                            work_stack,
+                                            ScalarWorkItem {
+                                                kind: SCALAR_WORK_CAST,
+                                                expr_handle: item.expr_handle,
+                                                op_tag: cast_expr.form.tag,
+                                                policy: cast_expr.form.entry.kind,
+                                                aux_type_id: expr_type,
+                                                aux_u32: 0u32,
+                                                aux_u64: 0u64,
+                                                saved_flag: false
+                                            }
+                                        );
+                                        let ok_v: bool8 = ok_c && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                            work_stack,
+                                            ScalarWorkItem {
+                                                kind: SCALAR_WORK_VISIT,
+                                                expr_handle: cast_expr.value,
+                                                op_tag: 0u8,
+                                                policy: 0u8,
+                                                aux_type_id: 0u32,
+                                                aux_u32: 0u32,
+                                                aux_u64: 0u64,
+                                                saved_flag: false
+                                            }
+                                        );
+                                        match !ok_v {
+                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Borrow { expression as borrow_expr } -> {
+                                        let ok_v: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                            work_stack,
+                                            ScalarWorkItem {
+                                                kind: SCALAR_WORK_VISIT,
+                                                expr_handle: borrow_expr.target,
+                                                op_tag: 0u8,
+                                                policy: 0u8,
+                                                aux_type_id: 0u32,
+                                                aux_u32: 0u32,
+                                                aux_u64: 0u64,
+                                                saved_flag: false
+                                            }
+                                        );
+                                        match !ok_v {
+                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false ->
+                                                run_scalar_worklist(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Block { value as block_expr } -> {
+                                        match block_expr.tail.arena_index == 0u32 {
+                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                            false -> {
+                                                let ok_v: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_VISIT,
+                                                        expr_handle: block_expr.tail,
+                                                        op_tag: 0u8,
+                                                        policy: 0u8,
+                                                        aux_type_id: 0u32,
+                                                        aux_u32: 0u32,
+                                                        aux_u64: 0u64,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_v {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                        let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                        let callee_sym: u32 = match slot < typed.call_targets.length && |typed_side|::call_targets_get(typed, slot) != 0u32 {
+                                            true -> |typed_side|::call_targets_get(typed, slot),
+                                            false -> |sc|::expr_symbol_at(resolved, slot)
+                                        };
+                                        let is_old: bool8 = call_expr.receiver.arena_index == 0u32 && call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(
+                                            resolved,
+                                            callee_sym,
+                                            "old"
+                                        ) || |sc|::identifier_matches_text(tables, call_expr.target, "old"));
+                                        match {
+                                            // Prepared folded constant (e.g. `size_of::<T>()`, `align_of::<T>()`, const helper).
+                                            expr_const.kind != |prepared_side|::CONST_NONE -> {
+                                                let folded: ScalarLowerResult = intern_const_value_scalar(arena, @typed.pool, expr_const, expr_type);
+                                                match !folded.ok || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                        eval_stack,
+                                                        ScalarEvalSlot { term_id: folded.term_id, type_id: folded.type_id }
+                                                    ) {
+                                                    true -> scalar_err(folded.error_kind),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            is_old ->
+                                                match !scope.allow_old {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_OLD),
+                                                    false -> {
+                                                        let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                                        match call_expr.arguments.start.arena_index == 0u32 || arg_idx >= tables.expressions.expression_handles.length {
+                                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                            false -> {
+                                                                let prev_old: bool8 = scope.in_old_version;
+                                                                scope.in_old_version = true;
+                                                                let inner_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                                    @tables.expressions,
+                                                                    arg_idx
+                                                                );
+                                                                let ok_pop: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                                    work_stack,
+                                                                    ScalarWorkItem {
+                                                                        kind: SCALAR_WORK_POP_OLD,
+                                                                        expr_handle: item.expr_handle,
+                                                                        op_tag: 0u8,
+                                                                        policy: 0u8,
+                                                                        aux_type_id: 0u32,
+                                                                        aux_u32: 0u32,
+                                                                        aux_u64: 0u64,
+                                                                        saved_flag: prev_old
+                                                                    }
+                                                                );
+                                                                let ok_in: bool8 = ok_pop && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                                    work_stack,
+                                                                    ScalarWorkItem {
+                                                                        kind: SCALAR_WORK_VISIT,
+                                                                        expr_handle: inner_handle,
+                                                                        op_tag: 0u8,
+                                                                        policy: 0u8,
+                                                                        aux_type_id: 0u32,
+                                                                        aux_u32: 0u32,
+                                                                        aux_u64: 0u64,
+                                                                        saved_flag: false
+                                                                    }
+                                                                );
+                                                                match !ok_in {
+                                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                    false ->
+                                                                        run_scalar_worklist(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            scope,
+                                                                            scratch,
+                                                                            arena,
+                                                                            work_stack,
+                                                                            eval_stack,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            _ -> {
+                                                // Pure scalar helper/declaration application (`SCALAR_KIND_DECL_APP` / `SCALAR_KIND_APPLICATION`).
+                                                let decl_id: u64 = match callee_sym != 0u32 {
+                                                    true -> callee_sym as u64,
+                                                    false -> (slot +| 1u64)
+                                                };
+                                                let has_recv: bool8 = call_expr.receiver.arena_index != 0u32;
+                                                let total_args: u32 = match has_recv {
+                                                    true -> call_expr.arguments.count +| 1u32,
+                                                    false -> call_expr.arguments.count
+                                                };
+                                                let ok_fin: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                    work_stack,
+                                                    ScalarWorkItem {
+                                                        kind: SCALAR_WORK_CALL_FINISH,
+                                                        expr_handle: item.expr_handle,
+                                                        op_tag: 0u8,
+                                                        policy: 0u8,
+                                                        aux_type_id: expr_type,
+                                                        aux_u32: total_args,
+                                                        aux_u64: decl_id,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_args: bool8 = ok_fin && push_args_reverse(
+                                                    tables,
+                                                    work_stack,
+                                                    call_expr.arguments,
+                                                    call_expr.arguments.count
+                                                );
+                                                let ok_recv: bool8 = match ok_args && has_recv {
+                                                    false -> ok_args,
+                                                    true ->
+                                                        |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                            work_stack,
+                                                            ScalarWorkItem {
+                                                                kind: SCALAR_WORK_VISIT,
+                                                                expr_handle: call_expr.receiver,
+                                                                op_tag: 0u8,
+                                                                policy: 0u8,
+                                                                aux_type_id: 0u32,
+                                                                aux_u32: 0u32,
+                                                                aux_u64: 0u64,
+                                                                saved_flag: false
+                                                            }
+                                                        )
+                                                };
+                                                match !ok_recv {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::TypeExpression { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Match { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::SavedSubject { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::String { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::StructLiteral { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Range { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Membership { .. } -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                                }
+                            }
+                        }
+                    },
+                    _ -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Unbounded mathematical integer lowering (`Int`/`Nat`/`embed`) ----------
+
+machine math_binary_kind(
+    operator: |exprs|::BinaryOperator
+) -> u8
+    reaches none
+{
+    transition operator {
+        |exprs|::BinaryOperator::Add -> |st|::MATH_KIND_ADD,
+        |exprs|::BinaryOperator::Subtract -> |st|::MATH_KIND_SUBTRACT,
+        |exprs|::BinaryOperator::Multiply -> |st|::MATH_KIND_MULTIPLY,
+        |exprs|::BinaryOperator::ShiftLeft -> |st|::MATH_KIND_SHIFT_LEFT,
+        |exprs|::BinaryOperator::Divide -> |st|::MATH_KIND_QUOTIENT,
+        |exprs|::BinaryOperator::Modulo -> |st|::MATH_KIND_REMAINDER,
+        |exprs|::BinaryOperator::And -> 255u8,
+        |exprs|::BinaryOperator::Or -> 255u8,
+        |exprs|::BinaryOperator::BitwiseAnd -> 255u8,
+        |exprs|::BinaryOperator::BitwiseOr -> 255u8,
+        |exprs|::BinaryOperator::BitwiseXor -> 255u8,
+        |exprs|::BinaryOperator::ShiftRight -> 255u8,
+        |exprs|::BinaryOperator::Equal -> 255u8,
+        |exprs|::BinaryOperator::NotEqual -> 255u8,
+        |exprs|::BinaryOperator::Less -> 255u8,
+        |exprs|::BinaryOperator::LessOrEqual -> 255u8,
+        |exprs|::BinaryOperator::Greater -> 255u8,
+        |exprs|::BinaryOperator::GreaterOrEqual -> 255u8
+    }
+}
+
+public machine intern_const_value_math(
+    arena: @mutable |sa|::SymbolicPropArena,
+    const_val: |prepared_side|::ConstValue
+) -> MathLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MathLowerResult = match {
+        const_val.kind == |prepared_side|::CONST_UINT -> {
+            let mid: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, const_val.u64_val, false);
+            match mid != |sa|::SYMBOLIC_NONE {
+                true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        const_val.kind == |prepared_side|::CONST_INT -> {
+            let is_neg: bool8 = const_val.i64_val < 0i64;
+            let mag: u64 = match is_neg {
+                false -> const_val.i64_val as u64,
+                true ->
+                    match const_val.i64_val == -9223372036854775808i64 {
+                        true -> 9223372036854775808u64,
+                        false -> (0i64 - const_val.i64_val) as u64
+                    }
+            };
+            let mid: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, mag, is_neg);
+            match mid != |sa|::SYMBOLIC_NONE {
+                true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        const_val.kind == |prepared_side|::CONST_INTEGER128 -> {
+            let is_neg: bool8 = const_val.i64_val < 0i64;
+            let hi_limb: u64 = match is_neg {
+                false -> const_val.i64_val as u64,
+                true ->
+                    match const_val.i64_val == -9223372036854775808i64 {
+                        true -> 9223372036854775808u64,
+                        false -> (0i64 - const_val.i64_val) as u64
+                    }
+            };
+            let mid: u32 = match hi_limb == 0u64 {
+                true -> |sa|::symbolic_arena_intern_math_literal_inline(arena, const_val.u64_val, is_neg),
+                false -> {
+                    let limbs: [u64; 2] = [const_val.u64_val, hi_limb];
+                    |sa|::symbolic_arena_intern_math_literal_wide(arena, is_neg, @limbs[..])
+                }
+            };
+            match mid != |sa|::SYMBOLIC_NONE {
+                true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        _ -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED)
+    };
+    outcome
+}
+
+// Lower an unbounded integer expression (`Int`, `Nat`, `embed(x)`, `PathUnits - 1`,
+// arithmetic `+`, `-`, `*`, `<<`, `/`, `%`, `as - Domain`) iteratively into `arena`.
+// Strictly fails closed (`SYM_LOWER_ERR_NON_INTEGER_EMBED`) on non-integer `embed(...)`.
+public machine lower_integer_math_term(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    expr_handle: |reloc|::PageHandle
+) -> MathLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MathLowerResult = match |dynamic_buffer|::allocate::<MathWorkItem>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<MathWorkItem>(move work_init);
+                    math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_init } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<MathWorkItem> = move work_init;
+                    mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move vals_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                        @mutable work_stack,
+                        MathWorkItem {
+                            kind: MATH_WORK_VISIT,
+                            expr_handle: expr_handle,
+                            math_op: 0u8,
+                            saved_flag: false
+                        }
+                    );
+                    let fuel: u64 = (tables.expressions.count *| 8u64) +| 64u64;
+                    let lowered: MathLowerResult = match pushed {
+                        false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                        true -> run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, @mutable work_stack, @mutable eval_stack, fuel)
+                    };
+                    |dynamic_buffer|::release::<u32>(move eval_stack);
+                    |dynamic_buffer|::release::<MathWorkItem>(move work_stack);
+                    lowered
+                }
+            }
+    };
+    outcome
+
+    machine run_math_worklist(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @mutable |sc|::ClauseScope,
+        scratch: @mutable |sc|::SymbolicContractScratch,
+        arena: @mutable |sa|::SymbolicPropArena,
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<MathWorkItem>,
+        eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        fuel: u64
+    ) -> MathLowerResult
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = work_stack.length;
+        let outcome: MathLowerResult = match {
+            pending == 0u64 -> {
+                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                match vals.length == 1u64 {
+                    true -> MathLowerResult {
+                            ok: true,
+                            error_kind: |sc|::SYM_LOWER_OK,
+                            math_id: vals[0u64]
+                        },
+                    false -> math_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE)
+                }
+            },
+            fuel == 0u64 -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+            _ -> {
+                let work_slice: @[MathWorkItem] = |dynamic_buffer|::as_slice::<MathWorkItem>(@$work_stack);
+                let item: MathWorkItem = work_slice[pending - 1u64];
+                |dynamic_buffer|::truncate::<MathWorkItem>(work_stack, pending - 1u64);
+                match {
+                    item.kind == MATH_WORK_POP_OLD -> {
+                        scope.in_old_version = item.saved_flag;
+                        run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                    },
+                    item.kind == MATH_WORK_BINARY -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < 2u64 {
+                            true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                let left_mid: u32 = vals[vlen - 2u64];
+                                let right_mid: u32 = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                let built: u32 = |sa|::symbolic_arena_intern_math_binary(arena, item.math_op, left_mid, right_mid);
+                                match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                    false -> run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    item.kind == MATH_WORK_VISIT -> {
+                        let slot: u64 = |sc|::valid_expr_slot(tables, item.expr_handle, scope.generation);
+                        match slot == 4294967295u64 {
+                            true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                            false -> {
+                                let expr_type: u32 = |sc|::expr_type_at(typed, slot);
+                                let expr_const: |prepared_side|::ConstValue = match slot < prepared.expr_const.length {
+                                    true -> |prepared_side|::expr_const_get(prepared, slot),
+                                    false -> |prepared_side|::const_none()
+                                };
+                                let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+                                match node {
+                                    |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
+                                        let mres: MathLowerResult = match expr_const.kind != |prepared_side|::CONST_NONE {
+                                            true -> intern_const_value_math(arena, expr_const),
+                                            false -> {
+                                                let int_expr: |exprs|::TableIntegerExpression = |exprs|::integer_at(@tables.expressions, int_slot);
+                                                let mid: u32 = |sa|::symbolic_arena_intern_math_literal_inline(
+                                                    arena,
+                                                    int_expr.value.magnitude,
+                                                    int_expr.value.negative
+                                                );
+                                                match mid != |sa|::SYMBOLIC_NONE {
+                                                    true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                                                    false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                                }
+                                            }
+                                        };
+                                        match !mres.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mres.math_id) {
+                                            true -> math_err(mres.error_kind),
+                                            false ->
+                                                run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Binary { expression as bin_expr } -> {
+                                        let mop: u8 = math_binary_kind(bin_expr.operator);
+                                        match mop == 255u8 {
+                                            true -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                            false -> {
+                                                let ok_b: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                    work_stack,
+                                                    MathWorkItem {
+                                                        kind: MATH_WORK_BINARY,
+                                                        expr_handle: item.expr_handle,
+                                                        math_op: mop,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_r: bool8 = ok_b && |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                    work_stack,
+                                                    MathWorkItem {
+                                                        kind: MATH_WORK_VISIT,
+                                                        expr_handle: bin_expr.right,
+                                                        math_op: 0u8,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                let ok_l: bool8 = ok_r && |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                    work_stack,
+                                                    MathWorkItem {
+                                                        kind: MATH_WORK_VISIT,
+                                                        expr_handle: bin_expr.left,
+                                                        math_op: 0u8,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_l {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                                        let cast_expr: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                                        match cast_expr.form.tag == |semantics|::CAST_FORM_ENTRY || |sc|::is_any_integer_type(@typed.pool, expr_type) {
+                                            false -> math_err(|sc|::SYM_LOWER_ERR_INVALID_CAST),
+                                            true -> {
+                                                let ok_v: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                    work_stack,
+                                                    MathWorkItem {
+                                                        kind: MATH_WORK_VISIT,
+                                                        expr_handle: cast_expr.value,
+                                                        math_op: 0u8,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_v {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                        let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                        let callee_sym: u32 = match slot < typed.call_targets.length && |typed_side|::call_targets_get(typed, slot) != 0u32 {
+                                            true -> |typed_side|::call_targets_get(typed, slot),
+                                            false -> |sc|::expr_symbol_at(resolved, slot)
+                                        };
+                                        let is_embed: bool8 = call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(resolved, callee_sym, "embed")
+                                            || |sc|::identifier_matches_text(tables, call_expr.target, "embed"));
+                                        let is_old: bool8 = call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(resolved, callee_sym, "old")
+                                            || |sc|::identifier_matches_text(tables, call_expr.target, "old"));
+                                        match {
+                                            expr_const.kind != |prepared_side|::CONST_NONE -> {
+                                                let folded: MathLowerResult = intern_const_value_math(arena, expr_const);
+                                                match !folded.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, folded.math_id) {
+                                                    true -> math_err(folded.error_kind),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            is_embed -> {
+                                                let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                                match call_expr.arguments.start.arena_index == 0u32 || arg_idx >= tables.expressions.expression_handles.length {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false -> {
+                                                        let arg_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
+                                                        let arg_slot: u64 = |sc|::valid_expr_slot(tables, arg_handle, scope.generation);
+                                                        let arg_type: u32 = match arg_slot != 4294967295u64 {
+                                                            true -> |sc|::expr_type_at(typed, arg_slot),
+                                                            false -> |typed_side|::TYPE_NONE
+                                                        };
+                                                        // Fail closed if `embed(...)` receives a non-integer operand!
+                                                        match arg_slot == 4294967295u64 || !|sc|::is_any_integer_type(
+                                                                @typed.pool,
+                                                                |sc|::unwrap_reference_and_policy(@typed.pool, arg_type)
+                                                            ) {
+                                                            true -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                                            false -> {
+                                                                let sres: ScalarLowerResult = lower_scalar_term(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    arg_handle
+                                                                );
+                                                                match !sres.ok {
+                                                                    true -> math_err(sres.error_kind),
+                                                                    false -> {
+                                                                        let mid: u32 = |sa|::symbolic_arena_intern_math_embed(arena, sres.term_id);
+                                                                        match mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(
+                                                                                eval_stack,
+                                                                                mid
+                                                                            ) {
+                                                                            true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                            false ->
+                                                                                run_math_worklist(
+                                                                                    tables,
+                                                                                    resolved,
+                                                                                    typed,
+                                                                                    prepared,
+                                                                                    scope,
+                                                                                    scratch,
+                                                                                    arena,
+                                                                                    work_stack,
+                                                                                    eval_stack,
+                                                                                    fuel - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            is_old ->
+                                                match !scope.allow_old {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_OLD),
+                                                    false -> {
+                                                        let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                                        match call_expr.arguments.start.arena_index == 0u32 || arg_idx >= tables.expressions.expression_handles.length {
+                                                            true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                            false -> {
+                                                                let prev_old: bool8 = scope.in_old_version;
+                                                                scope.in_old_version = true;
+                                                                let inner_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                                    @tables.expressions,
+                                                                    arg_idx
+                                                                );
+                                                                let ok_pop: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                                    work_stack,
+                                                                    MathWorkItem {
+                                                                        kind: MATH_WORK_POP_OLD,
+                                                                        expr_handle: item.expr_handle,
+                                                                        math_op: 0u8,
+                                                                        saved_flag: prev_old
+                                                                    }
+                                                                );
+                                                                let ok_in: bool8 = ok_pop && |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                                    work_stack,
+                                                                    MathWorkItem {
+                                                                        kind: MATH_WORK_VISIT,
+                                                                        expr_handle: inner_handle,
+                                                                        math_op: 0u8,
+                                                                        saved_flag: false
+                                                                    }
+                                                                );
+                                                                match !ok_in {
+                                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                    false ->
+                                                                        run_math_worklist(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            scope,
+                                                                            scratch,
+                                                                            arena,
+                                                                            work_stack,
+                                                                            eval_stack,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            _ -> {
+                                                // Integer-valued scalar call embedded into math term.
+                                                match !|sc|::is_any_integer_type(@typed.pool, expr_type) {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                                    false -> {
+                                                        let sres: ScalarLowerResult = lower_scalar_term(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            item.expr_handle
+                                                        );
+                                                        match !sres.ok {
+                                                            true -> math_err(sres.error_kind),
+                                                            false -> {
+                                                                let mid: u32 = |sa|::symbolic_arena_intern_math_embed(arena, sres.term_id);
+                                                                match mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                    false ->
+                                                                        run_math_worklist(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            scope,
+                                                                            scratch,
+                                                                            arena,
+                                                                            work_stack,
+                                                                            eval_stack,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Name { .. } -> {
+                                        let sym_id: u32 = |sc|::expr_symbol_at(resolved, slot);
+                                        let subst: |sc|::SubstitutionLookup = |sc|::substitution_frames_lookup(@scope.substitutions, sym_id);
+                                        let sym_const: |prepared_side|::ConstValue = match sym_id != |resolved_side|::SYMBOL_NONE {
+                                            true -> |prepared_side|::get_sym_const(prepared, sym_id),
+                                            false -> |prepared_side|::const_none()
+                                        };
+                                        let mres: MathLowerResult = match {
+                                            subst.found && subst.entry.kind == |sc|::SUBST_KIND_MATH_TERM ->
+                                                MathLowerResult {
+                                                    ok: true,
+                                                    error_kind: |sc|::SYM_LOWER_OK,
+                                                    math_id: subst.entry.term_or_prop_id
+                                                },
+                                            expr_const.kind != |prepared_side|::CONST_NONE -> intern_const_value_math(arena, expr_const),
+                                            sym_const.kind != |prepared_side|::CONST_NONE -> intern_const_value_math(arena, sym_const),
+                                            |sc|::is_math_integer_type(@typed.pool, expr_type) -> {
+                                                let binding: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(@$scope, sym_id);
+                                                let value_id: u32 = match binding.found {
+                                                    true -> binding.row.place_id,
+                                                    false -> sym_id
+                                                };
+                                                match value_id == 0u32 {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                                                    false -> {
+                                                        _ = |sc|::record_prop_input_value(scratch, value_id);
+                                                        let int_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, expr_type);
+                                                        let mid: u32 = |sa|::symbolic_arena_intern_math_value(arena, int_tid, value_id);
+                                                        match mid != |sa|::SYMBOLIC_NONE {
+                                                            true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                                                            false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            |sc|::is_any_integer_type(@typed.pool, |sc|::unwrap_reference_and_policy(@typed.pool, expr_type)) -> {
+                                                let sres: ScalarLowerResult = lower_scalar_term(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    item.expr_handle
+                                                );
+                                                match !sres.ok {
+                                                    true -> math_err(sres.error_kind),
+                                                    false -> {
+                                                        let mid: u32 = |sa|::symbolic_arena_intern_math_embed(arena, sres.term_id);
+                                                        match mid != |sa|::SYMBOLIC_NONE {
+                                                            true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                                                            false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED)
+                                        };
+                                        match !mres.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mres.math_id) {
+                                            true -> math_err(mres.error_kind),
+                                            false ->
+                                                run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Member { .. } -> {
+                                        // Field/extent integer read promoted via `MATH_KIND_EMBED` (e.g., `slice.length`, `x.count`).
+                                        let sres: ScalarLowerResult = lower_scalar_term(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            item.expr_handle
+                                        );
+                                        match !sres.ok || !|sc|::is_any_integer_type(@typed.pool, sres.type_id) {
+                                            true -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                            false -> {
+                                                let mid: u32 = |sa|::symbolic_arena_intern_math_embed(arena, sres.term_id);
+                                                match mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Indexed { .. } -> {
+                                        let sres: ScalarLowerResult = lower_scalar_term(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            item.expr_handle
+                                        );
+                                        match !sres.ok || !|sc|::is_any_integer_type(@typed.pool, sres.type_id) {
+                                            true -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                            false -> {
+                                                let mid: u32 = |sa|::symbolic_arena_intern_math_embed(arena, sres.term_id);
+                                                match mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Unary { .. } -> {
+                                        let sres: ScalarLowerResult = lower_scalar_term(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            item.expr_handle
+                                        );
+                                        match !sres.ok || !|sc|::is_any_integer_type(@typed.pool, sres.type_id) {
+                                            true -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                            false -> {
+                                                let mid: u32 = |sa|::symbolic_arena_intern_math_embed(arena, sres.term_id);
+                                                match mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::ZeroValue { .. } -> {
+                                        let mid: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false);
+                                        match mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                            true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false ->
+                                                run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Block { value as block_expr } ->
+                                        match block_expr.tail.arena_index == 0u32 {
+                                            true -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                            false -> {
+                                                let ok_v: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                    work_stack,
+                                                    MathWorkItem {
+                                                        kind: MATH_WORK_VISIT,
+                                                        expr_handle: block_expr.tail,
+                                                        math_op: 0u8,
+                                                        saved_flag: false
+                                                    }
+                                                );
+                                                match !ok_v {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        },
+                                    |exprs|::ExpressionNode::Boolean { .. } -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                    |exprs|::ExpressionNode::Float { .. } -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                    |exprs|::ExpressionNode::String { .. } -> math_err(|sc|::SYM_LOWER_ERR_NON_INTEGER_EMBED),
+                                    |exprs|::ExpressionNode::TypeExpression { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Match { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::SavedSubject { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::StructLiteral { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Range { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Membership { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::Borrow { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                                }
+                            }
+                        }
+                    },
+                    _ -> math_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE)
+                }
+            }
+        };
+        outcome
+    }
+}

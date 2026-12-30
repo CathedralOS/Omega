@@ -1,0 +1,615 @@
+// Positive and fail-closed negative twin tests for Stage 05 wave obligation &
+// checking-table builder (`wave_obligations/builder.omg`):
+// - Single-pass SSA (`LoweredMachine` -> `LoweredBlock` -> 68 `OP_*` + 6 `TERM_*`)
+//   to `WaveCheckTables` (`body_props`, `machine_spans`, `values`, `knowledge`,
+//   `places`, `obligations`, `edges`, `invocations`, `collection_contracts`,
+//   `auxiliary.*`)
+// - All 6 `ValueOrigin` kinds and >8 knowledge premises (12 entry requirements)
+// - Multi-wave `clear_wave` isolation (resets `wave_tables` while preserving
+//   cross-wave `symbolic_catalog`)
+// - Fail-closed negative twins for invalid machine range, invalid opcode, and
+//   invalid terminator.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
+use lower/wave_obligations/builder.omg as wave_builder;
+
+public trait WaveObligationsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_twelve_entry_requires(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    machine_id: u32,
+    remaining: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> {},
+        false -> {
+            let clause_idx: u32 = 12u32 -| remaining;
+            let atom_prop: u32 = |sa|::symbolic_arena_intern_atom(@mutable catalog.contract_props, 5000u64 +| (clause_idx as u64));
+            assert_true(atom_prop != |sa|::SYMBOLIC_NONE);
+            let pushed: u32 = |sym_tables|::symbolic_catalog_push_machine_requires(
+                catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: machine_id,
+                    clause_index: clause_idx,
+                    prop_id: atom_prop,
+                    flags: 0u32
+                }
+            );
+            assert_true(pushed != 0u32);
+            seed_twelve_entry_requires(catalog, machine_id, remaining - 1u32)
+        }
+    };
+}
+
+// Test 1: Multi-block SSA machine covering all 6 `ValueOrigin` kinds, >8
+// knowledge premises (12 entry requirements), `PlaceTable` projections,
+// arithmetic/cast/loan/field/collection/call/cpu/asm/branch/loop/return/crash
+// obligations, `EdgeTable`, `InvocationTable`, `CollectionContractRow`, and
+// `WaveAuxiliaryTables`.
+public machine test_single_pass_ssa_to_wave_tables_comprehensive()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Seed 12 entry requirements + 1 ensures + 1 rank for machine 1 in `symbolic_catalog`.
+            seed_twelve_entry_requires(@mutable program.symbolic_catalog, 1u32, 12u32);
+            let ens_prop: u32 = |sa|::symbolic_arena_intern_truth(@mutable program.symbolic_catalog.contract_props);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: ens_prop,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            let int_tid: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IntTypeRow { carrier: 1u8, sign: 0u8, bits: 64u16 }
+            );
+            let rank_term: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, int_tid, 10u64, false);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_rank(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::MachineRankRow {
+                    machine_id: 1u32,
+                    component_index: 0u32,
+                    term_id: rank_term,
+                    prop_id: 0u32,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 1u32,
+                    requires_start: 0u32,
+                    requires_len: 12u32,
+                    ensures_start: 0u32,
+                    ensures_len: 1u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 1u32,
+                    has_body_law_contract: false
+                }
+            ));
+
+            // Populate 2 locals (1 param + 1 mutable local).
+            assert_true(|lowered_program|::set_locals_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 10u32,
+                    type_id: |typed_side|::TYPE_U64,
+                    is_param: true,
+                    is_mutable: false,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::set_locals_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 11u32,
+                    type_id: |typed_side|::TYPE_U64,
+                    is_param: false,
+                    is_mutable: true,
+                    ..
+                }
+            ));
+            program.local_count = 2u32;
+
+            // Populate call arg slice [1u32].
+            assert_true(|lowered_program|::set_args_at(@mutable program, 0u64, 1u32));
+            program.arg_count = 1u32;
+
+            // Block 1 (insts 0..15): PARAM, LOAD_LOCAL, CONST_UINT, ADD, CAST(domain), BORROW(mut),
+            // FIELD_READ, FIELD_WRITE, INDEX_READ, COLLECTION_LENGTH, CASE_TEST, CALL,
+            // PACKED_OPERATION, REGISTER_ACCESS, BLOCK_PARAM -> TERM_BRANCH(2, 3).
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_PARAM,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_LOAD_LOCAL,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 2u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                2u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_UINT,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 0u32,
+                    arg_b: 0u32,
+                    imm_u64: 7u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                3u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_ADD,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 1u32,
+                    arg_b: 3u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                4u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 4u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 55u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                5u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BORROW,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 2u32,
+                    arg_b: 0u32,
+                    imm_u64: 1u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                6u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_FIELD_READ,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 2u32,
+                    arg_b: 3u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                7u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_FIELD_WRITE,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 2u32,
+                    arg_b: 4u32,
+                    imm_u64: 3u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                8u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_INDEX_READ,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 1u32,
+                    arg_b: 3u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                9u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_COLLECTION_LENGTH,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                10u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CASE_TEST,
+                    type_id: |typed_side|::TYPE_BOOL,
+                    arg_a: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 99u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                11u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CALL,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 1u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                12u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_PACKED_OPERATION,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: |lowered_program|::pack_packed_op_meta(1u8, 2u8, 1u8),
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                13u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_REGISTER_ACCESS,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 0xC000_0082u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                14u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BLOCK_PARAM,
+                    type_id: |typed_side|::TYPE_BOOL,
+                    arg_a: 0u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    selection: 0u32,
+                    implicit_discard: false
+                }
+            ));
+            program.inst_count = 15u32;
+
+            // Block 1: branch to Block 2 (true) or Block 3 (false).
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 15u32,
+                    terminator_kind: |lowered_program|::TERM_BRANCH,
+                    term_val_a: 11u32,
+                    term_target_true: 2u32,
+                    term_target_false: 3u32,
+                    ..
+                }
+            ));
+            // Block 2: normal return.
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 15u32,
+                    inst_count: 0u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: 4u32,
+                    ..
+                }
+            ));
+            // Block 3: crash Trap.
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                2u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 15u32,
+                    inst_count: 0u32,
+                    terminator_kind: |lowered_program|::TERM_CRASH,
+                    term_val_a: |lowered_program|::CRASH_TRAP,
+                    ..
+                }
+            ));
+            program.block_count = 3u32;
+
+            // Machine 1.
+            assert_true(|lowered_program|::set_machines_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 42u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 3u32,
+                    local_start: 0u32,
+                    local_count: 2u32,
+                    assembly_verbatim: false
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.error_kind == |wave_builder|::WAVE_BUILD_OK && res.machines_built == 1u32);
+            assert_true(program.wave_tables.machine_spans.length == 1u64);
+            assert_true(|lp_edges|::edge_table_len(@program.wave_tables.edges) == 4u64);
+            assert_true(|lp_edges|::invocation_table_len(@program.wave_tables.invocations) == 1u64);
+            assert_true(program.wave_tables.collection_contracts.length == 2u64);
+            assert_true(program.wave_tables.auxiliary.cpu_obligations.length == 1u64);
+            assert_true(program.wave_tables.auxiliary.applied_operations.length == 1u64);
+
+            // Verify >8 knowledge premises (the 12th entry req + later facts carry >= 12 premises!).
+            let k_len: u64 = |lp_know|::knowledge_table_len(@program.wave_tables.knowledge);
+            assert_true(k_len >= 15u64);
+            let last_k: |lp_know|::KnowledgeLookupResult = |lp_know|::knowledge_table_get(@program.wave_tables.knowledge, (k_len & 4294967295u64) as u32);
+            assert_true(last_k.found && last_k.row.premise_len >= 12u32);
+
+            // Verify all 6 `ValueOrigin` kinds appeared in `wave_tables.values`.
+            let origin_mask: u8 = collect_origin_mask(|dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values), 0u64, 0u8);
+            assert_true(origin_mask == 63u8);
+
+            // Verify `PlaceTable` contains both root places and field/index/extent/case projections.
+            assert_true(|lp_bind|::place_table_len(@program.wave_tables.places) >= 6u64);
+
+            // Verify `ObligationTable` populated with well-foundedness, safety, membership, loan,
+            // restoration window, claim, domain debt, collection, call, rank comparison, assembly,
+            // published/normal guarantees, and crash coverage!
+            assert_true(|lp_obl|::obligation_table_len(@program.wave_tables.obligations) >= 14u64);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine collect_origin_mask(
+        rows: @[|lp_val|::ValueRow],
+        cursor: u64,
+        mask: u8
+    ) -> u8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: u8 = match cursor == rows.length {
+            true -> mask,
+            false -> {
+                let kind_u8: u8 = rows[cursor].origin.kind;
+                let bit: u8 = match kind_u8 < 6u8 {
+                    true -> 1u8 << kind_u8,
+                    false -> 0u8
+                };
+                collect_origin_mask(rows, cursor + 1u64, mask | bit)
+            }
+        };
+        outcome
+    }
+}
+
+// Test 2: Multi-wave `clear_wave` isolation (Wave 1 -> `clear_wave` -> Wave 2)
+// and fail-closed negative twins (invalid range, invalid opcode, invalid terminator).
+public machine test_multi_wave_isolation_and_fail_closed_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Seed cross-wave `symbolic_catalog` entry.
+            let p0: u32 = |sa|::symbolic_arena_intern_truth(@mutable program.symbolic_catalog.contract_props);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: p0,
+                    flags: 0u32
+                }
+            ) != 0u32);
+
+            // Wave 1: Machine 0 (1 valid const + return).
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_UINT,
+                    type_id: |typed_side|::TYPE_U64,
+                    imm_u64: 1u64,
+                    ..
+                }
+            ));
+            program.inst_count = 1u32;
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: 1u32,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+            assert_true(|lowered_program|::set_machines_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 1u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    ..
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let w1: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_machine_wave_tables(@mutable program, 0u64);
+            assert_true(w1.ok && program.wave_tables.machine_spans.length == 1u64 && program.wave_tables.values.length == 2u64);
+
+            // Reset wave -> `wave_tables` drops to 0 while `symbolic_catalog` survives!
+            |lowered_program|::clear_wave(@mutable program);
+            assert_true(program.wave_tables.machine_spans.length == 0u64);
+            assert_true(program.wave_tables.values.length == 0u64);
+            assert_true(|lp_obl|::obligation_table_len(@program.wave_tables.obligations) == 0u64);
+            assert_true(program.symbolic_catalog.machine_requires.length == 1u64);
+
+            // Wave 2: re-populate Wave 2 SSA rows after `clear_wave` and rebuild cleanly.
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_UINT,
+                    type_id: |typed_side|::TYPE_U64,
+                    imm_u64: 2u64,
+                    ..
+                }
+            ));
+            program.inst_count = 1u32;
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: 1u32,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+            let w2: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(w2.ok && program.wave_tables.machine_spans.length == 1u64);
+
+            // Negative twin 1: out-of-range machine slot -> `WAVE_ERR_INVALID_MACHINE_RANGE`.
+            let bad_range: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 5u64);
+            assert_true(!bad_range.ok && bad_range.error_kind == |wave_builder|::WAVE_ERR_INVALID_MACHINE_RANGE);
+
+            // Negative twin 2: invalid opcode `99u8` -> `WAVE_ERR_INVALID_OPCODE`.
+            assert_true(|lowered_program|::set_insts_at(@mutable program, 0u64, |lowered_program|::LoweredInst { op: 99u8, type_id: |typed_side|::TYPE_U64,.. }));
+            let bad_op: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_machine_wave_tables(@mutable program, 0u64);
+            assert_true(!bad_op.ok && bad_op.error_kind == |wave_builder|::WAVE_ERR_INVALID_OPCODE);
+
+            // Negative twin 3: valid op + invalid terminator `9u8` -> `WAVE_ERR_INVALID_TERMINATOR`.
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_UINT,
+                    type_id: |typed_side|::TYPE_U64,
+                    imm_u64: 1u64,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock { inst_start: 0u32, inst_count: 1u32, terminator_kind: 9u8, .. }
+            ));
+            let bad_term: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_machine_wave_tables(@mutable program, 0u64);
+            assert_true(!bad_term.ok && bad_term.error_kind == |wave_builder|::WAVE_ERR_INVALID_TERMINATOR);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+}

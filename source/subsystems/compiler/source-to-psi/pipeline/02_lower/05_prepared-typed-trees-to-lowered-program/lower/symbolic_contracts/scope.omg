@@ -1,0 +1,1698 @@
+// Stage 05 general symbolic contract lowering: clause scopes, flat
+// substitution frames, type-row interning, and canonical place resolution.
+//
+// Zero fixed capacity constants and zero stack-sized scratch arrays: all
+// bindings, substitution frames, worklists, and canonical path segments live
+// in growable `DynamicBuffer<T>` scratch recycled across clauses.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as idents;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/storage/relocation.omg as reloc;
+use {syntax_trees_text}/storage/string_pool.omg as str_pool;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
+
+// Owner kind for the active contract clause being lowered.
+public const CLAUSE_OWNER_MACHINE_REQUIRES: u8 = 1u8;
+public const CLAUSE_OWNER_MACHINE_ENSURES: u8 = 2u8;
+public const CLAUSE_OWNER_DATA_INVARIANT: u8 = 3u8;
+public const CLAUSE_OWNER_DOMAIN_PREDICATE: u8 = 4u8;
+public const CLAUSE_OWNER_BOUNDARY_REQUIRES: u8 = 5u8;
+public const CLAUSE_OWNER_BOUNDARY_ENSURES: u8 = 6u8;
+public const CLAUSE_OWNER_CRASH_GUARD: u8 = 7u8;
+public const CLAUSE_OWNER_RANK_TERM: u8 = 8u8;
+
+// Explicit fail-closed status codes for symbolic contract lowering.
+public const SYM_LOWER_OK: u8 = 0u8;
+public const SYM_LOWER_ERR_INVALID_HANDLE: u8 = 1u8;
+public const SYM_LOWER_ERR_UNRESOLVED_SYMBOL: u8 = 2u8;
+public const SYM_LOWER_ERR_UNSUPPORTED_EXPR: u8 = 3u8;
+public const SYM_LOWER_ERR_TYPE_MISMATCH: u8 = 4u8;
+public const SYM_LOWER_ERR_NON_INTEGER_EMBED: u8 = 5u8;
+public const SYM_LOWER_ERR_INVALID_CAST: u8 = 6u8;
+public const SYM_LOWER_ERR_INVALID_CLAUSE: u8 = 7u8;
+public const SYM_LOWER_ERR_CAPACITY: u8 = 8u8;
+public const SYM_LOWER_ERR_INVALID_OLD: u8 = 9u8;
+public const SYM_LOWER_ERR_INVALID_RESULT: u8 = 10u8;
+
+// Reserved canonical synthetic place IDs for `result` and `self` when no
+// explicit symbol handle is attached.
+public const PLACE_ID_RESULT_BASE: u32 = 2147483640u32;
+public const PLACE_ID_SELF_BASE: u32 = 2147483641u32;
+
+// Substitution entry kinds inside flat `SubstitutionFrames`.
+public const SUBST_KIND_SCALAR_TERM: u8 = 1u8;
+public const SUBST_KIND_MATH_TERM: u8 = 2u8;
+public const SUBST_KIND_PLACE: u8 = 3u8;
+public const SUBST_KIND_PROP: u8 = 4u8;
+
+// Bound parameter/local/self/result row inside a `ClauseScope`.
+public data ClauseBindingRow [copy] {
+    symbol_id: u32;
+    place_id: u32;
+    type_id: u32;
+    param_position: u32;
+    is_result: bool8;
+    is_self: bool8;
+    is_mutable: bool8;
+}
+
+// Lookup outcome for a bound symbol in `ClauseScope`.
+public data ClauseBindingLookup [copy] {
+    found: bool8;
+    row: ClauseBindingRow;
+}
+
+// Flat substitution binding for pure helper inlining and contract `match` arms.
+public data SubstitutionEntry [copy] {
+    symbol_id: u32;
+    kind: u8;
+    term_or_prop_id: u32;
+    place_root_id: u64;
+    type_id: u32;
+}
+
+// Lookup outcome for a substitution frame entry.
+public data SubstitutionLookup [copy] {
+    found: bool8;
+    entry: SubstitutionEntry;
+}
+
+// Flat growable substitution stack shared across helper inlining and `match` arms.
+public data SubstitutionFrames [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<SubstitutionEntry>;
+    frame_marks: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data SubstitutionFramesCreateOutcome {
+    case Ok(frames: SubstitutionFrames);
+    case Failed;
+}
+
+// Active clause lowering scope: binds parameters, `self`, `result`, version mode
+// (`old(...)` vs current), and active substitution frames.
+public data ClauseScope [linear] {
+    bindings: |dynamic_buffer|::DynamicBuffer<ClauseBindingRow>;
+    substitutions: SubstitutionFrames;
+    owner_kind: u8;
+    owner_symbol: u32;
+    result_symbol: u32;
+    result_place_id: u32;
+    result_type_id: u32;
+    self_symbol: u32;
+    self_place_id: u32;
+    self_type_id: u32;
+    generation: u32;
+    in_old_version: bool8;
+    allow_result: bool8;
+    allow_old: bool8;
+}
+
+public data ClauseScopeCreateOutcome {
+    case Ok(scope: ClauseScope);
+    case Failed;
+}
+
+// Canonical resolved place path backed by `SymbolicContractScratch.path_segments`.
+public data ResolvedContractPlace [copy] {
+    ok: bool8;
+    error_kind: u8;
+    root_place: u64;
+    version: u8;
+    path_start: u64;
+    path_len: u64;
+    has_extent: bool8;
+    raw_type_id: u32;
+    is_bare_value: bool8;
+    bare_value_id: u32;
+}
+
+// Work item for iterative place-chain unwinding (avoids stack recursion).
+public data PlaceWalkStep [copy] {
+    segment_kind: u8;
+    payload: u64;
+    is_extent: bool8;
+}
+
+// Recycled scratch buffers shared across scalar, math, and proposition lowering.
+public data SymbolicContractScratch [linear] {
+    path_segments: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>;
+    read_steps: |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow>;
+    place_walk: |dynamic_buffer|::DynamicBuffer<PlaceWalkStep>;
+    child_handles: |dynamic_buffer|::DynamicBuffer<u32>;
+    input_values: |dynamic_buffer|::DynamicBuffer<u32>;
+    input_case_subjects: |dynamic_buffer|::DynamicBuffer<u32>;
+    wide_limbs: |dynamic_buffer|::DynamicBuffer<u64>;
+    prop_members: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data SymbolicContractScratchCreateOutcome {
+    case Ok(scratch: SymbolicContractScratch);
+    case Failed;
+}
+
+// --- SubstitutionFrames lifecycle -------------------------------------------
+
+public machine substitution_frames_create(
+) -> SubstitutionFramesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SubstitutionFramesCreateOutcome = match |dynamic_buffer|::allocate::<SubstitutionEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SubstitutionFramesCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<SubstitutionEntry>(move entries);
+                    SubstitutionFramesCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as frame_marks } ->
+                    SubstitutionFramesCreateOutcome::Ok {
+                        frames: SubstitutionFrames { entries: move entries, frame_marks: move frame_marks }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine substitution_frames_release(
+    frames: SubstitutionFrames
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, frame_marks } = move frames;
+    |dynamic_buffer|::release::<u64>(move frame_marks);
+    |dynamic_buffer|::release::<SubstitutionEntry>(move entries);
+}
+
+public machine substitution_frames_clear(
+    frames: @mutable SubstitutionFrames
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<SubstitutionEntry>(@mutable frames.entries);
+    |dynamic_buffer|::clear::<u64>(@mutable frames.frame_marks);
+}
+
+public machine substitution_frames_push_frame(
+    frames: @mutable SubstitutionFrames
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = frames.entries.length;
+    |dynamic_buffer|::push_in_place::<u64>(@mutable frames.frame_marks, mark)
+}
+
+public machine substitution_frames_pop_frame(
+    frames: @mutable SubstitutionFrames
+) -> bool8
+    reaches none
+{
+    let frame_count: u64 = frames.frame_marks.length;
+    let outcome: bool8 = match frame_count == 0u64 {
+        true -> false,
+        false -> {
+            let marks: @[u64] = |dynamic_buffer|::as_slice::<u64>(@frames.frame_marks);
+            let mark: u64 = marks[frame_count - 1u64];
+            |dynamic_buffer|::truncate::<u64>(@mutable frames.frame_marks, frame_count - 1u64);
+            match mark <= frames.entries.length {
+                true -> {
+                    |dynamic_buffer|::truncate::<SubstitutionEntry>(@mutable frames.entries, mark);
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine substitution_frames_bind(
+    frames: @mutable SubstitutionFrames,
+    entry: SubstitutionEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<SubstitutionEntry>(@mutable frames.entries, entry)
+}
+
+public machine substitution_frames_lookup(
+    frames: @SubstitutionFrames,
+    symbol_id: u32
+) -> SubstitutionLookup
+    reaches none
+{
+    let entries_slice: @[SubstitutionEntry] = |dynamic_buffer|::as_slice::<SubstitutionEntry>(@frames.entries);
+    lookup_reverse_loop(entries_slice, symbol_id, entries_slice.length)
+
+    machine lookup_reverse_loop(
+        entries: @[SubstitutionEntry],
+        target_symbol: u32,
+        remaining: u64
+    ) -> SubstitutionLookup
+        requires remaining <= entries.length
+        reaches none
+        terminates by remaining
+    {
+        transition {
+            target_symbol == 0u32 || remaining == 0u64 ->
+                SubstitutionLookup {
+                    found: false,
+                    entry: SubstitutionEntry {
+                        symbol_id: 0u32,
+                        kind: 0u8,
+                        term_or_prop_id: 0u32,
+                        place_root_id: 0u64,
+                        type_id: 0u32
+                    }
+                },
+            entries[remaining - 1u64].symbol_id == target_symbol -> SubstitutionLookup { found: true, entry: entries[remaining - 1u64] },
+            _ -> lookup_reverse_loop(entries, target_symbol, remaining - 1u64)
+        }
+    }
+}
+
+// --- ClauseScope lifecycle --------------------------------------------------
+
+public machine clause_scope_create(
+) -> ClauseScopeCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ClauseScopeCreateOutcome = match |dynamic_buffer|::allocate::<ClauseBindingRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ClauseScopeCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
+            match substitution_frames_create() {
+                SubstitutionFramesCreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
+                    ClauseScopeCreateOutcome::Failed
+                },
+                SubstitutionFramesCreateOutcome::Ok { frames as substitutions } ->
+                    ClauseScopeCreateOutcome::Ok {
+                        scope: ClauseScope {
+                            bindings: move bindings,
+                            substitutions: move substitutions,
+                            owner_kind: CLAUSE_OWNER_MACHINE_REQUIRES,
+                            owner_symbol: 0u32,
+                            result_symbol: 0u32,
+                            result_place_id: PLACE_ID_RESULT_BASE,
+                            result_type_id: |typed_side|::TYPE_NONE,
+                            self_symbol: 0u32,
+                            self_place_id: PLACE_ID_SELF_BASE,
+                            self_type_id: |typed_side|::TYPE_NONE,
+                            generation: 0u32,
+                            in_old_version: false,
+                            allow_result: false,
+                            allow_old: false
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine clause_scope_release(
+    scope: ClauseScope
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        bindings,
+        substitutions,
+        owner_kind as _,
+        owner_symbol as _,
+        result_symbol as _,
+        result_place_id as _,
+        result_type_id as _,
+        self_symbol as _,
+        self_place_id as _,
+        self_type_id as _,
+        generation as _,
+        in_old_version as _,
+        allow_result as _,
+        allow_old as _
+    } = move scope;
+    substitution_frames_release(move substitutions);
+    |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
+}
+
+public machine clause_scope_reset(
+    scope: @mutable ClauseScope,
+    owner_kind: u8,
+    owner_symbol: u32,
+    generation: u32
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ClauseBindingRow>(@mutable scope.bindings);
+    substitution_frames_clear(@mutable scope.substitutions);
+    scope.owner_kind = owner_kind;
+    scope.owner_symbol = owner_symbol;
+    scope.result_symbol = 0u32;
+    scope.result_place_id = PLACE_ID_RESULT_BASE;
+    scope.result_type_id = |typed_side|::TYPE_NONE;
+    scope.self_symbol = 0u32;
+    scope.self_place_id = PLACE_ID_SELF_BASE;
+    scope.self_type_id = |typed_side|::TYPE_NONE;
+    scope.generation = generation;
+    scope.in_old_version = false;
+    scope.allow_result = owner_kind == CLAUSE_OWNER_MACHINE_ENSURES || owner_kind == CLAUSE_OWNER_BOUNDARY_ENSURES;
+    scope.allow_old = owner_kind == CLAUSE_OWNER_MACHINE_ENSURES || owner_kind == CLAUSE_OWNER_BOUNDARY_ENSURES;
+}
+
+public machine clause_scope_bind(
+    scope: @mutable ClauseScope,
+    row: ClauseBindingRow
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = |dynamic_buffer|::push_in_place::<ClauseBindingRow>(@mutable scope.bindings, row);
+    match ok {
+        true -> {
+            match row.is_result {
+                true -> {
+                    scope.result_symbol = row.symbol_id;
+                    scope.result_place_id = row.place_id;
+                    scope.result_type_id = row.type_id;
+                },
+                false -> {}
+            };
+            match row.is_self {
+                true -> {
+                    scope.self_symbol = row.symbol_id;
+                    scope.self_place_id = row.place_id;
+                    scope.self_type_id = row.type_id;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    ok
+}
+
+public machine clause_scope_lookup_symbol(
+    scope: @ClauseScope,
+    symbol_id: u32
+) -> ClauseBindingLookup
+    reaches none
+{
+    let rows: @[ClauseBindingRow] = |dynamic_buffer|::as_slice::<ClauseBindingRow>(@scope.bindings);
+    scan_bindings_loop(rows, symbol_id, rows.length)
+
+    machine scan_bindings_loop(
+        rows: @[ClauseBindingRow],
+        target_symbol: u32,
+        remaining: u64
+    ) -> ClauseBindingLookup
+        requires remaining <= rows.length
+        reaches none
+        terminates by remaining
+    {
+        transition {
+            target_symbol == 0u32 || remaining == 0u64 ->
+                ClauseBindingLookup {
+                    found: false,
+                    row: ClauseBindingRow {
+                        symbol_id: 0u32,
+                        place_id: 0u32,
+                        type_id: 0u32,
+                        param_position: 0u32,
+                        is_result: false,
+                        is_self: false,
+                        is_mutable: false
+                    }
+                },
+            rows[remaining - 1u64].symbol_id == target_symbol -> ClauseBindingLookup { found: true, row: rows[remaining - 1u64] },
+            _ -> scan_bindings_loop(rows, target_symbol, remaining - 1u64)
+        }
+    }
+}
+
+// Bind every parameter of a machine or boundary signature into `scope`.
+public machine clause_scope_bind_parameters(
+    scope: @mutable ClauseScope,
+    parameters: @|machine_decl|::ParameterPage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    owner_symbol: u32,
+    param_span: |reloc|::PageHandleSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    bind_param_loop(scope, parameters, resolved, typed, owner_symbol, param_span, 0u32)
+
+    machine bind_param_loop(
+        scope: @mutable ClauseScope,
+        parameters: @|machine_decl|::ParameterPage,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        owner_symbol: u32,
+        param_span: |reloc|::PageHandleSpan,
+        param_offset: u32
+    ) -> bool8
+        requires param_offset <= param_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by param_span.count - param_offset
+    {
+        let outcome: bool8 = match param_offset == param_span.count {
+            true -> true,
+            false ->
+                match param_span.start.arena_index == 0u32 {
+                    true -> false,
+                    false -> {
+                        let param_slot: u64 = ((param_span.start.arena_index - 1u32) as u64) +| (param_offset as u64);
+                        match param_slot >= parameters.items.length || param_slot > 4294967295u64 {
+                            true -> false,
+                            false -> {
+                                let param_node: |machine_decl|::StateParameterNode = |machine_decl|::param_items_get(parameters, param_slot);
+                                let param_symbol: u32 = |resolved_side|::find_child_by_decl_and_kind(
+                                    resolved,
+                                    owner_symbol,
+                                    param_slot as u32,
+                                    |resolved_side|::KIND_PARAMETER
+                                );
+                                let param_type: u32 = match param_symbol != |resolved_side|::SYMBOL_NONE && (param_symbol as u64) <= typed.sym_types.length {
+                                    true -> |typed_side|::sym_types_get(typed, (param_symbol - 1u32) as u64),
+                                    false -> |typed_side|::TYPE_NONE
+                                };
+                                let place_id: u32 = match param_symbol != |resolved_side|::SYMBOL_NONE {
+                                    true -> param_symbol,
+                                    false -> param_offset +| 1u32
+                                };
+                                let bound: bool8 = match param_symbol != |resolved_side|::SYMBOL_NONE {
+                                    true ->
+                                        clause_scope_bind(
+                                            scope,
+                                            ClauseBindingRow {
+                                                symbol_id: param_symbol,
+                                                place_id: place_id,
+                                                type_id: param_type,
+                                                param_position: param_offset,
+                                                is_result: false,
+                                                is_self: false,
+                                                is_mutable: param_node.is_mutable
+                                            }
+                                        ),
+                                    false -> true
+                                };
+                                match bound {
+                                    false -> false,
+                                    true -> bind_param_loop(scope, parameters, resolved, typed, owner_symbol, param_span, param_offset + 1u32)
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// --- SymbolicContractScratch lifecycle --------------------------------------
+
+data ScratchQuad<First [copy], Second [copy], Third [copy], Fourth [copy]> [linear] {
+    first: |dynamic_buffer|::DynamicBuffer<First>;
+    second: |dynamic_buffer|::DynamicBuffer<Second>;
+    third: |dynamic_buffer|::DynamicBuffer<Third>;
+    fourth: |dynamic_buffer|::DynamicBuffer<Fourth>;
+}
+
+data ScratchQuadOutcome<First [copy], Second [copy], Third [copy], Fourth [copy]> {
+    case Ok(quad: ScratchQuad<First, Second, Third, Fourth>);
+    case Failed;
+}
+
+machine alloc_scratch_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+) -> ScratchQuadOutcome<First, Second, Third, Fourth>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScratchQuadOutcome<First, Second, Third, Fourth> = match |dynamic_buffer|::allocate::<First>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ScratchQuadOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as first } ->
+            match |dynamic_buffer|::allocate::<Second>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<First>(move first);
+                    ScratchQuadOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as second } ->
+                    match |dynamic_buffer|::allocate::<Third>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<Second>(move second);
+                            |dynamic_buffer|::release::<First>(move first);
+                            ScratchQuadOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as third } ->
+                            match |dynamic_buffer|::allocate::<Fourth>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<Third>(move third);
+                                    |dynamic_buffer|::release::<Second>(move second);
+                                    |dynamic_buffer|::release::<First>(move first);
+                                    ScratchQuadOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as fourth } ->
+                                    ScratchQuadOutcome::Ok {
+                                        quad: ScratchQuad {
+                                            first: move first,
+                                            second: move second,
+                                            third: move third,
+                                            fourth: move fourth
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_contract_scratch_create(
+) -> SymbolicContractScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicContractScratchCreateOutcome = match alloc_scratch_quad::<|sa|::PathSegmentRow, |sa|::ReadStepRow, PlaceWalkStep, u32>() {
+        ScratchQuadOutcome::Failed -> SymbolicContractScratchCreateOutcome::Failed,
+        ScratchQuadOutcome::Ok { quad as lower_quad } ->
+            match alloc_scratch_quad::<u32,
+        u32, u64, u32>() {
+            ScratchQuadOutcome::Failed -> {
+                let { first, second, third, fourth } = move lower_quad;
+                |dynamic_buffer|::release::<u32>(move fourth);
+                |dynamic_buffer|::release::<PlaceWalkStep>(move third);
+                |dynamic_buffer|::release::<|sa|::ReadStepRow>(move second);
+                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move first);
+                SymbolicContractScratchCreateOutcome::Failed
+            },
+            ScratchQuadOutcome::Ok { quad as upper_quad } -> {
+                let {
+                    first as path_segments,
+                    second as read_steps,
+                    third as place_walk,
+                    fourth as child_handles
+                } = move lower_quad;
+                let {
+                    first as input_values,
+                    second as input_case_subjects,
+                    third as wide_limbs,
+                    fourth as prop_members
+                } = move upper_quad;
+                SymbolicContractScratchCreateOutcome::Ok {
+                    scratch: SymbolicContractScratch {
+                        path_segments: move path_segments,
+                        read_steps: move read_steps,
+                        place_walk: move place_walk,
+                        child_handles: move child_handles,
+                        input_values: move input_values,
+                        input_case_subjects: move input_case_subjects,
+                        wide_limbs: move wide_limbs,
+                        prop_members: move prop_members
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_contract_scratch_release(
+    scratch: SymbolicContractScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        path_segments,
+        read_steps,
+        place_walk,
+        child_handles,
+        input_values,
+        input_case_subjects,
+        wide_limbs,
+        prop_members
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move prop_members);
+    |dynamic_buffer|::release::<u64>(move wide_limbs);
+    |dynamic_buffer|::release::<u32>(move input_case_subjects);
+    |dynamic_buffer|::release::<u32>(move input_values);
+    |dynamic_buffer|::release::<u32>(move child_handles);
+    |dynamic_buffer|::release::<PlaceWalkStep>(move place_walk);
+    |dynamic_buffer|::release::<|sa|::ReadStepRow>(move read_steps);
+    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move path_segments);
+}
+
+public machine symbolic_contract_scratch_clear(
+    scratch: @mutable SymbolicContractScratch
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|sa|::PathSegmentRow>(@mutable scratch.path_segments);
+    |dynamic_buffer|::clear::<|sa|::ReadStepRow>(@mutable scratch.read_steps);
+    |dynamic_buffer|::clear::<PlaceWalkStep>(@mutable scratch.place_walk);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.child_handles);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.input_values);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.input_case_subjects);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.wide_limbs);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.prop_members);
+}
+
+// --- Type classification & SymbolicPropArena type interning -----------------
+
+public machine unwrap_policy_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> u32
+    reaches none
+{
+    let is_policy: bool8 = |typed_side|::type_kind(pool, type_id) == |typed_side|::TY_KIND_POLICY_INTEGER;
+    let outcome: u32 = match is_policy {
+        true -> |typed_side|::type_data_a(pool, type_id),
+        false -> type_id
+    };
+    outcome
+}
+
+public machine unwrap_reference_and_policy(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> u32
+    reaches none
+{
+    unwrap_loop(pool, type_id, 16u32)
+
+    machine unwrap_loop(
+        pool: @|typed_side|::TypePool,
+        current_type: u32,
+        remaining: u32
+    ) -> u32
+        reaches none
+        terminates by remaining
+    {
+        let kind: u8 = |typed_side|::type_kind(pool, current_type);
+        let inner_type: u32 = |typed_side|::type_data_a(pool, current_type);
+        transition {
+            remaining == 0u32 -> current_type,
+            kind == |typed_side|::TY_KIND_POLICY_INTEGER -> unwrap_loop(pool, inner_type, remaining - 1u32),
+            kind == |typed_side|::TY_KIND_REFERENCE -> unwrap_loop(pool, inner_type, remaining - 1u32),
+            _ -> current_type
+        }
+    }
+}
+
+public machine is_math_integer_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    |typed_side|::type_kind(pool, base) == |typed_side|::TY_KIND_MATHEMATICAL_INTEGER
+}
+
+public machine is_fixed_or_address_int_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    let kind: u8 = |typed_side|::type_kind(pool, base);
+    base == |typed_side|::TYPE_ADDRESS || kind == |typed_side|::TY_KIND_INT || kind == |typed_side|::TY_KIND_UNTYPED_INT || kind == |typed_side|::TY_KIND_CONST_INTEGER
+}
+
+public machine is_any_integer_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    is_fixed_or_address_int_type(pool, type_id) || is_math_integer_type(pool, type_id)
+}
+
+public machine is_bool_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    base == |typed_side|::TYPE_BOOL || |typed_side|::type_kind(pool, base) == |typed_side|::TY_KIND_BOOL
+}
+
+public machine is_float_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    let kind: u8 = |typed_side|::type_kind(pool, base);
+    base == |typed_side|::TYPE_F32 || base == |typed_side|::TYPE_F64 || kind == |typed_side|::TY_KIND_FLOAT || kind == |typed_side|::TY_KIND_UNTYPED_FLOAT
+}
+
+const FLOAT_FMT_NONE: u8 = 0u8;
+
+public machine float_format_for_type(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> u8
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    let kind: u8 = |typed_side|::type_kind(pool, base);
+    let data_a: u32 = |typed_side|::type_data_a(pool, base);
+    transition {
+        base == |typed_side|::TYPE_F32 -> |scalar_desc|::IEEE_FMT_BINARY32,
+        base == |typed_side|::TYPE_F64 -> |scalar_desc|::IEEE_FMT_BINARY64,
+        kind == |typed_side|::TY_KIND_FLOAT && data_a == 32u32 -> |scalar_desc|::IEEE_FMT_BINARY32,
+        kind == |typed_side|::TY_KIND_FLOAT && data_a == 64u32 -> |scalar_desc|::IEEE_FMT_BINARY64,
+        kind == |typed_side|::TY_KIND_UNTYPED_FLOAT -> |scalar_desc|::IEEE_FMT_BINARY64,
+        _ -> FLOAT_FMT_NONE
+    }
+}
+
+public data IntTypeRowOutcome [copy] {
+    ok: bool8;
+    row: |sa|::IntTypeRow;
+}
+
+public machine typed_to_int_type_row(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> IntTypeRowOutcome
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    let kind: u8 = |typed_side|::type_kind(pool, base);
+    let outcome: IntTypeRowOutcome = match {
+        base == |typed_side|::TYPE_ADDRESS ->
+            IntTypeRowOutcome {
+                ok: true,
+                row: |sa|::IntTypeRow {
+                    carrier: |scalar_desc|::INT_CARRIER_ADDRESS,
+                    sign: 0u8,
+                    bits: 64u16
+                }
+            },
+        kind == |typed_side|::TY_KIND_INT -> {
+            let sign_byte: u8 = match |typed_side|::type_data_a(pool, base) != 0u32 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let raw_bits: u32 = |typed_side|::type_data_b(pool, base);
+            let width_bits: u16 = match raw_bits > 0u32 && raw_bits <= 65535u32 {
+                true -> raw_bits as u16,
+                false -> 64u16
+            };
+            IntTypeRowOutcome {
+                ok: true,
+                row: |sa|::IntTypeRow {
+                    carrier: |scalar_desc|::INT_CARRIER_FIXED,
+                    sign: sign_byte,
+                    bits: width_bits
+                }
+            }
+        },
+        kind == |typed_side|::TY_KIND_MATHEMATICAL_INTEGER -> {
+            let sign_byte: u8 = match |typed_side|::type_data_a(pool, base) != 0u32 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            IntTypeRowOutcome {
+                ok: true,
+                row: |sa|::IntTypeRow {
+                    carrier: |scalar_desc|::INT_CARRIER_UNBOUNDED,
+                    sign: sign_byte,
+                    bits: 0u16
+                }
+            }
+        },
+        kind == |typed_side|::TY_KIND_UNTYPED_INT || kind == |typed_side|::TY_KIND_CONST_INTEGER ->
+            IntTypeRowOutcome {
+                ok: true,
+                row: |sa|::IntTypeRow {
+                    carrier: |scalar_desc|::INT_CARRIER_FIXED,
+                    sign: 0u8,
+                    bits: 64u16
+                }
+            },
+        _ -> IntTypeRowOutcome {
+                ok: false,
+                row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+            }
+    };
+    outcome
+}
+
+public data ScalarTypeRowOutcome [copy] {
+    ok: bool8;
+    row: |sa|::ScalarTypeRow;
+}
+
+public machine typed_to_scalar_type_row(
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> ScalarTypeRowOutcome
+    reaches none
+{
+    let base: u32 = unwrap_policy_type(pool, type_id);
+    let kind: u8 = |typed_side|::type_kind(pool, base);
+    let outcome: ScalarTypeRowOutcome = match {
+        base == |typed_side|::TYPE_BOOL || kind == |typed_side|::TY_KIND_BOOL ->
+            ScalarTypeRowOutcome {
+                ok: true,
+                row: |sa|::ScalarTypeRow {
+                    kind: |scalar_desc|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            },
+        is_any_integer_type(pool, base) -> {
+            let int_row: IntTypeRowOutcome = typed_to_int_type_row(pool, base);
+            match int_row.ok {
+                false ->
+                    ScalarTypeRowOutcome {
+                        ok: false,
+                        row: |sa|::ScalarTypeRow {
+                            kind: 0u8,
+                            int_carrier: 0u8,
+                            int_sign: 0u8,
+                            float_format: 0u8,
+                            int_bits: 0u16,
+                            callable_contract_id: 0u64
+                        }
+                    },
+                true ->
+                    ScalarTypeRowOutcome {
+                        ok: true,
+                        row: |sa|::ScalarTypeRow {
+                            kind: |scalar_desc|::SCALAR_TYPE_INTEGER,
+                            int_carrier: int_row.row.carrier,
+                            int_sign: int_row.row.sign,
+                            float_format: 0u8,
+                            int_bits: int_row.row.bits,
+                            callable_contract_id: 0u64
+                        }
+                    }
+            }
+        },
+        is_float_type(pool, base) -> {
+            let format: u8 = float_format_for_type(pool, base);
+            match format != 0u8 {
+                true ->
+                    ScalarTypeRowOutcome {
+                        ok: true,
+                        row: |sa|::ScalarTypeRow {
+                            kind: |scalar_desc|::SCALAR_TYPE_IEEE_FLOAT,
+                            int_carrier: 0u8,
+                            int_sign: 0u8,
+                            float_format: format,
+                            int_bits: 0u16,
+                            callable_contract_id: 0u64
+                        }
+                    },
+                false ->
+                    ScalarTypeRowOutcome {
+                        ok: false,
+                        row: |sa|::ScalarTypeRow {
+                            kind: 0u8,
+                            int_carrier: 0u8,
+                            int_sign: 0u8,
+                            float_format: 0u8,
+                            int_bits: 0u16,
+                            callable_contract_id: 0u64
+                        }
+                    }
+            }
+        },
+        kind == |typed_side|::TY_KIND_MACHINE ->
+            ScalarTypeRowOutcome {
+                ok: true,
+                row: |sa|::ScalarTypeRow {
+                    kind: |scalar_desc|::SCALAR_TYPE_CALLABLE,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: base as u64
+                }
+            },
+        _ ->
+            ScalarTypeRowOutcome {
+                ok: false,
+                row: |sa|::ScalarTypeRow {
+                    kind: 0u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            }
+    };
+    outcome
+}
+
+public machine intern_typed_int_type(
+    arena: @mutable |sa|::SymbolicPropArena,
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let converted: IntTypeRowOutcome = typed_to_int_type_row(pool, type_id);
+    let outcome: u32 = match converted.ok {
+        true -> |sa|::symbolic_arena_intern_int_type(arena, converted.row),
+        false -> |sa|::SYMBOLIC_NONE
+    };
+    outcome
+}
+
+public machine intern_typed_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena,
+    pool: @|typed_side|::TypePool,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let converted: ScalarTypeRowOutcome = typed_to_scalar_type_row(pool, type_id);
+    let outcome: u32 = match converted.ok {
+        true -> |sa|::symbolic_arena_intern_scalar_type(arena, converted.row),
+        false -> |sa|::SYMBOLIC_NONE
+    };
+    outcome
+}
+
+// --- Identifier & expression slot helpers -----------------------------------
+
+public machine valid_expr_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |reloc|::PageHandle,
+    generation: u32
+) -> u64
+    reaches none
+{
+    let slot_one_based: u64 = handle.arena_index as u64;
+    transition {
+        slot_one_based == 0u64 -> 4294967295u64,
+        generation != 0u32 && handle.generation != 0u32 && handle.generation != generation -> 4294967295u64,
+        slot_one_based > tables.expressions.count || slot_one_based > tables.expressions.nodes.length -> 4294967295u64,
+        _ -> slot_one_based - 1u64
+    }
+}
+
+public machine expr_type_at(
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    slot: u64
+) -> u32
+    reaches none
+{
+    transition slot < typed.expr_types.length {
+        true -> |typed_side|::expr_types_get(typed, slot),
+        false -> |typed_side|::TYPE_NONE
+    }
+}
+
+public machine expr_symbol_at(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> u32
+    reaches none
+{
+    transition slot < resolved.expr_syms.length {
+        true -> |resolved_side|::expr_syms_get(resolved, slot),
+        false -> |resolved_side|::SYMBOL_NONE
+    }
+}
+
+public machine name_equals_text(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    symbol_id: u32,
+    expected: @[u8]
+) -> bool8
+    reaches none
+{
+    let target_name_id: u32 = |resolved_side|::lookup_name_id(@resolved.names, expected);
+    let slot: u64 = (symbol_id as u64) -| 1u64;
+    symbol_id != |resolved_side|::SYMBOL_NONE && target_name_id != 0u32 && slot < resolved.symbol_name.length && |resolved_side|::symbol_name_get(
+        resolved,
+        slot
+    ) == target_name_id
+}
+
+public machine identifier_matches_text(
+    tables: @|trees|::SyntaxTreeTables,
+    ident: |idents|::Identifier,
+    expected: @[u8]
+) -> bool8
+    reaches none
+{
+    let span: |reloc|::SyntaxSpan = ident.source_span.span;
+    let outcome: bool8 = match {
+        ident.kind != |idents|::IDENT_KIND_SOURCE_BACKED -> false,
+        span.start >= span.end -> false,
+        _ -> {
+            let spelled: @[u8] = |str_pool|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+            match spelled.length == expected.length {
+                false -> false,
+                true -> bytes_equal_loop(spelled, expected, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine bytes_equal_loop(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= left_bytes.length && left_bytes.length == right_bytes.length
+        reaches none
+        terminates by left_bytes.length - offset
+    {
+        transition {
+            offset == left_bytes.length -> true,
+            left_bytes[offset] != right_bytes[offset] -> false,
+            _ -> bytes_equal_loop(left_bytes, right_bytes, offset + 1u64)
+        }
+    }
+}
+
+public machine record_prop_input_value(
+    scratch: @mutable SymbolicContractScratch,
+    value_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.input_values);
+    let outcome: bool8 = match value_id == 0u32 || contains_u32_loop(existing, value_id, 0u64) {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.input_values, value_id)
+    };
+    outcome
+
+    machine contains_u32_loop(
+        items: @[u32],
+        target: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= items.length
+        reaches none
+        terminates by items.length - cursor
+    {
+        transition {
+            cursor == items.length -> false,
+            items[cursor] == target -> true,
+            _ -> contains_u32_loop(items, target, cursor + 1u64)
+        }
+    }
+}
+
+public machine record_prop_case_subject(
+    scratch: @mutable SymbolicContractScratch,
+    subject_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.input_case_subjects);
+    let outcome: bool8 = match subject_id == 0u32 || contains_u32_loop(existing, subject_id, 0u64) {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.input_case_subjects, subject_id)
+    };
+    outcome
+
+    machine contains_u32_loop(
+        items: @[u32],
+        target: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= items.length
+        reaches none
+        terminates by items.length - cursor
+    {
+        transition {
+            cursor == items.length -> false,
+            items[cursor] == target -> true,
+            _ -> contains_u32_loop(items, target, cursor + 1u64)
+        }
+    }
+}
+
+// --- Canonical contract place resolution (iterative, zero fixed depth) ------
+
+machine place_error(
+    error_kind: u8
+) -> ResolvedContractPlace
+    reaches none
+{
+    ResolvedContractPlace {
+        ok: false,
+        error_kind: error_kind,
+        root_place: 0u64,
+        version: |st|::PLACE_VERSION_CURRENT,
+        path_start: 0u64,
+        path_len: 0u64,
+        has_extent: false,
+        raw_type_id: |typed_side|::TYPE_NONE,
+        is_bare_value: false,
+        bare_value_id: 0u32
+    }
+}
+
+// Resolve a contract expression (`x`, `x.f`, `x[0]`, `$r`, `old(x.f)`, `result.f`,
+// `self.f`, `slice.length`, `x as - Domain`) into a canonical `(root_place,
+// version, path_segments[path_start..path_start + path_len])`.
+public machine resolve_contract_place(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @ClauseScope,
+    scratch: @mutable SymbolicContractScratch,
+    expr_handle: |reloc|::PageHandle
+) -> ResolvedContractPlace
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_slot: u64 = valid_expr_slot(tables, expr_handle, scope.generation);
+    let outcome: ResolvedContractPlace = match initial_slot == 4294967295u64 {
+        true -> place_error(SYM_LOWER_ERR_INVALID_HANDLE),
+        false -> {
+            let walk_mark: u64 = scratch.place_walk.length;
+            let raw_type_id: u32 = expr_type_at(typed, initial_slot);
+            let initial_version: u8 = match scope.in_old_version {
+                true -> |st|::PLACE_VERSION_ENTRY,
+                false -> |st|::PLACE_VERSION_CURRENT
+            };
+            let fuel: u64 = (tables.expressions.count *| 2u64) +| 32u64;
+            let walked: ResolvedContractPlace = unwind_place_loop(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                scope,
+                scratch,
+                expr_handle,
+                initial_version,
+                raw_type_id,
+                walk_mark,
+                false,
+                fuel
+            );
+            |dynamic_buffer|::truncate::<PlaceWalkStep>(@mutable scratch.place_walk, walk_mark);
+            walked
+        }
+    };
+    outcome
+
+    machine is_old_call(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        call_slot: u64,
+        call_expr: |exprs|::TableCallExpression
+    ) -> bool8
+        reaches none
+    {
+        let callee_sym: u32 = expr_symbol_at(resolved, call_slot);
+        call_expr.receiver.arena_index == 0u32 && call_expr.arguments.count == 1u32 && (name_equals_text(resolved, callee_sym, "old") || identifier_matches_text(
+            tables,
+            call_expr.target,
+            "old"
+        ))
+    }
+
+    machine push_reversed_segments(
+        scratch: @mutable SymbolicContractScratch,
+        walk_mark: u64,
+        cursor: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by cursor
+    {
+        let outcome: bool8 = match cursor == 0u64 {
+            true -> true,
+            false -> {
+                let walk_slice: @[PlaceWalkStep] = |dynamic_buffer|::as_slice::<PlaceWalkStep>(@scratch.place_walk);
+                let step_index: u64 = walk_mark +| (cursor - 1u64);
+                match step_index >= walk_slice.length {
+                    true -> false,
+                    false -> {
+                        let step: PlaceWalkStep = walk_slice[step_index];
+                        match step.is_extent {
+                            true -> push_reversed_segments(scratch, walk_mark, cursor - 1u64),
+                            false -> {
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(
+                                    @mutable scratch.path_segments,
+                                    |sa|::PathSegmentRow { kind: step.segment_kind, payload: step.payload }
+                                );
+                                match pushed {
+                                    false -> false,
+                                    true -> push_reversed_segments(scratch, walk_mark, cursor - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine unwind_place_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @ClauseScope,
+        scratch: @mutable SymbolicContractScratch,
+        current_handle: |reloc|::PageHandle,
+        version: u8,
+        leaf_type_id: u32,
+        walk_mark: u64,
+        saw_extent: bool8,
+        fuel: u64
+    ) -> ResolvedContractPlace
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let slot: u64 = valid_expr_slot(tables, current_handle, scope.generation);
+        let outcome: ResolvedContractPlace = match {
+            fuel == 0u64 -> place_error(SYM_LOWER_ERR_CAPACITY),
+            slot == 4294967295u64 -> place_error(SYM_LOWER_ERR_INVALID_HANDLE),
+            _ -> {
+                let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+                match node {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let symbol_id: u32 = expr_symbol_at(resolved, slot);
+                        let subst_hit: SubstitutionLookup = substitution_frames_lookup(@scope.substitutions, symbol_id);
+                        let binding_hit: ClauseBindingLookup = clause_scope_lookup_symbol(scope, symbol_id);
+                        let is_result_name: bool8 = (scope.result_symbol != 0u32 && symbol_id == scope.result_symbol) || name_equals_text(
+                            resolved,
+                            symbol_id,
+                            "result"
+                        ) || (members.count == 1u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < tables.expressions.path_members.length
+                            && identifier_matches_text(
+                            tables,
+                            |exprs|::expr_path_members_get(@tables.expressions, (members.start.arena_index - 1u32) as u64),
+                            "result"
+                        ));
+                        let is_self_name: bool8 = (scope.self_symbol != 0u32 && symbol_id == scope.self_symbol) || name_equals_text(resolved, symbol_id, "self")
+                            || (members.count == 1u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < tables.expressions.path_members.length
+                            && identifier_matches_text(
+                            tables,
+                            |exprs|::expr_path_members_get(@tables.expressions, (members.start.arena_index - 1u32) as u64),
+                            "self"
+                        ));
+                        match {
+                            extra > 0u32 && !binding_hit.found && !subst_hit.found && !is_result_name && !is_self_name ->
+                                place_error(SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                            subst_hit.found && subst_hit.entry.kind == SUBST_KIND_PLACE -> {
+                                let path_start: u64 = scratch.path_segments.length;
+                                let step_count: u64 = scratch.place_walk.length -| walk_mark;
+                                match push_reversed_segments(scratch, walk_mark, step_count) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true -> {
+                                        let path_len: u64 = scratch.path_segments.length -| path_start;
+                                        ResolvedContractPlace {
+                                            ok: true,
+                                            error_kind: SYM_LOWER_OK,
+                                            root_place: subst_hit.entry.place_root_id,
+                                            version: version,
+                                            path_start: path_start,
+                                            path_len: path_len,
+                                            has_extent: saw_extent,
+                                            raw_type_id: leaf_type_id,
+                                            is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
+                                            bare_value_id: (subst_hit.entry.place_root_id & 4294967295u64) as u32
+                                        }
+                                    }
+                                }
+                            },
+                            is_result_name ->
+                                match !scope.allow_result {
+                                    true -> place_error(SYM_LOWER_ERR_INVALID_RESULT),
+                                    false -> {
+                                        let path_start: u64 = scratch.path_segments.length;
+                                        let step_count: u64 = scratch.place_walk.length -| walk_mark;
+                                        match push_reversed_segments(scratch, walk_mark, step_count) {
+                                            false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                            true -> {
+                                                let path_len: u64 = scratch.path_segments.length -| path_start;
+                                                ResolvedContractPlace {
+                                                    ok: true,
+                                                    error_kind: SYM_LOWER_OK,
+                                                    root_place: scope.result_place_id as u64,
+                                                    version: version,
+                                                    path_start: path_start,
+                                                    path_len: path_len,
+                                                    has_extent: saw_extent,
+                                                    raw_type_id: leaf_type_id,
+                                                    is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
+                                                    bare_value_id: scope.result_place_id
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            is_self_name && scope.self_place_id != 0u32 -> {
+                                let path_start: u64 = scratch.path_segments.length;
+                                let step_count: u64 = scratch.place_walk.length -| walk_mark;
+                                match push_reversed_segments(scratch, walk_mark, step_count) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true -> {
+                                        let path_len: u64 = scratch.path_segments.length -| path_start;
+                                        ResolvedContractPlace {
+                                            ok: true,
+                                            error_kind: SYM_LOWER_OK,
+                                            root_place: scope.self_place_id as u64,
+                                            version: version,
+                                            path_start: path_start,
+                                            path_len: path_len,
+                                            has_extent: saw_extent,
+                                            raw_type_id: leaf_type_id,
+                                            is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
+                                            bare_value_id: scope.self_place_id
+                                        }
+                                    }
+                                }
+                            },
+                            binding_hit.found -> {
+                                let path_start: u64 = scratch.path_segments.length;
+                                let step_count: u64 = scratch.place_walk.length -| walk_mark;
+                                match push_reversed_segments(scratch, walk_mark, step_count) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true -> {
+                                        let path_len: u64 = scratch.path_segments.length -| path_start;
+                                        ResolvedContractPlace {
+                                            ok: true,
+                                            error_kind: SYM_LOWER_OK,
+                                            root_place: binding_hit.row.place_id as u64,
+                                            version: version,
+                                            path_start: path_start,
+                                            path_len: path_len,
+                                            has_extent: saw_extent,
+                                            raw_type_id: leaf_type_id,
+                                            is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
+                                            bare_value_id: binding_hit.row.place_id
+                                        }
+                                    }
+                                }
+                            },
+                            symbol_id != |resolved_side|::SYMBOL_NONE -> {
+                                let sym_slot: u64 = (symbol_id - 1u32) as u64;
+                                let sym_kind: u8 = match sym_slot < resolved.symbol_kind.length {
+                                    true -> |resolved_side|::symbol_kind_get(resolved, sym_slot),
+                                    false -> 0u8
+                                };
+                                match sym_kind == |resolved_side|::KIND_PARAMETER || sym_kind == |resolved_side|::KIND_LOCAL || sym_kind == |resolved_side|::KIND_PATTERN_BINDING {
+                                    false -> place_error(SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                                    true -> {
+                                        let path_start: u64 = scratch.path_segments.length;
+                                        let step_count: u64 = scratch.place_walk.length -| walk_mark;
+                                        match push_reversed_segments(scratch, walk_mark, step_count) {
+                                            false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                            true -> {
+                                                let path_len: u64 = scratch.path_segments.length -| path_start;
+                                                ResolvedContractPlace {
+                                                    ok: true,
+                                                    error_kind: SYM_LOWER_OK,
+                                                    root_place: symbol_id as u64,
+                                                    version: version,
+                                                    path_start: path_start,
+                                                    path_len: path_len,
+                                                    has_extent: saw_extent,
+                                                    raw_type_id: leaf_type_id,
+                                                    is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
+                                                    bare_value_id: symbol_id
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> place_error(SYM_LOWER_ERR_UNRESOLVED_SYMBOL)
+                        }
+                    },
+                    |exprs|::ExpressionNode::Member { slot as member_slot } -> {
+                        let member_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
+                        let field_sym: u32 = match slot < typed.member_fields.length {
+                            true -> |typed_side|::member_fields_get(typed, slot),
+                            false -> |resolved_side|::SYMBOL_NONE
+                        };
+                        let is_length_field: bool8 = field_sym == |resolved_side|::SYMBOL_NONE && identifier_matches_text(tables, member_expr.member, "length");
+                        match is_length_field {
+                            true -> {
+                                match |dynamic_buffer|::push_in_place::<PlaceWalkStep>(
+                                        @mutable scratch.place_walk,
+                                        PlaceWalkStep { segment_kind: 0u8, payload: 0u64, is_extent: true }
+                                    ) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true ->
+                                        unwind_place_loop(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            member_expr.receiver,
+                                            version,
+                                            leaf_type_id,
+                                            walk_mark,
+                                            true,
+                                            fuel - 1u64
+                                        )
+                                }
+                            },
+                            false -> {
+                                let field_payload: u64 = match field_sym != |resolved_side|::SYMBOL_NONE {
+                                    true -> field_sym as u64,
+                                    false -> member_expr.member.source_span.span.start as u64
+                                };
+                                match |dynamic_buffer|::push_in_place::<PlaceWalkStep>(
+                                        @mutable scratch.place_walk,
+                                        PlaceWalkStep {
+                                            segment_kind: |st|::PATH_SEG_FIELD,
+                                            payload: field_payload,
+                                            is_extent: false
+                                        }
+                                    ) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true ->
+                                        unwind_place_loop(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            member_expr.receiver,
+                                            version,
+                                            leaf_type_id,
+                                            walk_mark,
+                                            saw_extent,
+                                            fuel - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Indexed { expression as indexed_expr } -> {
+                        let idx_slot: u64 = valid_expr_slot(tables, indexed_expr.index, scope.generation);
+                        match idx_slot == 4294967295u64 || idx_slot >= prepared.expr_const.length {
+                            true -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                            false -> {
+                                let idx_const: |prepared_side|::ConstValue = |prepared_side|::expr_const_get(prepared, idx_slot);
+                                match idx_const.kind == |prepared_side|::CONST_UINT {
+                                    false ->
+                                        match idx_const.kind == |prepared_side|::CONST_INT && idx_const.i64_val >= 0i64 {
+                                            false -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                            true ->
+                                                match |dynamic_buffer|::push_in_place::<PlaceWalkStep>(
+                                                        @mutable scratch.place_walk,
+                                                        PlaceWalkStep {
+                                                            segment_kind: |st|::PATH_SEG_FIXED_INDEX,
+                                                            payload: idx_const.i64_val as u64,
+                                                            is_extent: false
+                                                        }
+                                                    ) {
+                                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                                    true ->
+                                                        unwind_place_loop(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            indexed_expr.collection,
+                                                            version,
+                                                            leaf_type_id,
+                                                            walk_mark,
+                                                            saw_extent,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                        },
+                                    true ->
+                                        match |dynamic_buffer|::push_in_place::<PlaceWalkStep>(
+                                                @mutable scratch.place_walk,
+                                                PlaceWalkStep {
+                                                    segment_kind: |st|::PATH_SEG_FIXED_INDEX,
+                                                    payload: idx_const.u64_val,
+                                                    is_extent: false
+                                                }
+                                            ) {
+                                            false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                            true ->
+                                                unwind_place_loop(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    indexed_expr.collection,
+                                                    version,
+                                                    leaf_type_id,
+                                                    walk_mark,
+                                                    saw_extent,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Unary { expression as unary_expr } ->
+                        match unary_expr.operator {
+                            |exprs|::UnaryOperator::Dereference ->
+                                match |dynamic_buffer|::push_in_place::<PlaceWalkStep>(
+                                        @mutable scratch.place_walk,
+                                        PlaceWalkStep {
+                                            segment_kind: |st|::PATH_SEG_REFERENT,
+                                            payload: 0u64,
+                                            is_extent: false
+                                        }
+                                    ) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true ->
+                                        unwind_place_loop(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            unary_expr.operand,
+                                            version,
+                                            leaf_type_id,
+                                            walk_mark,
+                                            saw_extent,
+                                            fuel - 1u64
+                                        )
+                                },
+                            |exprs|::UnaryOperator::BitwiseNot -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                            |exprs|::UnaryOperator::LogicalNot -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                        },
+                    |exprs|::ExpressionNode::Borrow { expression as borrow_expr } ->
+                        unwind_place_loop(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            scope,
+                            scratch,
+                            borrow_expr.target,
+                            version,
+                            leaf_type_id,
+                            walk_mark,
+                            saw_extent,
+                            fuel - 1u64
+                        ),
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                        let cast_expr: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                        // Domain entry/exit casts (`as +Domain` / `as -Domain` / `as =Domain`) keep the same place.
+                        match cast_expr.form.tag == 2u8 {
+                            true ->
+                                unwind_place_loop(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    scope,
+                                    scratch,
+                                    cast_expr.value,
+                                    version,
+                                    leaf_type_id,
+                                    walk_mark,
+                                    saw_extent,
+                                    fuel - 1u64
+                                ),
+                            false -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                        }
+                    },
+                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                        let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                        match is_old_call(tables, resolved, slot, call_expr) {
+                            false -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                            true ->
+                                match !scope.allow_old {
+                                    true -> place_error(SYM_LOWER_ERR_INVALID_OLD),
+                                    false -> {
+                                        let arg_handle_index: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                        match call_expr.arguments.start.arena_index == 0u32 || arg_handle_index >= tables.expressions.expression_handles.length {
+                                            true -> place_error(SYM_LOWER_ERR_INVALID_HANDLE),
+                                            false -> {
+                                                let inner_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                    @tables.expressions,
+                                                    arg_handle_index
+                                                );
+                                                unwind_place_loop(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    inner_handle,
+                                                    |st|::PLACE_VERSION_ENTRY,
+                                                    leaf_type_id,
+                                                    walk_mark,
+                                                    saw_extent,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    },
+                    |exprs|::ExpressionNode::ZeroValue { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::TypeExpression { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Match { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::SavedSubject { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Block { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Float { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Integer { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::String { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::StructLiteral { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Boolean { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Range { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::RequirementBinding { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Membership { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    |exprs|::ExpressionNode::Binary { .. } -> place_error(SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                }
+            }
+        };
+        outcome
+    }
+}
