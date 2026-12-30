@@ -532,3 +532,84 @@ public machine test_stdlib_product_cross_ledger_substitution_and_core_edit()
     core_psi[prefix_len + 16u64] = core_psi[prefix_len + 16u64] ^ 1u8;
     check(!|section6|::verify_section6_mapped(@core_psi[..core_len], prefix_len, @compiler_id, @core_digest, false).ok);
 }
+
+public machine test_path_a_fast_load_companion_and_tamper_twins()
+    satisfies Tier5StdlibTests::run
+    crashes? Trap
+{
+    mutable prefix_buf: [u8; 64];
+    let prefix_len: u64 = write_minimal_psiart_prefix(@mutable prefix_buf[..]);
+    check(prefix_len == 47u64);
+
+    let compiler_id: [u8; 32] = make_digest(21u8);
+    let wrong_compiler: [u8; 32] = make_digest(22u8);
+    let decl_digest: [u8; 32] = make_digest(31u8);
+    let pkg_tree: [u8; 32] = make_digest(41u8);
+    let core_tree: [u8; 32] = make_digest(51u8);
+    let build_lib: [u8; 32] = make_digest(61u8);
+    let source_digest: [u8; 32] = |bundle|::bundled_build_source_digest("hardware", @pkg_tree, @core_tree, true, @build_lib, "build-prelude");
+    let wrong_source: [u8; 32] = |bundle|::bundled_build_source_digest("hardware", @make_digest(42u8), @core_tree, true, @build_lib, "build-prelude");
+
+    mutable entered: [u8; 128];
+    let name_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable entered[..], 0u64, "build");
+    check(name_write.ok && name_write.next_pos == 5u64);
+    let companion: |section6|::StdlibBuildCompanion = |section6|::StdlibBuildCompanion {
+        ok: true,
+        entry_machine_id: 7u32,
+        fingerprint: make_digest(88u8),
+        entered_machine_len: 5u64,
+        entered_machine: entered,
+        entered_kind: 2u8,
+        expected_file_count: 3u32,
+        expected_total_bytes: 512u64,
+        has_package_imports: false
+    };
+    mutable companion_bytes: [u8; 192];
+    let comp_len: u64 = |section6|::encode_build_companion(@companion, @mutable companion_bytes[..]);
+    check(comp_len == |section6|::STDLIB_BUILD_COMPANION_BYTES);
+
+    let empty_rows: [|section6|::StdlibMachineRow; 0] = [];
+    mutable encoded: [u8; 2048];
+    let total_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @source_digest,
+        @empty_rows[..],
+        @companion_bytes[..comp_len],
+        "",
+        @mutable encoded[..]
+    );
+    check(total_len > prefix_len && total_len <= encoded.length);
+
+    // Positive twin: valid shipped Build `.psi` verifies and returns exact companion metadata.
+    let valid: |section6|::StdlibBuildCompanion = |bundle|::verify_stdlib_build_bytes(
+        @encoded[..total_len],
+        @compiler_id,
+        @source_digest,
+        3u64,
+        512u64,
+        1024u64
+    );
+    check(valid.ok && valid.entry_machine_id == 7u32 && valid.expected_file_count == 3u32 && valid.expected_total_bytes == 512u64 && !valid.has_package_imports);
+
+    // Negative twin 1: mismatched compiler binary identity fails closed.
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @wrong_compiler, @source_digest, 3u64, 512u64, 1024u64).ok);
+    // Negative twin 2: live source edit (source digest mismatch) fails closed.
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @compiler_id, @wrong_source, 3u64, 512u64, 1024u64).ok);
+    // Negative twin 3: file-count or byte-count mismatch fails closed.
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @compiler_id, @source_digest, 4u64, 512u64, 1024u64).ok);
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @compiler_id, @source_digest, 3u64, 513u64, 1024u64).ok);
+    // Negative twin 4: prefix larger than caller artifact capacity fails closed.
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @compiler_id, @source_digest, 3u64, 512u64, prefix_len - 1u64).ok);
+    // Negative twin 5: companion with `has_package_imports == true` fails closed.
+    mutable imp_companion: |section6|::StdlibBuildCompanion = companion;
+    imp_companion.has_package_imports = true;
+    check(!|bundle|::validate_mapped_build_companion(@imp_companion, prefix_len, 3u64, 512u64, 1024u64));
+    // Negative twin 6: 1-bit tamper in prefix or Section 6 trailer fails closed.
+    encoded[12u64] = encoded[12u64] ^ 1u8;
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @compiler_id, @source_digest, 3u64, 512u64, 1024u64).ok);
+    encoded[12u64] = encoded[12u64] ^ 1u8;
+    encoded[prefix_len + 8u64] = encoded[prefix_len + 8u64] ^ 1u8;
+    check(!|bundle|::verify_stdlib_build_bytes(@encoded[..total_len], @compiler_id, @source_digest, 3u64, 512u64, 1024u64).ok);
+}

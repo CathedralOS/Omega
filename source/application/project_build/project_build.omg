@@ -105,6 +105,11 @@ use read_file.omg as input;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use project_build/inputs/profiles.omg;
 use project_build/inputs/stdlib_bundle.omg;
+use project_build/inputs/stdlib_section6.omg;
+use {build_entry}/product/build_policy.omg;
+use {build_entry}/host/dependencies/child_commitment.omg as child_commit;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {wire}/hashes/digest_encoder.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use {compiler_facade}/source/parse_diagnostics.omg;
@@ -190,6 +195,7 @@ public data ChildSlotBuffers [linear] {
     leaves: |dynamic_buffer|::DynamicBuffer<|leaf|::Result>;
     libraries: |dynamic_buffer|::DynamicBuffer<|incoming|::Library>;
     cursors: |dynamic_buffer|::DynamicBuffer<|acquisition|::Cursor>;
+    commitments: |dynamic_buffer|::DynamicBuffer<|child_commit|::Result>;
 }
 
 data ChildSlotBuffersOutcome {
@@ -250,14 +256,26 @@ machine allocate_child_cursor_buffer(
             ChildSlotBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::<|acquisition|::Cursor>::Ok { buffer as cursors } ->
-            ChildSlotBuffersOutcome::Ok {
-                slots: ChildSlotBuffers {
-                    entries: move entries,
-                    seeds: move seeds,
-                    leaves: move leaves,
-                    libraries: move libraries,
-                    cursors: move cursors
-                }
+            match |dynamic_buffer|::allocate::<|child_commit|::Result>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|child_commit|::Result>::Failed -> {
+                    |dynamic_buffer|::release::<|acquisition|::Cursor>(move cursors);
+                    |dynamic_buffer|::release::<|incoming|::Library>(move libraries);
+                    |dynamic_buffer|::release::<|leaf|::Result>(move leaves);
+                    |dynamic_buffer|::release::<|consumed|::Seed>(move seeds);
+                    |dynamic_buffer|::release::<|entered|::Evidence>(move entries);
+                    ChildSlotBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|child_commit|::Result>::Ok { buffer as commitments } ->
+                    ChildSlotBuffersOutcome::Ok {
+                        slots: ChildSlotBuffers {
+                            entries: move entries,
+                            seeds: move seeds,
+                            leaves: move leaves,
+                            libraries: move libraries,
+                            cursors: move cursors,
+                            commitments: move commitments
+                        }
+                    }
             }
     };
     outcome
@@ -268,7 +286,8 @@ machine release_child_slot_buffers(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { entries, seeds, leaves, libraries, cursors } = move slots;
+    let { entries, seeds, leaves, libraries, cursors, commitments } = move slots;
+    |dynamic_buffer|::release::<|child_commit|::Result>(move commitments);
     |dynamic_buffer|::release::<|acquisition|::Cursor>(move cursors);
     |dynamic_buffer|::release::<|incoming|::Library>(move libraries);
     |dynamic_buffer|::release::<|leaf|::Result>(move leaves);
@@ -317,7 +336,29 @@ machine ensure_child_slot(
                 false -> |dynamic_buffer|::resize_fill_in_place::<|leaf|::Result>(@mutable slots.leaves, needed, |leaf|::Result::Pending)
             }
     };
-    needed > slot && leaves_ok && slot < slots.entries.length && slot < slots.seeds.length && slot < slots.leaves.length
+    let commitments_ok: bool8 = match !leaves_ok {
+        true -> false,
+        false ->
+            match slots.commitments.length >= needed {
+                true -> true,
+                false -> |dynamic_buffer|::resize_fill_in_place::<|child_commit|::Result>(@mutable slots.commitments, needed, |child_commit|::Result::Refused)
+            }
+    };
+    needed > slot && commitments_ok && slot < slots.entries.length && slot < slots.seeds.length && slot < slots.leaves.length && slot < slots.commitments.length
+}
+
+machine set_child_commitment(
+    slots: @mutable ChildSlotBuffers,
+    slot: u64,
+    value: |child_commit|::Result
+) {
+    let view: @mutable [|child_commit|::Result] = |dynamic_buffer|::as_mut_slice::<|child_commit|::Result>(@mutable slots.commitments);
+    match slot < view.length {
+        true -> {
+            view[slot] = value;
+        },
+        false -> {}
+    };
 }
 
 machine set_child_entry(
@@ -3082,8 +3123,179 @@ machine evaluate_successor_in_scratch(
     )
 }
 
+machine hash_installed_build_catalog(
+    slot: u64,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder
+) -> bool8
+    requires slot <= |authored_imports|::FILE_COUNT
+    terminates by |authored_imports|::FILE_COUNT - slot
+{
+    let done: bool8 = match slot == |authored_imports|::FILE_COUNT {
+        true -> true,
+        false -> {
+            let unit_path: @[u8] = |authored_imports|::unit_path(slot);
+            match unit_path.length > 6u64 && |tokens|::bytes_equal(@unit_path[..6u64], "build/") {
+                true -> {
+                    |digest_encoder|::dde_bytes(encoder, unit_path);
+                    |digest_encoder|::dde_bytes(encoder, |authored_imports|::unit_source(slot));
+                },
+                false -> {}
+            };
+            hash_installed_build_catalog(slot + 1u64, encoder)
+        }
+    };
+    done
+}
+
+machine installed_build_library_digest(
+) -> [u8; 32] {
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    |digest_encoder|::dde_init(@mutable encoder, "omega-installed-build-library-v1\0");
+    let _hashed: bool8 = hash_installed_build_catalog(0u64, @mutable encoder);
+    |digest_encoder|::dde_finish(@encoder)
+}
+
+machine copy_bytes_slice(
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
+) -> bool8
+    requires source.length <= destination.length && index <= source.length
+    terminates by source.length - index
+{
+    let done: bool8 = match index == source.length {
+        true -> true,
+        false -> {
+            destination[index] = source[index];
+            copy_bytes_slice(destination, source, index + 1u64)
+        }
+    };
+    done
+}
+
+data FastLoadActivation [copy] {
+    case Miss;
+    case Activated(outcome: |plan_core|::BuildInputResult);
+}
+
+machine try_fast_load_bundled_build(
+    package_name: @[u8],
+    package_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32],
+    plan: @|planner|::SelectedStage,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    root_vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
+) -> FastLoadActivation
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let build_lib_digest: [u8; 32] = installed_build_library_digest();
+    let expected_source_digest: [u8; 32] = |stdlib_bundle|::bundled_build_source_digest(
+        package_name,
+        package_tree_digest,
+        core_tree_digest,
+        true,
+        @build_lib_digest,
+        |authored_imports|::unit_source(0u64)
+    );
+    let outcome: FastLoadActivation = match blocks? |stdlib_bundle|::try_open_shipped_stdlib_build(
+            false,
+            package_name,
+            @expected_source_digest,
+            inputs.prepared.file_count,
+            inputs.source_length,
+            artifact.length
+        ) {
+        |stdlib_bundle|::MappedStdlibBuildResult::Miss -> FastLoadActivation::Miss,
+        |stdlib_bundle|::MappedStdlibBuildResult::Ready { artifact as mapped_build } -> {
+            let prefix_view: @[u8] = |stdlib_section6|::mapped_build_prefix_bytes(@mapped_build);
+            let prefix_len: u64 = prefix_view.length;
+            let entry_machine_id: u32 = mapped_build.companion.entry_machine_id;
+            let fingerprint: [u8; 32] = mapped_build.companion.fingerprint;
+            let entered_kind: u8 = mapped_build.companion.entered_kind;
+            let entered_len: u64 = mapped_build.companion.entered_machine_len;
+            let entered_name: [u8; 128] = mapped_build.companion.entered_machine;
+            let copied: bool8 = match prefix_len > 0u64 && prefix_len <= artifact.length {
+                true -> copy_bytes_slice(artifact, prefix_view, 0u64),
+                false -> false
+            };
+            blocks? |stdlib_section6|::release_mapped_build(move mapped_build);
+            let pool: @[u8] = |page_slabs|::slice_bytes(@slabs.product_pool);
+            let span_start: u64 = plan.authored_entry.span_start;
+            let span_end: u64 = plan.authored_entry.span_end;
+            let body_span: |custody|::TextSpan = inputs.files[0].source;
+            let source_id_ok: bool8 = plan.authored_entry.source_id == 0u64 || plan.authored_entry.source_id == 4294967295u64;
+            let span_in_body: bool8 = inputs.prepared.file_count > 0u64 && body_span.start <= pool.length && body_span.len <= pool.length - body_span.start
+                && span_start < span_end && span_end <= body_span.len;
+            let entry_matches: bool8 = match copied && source_id_ok && entered_len > 0u64 && entered_len <= entered_name.length && span_in_body {
+                false -> false,
+                true -> |tokens|::bytes_equal(@pool[(body_span.start + span_start)..(body_span.start + span_end)], @entered_name[..entered_len])
+            };
+            match !entry_matches {
+                true -> FastLoadActivation::Miss,
+                false -> {
+                    let host: u8 = |plan_core|::selected_publication_host(|hosted|::HostTarget::profile());
+                    let result: |initial|::Invocation = |activation|::start(
+                        artifact,
+                        prefix_len,
+                        fingerprint,
+                        entry_machine_id,
+                        publication,
+                        |targets|::profile_target_name(host),
+                        true,
+                        arguments,
+                        runtime,
+                        @mutable slabs.dec_scratch,
+                        root_vm,
+                        session_buffers
+                    );
+                    match result in |initial|::Invocation::InvalidPublication {
+                        true -> {
+                            |storage|::reset_interpreter_state(root_vm);
+                            |installed|::clear(@mutable runtime.dependencies, session_buffers);
+                            FastLoadActivation::Miss
+                        },
+                        false -> {
+                            inputs.selected = |execution|::BuildMachineSelectResult { status: |execution|::ADMIT_OK, symbol_id: 1u64 };
+                            inputs.entered_machine = |execution|::TypedMachineCandidate {
+                                symbol_id: 1u64,
+                                source_is_selected: true,
+                                has_source_span: true,
+                                source_id: 0u64,
+                                span_start: span_start,
+                                span_end: span_end
+                            };
+                            inputs.entered_kind = entered_kind;
+                            FastLoadActivation::Activated {
+                                outcome: |plan_core|::BuildInputResult::Activation {
+                                    machine_id: entry_machine_id,
+                                    written: prefix_len,
+                                    result: result
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine evaluate_child_in_scratch(
     entry: |member|::EntryPath,
+    package_name: @[u8],
+    package_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32],
     bytes: @[u8],
     entries: @[|member|::Entry],
     target: u8,
@@ -3099,7 +3311,8 @@ machine evaluate_child_in_scratch(
     build_prelude: @mutable |build_sources|::BuildPreludeBlock,
     prelude_choice: @mutable |build_sources|::PreludeChoice
 ) -> |plan_core|::BuildInputResult
-    reaches |virtual_memory|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
@@ -3133,24 +3346,102 @@ machine evaluate_child_in_scratch(
                 |page_slabs|::slice_bytes(@slabs.successor_pool),
                 build_prelude
             );
-            evaluate_retained_in_scratch(
-                retained,
-                path,
-                target,
-                |installed_libraries|::Supply::None,
-                arguments,
-                inputs,
-                slabs,
-                frontend_workspace,
-                publication,
-                artifact,
-                runtime,
-                root_vm,
-                session_buffers,
-                build_prelude,
-                true,
-                prelude_choice
-            )
+            match retained {
+                |batch|::BatchResult::Complete { .. } -> {
+                    let size: u64 = inputs.source_length;
+                    match size <= slabs.product_pool.length {
+                        false -> |plan_core|::BuildInputResult::Capacity,
+                        true -> {
+                            let roots: |planner|::EntryDeclarations = |plan_core|::read_entries(
+                                |page_slabs|::slice_bytes_prefix(@slabs.product_pool, size),
+                                @frontend_workspace.parsed
+                            );
+                            mutable req: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+                            req.is_successor = inputs.successor_name.len != 0;
+                            let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, req);
+                            match stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
+                                false -> |plan_core|::BuildInputResult::InvalidSelection,
+                                true -> {
+                                    $prelude_choice = |build_sources|::PreludeChoice::Additional;
+                                    match |build_sources|::prepare_with_prelude(
+                                            @stage,
+                                            path,
+                                            inputs,
+                                            @mutable slabs.additional,
+                                            @mutable slabs.scratch,
+                                            |page_slabs|::borrow_bytes(@mutable slabs.product_pool),
+                                            build_prelude,
+                                            true
+                                        ) {
+                                        |build_sources|::PrepareResult::Refused { result } ->
+                                            match result {
+                                                |batch|::BatchResult::InvalidSource -> |plan_core|::BuildInputResult::InvalidSelection,
+                                                |batch|::BatchResult::PageCapacity -> |plan_core|::BuildInputResult::Capacity,
+                                                |batch|::BatchResult::Refused { source_id, error } ->
+                                                    |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
+                                                |batch|::BatchResult::Complete { .. } -> |plan_core|::BuildInputResult::InvalidSelection
+                                            },
+                                        |build_sources|::PrepareResult::Ready { choice,.. } -> {
+                                            $prelude_choice = choice;
+                                            let fast: FastLoadActivation = match package_name.length > 0u64 {
+                                                true ->
+                                                    blocks? try_fast_load_bundled_build(
+                                                        package_name,
+                                                        package_tree_digest,
+                                                        core_tree_digest,
+                                                        @stage,
+                                                        arguments,
+                                                        inputs,
+                                                        slabs,
+                                                        @($publication),
+                                                        artifact,
+                                                        runtime,
+                                                        root_vm,
+                                                        session_buffers
+                                                    ),
+                                                false -> FastLoadActivation::Miss
+                                            };
+                                            match fast {
+                                                FastLoadActivation::Activated { outcome as fast_outcome } -> fast_outcome,
+                                                FastLoadActivation::Miss -> {
+                                                    let chosen_block: @|packed|::Block = match choice {
+                                                        |build_sources|::PreludeChoice::Base -> @build_prelude.block,
+                                                        |build_sources|::PreludeChoice::Custom0 -> @build_prelude.custom_block_0,
+                                                        |build_sources|::PreludeChoice::Custom1 -> @build_prelude.custom_block_1,
+                                                        |build_sources|::PreludeChoice::Additional -> @slabs.additional
+                                                    };
+                                                    |plan_core|::activate_stage(
+                                                        |plan_core|::selected_publication_host(|hosted|::HostTarget::profile()),
+                                                        @stage,
+                                                        arguments,
+                                                        inputs,
+                                                        chosen_block,
+                                                        @mutable slabs.additional_bindings,
+                                                        @mutable slabs.typed_pages,
+                                                        @mutable slabs.prepared_pages,
+                                                        @mutable slabs.scratch,
+                                                        |page_slabs|::slice_bytes(@slabs.product_pool),
+                                                        @mutable slabs.dec_scratch,
+                                                        frontend_workspace,
+                                                        publication,
+                                                        artifact,
+                                                        runtime,
+                                                        root_vm,
+                                                        session_buffers
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |batch|::BatchResult::InvalidSource -> |plan_core|::BuildInputResult::InvalidSelection,
+                |batch|::BatchResult::PageCapacity -> |plan_core|::BuildInputResult::Capacity,
+                |batch|::BatchResult::Refused { source_id, error } -> |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error }
+            }
         }
     };
     outcome
@@ -3949,6 +4240,7 @@ machine clear_slot(
             set_child_entry(child_slots, slot, |entered|::Evidence::Refused);
             set_child_seed(child_slots, slot, |consumed|::Seed::Pending);
             set_child_leaf(child_slots, slot, |leaf|::Result::Pending);
+            set_child_commitment(child_slots, slot, |child_commit|::Result::Refused);
         },
         false -> {}
     };
@@ -3972,12 +4264,13 @@ machine evaluate_selected(
     stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
-    reaches |virtual_memory|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    evaluate_selected_with_artifact(
+    blocks? evaluate_selected_with_artifact(
         selected,
         slot,
         target,
@@ -4011,7 +4304,8 @@ machine evaluate_selected_with_artifact(
     stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
-    reaches |virtual_memory|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
@@ -4071,9 +4365,28 @@ machine evaluate_selected_with_artifact(
                     |plan_core|::BuildInputResult::InvalidSelection,
                 _ -> {
                     let row: |bundled|::Source = sources_view[0];
+                    let full_inventory: @[|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@buffers.bundled_buffers.audit.records);
+                    let pkg_name: @[u8] = match row.directory < full_inventory.length {
+                        true -> {
+                            let dir_row: |member|::Entry = full_inventory[row.directory];
+                            match dir_row.directory && dir_row.start < dir_row.end && dir_row.end <= used {
+                                true -> @library_bytes[dir_row.start..dir_row.end],
+                                false -> ""
+                            }
+                        },
+                        false -> ""
+                    };
+                    mutable zero_core: [u8; 32];
+                    let core_tree_digest: [u8; 32] = match library.library {
+                        |toolchain|::Snapshot::Verified { identity,.. } -> identity,
+                        _ -> zero_core
+                    };
                     |storage|::reset_interpreter_state(child_vm);
-                    let outcome: |plan_core|::BuildInputResult = evaluate_child_in_scratch(
+                    let outcome: |plan_core|::BuildInputResult = blocks? evaluate_child_in_scratch(
                         row.entry,
+                        pkg_name,
+                        @row.content,
+                        @core_tree_digest,
                         @library_bytes[..used],
                         @members_view[..count],
                         target,
@@ -4119,6 +4432,65 @@ machine evaluate_selected_with_artifact(
         _ -> |plan_core|::BuildInputResult::InvalidSelection
     };
     selected_outcome
+}
+
+// Bind a completed leaf bundled child Build's checked entry and exact files to
+// the verified library inventory (`PackageSourceConsumptionCommitment`) before
+// the child interpreter workspace is reused.
+machine capture_bundled_child_commitment(
+    slot: u64,
+    row: |bundled|::Source,
+    library: @|bundled|::Workspace,
+    library_buffers: @|bundled|::WorkspaceBuffers,
+    library_bytes: @[u8],
+    result: |initial|::Invocation,
+    child: @ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
+    child_slabs: @|page_slabs|::PageStorage
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pending: u64 = |installed|::pending(@child.execution.dependencies);
+    let outcome: bool8 = match pending != 0u64 {
+        true -> true,
+        false -> {
+            let live: u64 = child.inputs.prepared.file_count;
+            let extent: u64 = child.inputs.prepared.byte_count;
+            let full_inventory: @[|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
+            match library.library {
+                |toolchain|::Snapshot::Verified { count as snapshot_count, used as snapshot_used, identity } ->
+                    match {
+                        snapshot_count > full_inventory.length || snapshot_used > library_bytes.length -> false,
+                        live == 0u64 || live > child.inputs.files.length || extent > child_slabs.product_pool.length -> false,
+                        !child.inputs.entered_machine.has_source_span -> false,
+                        _ -> {
+                            let committed: |child_commit|::Result = |child_commit|::capture_dynamic_for_span(
+                                result,
+                                0u64,
+                                @child.execution.product_text[..],
+                                identity,
+                                row.directory,
+                                row.package_key,
+                                @full_inventory[..snapshot_count],
+                                @library_bytes[..snapshot_used],
+                                child.inputs.entered_machine.span_start,
+                                child.inputs.entered_machine.span_end,
+                                @child.inputs.selection,
+                                @child.inputs.files[..live],
+                                |page_slabs|::slice_bytes_prefix(@child_slabs.product_pool, extent)
+                            );
+                            match child.scopes.depth == 0u64 {
+                                true -> set_child_commitment(child_slots, slot, committed),
+                                false -> {}
+                            };
+                            !(committed in |child_commit|::Result::Refused)
+                        }
+                    },
+                _ -> false
+            }
+        }
+    };
+    outcome
 }
 
 // A query must resume the exact byte range and entry that issued it.
@@ -4203,42 +4575,58 @@ machine finish_bundled_selection(
                     match {
                         !(evidence in |entered|::Evidence::Entered) -> |plan_core|::BuildInputResult::InvalidSelection,
                         result in |initial|::Invocation::Completed -> {
-                            let saved: |leaf|::Result = retain_leaf_with_stage03(
+                            let committed_ok: bool8 = capture_bundled_child_commitment(
                                 slot,
-                                machine_id as u64,
+                                row,
                                 library,
                                 library_buffers,
                                 library_bytes,
-                                row,
-                                @library_bytes[..used],
-                                @members_view[..count],
-                                evidence,
                                 result,
-                                child,
-                                child_publication,
+                                @($child),
                                 child_slots,
-                                child_workspace,
-                                child_slabs,
-                                query_slabs,
-                                @($child_vm),
-                                @($child_session),
-                                child_manifest,
-                                child_plan,
-                                stage03
+                                child_slabs
                             );
+                            let saved: |leaf|::Result = match committed_ok {
+                                false -> |leaf|::Result::Invalid,
+                                true ->
+                                    retain_leaf_with_stage03(
+                                        slot,
+                                        machine_id as u64,
+                                        library,
+                                        library_buffers,
+                                        library_bytes,
+                                        row,
+                                        @library_bytes[..used],
+                                        @members_view[..count],
+                                        evidence,
+                                        result,
+                                        child,
+                                        child_publication,
+                                        child_slots,
+                                        child_workspace,
+                                        child_slabs,
+                                        query_slabs,
+                                        @($child_vm),
+                                        @($child_session),
+                                        child_manifest,
+                                        child_plan,
+                                        stage03
+                                    )
+                            };
                             match child.scopes.depth == 0 {
                                 true -> set_child_leaf(child_slots, slot, saved),
                                 false -> {}
                             };
-                            match saved in |leaf|::Result::Invalid {
-                                true ->
+                            match {
+                                !committed_ok -> |plan_core|::BuildInputResult::InvalidSelection,
+                                saved in |leaf|::Result::Invalid ->
                                     |plan_core|::BuildInputResult::InvalidLeaf {
                                         reason: match child.native_queue.failure_reason != 0u8 {
                                             true -> child.native_queue.failure_reason,
                                             false -> 20u8
                                         }
                                     },
-                                false -> outcome
+                                _ -> outcome
                             }
                         },
                         !(result in |initial|::Invocation::Query) -> outcome,
@@ -4349,42 +4737,58 @@ machine answer_and_retain_with_slots(
             match resumed in |initial|::Invocation::Completed {
                 false -> completed,
                 true -> {
-                    let saved: |leaf|::Result = retain_leaf_with_stage03(
+                    let committed_ok: bool8 = capture_bundled_child_commitment(
                         slot,
-                        entry,
+                        row,
                         library,
                         library_buffers,
                         library_bytes,
-                        row,
-                        snapshot,
-                        members,
-                        evidence,
                         resumed,
-                        child,
-                        child_publication,
+                        @($child),
                         child_slots,
-                        child_workspace,
-                        child_slabs,
-                        query_slabs,
-                        @($child_vm),
-                        @($child_session),
-                        child_manifest,
-                        child_plan,
-                        product
+                        child_slabs
                     );
+                    let saved: |leaf|::Result = match committed_ok {
+                        false -> |leaf|::Result::Invalid,
+                        true ->
+                            retain_leaf_with_stage03(
+                                slot,
+                                entry,
+                                library,
+                                library_buffers,
+                                library_bytes,
+                                row,
+                                snapshot,
+                                members,
+                                evidence,
+                                resumed,
+                                child,
+                                child_publication,
+                                child_slots,
+                                child_workspace,
+                                child_slabs,
+                                query_slabs,
+                                @($child_vm),
+                                @($child_session),
+                                child_manifest,
+                                child_plan,
+                                product
+                            )
+                    };
                     match child.scopes.depth == 0 {
                         true -> set_child_leaf(child_slots, slot, saved),
                         false -> {}
                     };
-                    match saved in |leaf|::Result::Invalid {
-                        true ->
+                    match {
+                        !committed_ok -> |plan_core|::BuildInputResult::InvalidSelection,
+                        saved in |leaf|::Result::Invalid ->
                             |plan_core|::BuildInputResult::InvalidLeaf {
                                 reason: match child.native_queue.failure_reason != 0u8 {
                                     true -> child.native_queue.failure_reason,
                                     false -> 20u8
                                 }
                             },
-                        false -> completed
+                        _ -> completed
                     }
                 }
             }
@@ -5101,7 +5505,7 @@ machine visit_children(
                     match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> false,
                         true ->
-                            evaluate_and_accept_child(
+                            blocks? evaluate_and_accept_child(
                                 command,
                                 path,
                                 target,
@@ -5285,7 +5689,8 @@ machine evaluate_and_accept_child(
     stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> bool8
-    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
@@ -5294,7 +5699,7 @@ machine evaluate_and_accept_child(
         |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
         |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
             mutable child_pub: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
-            let outcome: |plan_core|::BuildInputResult = evaluate_selected(
+            let outcome: |plan_core|::BuildInputResult = blocks? evaluate_selected(
                 selected,
                 slot,
                 target,
@@ -5442,7 +5847,15 @@ machine accept_child(
                                     |packages|::record_admission_required(@mutable child.query.inputs.packages, |packages|::ADMISSION_CHILD_SELECTIONS_CAPTURE),
                                 false -> {}
                             };
+                            let child_audit_ok: bool8 = match |build_policy|::enforce_child_audit_policy(
+                                    @child.execution.dependencies.host.roots,
+                                    @buffers.child_session.activation
+                                ) {
+                                |build_policy|::LivePolicyOutcome::Admitted { .. } -> true,
+                                _ -> false
+                            };
                             match {
+                                !child_audit_ok -> fail_child(command, name, "only the root Application Build may declare Build::audit_service"),
                                 length == 0 -> refuse_non_package(command),
                                 pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child, buffers),
                                 !cursor_is_path && !cursor_is_bundled -> fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
@@ -6723,6 +7136,10 @@ machine prepare_after_admission(
                             product.machine_id = 0;
                             false
                         },
+                        !admit_build_policies(command, root_display, @execution.dependencies.host.roots, @buffers.root_session.activation, product_checked) -> {
+                            product.machine_id = 0;
+                            false
+                        },
                         frozen_successor && (used == 0 || used > root_bound_pool.length || product.file_count > product.files.files.length || !frozen_entries(inputs, root_successor_pool, @product.files.files[..product.file_count], @|dynamic_buffer|::as_slice::<u8>(@$root_bound_pool)[..used], 0)) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "successor Product differs from captured package")
@@ -6737,6 +7154,32 @@ machine prepare_after_admission(
         }
     };
     selected_outcome
+}
+
+machine admit_build_policies(
+    command: SourceCommand,
+    path: @[u8],
+    host: @|tickets|::Activation,
+    activation_buffers: @|tickets|::ActivationBuffers,
+    product_checked: @|frontend|::Stage06Workspace
+) -> bool8
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
+{
+    let verdict: |build_policy|::LivePolicyOutcome = |build_policy|::enforce_live_product_policies(
+        true,
+        host,
+        activation_buffers,
+        @product_checked.resolved,
+        @product_checked.lowered,
+        product_checked.verdict.admitted
+    );
+    transition verdict {
+        |build_policy|::LivePolicyOutcome::Admitted { .. } -> true,
+        |build_policy|::LivePolicyOutcome::AuditServiceRefused { .. } ->
+            fail_child(command, path, "Build::audit_service requires a resolved boundary trait declared on the root Application Build"),
+        |build_policy|::LivePolicyOutcome::ServiceExclusionRefused { .. } -> fail_child(command, path, "Product violates an executed Build behavior exclusion"),
+        |build_policy|::LivePolicyOutcome::Capacity -> fail_child(command, path, "virtual memory allocation failed")
+    }
 }
 
 machine admit_reach(

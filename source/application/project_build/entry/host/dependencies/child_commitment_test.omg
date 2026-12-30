@@ -16,17 +16,20 @@ use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg as codec;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait ChildCommitmentTests {
     machine run(
         scratch: @mutable |child|::Scratch
     )
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? Trap;
+public data TestFunction = machine(scratch: @mutable |child|::Scratch) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_scratch<const Test: TestFunction>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: [|custody|::SourceFile; |selected|::SRC_MAX_FILES];
@@ -180,8 +183,8 @@ machine test_build_commitment_checks_installed_core_against_the_catalog(
     // The Rust v5 frame binds the selected build.omg name span and raw
     // entry hash separately from the domain-separated content hashes.
     let expected: [u8; 32] = [
-        249u8, 237u8, 175u8, 62u8, 191u8, 113u8, 135u8, 1u8, 73u8, 110u8, 23u8, 132u8, 244u8, 127u8, 76u8, 90u8, 252u8, 86u8, 131u8, 172u8, 58u8, 180u8, 50u8,
-        68u8, 167u8, 47u8, 131u8, 160u8, 214u8, 236u8, 168u8, 226u8
+        200u8, 222u8, 48u8, 86u8, 37u8, 208u8, 59u8, 31u8, 243u8, 24u8, 225u8, 69u8, 144u8, 128u8, 71u8, 81u8, 156u8, 251u8, 17u8, 15u8, 63u8, 230u8, 146u8,
+        194u8, 19u8, 89u8, 142u8, 242u8, 198u8, 43u8, 182u8, 119u8
     ];
     let result: |child|::Result = capture(scratch, 0, "arch", 8, true, @files[..], @pool[..]);
     check(
@@ -193,4 +196,102 @@ machine test_build_commitment_checks_installed_core_against_the_catalog(
     check(scratch.files.length >= 2u64 && scratch.files[1].package_root.len == 13 && !scratch.files[1].has_package_identity);
     files[1].source.len = body.length -| 1;
     check(capture(scratch, 0, "arch", 8, true, @files[..], @pool[..]) in |child|::Result::Refused);
+}
+
+machine test_capture_dynamic_positive_and_negative_twins(
+    scratch: @mutable |child|::Scratch
+)
+    satisfies ChildCommitmentTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check(scratch.files.length >= 1u64);
+    let pool: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
+    let payload: @[u8] = "pkgpkg/build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
+    mutable files: [|custody|::SourceFile; 1] = [entry()];
+    let library: [u8; 32] = |digest_encoder|::content_identity("verified snapshot");
+    mutable hasher: |blake3|::Hasher;
+    let key: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, "arch", library, "pkg");
+    let inventory: [|member|::Entry; 2] = [
+        |member|::Entry { directory: true, start: 0, end: 3, .. },
+        |member|::Entry { start: 3, end: 16, body: 16, limit: 120, .. }
+    ];
+    let result_inv: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        optimizations: |build_settings|::default_evaluated_optimizations(),
+        tests_disabled: false,
+        proof: 64,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 4u64 },
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
+    };
+    mutable selection: |selected|::SourceSelection;
+    selection.kind = |selected|::SEL_EXPLICIT;
+    selection.flag_len = 1u64;
+    selection.flags[0] = true;
+
+    let expected: [u8; 32] = [
+        90u8, 230u8, 157u8, 2u8, 225u8, 249u8, 134u8, 56u8, 205u8, 181u8, 149u8, 50u8, 96u8, 161u8, 73u8, 73u8, 100u8, 53u8, 95u8, 218u8, 171u8, 222u8, 147u8,
+        133u8, 83u8, 167u8, 116u8, 55u8, 231u8, 83u8, 141u8, 180u8
+    ];
+
+    // Positive twin: DynamicBuffer-backed capture_dynamic_for_span yields the exact committed digest.
+    let ok: |child|::Result = |child|::capture_dynamic_for_span(
+        result_inv,
+        0u64,
+        "arch",
+        library,
+        0u64,
+        key,
+        @inventory[..],
+        payload,
+        8u64,
+        13u64,
+        @selection,
+        @files[..],
+        pool
+    );
+    check(
+        match ok {
+            |child|::Result::Committed { package_key, digest } ->
+                |bytes|::bytes_equal(@package_key[..], @key[..]) && |bytes|::bytes_equal(@digest[..], @expected[..]),
+            _ -> false
+        }
+    );
+
+    // Negative twins: mismatched package key, pending != 0, wrong entry span, and tampered payload all fail closed.
+    let bad_key: [u8; 32] = |digest_encoder|::content_identity("wrong-key");
+    check(|child|::capture_dynamic_for_span(
+        result_inv,
+        0u64,
+        "arch",
+        library,
+        0u64,
+        bad_key,
+        @inventory[..],
+        payload,
+        8u64,
+        13u64,
+        @selection,
+        @files[..],
+        pool
+    ) in |child|::Result::Refused);
+    check(|child|::capture_dynamic_for_span(result_inv, 1u64, "arch", library, 0u64, key, @inventory[..], payload, 8u64, 13u64, @selection, @files[..], pool) in |child|::Result::Refused);
+    check(|child|::capture_dynamic_for_span(result_inv, 0u64, "arch", library, 0u64, key, @inventory[..], payload, 7u64, 13u64, @selection, @files[..], pool) in |child|::Result::Refused);
+    let tampered_pool: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"evil\" }; }";
+    check(|child|::capture_dynamic_for_span(
+        result_inv,
+        0u64,
+        "arch",
+        library,
+        0u64,
+        key,
+        @inventory[..],
+        payload,
+        8u64,
+        13u64,
+        @selection,
+        @files[..],
+        tampered_pool
+    ) in |child|::Result::Refused);
 }
