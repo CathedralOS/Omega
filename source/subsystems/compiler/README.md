@@ -3,8 +3,9 @@
 This subsystem is the Omega-written product compiler, converging onto the same
 numbered `NN_x-to-y` / `NN_x-to-x` pipeline architecture and additive
 side-table contracts as [source-rust/subsystems/compiler/](../../../source-rust/subsystems/compiler/README.md).
-See [compiler_pipeline_architecture.md](../../../wiki/drafts/designs/compiler_pipeline_architecture.md)
-for the full stage contracts, invariants, and execution plan.
+See [compiler_pipeline_architecture.md](../../../wiki/development/compiler_pipeline_architecture.md)
+for the single-architecture blueprint, stage contracts, silicon-floor layouts,
+ratchets, and convergence checklist.
 
 ## Governing Rules
 
@@ -16,9 +17,9 @@ for the full stage contracts, invariants, and execution plan.
 2. **Strict `NN_x-to-y` / `NN_x-to-x` stage boundaries:** Keep numbered
    `x-to-y` representation stages and decoupled `x-to-x` optimization stages
    (bypassable via `--no-opt`, with `Check` running before `psi_opt` and
-   re-checking post-opt output as an internal self-check). Split large single
-   files (`index.omg`, `lower.omg`, `check.omg`, `emit.omg`) into these bounded
-   stage packages enforced by `./target/release/xtask check-boundary`.
+   re-checking post-opt output as an internal self-check). Keep one canonical implementation and one execution path per stage inside
+   these bounded stage packages enforced by `./target/release/xtask check-boundary`
+   (no dual paths, no compatibility shims, and no fixed `MAX_*` ceilings).
 3. **Behavioral parity, never file-for-file Rust mirroring:** Use `source-rust/`
    as the differential oracle (`LoweredPsi`, `PublishedPsi`, native/Psi
    agreement) and keep self-hosting green on every PR. Match specification
@@ -65,7 +66,7 @@ For the corresponding Rust entry points, see the [paired source map](../../READM
 Start at the importing file's nearest `build.omg` and follow the registered
 path to the provider. The [package graph](../../../tools/xtask/boundary/source_packages.omg)
 checks direct registrations and follows dependency chains. The
-[shared inputs](../../../tools/xtask/boundary/source_packages/contracts.omg)
+[shared inputs](../../../tools/xtask/boundary/source_packages_contracts.omg)
 identify which modules a particular consumer can read. For example,
 [Build activation](build/evaluation/activation/proof_policy.omg) reads the
 published layout. Only the [source publication stage](source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg)

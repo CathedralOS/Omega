@@ -230,6 +230,7 @@ Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period,
 ## Design references
 
 - [Omega Language Guide](wiki/language_guide/language_guide.md)
+- [Compiler pipeline architecture](wiki/development/compiler_pipeline_architecture.md)
 - [Compiler ownership and pipeline](source-rust/README.md#follow-a-compilation)
 - [Documentation index](wiki/README.md)
 - [Terminal Psi product contract](wiki/spec/terminal-psi/product.md)
