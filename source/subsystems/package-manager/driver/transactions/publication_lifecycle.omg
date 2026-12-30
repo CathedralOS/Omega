@@ -75,6 +75,7 @@ public machine plan_publication_transaction_with_scratch(
     lock_matches_before: bool8,
     proposal_present: bool8,
     proposal_digest_matches: bool8,
+    matched_flags: @mutable [bool8],
     matched_keys_scratch: @mutable [u64]
 ) -> PublicationPlanSummary {
     let inspection_mode: |publication_txn|::ProjectInspectionMode = |publication_txn|::select_inspection_mode(state_directory_exists);
@@ -103,13 +104,14 @@ public machine plan_publication_transaction_with_scratch(
                 recovery_source_path: old_source_plan.source_path
             },
         false -> {
-            let resume_outcome: |txn_proposal|::ResumeMatchResult = |txn_proposal|::match_resume_updates(
+            let resume_outcome: |txn_proposal|::ResumeMatchResult = |txn_proposal|::match_resume_updates_indexed(
                 has_refresh_selection,
                 requested_update_keys,
                 requested_update_keys.length,
                 has_accepted_graph,
                 accepted_package_keys,
                 accepted_package_keys.length,
+                matched_flags,
                 matched_keys_scratch
             );
             let resume_ok: bool8 = match resume_outcome.status {

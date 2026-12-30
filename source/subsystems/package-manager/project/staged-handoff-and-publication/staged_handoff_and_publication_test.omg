@@ -1,3 +1,4 @@
+use {omega_arena}/direct_probe.omg;
 // Functional tests for `pm_staged_handoff_and_publication`.
 
 use handoff_and_publication.omg as handoff;
@@ -193,6 +194,7 @@ public machine test_successor_inputs_handoff(
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
+    mutable slots: [|handoff|::SuccessorSlot; 32];
     // Prepared: Product#0 (id 10), Build#0 (id 20, demanded), Build#1 (id 30, not demanded)
     buffers.prepared[0] = make_prepared_entry(|handoff|::PURPOSE_PRODUCT, 0u64, 10u64, 3u64, 3u64);
     buffers.prepared[1] = make_prepared_entry(|handoff|::PURPOSE_BUILD, 0u64, 20u64, 6u64, 3u64);
@@ -240,7 +242,8 @@ public machine test_successor_inputs_handoff(
         2u64,
         "onemoreone",
         "onetwoone",
-        @mutable buffers.bindings[..]
+        @mutable buffers.bindings[..],
+        @mutable slots[..]
     );
     require_true(extra_prepared.err == |handoff|::ERR_PREPARED_WITHOUT_REGISTRATION);
 
@@ -259,6 +262,7 @@ public machine test_successor_inputs_handoff(
     machine join(
         target_buffers: @mutable HandoffTestBufs
     ) -> |handoff|::SuccessorInputsSummary {
+        mutable join_slots: [|handoff|::SuccessorSlot; 8];
         |handoff|::validate_successor_inputs(
             @target_buffers.demands[..],
             1u64,
@@ -268,7 +272,8 @@ public machine test_successor_inputs_handoff(
             3u64,
             "onemoreone",
             "onetwoone",
-            @mutable target_buffers.bindings[..]
+            @mutable target_buffers.bindings[..],
+            @mutable join_slots[..]
         )
     }
 }
@@ -279,6 +284,7 @@ public machine test_successor_joins_each_purpose_by_ordinal(
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
+    mutable slots: [|handoff|::SuccessorSlot; 32];
     // The preparing Build issues Product#0, Build#0, Product#1. Their
     // settlement order differs, and two aliases share one package.
     buffers.issued[0] = make_issued_request(|handoff|::PURPOSE_PRODUCT, |handoff|::Alias::Declared, false);
@@ -331,13 +337,15 @@ public machine test_successor_joins_each_purpose_by_ordinal(
         3u64,
         "twoonebad_",
         "oneone",
-        @mutable buffers.bindings[..2]
+        @mutable buffers.bindings[..2],
+        @mutable slots[..]
     );
     require_true(short_summary.err == |handoff|::ERR_CAPACITY && short_summary.binding_count == 0u64);
 
     machine join(
         target_buffers: @mutable HandoffTestBufs
     ) -> |handoff|::SuccessorInputsSummary {
+        mutable join_slots: [|handoff|::SuccessorSlot; 8];
         |handoff|::validate_successor_inputs(
             @target_buffers.demands[..],
             0u64,
@@ -347,7 +355,8 @@ public machine test_successor_joins_each_purpose_by_ordinal(
             3u64,
             "twoonebad_",
             "oneone",
-            @mutable target_buffers.bindings[..]
+            @mutable target_buffers.bindings[..],
+            @mutable join_slots[..]
         )
     }
 }
@@ -358,6 +367,7 @@ public machine test_successor_bindings_use_the_callers_capacity(
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
+    mutable slots: [|handoff|::SuccessorSlot; 32];
     mutable issued: [|handoff|::IssuedDepRequest; 17];
     mutable prepared: [|handoff|::PreparedEntry; 17];
     mutable bindings: [|handoff|::SuccessorBinding; 17];
@@ -372,7 +382,8 @@ public machine test_successor_bindings_use_the_callers_capacity(
         17u64,
         "abcdefghijklmnopqa",
         "pkg",
-        @mutable bindings[..]
+        @mutable bindings[..],
+        @mutable slots[..]
     );
     require_true(ok_summary.err == |handoff|::STATUS_OK && ok_summary.binding_count == 17u64 && ok_summary.library_count == 17u64 && ok_summary.input_count == 17u64);
     require_true(bindings[0].prepared_index == 16u64 && bindings[16].prepared_index == 0u64);
@@ -387,7 +398,8 @@ public machine test_successor_bindings_use_the_callers_capacity(
         17u64,
         "abcdefghijklmnopqa",
         "pkg",
-        @mutable bindings[..]
+        @mutable bindings[..],
+        @mutable slots[..]
     );
     require_true(duplicate_summary.err == |handoff|::ERR_DUPLICATE_STAGED_ALIAS && duplicate_summary.binding_count == 0u64);
 
@@ -417,6 +429,7 @@ public machine test_checked_publication_and_workspace_check(
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
+    mutable slots: [|direct_probe|::DirectProbeSlotU32Tag; 32];
     mutable publication_input: |handoff|::PublicationCheckInput = |handoff|::PublicationCheckInput {
         tx_project_root_id: 500u64,
         stage_live_root_id: 500u64,
@@ -458,33 +471,90 @@ public machine test_checked_publication_and_workspace_check(
     buffers.reviews[1] = base_record;
     buffers.reviews[1].target_id = 2u32;
 
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::STATUS_OK);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        2u64,
+        @mutable slots[..]
+    ) == |handoff|::STATUS_OK);
 
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        2u64,
+        @mutable slots[..0u64]
+    ) == |handoff|::ERR_CAPACITY);
     // Duplicate target_id in reviews refuses.
     buffers.reviews[2] = base_record;
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 3u64) == |handoff|::ERR_DUPLICATE_REVIEW_TARGET);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        3u64,
+        @mutable slots[..]
+    ) == |handoff|::ERR_DUPLICATE_REVIEW_TARGET);
 
     // Dropping accepted target 2 refuses.
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 1u64) == |handoff|::ERR_WOULD_DROP_ACCEPTED_TARGET);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        1u64,
+        @mutable slots[..]
+    ) == |handoff|::ERR_WOULD_DROP_ACCEPTED_TARGET);
 
     // Baseline fingerprint drift refuses.
     buffers.reviews[1].recomputed_baseline_fp = 4001u64;
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_BASELINE_FINGERPRINT_MISMATCH);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        2u64,
+        @mutable slots[..]
+    ) == |handoff|::ERR_BASELINE_FINGERPRINT_MISMATCH);
     buffers.reviews[1].recomputed_baseline_fp = 4000u64;
 
     // Compiler identity drift refuses.
     buffers.reviews[1].recorded_compiler_id = 778u64;
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_COMPILER_IDENTITY_CHANGED);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        2u64,
+        @mutable slots[..]
+    ) == |handoff|::ERR_COMPILER_IDENTITY_CHANGED);
     buffers.reviews[1].recorded_compiler_id = 777u64;
 
     // Rejected policy changes refuses.
     buffers.reviews[1].all_required_accepted = false;
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_REJECTED_CHANGES);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        2u64,
+        @mutable slots[..]
+    ) == |handoff|::ERR_REJECTED_CHANGES);
     buffers.reviews[1].all_required_accepted = true;
 
     // Live dependency mutation refuses.
     publication_input.live_dependencies_unchanged = false;
-    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_LIVE_DEPENDENCY_CHANGED);
+    require_true(|handoff|::verify_reviewed_package_publication(
+        publication_input,
+        @buffers.accepted_targets[..],
+        2u64,
+        @buffers.reviews[..],
+        2u64,
+        @mutable slots[..]
+    ) == |handoff|::ERR_LIVE_DEPENDENCY_CHANGED);
 
     // Workspace check root discovery: single enclosing entry at depth 2.
     buffers.ancestors[0] = |handoff|::ENTRY_ABSENT;

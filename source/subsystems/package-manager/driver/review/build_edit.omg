@@ -655,51 +655,6 @@ public machine plan_dependency_addition_from_projected_with_scratch(
     outcome
 }
 
-// 1:1 port of `planning.rs::plan_dependency_addition_from_source` (generation step).
-// Uses a <= 4 KiB inline naming fast path; callers with longer identifiers can call
-// `plan_dependency_addition_from_projected_with_scratch` directly.
-public machine plan_dependency_addition_from_projected(
-    source: @[u8],
-    projection_pool: @[u8],
-    projected_rows: @[|projection|::ProjectedRow],
-    projected_row_count: u64,
-    receiver_name: @[u8],
-    import_aliases: @[|rendering|::AliasSpan],
-    import_pool: @[u8],
-    layout_discovery: LayoutDiscovery,
-    request_bytes: @[u8],
-    request: @DependencyRequest,
-    statement_scratch: @mutable [u8],
-    inserted_scratch: @mutable [u8],
-    replacement_output: @mutable [u8],
-    manual_proposal_output: @mutable [u8]
-) -> EditPlanOutcome {
-    mutable alias_buffer: [u8; 512];
-    mutable scratch_base: [u8; 1024];
-    mutable scratch_reg: [u8; 1024];
-    mutable scratch_dep: [u8; 1024];
-    plan_dependency_addition_from_projected_with_scratch(
-        source,
-        projection_pool,
-        projected_rows,
-        projected_row_count,
-        receiver_name,
-        import_aliases,
-        import_pool,
-        layout_discovery,
-        request_bytes,
-        request,
-        @mutable alias_buffer[..],
-        @mutable scratch_base[..],
-        @mutable scratch_reg[..],
-        @mutable scratch_dep[..],
-        statement_scratch,
-        inserted_scratch,
-        replacement_output,
-        manual_proposal_output
-    )
-}
-
 machine verify_prefix_rows_loop(
     before_pool: @[u8],
     before_rows: @[|projection|::ProjectedRow],

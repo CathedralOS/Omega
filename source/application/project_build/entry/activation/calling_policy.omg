@@ -2833,13 +2833,27 @@ public data PolicyProviderBinding = |plan_check|::PolicyProviderBinding;
 public data PolicyProviderClosureResult = |plan_check|::PolicyProviderClosureResult;
 public data BoundaryPlanValidation = |plan_check|::BoundaryPlanValidation;
 
+public machine collect_trait_hierarchy(
+    parent_links: @[TraitParentLink],
+    subject_trait: u32,
+    frontier: @mutable [u32]
+) -> u64
+    requires parent_links.length < frontier.length
+    ensures result <= frontier.length
+{
+    |plan_check|::collect_trait_hierarchy(parent_links, subject_trait, frontier)
+}
+
 public machine resolve_active_calling_policy(
     selections: @[SelectedProviderBinding],
     parent_links: @[TraitParentLink],
     attachments: @[PolicyTraitAttachment],
-    called_trait: u32
-) -> PolicyTraitAttachment {
-    |plan_check|::resolve_active_calling_policy(selections, parent_links, attachments, called_trait)
+    called_trait: u32,
+    frontier: @mutable [u32]
+) -> PolicyTraitAttachment
+    requires parent_links.length < frontier.length
+{
+    |plan_check|::resolve_active_calling_policy(selections, parent_links, attachments, called_trait, frontier)
 }
 
 public machine check_calling_policy_provider_closure(
@@ -2896,18 +2910,6 @@ public machine make_trait_parent(
     parent_trait: u32
 ) -> TraitParentLink {
     |plan_check|::TraitParentLink { child_trait: child_trait, parent_trait: parent_trait }
-}
-
-public machine trait_parent_child(
-    row: TraitParentLink
-) -> u32 {
-    row.child_trait
-}
-
-public machine trait_parent_parent(
-    row: TraitParentLink
-) -> u32 {
-    row.parent_trait
 }
 
 public machine make_policy_attachment(

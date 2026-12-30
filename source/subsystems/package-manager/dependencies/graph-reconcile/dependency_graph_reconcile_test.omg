@@ -282,12 +282,14 @@ public machine test_alias_uniqueness_validation(
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
+    mutable alias_slots: [u64; 8];
     // Count mismatch rejected
-    let mismatch: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness(
+    let mismatch: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
         @buffers.alias_inputs[..],
         2u64,
         @buffers.selected_names[..],
-        1u64
+        1u64,
+        @mutable alias_slots[..]
     );
     require_true(mismatch.status == |reconcile|::ALIAS_ERR_COUNT_MISMATCH);
 
@@ -298,46 +300,33 @@ public machine test_alias_uniqueness_validation(
     buffers.selected_names[0u64] = 20u32;
     buffers.selected_names[1u64] = 20u32;
     buffers.selected_names[2u64] = 20u32;
-    let valid_result: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness(
+    let valid_result: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
         @buffers.alias_inputs[..],
         3u64,
         @buffers.selected_names[..],
-        3u64
+        3u64,
+        @mutable alias_slots[..]
     );
     require_true(valid_result.status == |reconcile|::ALIAS_OK);
+    require_true(|reconcile|::validate_alias_uniqueness_with_slots(
+        @buffers.alias_inputs[..],
+        3u64,
+        @buffers.selected_names[..],
+        3u64,
+        @mutable alias_slots[..2u64]
+    ).status == |reconcile|::ALIAS_ERR_CAPACITY);
 
     // Duplicate: occ2 drops explicit alias -> resolves to 20 == occ1 -> reports (1, 2, 20)
     buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
-    let duplicate_result: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness(
+    let duplicate_result: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
         @buffers.alias_inputs[..],
         3u64,
         @buffers.selected_names[..],
-        3u64
+        3u64,
+        @mutable alias_slots[..]
     );
     require_true(duplicate_result.status == |reconcile|::ALIAS_ERR_DUPLICATE && duplicate_result.first_occurrence == 1u64 && duplicate_result.conflicting_occurrence == 2u64
         && duplicate_result.dup_alias_id == 20u32);
-
-    // Caller-backed slot-slice variant agrees on both valid and duplicate inputs.
-    mutable slot_scratch: [u16; 32];
-    buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
-    let slots_valid: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
-        @buffers.alias_inputs[..],
-        3u64,
-        @buffers.selected_names[..],
-        3u64,
-        @mutable slot_scratch[..]
-    );
-    require_true(slots_valid.status == |reconcile|::ALIAS_OK);
-    buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
-    let slots_duplicate: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
-        @buffers.alias_inputs[..],
-        3u64,
-        @buffers.selected_names[..],
-        3u64,
-        @mutable slot_scratch[..]
-    );
-    require_true(slots_duplicate.status == |reconcile|::ALIAS_ERR_DUPLICATE && slots_duplicate.first_occurrence == 1u64 && slots_duplicate.conflicting_occurrence == 2u64
-        && slots_duplicate.dup_alias_id == 20u32);
 }
 
 // Test 2: Shared diamond custody across Product and Build scopes reconciles cleanly (`reconcile.rs`).

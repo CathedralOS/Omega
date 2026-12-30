@@ -232,6 +232,7 @@ public machine test_proposal_target_and_resume_validation()
     satisfies TransactionPrimitivesTests::run
     crashes? Trap
 {
+    mutable flags: [bool8; 3];
     let ordered_targets: [u64; 3] = [1u64, 2u64, 5u64];
     let unordered_targets: [u64; 2] = [3u64, 3u64];
     require_true(|validation|::validate_targets(@ordered_targets[..], 3u64, 1u64) in |validation|::TargetValidationStatus::Valid);
@@ -242,15 +243,25 @@ public machine test_proposal_target_and_resume_validation()
     let accepted: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     mutable matched_output: [u64; 4] = zero_value::<[u64; 4]>();
 
-    require_true(|validation|::match_resume_updates(false, @requested[..], 2u64, true, @accepted[..], 4u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::RefreshAll);
+    require_true(|validation|::match_resume_updates_indexed(
+        false,
+        @requested[..],
+        2u64,
+        true,
+        @accepted[..],
+        4u64,
+        @mutable flags[..],
+        @mutable matched_output[..]
+    ).status in |validation|::ResumeMatchStatus::RefreshAll);
 
-    let selected_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
+    let selected_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates_indexed(
         true,
         @requested[..],
         2u64,
         true,
         @accepted[..],
         4u64,
+        @mutable flags[..],
         @mutable matched_output[..]
     );
     require_true(selected_result.status in |validation|::ResumeMatchStatus::SelectedMatched && selected_result.matched_count == 2u64 && matched_output[0u64] == 20u64
@@ -258,49 +269,79 @@ public machine test_proposal_target_and_resume_validation()
 
     // Logical graph prefix and output buffer must each hold the entire selection.
     mutable untouched: [u64; 2] = [71u64, 72u64];
-    let short_graph: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
+    let short_graph: |validation|::ResumeMatchResult = |validation|::match_resume_updates_indexed(
         true,
         @requested[..],
         2u64,
         true,
         @requested[..],
         1u64,
+        @mutable flags[..],
         @mutable untouched[..]
     );
     require_true(short_graph.status in |validation|::ResumeMatchStatus::SelectionDiffers && short_graph.matched_count == 0u64 && untouched[0u64] == 71u64
         && untouched[1u64] == 72u64);
-    let short_output: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
+    let short_output: |validation|::ResumeMatchResult = |validation|::match_resume_updates_indexed(
         true,
         @requested[..],
         2u64,
         true,
         @accepted[..],
         4u64,
+        @mutable flags[..],
         @mutable untouched[0u64..1u64]
     );
     require_true(short_output.status in |validation|::ResumeMatchStatus::SelectionDiffers && short_output.matched_count == 0u64 && untouched[0u64] == 71u64
         && untouched[1u64] == 72u64);
 
     let incomplete_accepted_keys: [u64; 2] = [10u64, 20u64];
-    require_true(|validation|::match_resume_updates(true, @requested[..], 2u64, true, @incomplete_accepted_keys[..], 2u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::SelectionDiffers);
+    require_true(|validation|::match_resume_updates_indexed(
+        true,
+        @requested[..],
+        2u64,
+        true,
+        @incomplete_accepted_keys[..],
+        2u64,
+        @mutable flags[..],
+        @mutable matched_output[..]
+    ).status in |validation|::ResumeMatchStatus::SelectionDiffers);
     require_true(!|validation|::validate_strictly_increasing_keys(@ordered_targets[..], 4u64));
 
     // Duplicate accepted entries must not satisfy distinct requested keys ([20, 20] != [20, 40]).
     let duplicate_accepted_keys: [u64; 2] = [20u64, 20u64];
-    let duplicate_accepted_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
+    let duplicate_accepted_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates_indexed(
         true,
         @requested[..],
         2u64,
         true,
         @duplicate_accepted_keys[..],
         2u64,
+        @mutable flags[..],
         @mutable matched_output[..]
     );
     require_true(duplicate_accepted_result.status in |validation|::ResumeMatchStatus::SelectionDiffers && duplicate_accepted_result.matched_count == 1u64);
 
     // Oversized requested_count or accepted_count fails closed.
-    require_true(|validation|::match_resume_updates(true, @requested[..], 3u64, true, @accepted[..], 4u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::SelectionDiffers);
-    require_true(|validation|::match_resume_updates(true, @requested[..], 2u64, true, @accepted[..], 5u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::SelectionDiffers);
+    require_true(|validation|::match_resume_updates_indexed(
+        true,
+        @requested[..],
+        3u64,
+        true,
+        @accepted[..],
+        4u64,
+        @mutable flags[..],
+        @mutable matched_output[..]
+    ).status in |validation|::ResumeMatchStatus::SelectionDiffers);
+    require_true(|validation|::match_resume_updates_indexed(
+        true,
+        @requested[..],
+        2u64,
+        true,
+        @accepted[..],
+        5u64,
+        @mutable flags[..],
+        @mutable matched_output[..]
+    ).status in |validation|::ResumeMatchStatus::SelectionDiffers);
 }
 
 public machine test_wired_transaction_subpackages()
@@ -960,18 +1001,6 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     fill_resume_fixture(@mutable requested_64[..], @mutable dirty_flags[..], @mutable sentinel_output[..], 0u64);
     fill_accepted_128(@mutable accepted_128[..], 0u64);
 
-    mutable reference_matched: [u64; 64];
-    let reference_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
-        true,
-        @requested_64[..],
-        64u64,
-        true,
-        @accepted_128[..],
-        128u64,
-        @mutable reference_matched[..]
-    );
-    require_true(reference_result.status in |validation|::ResumeMatchStatus::SelectedMatched && reference_result.matched_count == 64u64);
-
     mutable indexed_matched: [u64; 64];
     let indexed_result: |validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
         true,
@@ -984,7 +1013,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable indexed_matched[..]
     );
     require_true(indexed_result.status in |validation|::ResumeMatchStatus::SelectedMatched && indexed_result.matched_count == 64u64);
-    require_true(u64_slices_equal(@reference_matched[..], @indexed_matched[..], 0u64));
+    require_true(matches_reverse_order(@requested_64[..], @indexed_matched[..], 0u64));
 
     // Negative twin 2a: undersized `matched_flags` (63 < 64) fails closed leaving output untouched.
     let short_flags_result: |validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
@@ -1091,7 +1120,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         };
     }
 
-    machine u64_slices_equal(
+    machine matches_reverse_order(
         left_slice: @[u64],
         right_slice: @[u64],
         entry_index: u64
@@ -1102,9 +1131,9 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         let outcome: bool8 = match entry_index == left_slice.length {
             true -> true,
             false ->
-                match left_slice[entry_index] == right_slice[entry_index] {
+                match left_slice[left_slice.length - entry_index - 1u64] == right_slice[entry_index] {
                     false -> false,
-                    true -> u64_slices_equal(left_slice, right_slice, entry_index + 1u64)
+                    true -> matches_reverse_order(left_slice, right_slice, entry_index + 1u64)
                 }
         };
         outcome

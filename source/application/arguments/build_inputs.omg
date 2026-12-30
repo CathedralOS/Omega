@@ -130,11 +130,18 @@ machine less(
 public machine finish(
     inventory: @Inventory
 ) -> Issue {
+    // One index per entry in Inventory.
+    mutable prefix_slots: [u64; 512];
     let outcome: Issue = match {
         !(inventory.issue in Issue::None) -> inventory.issue,
         inventory.count > inventory.entries.length -> Issue::Capacity,
         _ -> {
-            match |selection|::validate_no_nested_capture_entries(@inventory.paths[..], @inventory.entries[..], inventory.count) {
+            match |selection|::validate_no_nested_capture_entries_with_scratch(
+                    @inventory.paths[..],
+                    @inventory.entries[..],
+                    inventory.count,
+                    @mutable prefix_slots[..]
+                ) {
                 |selection|::CaptureOverlap::Disjoint -> Issue::None,
                 |selection|::CaptureOverlap::Invalid -> Issue::Capacity,
                 |selection|::CaptureOverlap::Nested { path, ancestor } -> Issue::Nested { path: path, ancestor: ancestor }

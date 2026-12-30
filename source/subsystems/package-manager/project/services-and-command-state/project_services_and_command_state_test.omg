@@ -1,6 +1,5 @@
 // Functional tests for `pm_project_services_and_command_state`.
 
-use {omega_arena}/direct_probe.omg;
 use project_services_and_command_state.omg as command_state;
 
 public data Bufs {
@@ -21,8 +20,7 @@ public data Bufs {
     large_frame: [u64; 10];
     large_trans: [u64; 6];
     seen_scratch: [u64; 12];
-    hashed_frame: [u64; 10];
-    hash_buckets: [|direct_probe|::DirectProbeSlotU64U32; 32];
+    second_frame: [u64; 10];
 }
 
 public trait ProjectServicesAndCommandStateTests {
@@ -324,7 +322,13 @@ public machine test_services_requests_handoffs_and_frames(
     buffers.trans_keys[0] = 100;
     buffers.trans_keys[1] = 200;
     buffers.trans_keys[2] = 300;
-    let merged_frame_length: u64 = |command_state|::merge_bundled_child_frame(@mutable buffers.frame[..], 1, @buffers.trans_keys[..], 400);
+    let merged_frame_length: u64 = |command_state|::merge_bundled_child_frame_indexed(
+        @mutable buffers.frame[..],
+        1,
+        @buffers.trans_keys[..],
+        400,
+        @mutable buffers.seen_scratch[..]
+    );
     require_true(merged_frame_length == 4);
     require_true(buffers.frame[0] == 100 && buffers.frame[1] == 200 && buffers.frame[2] == 300 && buffers.frame[3] == 400);
 
@@ -332,15 +336,15 @@ public machine test_services_requests_handoffs_and_frames(
     buffers.aliases[0] = 1;
     buffers.aliases[1] = 2;
     buffers.aliases[2] = 3;
-    require_true(|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases[..], @mutable buffers.alias_scratch[..]));
     buffers.aliases[2] = 1;
-    require_true(!|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(!|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases[..], @mutable buffers.alias_scratch[..]));
     buffers.aliases[0] = 3;
     buffers.aliases[1] = 1;
     buffers.aliases[2] = 2;
-    require_true(|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases[..], @mutable buffers.alias_scratch[..]));
     buffers.aliases[2] = 3;
-    require_true(!|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(!|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases[..], @mutable buffers.alias_scratch[..]));
 
     // Flat sorted scratch alias validation: sorted, unsorted unique, adjacent dup, out-of-order dup
     buffers.aliases4[0] = 10u64;
@@ -392,36 +396,36 @@ public machine test_services_requests_handoffs_and_frames(
     );
     require_true(repeated_indexed_length == 9u64);
 
-    // O(1) flat open-addressed hashed deduplication matches arrival order and handles collisions (keys mod 32 colliding at slot 1)
-    buffers.hashed_frame[0] = 9u64;
-    buffers.hashed_frame[1] = 3u64;
-    buffers.hashed_frame[2] = 7u64;
-    buffers.hashed_frame[3] = 1u64;
-    buffers.hashed_frame[4] = 33u64;
+    // Reuse the index with a new frame and repeated transitive keys.
+    buffers.second_frame[0] = 9u64;
+    buffers.second_frame[1] = 3u64;
+    buffers.second_frame[2] = 7u64;
+    buffers.second_frame[3] = 1u64;
+    buffers.second_frame[4] = 33u64;
     buffers.large_trans[0] = 7u64;
     buffers.large_trans[1] = 65u64;
     buffers.large_trans[2] = 9u64;
     buffers.large_trans[3] = 33u64;
     buffers.large_trans[4] = 65u64;
     buffers.large_trans[5] = 4u64;
-    let hashed_frame_length: u64 = |command_state|::merge_bundled_child_frame_hashed(
-        @mutable buffers.hashed_frame[..],
+    let second_frame_length: u64 = |command_state|::merge_bundled_child_frame_indexed(
+        @mutable buffers.second_frame[..],
         5u64,
         @buffers.large_trans[..],
         97u64,
-        @mutable buffers.hash_buckets[..]
+        @mutable buffers.seen_scratch[..]
     );
-    require_true(hashed_frame_length == 8u64 && buffers.hashed_frame[0] == 9u64 && buffers.hashed_frame[1] == 3u64 && buffers.hashed_frame[2] == 7u64
-        && buffers.hashed_frame[3] == 1u64 && buffers.hashed_frame[4] == 33u64 && buffers.hashed_frame[5] == 65u64 && buffers.hashed_frame[6] == 4u64
-        && buffers.hashed_frame[7] == 97u64);
-    let repeated_hashed_length: u64 = |command_state|::merge_bundled_child_frame_hashed(
-        @mutable buffers.hashed_frame[..],
-        hashed_frame_length,
+    require_true(second_frame_length == 8u64 && buffers.second_frame[0] == 9u64 && buffers.second_frame[1] == 3u64 && buffers.second_frame[2] == 7u64
+        && buffers.second_frame[3] == 1u64 && buffers.second_frame[4] == 33u64 && buffers.second_frame[5] == 65u64 && buffers.second_frame[6] == 4u64
+        && buffers.second_frame[7] == 97u64);
+    let repeated_second_length: u64 = |command_state|::merge_bundled_child_frame_indexed(
+        @mutable buffers.second_frame[..],
+        second_frame_length,
         @buffers.large_trans[0..2],
         33u64,
-        @mutable buffers.hash_buckets[..]
+        @mutable buffers.seen_scratch[..]
     );
-    require_true(repeated_hashed_length == 8u64);
+    require_true(repeated_second_length == 8u64);
 }
 
 public machine test_command_admission_targets_and_completion(

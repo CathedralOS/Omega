@@ -249,6 +249,7 @@ public machine pm_validate_capture_and_workspace_member_paths_slice(
     has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8],
+    prefix_slots: @mutable [u64],
     entries_scratch: @mutable [|acq_selection|::CaptureEntry],
     segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
 ) -> |spol|::CapturePathsValidationSummary {
@@ -258,6 +259,7 @@ public machine pm_validate_capture_and_workspace_member_paths_slice(
         has_requester_member,
         requester_member,
         member_location,
+        prefix_slots,
         entries_scratch,
         segments_scratch
     )
@@ -272,6 +274,7 @@ public machine pm_verify_locked_source_and_acceptance_slice(
     accepted_packages: @[|workspace_acceptance|::PackageEntry],
     accepted_package_count: u64,
     expected_compiler_id: u64,
+    package_slots: @mutable [u64],
     locked_packages: @[|accepted_admission|::LockedPackageRow],
     locked_package_count: u64,
     locked_edges: @[|accepted_admission|::LockedEdgeRow],
@@ -297,6 +300,7 @@ public machine pm_verify_locked_source_and_acceptance_slice(
         accepted_packages,
         accepted_package_count,
         expected_compiler_id,
+        package_slots,
         locked_packages,
         locked_package_count,
         locked_edges,
@@ -333,6 +337,7 @@ public machine pm_plan_publication_transaction_with_scratch(
     lock_matches_before: bool8,
     proposal_present: bool8,
     proposal_digest_matches: bool8,
+    matched_flags: @mutable [bool8],
     matched_keys_scratch: @mutable [u64]
 ) -> |plife|::PublicationPlanSummary {
     |plife|::plan_publication_transaction_with_scratch(
@@ -353,6 +358,7 @@ public machine pm_plan_publication_transaction_with_scratch(
         lock_matches_before,
         proposal_present,
         proposal_digest_matches,
+        matched_flags,
         matched_keys_scratch
     )
 }
@@ -422,6 +428,7 @@ public machine pm_plan_and_encode_publication_from_outcomes_with_slices(
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64,
     review_rows_scratch: @mutable [|txn_state|::TargetReviewRow],
+    matched_flags: @mutable [bool8],
     matched_keys_scratch: @mutable [u64],
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
@@ -445,6 +452,7 @@ public machine pm_plan_and_encode_publication_from_outcomes_with_slices(
         maximum_file_bytes,
         maximum_journal_bytes,
         review_rows_scratch,
+        matched_flags,
         matched_keys_scratch,
         receipts_scratch,
         journal_out
@@ -465,6 +473,7 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
     after_lock: @[u8],
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64,
+    matched_flags: @mutable [bool8],
     matched_keys_scratch: @mutable [u64],
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
@@ -485,6 +494,7 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
         after_lock,
         maximum_file_bytes,
         maximum_journal_bytes,
+        matched_flags,
         matched_keys_scratch,
         receipts_scratch,
         journal_out

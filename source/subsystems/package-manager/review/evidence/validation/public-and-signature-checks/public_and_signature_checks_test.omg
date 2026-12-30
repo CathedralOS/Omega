@@ -1,3 +1,4 @@
+use {omega_arena}/direct_probe.omg;
 use public_and_signature_checks.omg;
 
 public trait PublicAndSignatureChecksTests {
@@ -8,7 +9,8 @@ public trait PublicAndSignatureChecksTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -19,23 +21,27 @@ machine assert_true(
 
 public machine test_normalized_lifetime_partition_matching()
     satisfies PublicAndSignatureChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Arguments [7, 3, 7, 9, 3] map cleanly to normalized classes [0, 1, 0, 2, 1].
     let arguments: [u32; 5] = [7u32, 3u32, 7u32, 9u32, 3u32];
     let valid_partition: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
     let wrong_class_partition: [u32; 5] = [0u32, 1u32, 1u32, 2u32, 1u32];
     let fresh_duplicate_partition: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 1u32];
     let skipped_class_partition: [u32; 5] = [0u32, 2u32, 0u32, 1u32, 2u32];
-
-    assert_true(|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @valid_partition[..], 5u64));
-    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @wrong_class_partition[..], 5u64));
-    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @fresh_duplicate_partition[..], 5u64));
-    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @skipped_class_partition[..], 5u64));
+    mutable slots: [|direct_probe|::DirectProbeSlotU64U32; 16];
+    assert_true(|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..0u64], @valid_partition[..0u64], @mutable slots[..]));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @valid_partition[..4u64], @mutable slots[..]));
+    assert_true(|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @valid_partition[..], @mutable slots[..]));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @wrong_class_partition[..], @mutable slots[..]));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @fresh_duplicate_partition[..], @mutable slots[..]));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @skipped_class_partition[..], @mutable slots[..]));
 }
 
 public machine test_earliest_duplicate_coordinate()
     satisfies PublicAndSignatureChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Strictly ascending names and identities hit fast path cleanly.
     let clean_entries: [|public_and_signature_checks|::MemberCoordinateEntry; 3] = [
         |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 10u64, has_identity: true, identity: 1u64 },
@@ -63,7 +69,8 @@ public machine test_earliest_duplicate_coordinate()
 
 public machine test_public_trait_requirement_and_domain_alias_rules()
     satisfies PublicAndSignatureChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let positions: [u32; 2] = [0u32, 2u32];
     let valid_requirement: |public_and_signature_checks|::PublicTraitRequirementCheckInput = |public_and_signature_checks|::PublicTraitRequirementCheckInput {
         is_boundary_trait: true,
@@ -127,4 +134,37 @@ public machine test_public_trait_requirement_and_domain_alias_rules()
     };
     assert_true(|public_and_signature_checks|::validate_public_domain_alias_constraints(valid_alias) == |public_and_signature_checks|::DOMAIN_ALIAS_OK);
     assert_true(|public_and_signature_checks|::validate_public_domain_alias_constraints(forbidden_alias) == |public_and_signature_checks|::DOMAIN_ALIAS_ERR_FORBIDDEN_CLAUSES);
+}
+
+public machine test_lifetime_classes_above_thirty_two()
+    satisfies PublicAndSignatureChecksTests::run
+    crashes? Trap
+{
+    mutable arguments: [u32; 42];
+    mutable partition: [u32; 42];
+    mutable slots: [|direct_probe|::DirectProbeSlotU64U32; 128];
+    fill(@mutable arguments[..], @mutable partition[..], 0u64);
+    arguments[41u64] = arguments[36u64];
+    partition[41u64] = 36u32;
+    assert_true(|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @partition[..], @mutable slots[..]));
+    partition[41u64] = 41u32;
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @partition[..], @mutable slots[..]));
+
+    machine fill(
+        arguments: @mutable [u32],
+        partition: @mutable [u32],
+        index: u64
+    )
+        requires arguments.length == 42u64 && partition.length == 42u64 && index <= 42u64
+        terminates by 42u64 - index
+    {
+        match index < 42u64 {
+            false -> {},
+            true -> {
+                arguments[index] = (100u64 - index) as u32;
+                partition[index] = index as u32;
+                fill(arguments, partition, index + 1u64)
+            }
+        };
+    }
 }

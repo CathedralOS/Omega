@@ -604,6 +604,8 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     satisfies PackageManagerDriverTests::run
     crashes? Trap
 {
+    mutable package_slots: [u64; 32];
+    mutable prefix_slots: [u64; 24];
     let lock_limits: |driver|::LockfileLimits = |driver|::default_lockfile_limits();
 
     let same_comparison: |upgrade_compare|::LockfileUpgradeComparison = |driver|::compare_lockfiles_v4(
@@ -846,6 +848,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         true,
         "pkgs/app",
         "../core",
+        @mutable prefix_slots[..],
         @mutable capture_entries_scratch[..],
         @mutable member_segments_scratch[..]
     );
@@ -861,6 +864,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         true,
         "pkgs/app",
         "../../../escape",
+        @mutable prefix_slots[..],
         @mutable capture_entries_scratch[..],
         @mutable member_segments_scratch[..]
     );
@@ -900,6 +904,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         @accepted_entries[..],
         1u64,
         55u64,
+        @mutable package_slots[..],
         @locked_packages[..],
         1u64,
         @locked_edges[..],
@@ -929,6 +934,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         @accepted_entries[..],
         1u64,
         55u64,
+        @mutable package_slots[..],
         @locked_packages[..],
         1u64,
         @locked_edges[..],
@@ -988,6 +994,7 @@ machine run_publication_plan_case(
     review_count: u64,
     has_pending_journal: bool8,
     build_matches_before: bool8,
+    matched_flags: @mutable [bool8],
     matched_scratch: @mutable [u64]
 ) -> |publication_lifecycle|::PublicationPlanSummary {
     let old_source_input: |transaction_review_and_state|::OldSourceRecoveryInput = |transaction_review_and_state|::OldSourceRecoveryInput {
@@ -1015,6 +1022,7 @@ machine run_publication_plan_case(
         true,
         true,
         true,
+        matched_flags,
         matched_scratch
     )
 }
@@ -1133,6 +1141,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     };
     mutable blocked_review_rows: [|transaction_review_and_state|::TargetReviewRow; 8] = accepted_review_rows;
     blocked_review_rows[0u64].recovery_outcome = |transaction_review_and_state|::RECOVER_UNRESOLVED;
+    mutable matched_flags: [bool8; 8];
     mutable matched_keys_scratch: [u64; 8];
 
     let ready_plan: |publication_lifecycle|::PublicationPlanSummary = run_publication_plan_case(
@@ -1144,6 +1153,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         1u64,
         false,
         true,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..]
     );
     require_condition(ready_plan.status == |publication_lifecycle|::PUBLICATION_PLAN_READY && ready_plan.matched_resume_count == 1u64 && ready_plan.reviewed_target_count == 1u64
@@ -1157,6 +1167,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         1u64,
         false,
         true,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_INVALID_TARGETS);
     require_condition(run_publication_plan_case(
@@ -1168,6 +1179,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         1u64,
         false,
         true,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_DECISIONS_BLOCKED);
     require_condition(run_publication_plan_case(
@@ -1179,6 +1191,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         1u64,
         true,
         true,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_RECOVERY_REQUIRED);
     require_condition(run_publication_plan_case(
@@ -1190,6 +1203,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         1u64,
         false,
         false,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_CONCURRENT_EDIT);
 
@@ -1926,9 +1940,13 @@ machine run_dependency_addition(
     replacement_buffer: @mutable [u8],
     proposal_buffer: @mutable [u8]
 ) -> |build_edit|::EditPlanOutcome {
+    mutable alias_name: [u8; 512];
+    mutable base_name: [u8; 512];
+    mutable registration_name: [u8; 512];
+    mutable dependency_name: [u8; 512];
     mutable statement_buffer: [u8; 512];
     mutable inserted_buffer: [u8; 1024];
-    |build_edit|::plan_dependency_addition_from_projected(
+    |build_edit|::plan_dependency_addition_from_projected_with_scratch(
         source_text,
         projected_pool,
         projected_rows,
@@ -1939,6 +1957,10 @@ machine run_dependency_addition(
         discovery,
         request_bytes,
         request,
+        @mutable alias_name[..],
+        @mutable base_name[..],
+        @mutable registration_name[..],
+        @mutable dependency_name[..],
         @mutable statement_buffer[..],
         @mutable inserted_buffer[..],
         replacement_buffer,
@@ -2712,6 +2734,7 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     mutable document_sizes: [u64; 2] = [length, accepted.edited_bytes];
     mutable review_outcomes: [u64; 2] = [saved.outcome, resumed.outcome];
     mutable review_rows_scratch: [|transaction_review_and_state|::TargetReviewRow; 2];
+    mutable matched_flags: [bool8; 2];
     mutable matched_keys_scratch: [u64; 2];
     mutable receipts_scratch: [|command_lifecycle|::CompletionReviewReceipt; 2];
     let blocked_plan: |transaction_driver|::JournalPrepareOutcome = |transaction_driver|::plan_and_encode_publication_from_outcomes_with_slices(
@@ -2731,6 +2754,7 @@ public machine test_transaction_driver_end_to_end_and_refusals()
         65536u64,
         32768u64,
         @mutable review_rows_scratch[..],
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[..],
         @mutable journal_buffer[..]
@@ -2756,6 +2780,7 @@ public machine test_transaction_driver_end_to_end_and_refusals()
         65536u64,
         32768u64,
         @mutable review_rows_scratch[..],
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[..],
         @mutable journal_buffer[..]
@@ -2935,6 +2960,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     fill_20_resume_keys(@mutable wide_keys[..], 0u64);
     mutable wide_review_rows: [|transaction_review_and_state|::TargetReviewRow; 12];
     fill_12_review_rows(@mutable wide_review_rows[..], 0u64);
+    mutable matched_flags: [bool8; 20];
     mutable matched_scratch: [u64; 20];
     let wide_plan: |publication_lifecycle|::PublicationPlanSummary = run_publication_plan_case(
         @ordered_targets[..],
@@ -2945,6 +2971,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
         12u64,
         false,
         true,
+        @mutable matched_flags[..],
         @mutable matched_scratch[..]
     );
     require_condition(wide_plan.status == |publication_lifecycle|::PUBLICATION_PLAN_READY && wide_plan.matched_resume_count == 20u64 && wide_plan.reviewed_target_count == 12u64
@@ -2958,6 +2985,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
         12u64,
         false,
         true,
+        @mutable matched_flags[..],
         @mutable matched_scratch[0u64..19u64]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_RESUME_MISMATCH);
 }
@@ -3216,6 +3244,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     mutable accepted_outcomes: [u64; 12];
     fill_12_review_outcomes(@mutable present_flags[..], @mutable byte_sizes[..], @mutable accepted_outcomes[..], 0u64);
     mutable review_rows_scratch: [|transaction_review_and_state|::TargetReviewRow; 12];
+    mutable matched_flags: [bool8; 12];
     mutable matched_keys_scratch: [u64; 12];
     mutable receipts_scratch: [|command_lifecycle|::CompletionReviewReceipt; 12];
     mutable journal_output: [u8; 65536];
@@ -3239,6 +3268,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         65536u64,
         65536u64,
         @mutable review_rows_scratch[..],
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[..],
         @mutable journal_output[..]
@@ -3260,6 +3290,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         lock_slice,
         65536u64,
         65536u64,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[..],
         @mutable journal_output[..]
@@ -3280,6 +3311,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         lock_slice,
         65536u64,
         65536u64,
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[0u64..8u64],
         @mutable journal_output[..]
@@ -3303,6 +3335,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         65536u64,
         65536u64,
         @mutable review_rows_scratch[0u64..8u64],
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[..],
         @mutable journal_output[..]
@@ -3326,6 +3359,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         65536u64,
         65536u64,
         @mutable review_rows_scratch[..],
+        @mutable matched_flags[..],
         @mutable matched_keys_scratch[..],
         @mutable receipts_scratch[0u64..8u64],
         @mutable journal_output[..]
@@ -3417,6 +3451,8 @@ public machine test_unbounded_slice_source_policy_24()
     satisfies PackageManagerDriverTests::run
     crashes? Trap
 {
+    mutable package_slots: [u64; 32];
+    mutable prefix_slots: [u64; 24];
     let github_summary: |source_policy|::GitLocatorPolicySummary = |driver|::validate_git_source_locator("https://github.com/cathedral-operating-system-org/omega-compiler-monorepo-package.git");
     require_condition(github_summary.status == |source_policy|::GIT_LOCATOR_OK && github_summary.lineage_kind == |git_identity|::LINEAGE_GITHUB
         && github_summary.allows_https && !github_summary.allows_insecure_protocols);
@@ -3472,6 +3508,7 @@ public machine test_unbounded_slice_source_policy_24()
         true,
         "workspace/subsystems/package-manager/driver/host",
         "../a/b/c/d/e/f/long-workspace-member-package-name-beyond-sixty-four-bytes",
+        @mutable prefix_slots[..],
         @mutable entries_scratch[..],
         @mutable segments_scratch[..]
     );
@@ -3486,6 +3523,7 @@ public machine test_unbounded_slice_source_policy_24()
         @package_entries[..],
         24u64,
         55u64,
+        @mutable package_slots[..],
         @locked_packages[..],
         24u64,
         @locked_edges[..],

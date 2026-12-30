@@ -17,6 +17,7 @@ public trait BuildInputTreesTests {
 data CommitmentScratch8 {
     digests: [[u8; 32]; 8];
     lengths: [u64; 8];
+    slots: [u64; 8];
 }
 
 data MemoryFsFixture4 {
@@ -141,7 +142,14 @@ machine commit_small_tree(
     payloads: @[u8],
     scratch: @mutable CommitmentScratch8
 ) -> |staged_output_tree|::CommitmentResult {
-    |staged_output_tree|::checked_retained_commitment(entries, paths, payloads, @mutable scratch.digests[..], @mutable scratch.lengths[..])
+    |staged_output_tree|::checked_retained_commitment_indexed(
+        entries,
+        paths,
+        payloads,
+        @mutable scratch.digests[..],
+        @mutable scratch.lengths[..],
+        @mutable scratch.slots[..]
+    )
 }
 
 machine write_memory_file(
@@ -962,14 +970,7 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
     mutable prime_slots: [u64; 67];
     poison_slot_scratch(@mutable prime_slots[..], 0u64);
 
-    // 1. Baseline vs O(n log n) indexed commitment with dirty prime-length scratch slots.
-    let base_result: |staged_output_tree|::CommitmentResult = |staged_output_tree|::checked_retained_commitment(
-        @entries[..],
-        @paths[..],
-        @payloads[..],
-        @mutable scratch_digests[..],
-        @mutable scratch_lengths[..]
-    );
+    // Dirty prime-length scratch must give the same digest as exact-size scratch.
     let indexed_result: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
         @entries[..],
         @paths[..],
@@ -978,13 +979,9 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
         @mutable scratch_lengths[..],
         @mutable prime_slots[..]
     );
-    expect(base_result.ok && base_result.status == |staged_output_tree|::TREE_OK);
     expect(indexed_result.ok && indexed_result.status == |staged_output_tree|::TREE_OK && indexed_result.commitment.entry_count == 64u64);
     // 40 distinct 4-byte payloads = 160 unique bytes (20 duplicate files deduplicated).
-    expect(base_result.commitment.file_bytes == 160u64 && indexed_result.commitment.file_bytes == 160u64 && digests_equal(
-        @base_result.commitment.digest,
-        @indexed_result.commitment.digest
-    ));
+    expect(indexed_result.commitment.file_bytes == 160u64);
 
     // 2. Dirty-buffer reuse with exact-size 64-slot table (entries.length == scratch_slots.length).
     let exact_result: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
@@ -995,7 +992,7 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
         @mutable scratch_lengths[..],
         @mutable prime_slots[0u64..64u64]
     );
-    expect(exact_result.ok && exact_result.commitment.file_bytes == 160u64 && digests_equal(@base_result.commitment.digest, @exact_result.commitment.digest));
+    expect(exact_result.ok && exact_result.commitment.file_bytes == 160u64 && digests_equal(@indexed_result.commitment.digest, @exact_result.commitment.digest));
 
     // 3. Wired lookup_entry positive and fail-closed unsorted negative twin.
     let found_directory: |staged_output_tree|::LookupResult = |trees|::trees_lookup_entry(@entries[..], @paths[..], "d2");
