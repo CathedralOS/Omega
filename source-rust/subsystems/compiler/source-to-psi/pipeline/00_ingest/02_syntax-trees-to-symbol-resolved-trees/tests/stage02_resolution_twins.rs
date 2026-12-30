@@ -413,3 +413,39 @@ fn same_named_requirements_retain_their_distinct_trait_owners() {
         .collect::<Vec<_>>();
     assert_eq!(selected, owners);
 }
+
+#[test]
+fn parallel_body_resolution_binds_doubly_nested_trait_default_helpers() {
+    use std::fmt::Write;
+    let mut base = String::from(
+        "trait Step<Item> {\n             machine next(value: Item) -> Item {\n                 forward(value)\n                 machine forward(item: Item) -> Item {\n                     let probe: bool8 = true;\n                     pass::<bool8>(item, @probe)\n                     machine pass<Other>(input: Item, witness: @Other) -> Item { input }\n                 }\n             }\n         }\n",
+    );
+    // Exceed the 16-item parallel body threshold so BodyLocalScope overlays run.
+    for index in 0..20 {
+        writeln!(base, "machine peer_{index}(value: u64) -> u64 {{ value }}").unwrap();
+    }
+
+    let positive = resolve_program(&base);
+    assert!(
+        positive.is_ok(),
+        "doubly-nested trait default helper must resolve under parallel workers: {:?}",
+        positive.resolution_diagnostics()
+    );
+
+    let missing_helper = base.replace(
+        "pass::<bool8>(item, @probe)",
+        "missing::<bool8>(item, @probe)",
+    );
+    let negative_call = resolve_program(&missing_helper);
+    assert!(
+        !negative_call.is_ok(),
+        "undeclared call inside nested trait default helper must still refuse"
+    );
+
+    let missing_type = base.replace("witness: @Other", "witness: @MissingType");
+    let negative_type = resolve_program(&missing_type);
+    assert!(
+        !negative_type.is_ok(),
+        "undeclared type parameter inside doubly-nested trait default helper must still refuse"
+    );
+}

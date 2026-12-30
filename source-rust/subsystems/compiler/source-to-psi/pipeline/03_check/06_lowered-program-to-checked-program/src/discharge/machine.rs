@@ -1832,6 +1832,7 @@ fn check_prepared_machine(
             );
             (position, start)
         };
+    let proofs_ref = verified_goals.proofs();
     let can_reuse = committed < escalated.len() && escalated.len() > 1 && direct;
     if can_reuse {
         for (position, prior) in pending_proofs.iter().enumerate() {
@@ -1843,8 +1844,19 @@ fn check_prepared_machine(
     }
     for item in escalated.into_iter().skip(committed) {
         let hash = can_reuse.then(|| arena::BuildIndexHasher.hash_one(&item.goal));
+        // An obligation with its own certificate candidate was excluded from
+        // `DominatorTrail` specifically to verify that certificate; do not
+        // overwrite it with an earlier escalated obligation's proof via `hints`.
+        let has_candidate = proofs_ref.is_some_and(|proofs| {
+            proofs.candidate(id, item.obligation, &item.goal).is_some()
+                || proofs
+                    .candidate_post_opt(id, item.obligation, &item.goal)
+                    .is_some()
+        });
         let mut rebound = None;
-        if let Some(hash) = hash {
+        if let Some(hash) = hash
+            && !has_candidate
+        {
             hints.get(hash, |&(position, start)| {
                 let prior = &pending_proofs[position];
                 if prior.goal != item.goal {
@@ -4380,7 +4392,7 @@ machine entry(value: u64) -> u64 requires value < 100u64 {
         assert_eq!(
             matches!(
                 crate::judge(Ok(lower())).unwrap(),
-                crate::RouteVerdict::Accepted(_)
+                crate::verdict::RouteVerdict::Accepted(_)
             ),
             valid
         );
@@ -4738,5 +4750,179 @@ machine entry(value: u64) -> u64 terminates by value {
                 assert_eq!(compile_work_counters().kernel_verifications - before, 1);
             }
         }
+    }
+
+    #[test]
+    fn escalated_hints_do_not_override_obligations_with_stdlib_candidates() {
+        const VALID_SOURCE: &str = r#"
+data Pair [copy] {
+    base: u64;
+}
+
+machine need_equal(left: u64, right: u64) -> u64
+    requires left == right
+    ensures left == right
+{
+    left
+}
+
+machine entry(pair: Pair, target: u64) -> u64
+    requires pair.base == target
+{
+    let base: u64 = pair.base;
+    let first_call: u64 = need_equal(base, target);
+    let second_call: u64 = need_equal(base, target);
+    first_call ^ second_call
+}
+"#;
+        const UNPROVED_SOURCE: &str = r#"
+data Pair [copy] {
+    base: u64;
+}
+
+machine need_equal(left: u64, right: u64) -> u64
+    requires left == right
+    ensures left == right
+{
+    left
+}
+
+machine entry(pair: Pair, target: u64) -> u64
+{
+    let base: u64 = pair.base;
+    let first_call: u64 = need_equal(base, target);
+    let second_call: u64 = need_equal(base, target);
+    first_call ^ second_call
+}
+"#;
+        let compiler_id = [17u8; 32];
+        let source_digest = [19u8; 32];
+        let make_request = |session| {
+            let mut request = crate::verdict::CompilationJudgmentRequest::new(
+                crate::ProofWorkPolicy::default(),
+                crate::verdict::CompilationJudgmentOptions::production(
+                    crate::AdvisoryRequest::Discard,
+                    crate::FactAccountingMode::Disabled,
+                ),
+            );
+            request.retain_reuse = true;
+            request.proof_session = Some(session);
+            request
+        };
+
+        // 1. Cold pass records each obligation's own DominatorTrail proof:
+        //    the first `need_equal(first, last)` uses EqualityTransitivity while
+        //    the guarded second call uses direct Assumption(first == last).
+        let cold_session = ProofSession::new(compiler_id, None).with_source_digest(source_digest);
+        let cold_outcome = crate::verdict::judge_compilation_judgment(
+            crate::test_pipeline::prepare_source_with_core(VALID_SOURCE, Some("entry")),
+            make_request(&cold_session),
+        );
+        assert!(
+            matches!(
+                cold_outcome.judgment.verdicts.first(),
+                Some(Ok(crate::verdict::RouteVerdict::Accepted(_)))
+            ),
+            "{:?}",
+            cold_outcome.judgment.verdicts
+        );
+        drop(cold_outcome);
+        let cold_ledger = cold_session.take_output().expect("cold proof ledger");
+        let cold_seals = cold_ledger.decode_all_seals().expect("cold seals");
+
+        let has_distinct_same_goal_seals = cold_seals.iter().any(|machine_seals| {
+            machine_seals
+                .iter()
+                .enumerate()
+                .any(|(first_index, first_seal)| {
+                    machine_seals[first_index + 1..].iter().any(|second_seal| {
+                        first_seal.goal_bytes() == second_seal.goal_bytes()
+                            && first_seal
+                                .decode_parts()
+                                .ok()
+                                .map(|parts| parts.proof_evidence.proof.rule)
+                                != second_seal
+                                    .decode_parts()
+                                    .ok()
+                                    .map(|parts| parts.proof_evidence.proof.rule)
+                    })
+                })
+        });
+        assert!(
+            has_distinct_same_goal_seals,
+            "expected two obligations with the same goal and distinct cold proofs"
+        );
+
+        // 2. Wrap the cold ledger as a verified shipped stdlib ledger and re-run
+        //    Pass 1 recording output. Every obligation with a candidate must
+        //    verify its own seal rather than letting `hints` overwrite it.
+        let prefix = b"escalated-hints-stdlib-test";
+        let module_identity = terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([23u8; 32]),
+        };
+        let mut encoded = prefix.to_vec();
+        encoded.extend(
+            cold_ledger
+                .encode(&[prefix], module_identity)
+                .expect("encode stdlib ledger"),
+        );
+        let mapped = std::sync::Arc::new(
+            terminal_codec::proof_ledger::MappedProofLedger::from_owned_verified(
+                std::sync::Arc::from(encoded.as_slice()),
+                prefix.len(),
+                module_identity,
+                compiler_id,
+                source_digest,
+            )
+            .expect("verified stdlib ledger"),
+        );
+
+        let bundled_session = ProofSession::new(compiler_id, None)
+            .with_source_digest(source_digest)
+            .with_stdlib_ledgers(vec![std::sync::Arc::clone(&mapped)]);
+        let bundled_outcome = crate::verdict::judge_compilation_judgment(
+            crate::test_pipeline::prepare_source_with_core(VALID_SOURCE, Some("entry")),
+            make_request(&bundled_session),
+        );
+        assert!(
+            matches!(
+                bundled_outcome.judgment.verdicts.first(),
+                Some(Ok(crate::verdict::RouteVerdict::Accepted(_)))
+            ),
+            "{:?}",
+            bundled_outcome.judgment.verdicts
+        );
+        let (reused_machines, verified_certificates) = bundled_session.pass_one_reuse_stats();
+        assert!(reused_machines > 0, "expected stdlib machine reuse");
+        assert!(verified_certificates > 0, "expected verified certificates");
+        drop(bundled_outcome);
+        let bundled_seals = bundled_session
+            .take_output()
+            .expect("bundled proof ledger")
+            .decode_all_seals()
+            .expect("bundled seals");
+        assert_eq!(
+            bundled_seals, cold_seals,
+            "bundled certificate reuse must emit seals bit-identical to cold checking"
+        );
+
+        // 3. Negative twin: removing `requires middle == last` must still be
+        //    refused even when the matching stdlib ledger is attached.
+        let unproved_session =
+            ProofSession::new(compiler_id, None).with_stdlib_ledgers(vec![mapped]);
+        let unproved_outcome = crate::verdict::judge_compilation_judgment(
+            crate::test_pipeline::prepare_source_with_core(UNPROVED_SOURCE, Some("entry")),
+            make_request(&unproved_session),
+        );
+        assert!(
+            matches!(
+                unproved_outcome.judgment.verdicts.first(),
+                Some(Ok(crate::verdict::RouteVerdict::Rejected { unproved, .. }))
+                    if !unproved.is_empty()
+            ),
+            "expected unproved refusal when premise is missing even with stdlib ledger attached: {:?}",
+            unproved_outcome.judgment.verdicts
+        );
     }
 }

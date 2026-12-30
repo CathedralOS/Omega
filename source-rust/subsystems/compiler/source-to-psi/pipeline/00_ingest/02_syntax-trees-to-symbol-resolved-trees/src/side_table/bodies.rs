@@ -399,7 +399,12 @@ fn resolve_body_wave(
                 .parallel_overlay
                 .take()
                 .expect("parallel chunk holds body overlay");
-            let writes = (writes.expr_writes, writes.type_writes, writes.local_writes);
+            let writes = (
+                writes.expr_writes,
+                writes.type_writes,
+                writes.local_writes,
+                writes.item_writes,
+            );
             drop(local_sink);
             let emitted = local_symbols
                 .next_transient_symbol_index()
@@ -412,7 +417,7 @@ fn resolve_body_wave(
     let mut transient_delta = 0usize;
     for (
         chunk_table,
-        (expr_writes, type_writes, local_writes),
+        (expr_writes, type_writes, local_writes, item_writes),
         emitted,
         builtins,
         wakes,
@@ -426,6 +431,7 @@ fn resolve_body_wave(
                 expr_writes: &expr_writes,
                 type_writes: &type_writes,
                 local_writes: &local_writes,
+                item_writes: &item_writes,
             },
             transient_base,
             transient_delta,

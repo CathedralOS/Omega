@@ -1155,6 +1155,7 @@ pub struct BodyChunkWrites<'a> {
     pub expr_writes: &'a [(u32, u32)],
     pub type_writes: &'a [(u32, u32)],
     pub local_writes: &'a [(u32, u32)],
+    pub item_writes: &'a [(u32, u32)],
 }
 
 impl ResolvedSideTable {
@@ -1334,6 +1335,7 @@ impl ResolvedSideTable {
             expr_writes,
             type_writes,
             local_writes,
+            item_writes,
         } = writes;
         let remap_id = |id: SymbolId| -> SymbolId {
             let slot = id.zero_based_index();
@@ -1364,6 +1366,9 @@ impl ResolvedSideTable {
         }
         for &(slot, raw) in local_writes {
             self.local_syms.set_raw_slot(slot as usize, remap_raw(raw));
+        }
+        for &(slot, raw) in item_writes {
+            self.item_syms.set_raw_slot(slot as usize, remap_raw(raw));
         }
 
         for mut entry in chunk.call_routes {
