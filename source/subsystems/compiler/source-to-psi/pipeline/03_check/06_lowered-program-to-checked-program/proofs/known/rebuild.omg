@@ -1,0 +1,412 @@
+// Re-intern only the changed paths after visiting children. All temporary
+// spans live in caller-owned columns outside the arena being extended.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use facts.omg;
+use guards.omg;
+use terms.omg;
+use evaluation.omg;
+use normalization.omg as norm;
+
+machine arguments(
+    pool: @[u32],
+    start: u64,
+    count: u64,
+    domain: u8,
+    scratch: @mutable |facts|::KnownScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by count
+{
+    let mapped: u32 = match count > 0u64 && start < pool.length {
+        true -> |norm|::mapped(@$scratch, domain, pool[start]),
+        false -> 0u32
+    };
+    let copied: bool8 = mapped != 0u32 && |db|::push_in_place::<u32>(@mutable scratch.operands, mapped);
+    transition {
+        count == 0u64 -> true,
+        start >= pool.length || !copied -> false,
+        _ -> arguments(pool, start + 1u64, count - 1u64, domain, scratch)
+    }
+}
+
+machine steps(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    cold: |arena|::ScalarColdRow,
+    position: u32
+) -> bool8
+    requires position <= cold.span_len
+    terminates by cold.span_len - position
+    reaches |vm|::OsPageMemory
+{
+    let step: |arena|::ReadStepLookup = |arena|::symbolic_arena_read_step_at(storage, cold, position);
+    let index: u32 = match step.row.proj_kind == |kinds|::PROJ_INDEX {
+        true -> |norm|::mapped(@$scratch, |facts|::SCALAR, step.row.index_term_id),
+        false -> step.row.index_term_id
+    };
+    let valid: bool8 = step.found && (step.row.proj_kind != |kinds|::PROJ_INDEX || index != 0u32) && |db|::push_in_place::<|arena|::ReadStepRow>(
+        @mutable scratch.steps,
+        |arena|::ReadStepRow {
+            proj_kind: step.row.proj_kind,
+            path_seg_kind: step.row.path_seg_kind,
+            payload: step.row.payload,
+            index_term_id: index
+        }
+    );
+    transition {
+        position == cold.span_len -> true,
+        !valid -> false,
+        _ -> steps(storage, scratch, cold, position + 1u32)
+    }
+}
+
+machine rebuild_cold(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    node: |arena|::ScalarTermNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(@$storage, node.a);
+    let row: |arena|::ScalarColdRow = cold.row;
+    |db|::clear::<u32>(@mutable scratch.operands);
+    |db|::clear::<|arena|::ReadStepRow>(@mutable scratch.steps);
+    let outcome: u32 = match {
+        !cold.found || row.kind != node.kind -> 0u32,
+        node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ -> {
+            let valid: bool8 = steps(@$storage, scratch, row, 0u32);
+            match valid {
+                true ->
+                    |arena|::symbolic_arena_intern_scalar_structural_read(
+                        storage,
+                        row.primary_id,
+                        row.secondary_id,
+                        |db|::as_slice::<|arena|::ReadStepRow>(@scratch.steps)
+                    ),
+                false -> 0u32
+            }
+        },
+        !arguments(|db|::as_slice::<u32>(@storage.scalars.cold_children), row.span_start as u64, row.span_len as u64, |facts|::SCALAR, scratch) -> 0u32,
+        node.kind == |kinds|::SCALAR_KIND_DECL_APP ->
+            |arena|::symbolic_arena_intern_scalar_decl_app(storage, row.primary_id, row.secondary_id, |db|::as_slice::<u32>(@scratch.operands)),
+        node.kind == |kinds|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE ->
+            |arena|::symbolic_arena_intern_scalar_byte_seq_predicate(
+                storage,
+                row.sub_tag,
+                row.primary_id,
+                |norm|::mapped(@$scratch, |facts|::SCALAR, row.secondary_id),
+                |db|::as_slice::<u32>(@scratch.operands)
+            ),
+        _ -> 0u32
+    };
+    outcome
+}
+
+public machine scalar(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    handle: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, handle);
+    let node: |arena|::ScalarTermNode = entry.node;
+    let unary: bool8 = |terms|::unary(node.kind);
+    let binary: bool8 = |terms|::binary(node.kind);
+    let first: u32 = |norm|::mapped(@$scratch, |facts|::SCALAR, node.a);
+    let second: u32 = |norm|::mapped(@$scratch, |facts|::SCALAR, node.b);
+    let leaf: bool8 = node.kind == |kinds|::SCALAR_KIND_APPLICATION || node.kind == |kinds|::SCALAR_KIND_VALUE || node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD
+        || node.kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_FIELD || node.kind == |kinds|::SCALAR_KIND_VIEW_EXTENT
+        || |terms|::literal_kind(node.kind);
+    transition {
+        !entry.found -> 0u32,
+        unary -> |evaluation|::fold_unary(storage, @mutable scratch.wide_words, node, first),
+        binary -> |evaluation|::fold_binary(storage, @mutable scratch.wide_words, node, first, second),
+        leaf -> handle,
+        node.kind == |kinds|::SCALAR_KIND_DECL_APP || node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ || node.kind == |kinds|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE ->
+            rebuild_cold(storage, scratch, node),
+        _ -> 0u32
+    }
+}
+
+public machine math_value_scalar(
+    storage: @mutable |arena|::SymbolicPropArena,
+    node: |arena|::MathTermNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let carrier: |terms|::Carrier = |terms|::from_int_type(@$storage, node.a);
+    let declared: u32 = match carrier.valid {
+        true ->
+            |arena|::symbolic_arena_intern_scalar_type(
+                storage,
+                |arena|::ScalarTypeRow {
+                    kind: |terms|::INTEGER,
+                    int_carrier: carrier.integer.carrier,
+                    int_sign: carrier.integer.sign,
+                    int_bits: carrier.integer.bits,
+                    ..
+                }
+            ),
+        false -> 0u32
+    };
+    transition declared == 0u32 {
+        true -> 0u32,
+        false -> |arena|::symbolic_arena_intern_scalar_value(storage, node.b, declared)
+    }
+}
+
+public machine math(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    handle: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(@$storage, handle);
+    let node: |arena|::MathTermNode = entry.node;
+    let outcome: u32 = match {
+        !entry.found -> 0u32,
+        node.kind == |kinds|::MATH_KIND_LITERAL -> handle,
+        node.kind == |kinds|::MATH_KIND_VALUE || node.kind == |kinds|::MATH_KIND_EMBED -> {
+            let original: u32 = match node.kind == |kinds|::MATH_KIND_VALUE {
+                true -> math_value_scalar(storage, node),
+                false -> node.a
+            };
+            let replacement: u32 = |norm|::mapped(@$scratch, |facts|::SCALAR, original);
+            let number: |terms|::Literal = |terms|::literal(@$storage, replacement);
+            match {
+                replacement == 0u32 -> 0u32,
+                number.valid -> |arena|::symbolic_arena_intern_math_literal_inline(storage, number.magnitude, number.negative),
+                replacement == original -> handle,
+                _ -> |arena|::symbolic_arena_intern_math_embed(storage, replacement)
+            }
+        },
+        node.kind >= |kinds|::MATH_KIND_ADD && node.kind < |arena|::MATH_KIND_COUNT -> {
+            let left: u32 = |norm|::mapped(@$scratch, |facts|::MATH, node.a);
+            let right: u32 = |norm|::mapped(@$scratch, |facts|::MATH, node.b);
+            |evaluation|::fold_math(storage, @mutable scratch.wide_words, node.kind, left, right)
+        },
+        _ -> 0u32
+    };
+    outcome
+}
+
+public machine identity_operand(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    handle: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::IdentityOperandLookup = |arena|::symbolic_arena_get_identity_operand(@$storage, handle);
+    let row: |arena|::IdentityOperandRow = entry.row;
+    |db|::clear::<u32>(@mutable scratch.operands);
+    let copied: bool8 = entry.found && arguments(
+        |db|::as_slice::<u32>(@storage.cold.identity_children),
+        row.arg_start as u64,
+        row.arg_len as u64,
+        |facts|::IDENTITY_OPERAND,
+        scratch
+    );
+    let primary: u64 = match row.kind == |arena|::IDENTITY_OP_SCALAR && row.primary_id <= 4294967295u64 {
+        true -> |norm|::mapped(@$scratch, |facts|::SCALAR, row.primary_id as u32) as u64,
+        false -> row.primary_id
+    };
+    let args: @[u32] = |db|::as_slice::<u32>(@scratch.operands);
+    transition {
+        !copied || (row.kind == |arena|::IDENTITY_OP_SCALAR && primary == 0u64) -> 0u32,
+        _ -> |arena|::symbolic_arena_intern_identity_operand(storage, row.kind, primary, args)
+    }
+}
+
+machine relation(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let first: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, left);
+    let second: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, right);
+    let decision: u8 = |terms|::scalar_judgment(@$storage, kind, left, right);
+    let equal: bool8 = kind == |arena|::PROP_NODE_EQUAL;
+    let flip: bool8 = |terms|::literal_kind(first.node.kind) && !|terms|::literal_kind(second.node.kind);
+    transition {
+        !first.found || !second.found -> 0u32,
+        decision == |terms|::HOLDS -> |arena|::symbolic_arena_intern_truth(storage),
+        decision == |terms|::REFUTED -> |arena|::symbolic_arena_intern_falsehood(storage),
+        equal && second.node.kind == |kinds|::SCALAR_KIND_BOOLEAN -> |guards|::denotation(storage, scratch, left, right),
+        equal && first.node.kind == |kinds|::SCALAR_KIND_BOOLEAN -> |guards|::denotation(storage, scratch, right, left),
+        equal && flip -> |arena|::symbolic_arena_intern_scalar_relation(storage, kind, right, left),
+        _ -> |arena|::symbolic_arena_intern_scalar_relation(storage, kind, left, right)
+    }
+}
+
+machine reduce_members(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    node: |arena|::PropositionNode,
+    position: u32
+) -> u8
+    requires position <= node.b
+    terminates by node.b - position
+    reaches |vm|::OsPageMemory
+{
+    let member: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, node, position);
+    let mapped: u32 = |norm|::mapped(@$scratch, |facts|::PROPOSITION, member.handle);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, mapped);
+    let conjunction: bool8 = node.kind == |arena|::PROP_NODE_CONJUNCTION;
+    let truth: bool8 = entry.node.kind == |arena|::PROP_NODE_TRUTH;
+    let falsehood: bool8 = entry.node.kind == |arena|::PROP_NODE_FALSEHOOD;
+    let copied: bool8 = entry.found && (truth || falsehood || |db|::push_in_place::<u32>(@mutable scratch.operands, mapped));
+    transition {
+        position == node.b -> |terms|::UNKNOWN,
+        !copied -> 255u8,
+        conjunction && falsehood -> |terms|::REFUTED,
+        !conjunction && truth -> |terms|::HOLDS,
+        _ -> reduce_members(storage, scratch, node, position + 1u32)
+    }
+}
+
+machine connective(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    node: |arena|::PropositionNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<u32>(@mutable scratch.operands);
+    let decision: u8 = reduce_members(@$storage, scratch, node, 0u32);
+    let parts: @[u32] = |db|::as_slice::<u32>(@scratch.operands);
+    let conjunction: bool8 = node.kind == |arena|::PROP_NODE_CONJUNCTION;
+    transition {
+        decision == 255u8 -> 0u32,
+        decision == |terms|::HOLDS || (node.b != 0u32 && conjunction && decision == |terms|::UNKNOWN && parts.length == 0u64) ->
+            |arena|::symbolic_arena_intern_truth(storage),
+        decision == |terms|::REFUTED || (node.b != 0u32 && !conjunction && parts.length == 0u64) -> |arena|::symbolic_arena_intern_falsehood(storage),
+        parts.length == 1u64 -> parts[0u64],
+        conjunction -> |arena|::symbolic_arena_intern_conjunction(storage, parts),
+        _ -> |arena|::symbolic_arena_intern_disjunction(storage, parts)
+    }
+}
+
+machine implication(
+    storage: @mutable |arena|::SymbolicPropArena,
+    premise: u32,
+    conclusion: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let first: u8 = |terms|::closed(@$storage, premise);
+    let second: u8 = |terms|::closed(@$storage, conclusion);
+    transition {
+        premise == 0u32 || conclusion == 0u32 -> 0u32,
+        first == |terms|::REFUTED || second == |terms|::HOLDS || premise == conclusion -> |arena|::symbolic_arena_intern_truth(storage),
+        first == |terms|::HOLDS -> conclusion,
+        _ -> |arena|::symbolic_arena_intern_implication(storage, premise, conclusion)
+    }
+}
+
+machine cold_proposition(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @|facts|::KnownScratch,
+    node: |arena|::PropositionNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u32 = match {
+        node.kind == |arena|::PROP_NODE_UNIVERSAL -> {
+            let universal: |arena|::UniversalLookup = |arena|::symbolic_arena_get_universal(@$storage, node.a);
+            |arena|::symbolic_arena_intern_universal(
+                storage,
+                universal.row.carrier_type_id,
+                universal.row.binder_place_id,
+                |norm|::mapped(scratch, |facts|::PROPOSITION, universal.row.body_prop_id)
+            )
+        },
+        node.kind == |arena|::PROP_NODE_IDENTITY -> {
+            let identity: |arena|::IdentityLookup = |arena|::symbolic_arena_get_identity(@$storage, node.a);
+            |arena|::symbolic_arena_intern_identity(
+                storage,
+                identity.row.carrier_id,
+                |norm|::mapped(scratch, |facts|::IDENTITY_OPERAND, identity.row.left_operand_id),
+                |norm|::mapped(scratch, |facts|::IDENTITY_OPERAND, identity.row.right_operand_id)
+            )
+        },
+        node.kind == |arena|::PROP_NODE_CONVERSION -> {
+            let conversion: |arena|::FloatConversionLookup = |arena|::symbolic_arena_get_conversion(@$storage, node.a);
+            |arena|::symbolic_arena_intern_float_conversion(
+                storage,
+                |arena|::FloatConversionRow {
+                    conversion_kind: conversion.row.conversion_kind,
+                    float_format: conversion.row.float_format,
+                    int_type_id: conversion.row.int_type_id,
+                    source_term_id: |norm|::mapped(scratch, |facts|::SCALAR, conversion.row.source_term_id),
+                    result_term_id: |norm|::mapped(scratch, |facts|::SCALAR, conversion.row.result_term_id)
+                }
+            )
+        },
+        node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+            let exact: |arena|::FloatIntExactLookup = |arena|::symbolic_arena_get_float_int_exact(@$storage, node.a);
+            |arena|::symbolic_arena_intern_float_int_exact(
+                storage,
+                |norm|::mapped(scratch, |facts|::SCALAR, exact.row.source_term_id),
+                exact.row.target_int_type_id
+            )
+        },
+        _ -> 0u32
+    };
+    outcome
+}
+
+public machine proposition(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable |facts|::KnownScratch,
+    handle: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, handle);
+    let node: |arena|::PropositionNode = entry.node;
+    let kind: u8 = node.kind;
+    let left: u32 = |norm|::mapped(@$scratch, |facts|::SCALAR, node.a);
+    let right: u32 = |norm|::mapped(@$scratch, |facts|::SCALAR, node.b);
+    let outcome: u32 = match {
+        !entry.found -> 0u32,
+        |terms|::scalar_relation(kind) -> relation(storage, scratch, kind, left, right),
+        |terms|::math_relation(kind) -> {
+            let order: u32 = |arena|::symbolic_arena_intern_math_relation(
+                storage,
+                kind,
+                |norm|::mapped(@$scratch, |facts|::MATH, node.a),
+                |norm|::mapped(@$scratch, |facts|::MATH, node.b)
+            );
+            match |terms|::closed(@$storage, order) {
+                |terms|::HOLDS -> |arena|::symbolic_arena_intern_truth(storage),
+                |terms|::REFUTED -> |arena|::symbolic_arena_intern_falsehood(storage),
+                _ -> order
+            }
+        },
+        kind == |arena|::PROP_NODE_CONJUNCTION || kind == |arena|::PROP_NODE_DISJUNCTION -> connective(storage, scratch, node),
+        kind == |arena|::PROP_NODE_IMPLICATION ->
+            implication(storage, |norm|::mapped(@$scratch, |facts|::PROPOSITION, node.a), |norm|::mapped(@$scratch, |facts|::PROPOSITION, node.b)),
+        kind == |arena|::PROP_NODE_IS_MERE || kind == |arena|::PROP_NODE_SQUASH || kind == |arena|::PROP_NODE_BOXED ->
+            |arena|::symbolic_arena_intern_unary_prop(storage, kind, |norm|::mapped(@$scratch, |facts|::PROPOSITION, node.a)),
+        kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT -> |arena|::symbolic_arena_intern_int_float_exact(storage, left, node.flags),
+        kind == |arena|::PROP_NODE_FLOAT_SCALARS -> |arena|::symbolic_arena_intern_float_scalars_cmp(storage, node.sub_kind, node.flags, left, right),
+        kind == |arena|::PROP_NODE_PORT_WRITTEN || kind == |arena|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+            |arena|::symbolic_arena_intern_scalar_relation(storage, kind, left, right),
+        kind == |arena|::PROP_NODE_UNIVERSAL || kind == |arena|::PROP_NODE_IDENTITY || kind == |arena|::PROP_NODE_CONVERSION || kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT ->
+            cold_proposition(storage, @$scratch, node),
+        kind == |arena|::PROP_NODE_TRUTH || kind == |arena|::PROP_NODE_FALSEHOOD || kind == |arena|::PROP_NODE_ATOM || kind == |arena|::PROP_NODE_CPU_SUPPORTS || kind == |arena|::PROP_NODE_FLOAT_FIELDS || kind == |arena|::PROP_NODE_CASE || kind == |arena|::PROP_NODE_CONTENT ->
+            handle,
+        _ -> 0u32
+    };
+    outcome
+}

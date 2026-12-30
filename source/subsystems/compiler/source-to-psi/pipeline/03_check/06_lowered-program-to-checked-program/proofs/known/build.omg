@@ -1,10 +1,18 @@
-// Build plan for Stage 06 sparse ValueRows and child-branch normalization inheritance.
-
+// Prepare scoped proof facts and value definitions over the lowered program.
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use known_test.omg as test_mod;
+use arena_test.omg as arena_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_known" };
+    let memory: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../foundation/bignum" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @memory[..]);
+    _ = builder.tests.group::<|arena_tests|::ArenaTests::run>();
     _ = builder.tests.group::<|test_mod|::KnownTests::run>();
 }

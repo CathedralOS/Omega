@@ -1,7 +1,21 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/children.omg;
+use {stage06_proof_known}/value_rows.omg;
+use {lowered_program_names}/values/values.omg as origins;
+use {lowered_program_names}/proofs/symbolic_tables.omg as wave;
+use fact_tables.omg as tables;
+use translation.omg as orders;
+use value_uses.omg as uses;
+
 // Stage 06 proof-rule reachability classifier (`beyond_rules`).
 //
-// 1:1 port of `proofs/prove/search/reach.rs`:
-// Determines whether deciding a goal requires the interval of an unreached value
+// The arena adapter starts at ReachScratch. The shared kernel tests
+// whether deciding a goal needs the interval of an unreached value
 // or an operation outside the exact integer interval rules (bitwise/wrapping/
 // saturating divide/remainder), with exact-interval exceptions for:
 //   1. Landed literals (`lower == upper`),
@@ -954,4 +968,748 @@ public machine lookup_literal_landing(
         }
     };
     outcome
+}
+
+// Adapter from the arena's one-based handles to the zero-based reach
+// kernel. Value IDs can be sparse, so size the state and visited arrays
+// by the number of distinct values in the arena, never the largest ID.
+public data ReachScratch [linear] {
+    members: |db|::DynamicBuffer<u64>;
+    observed: |db|::DynamicBuffer<|uses|::ValueUse>;
+    term_slots: |db|::DynamicBuffer<u32>;
+    terms: |db|::DynamicBuffer<TermDef>;
+    values: |db|::DynamicBuffer<ValueReachInfo>;
+    definitions: |db|::DynamicBuffer<ValueDefinition>;
+    fact_uses: |db|::DynamicBuffer<FactInputUse>;
+    goals: |db|::DynamicBuffer<u64>;
+    within: |db|::DynamicBuffer<bool8>;
+    seen: |db|::DynamicBuffer<bool8>;
+    term_stack: |db|::DynamicBuffer<u64>;
+    term_visited: |db|::DynamicBuffer<bool8>;
+    pending: |db|::DynamicBuffer<u64>;
+    literal_ordinal: |db|::DynamicBuffer<u32>;
+    literal_terms: |db|::DynamicBuffer<u32>;
+}
+
+public machine create_reach_scratch(
+) -> ReachScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    ReachScratch {
+        members: |facts|::empty::<u64>(),
+        observed: |facts|::empty::<|uses|::ValueUse>(),
+        term_slots: |facts|::empty::<u32>(),
+        terms: |facts|::empty::<TermDef>(),
+        values: |facts|::empty::<ValueReachInfo>(),
+        definitions: |facts|::empty::<ValueDefinition>(),
+        fact_uses: |facts|::empty::<FactInputUse>(),
+        goals: |facts|::empty::<u64>(),
+        within: |facts|::empty::<bool8>(),
+        seen: |facts|::empty::<bool8>(),
+        term_stack: |facts|::empty::<u64>(),
+        term_visited: |facts|::empty::<bool8>(),
+        pending: |facts|::empty::<u64>(),
+        literal_ordinal: |facts|::empty::<u32>(),
+        literal_terms: |facts|::empty::<u32>()
+    }
+}
+
+public machine release_reach_scratch(
+    owned: ReachScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        members,
+        observed,
+        term_slots,
+        terms,
+        values,
+        definitions,
+        fact_uses,
+        goals,
+        within,
+        seen,
+        term_stack,
+        term_visited,
+        pending,
+        literal_ordinal,
+        literal_terms
+    } = move owned;
+
+    |db|::release::<u64>(move members);
+    |db|::release::<|uses|::ValueUse>(move observed);
+    |db|::release::<u32>(move term_slots);
+    |db|::release::<TermDef>(move terms);
+    |db|::release::<ValueReachInfo>(move values);
+    |db|::release::<ValueDefinition>(move definitions);
+    |db|::release::<FactInputUse>(move fact_uses);
+    |db|::release::<u64>(move goals);
+    |db|::release::<bool8>(move within);
+    |db|::release::<bool8>(move seen);
+    |db|::release::<u64>(move term_stack);
+    |db|::release::<bool8>(move term_visited);
+    |db|::release::<u64>(move pending);
+    |db|::release::<u32>(move literal_ordinal);
+    |db|::release::<u32>(move literal_terms);
+}
+
+public machine clear_reach_scratch(
+    storage: @mutable ReachScratch
+)
+    reaches none
+{
+    |db|::clear::<u64>(@mutable storage.members);
+    |db|::clear::<|uses|::ValueUse>(@mutable storage.observed);
+    |db|::clear::<u32>(@mutable storage.term_slots);
+    |db|::clear::<TermDef>(@mutable storage.terms);
+    |db|::clear::<ValueReachInfo>(@mutable storage.values);
+    |db|::clear::<ValueDefinition>(@mutable storage.definitions);
+    |db|::clear::<FactInputUse>(@mutable storage.fact_uses);
+    |db|::clear::<u64>(@mutable storage.goals);
+    |db|::clear::<bool8>(@mutable storage.within);
+    |db|::clear::<bool8>(@mutable storage.seen);
+    |db|::clear::<u64>(@mutable storage.term_stack);
+    |db|::clear::<bool8>(@mutable storage.term_visited);
+    |db|::clear::<u64>(@mutable storage.pending);
+    |db|::clear::<u32>(@mutable storage.literal_ordinal);
+    |db|::clear::<u32>(@mutable storage.literal_terms);
+}
+
+public machine trim_reach_scratch(
+    storage: @mutable ReachScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_reach_scratch(storage);
+    |facts|::trim_column::<u64>(@mutable storage.members, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|uses|::ValueUse>(@mutable storage.observed, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.term_slots, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<TermDef>(@mutable storage.terms, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<ValueReachInfo>(@mutable storage.values, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<ValueDefinition>(@mutable storage.definitions, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<FactInputUse>(@mutable storage.fact_uses, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.goals, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<bool8>(@mutable storage.within, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<bool8>(@mutable storage.seen, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.term_stack, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<bool8>(@mutable storage.term_visited, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.pending, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.literal_ordinal, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.literal_terms, |tables|::PROVER_RETAINED_EXACT_TRIM);
+}
+
+machine sign(
+    value: |terms|::Literal
+) -> u64 {
+    transition {
+        !value.valid -> SIGN_UNKNOWN,
+        value.magnitude == 0u64 -> SIGN_EQUAL,
+        value.negative -> SIGN_LESS,
+        _ -> SIGN_GREATER
+    }
+}
+
+machine operation_tag(
+    kind: u8,
+    literal: |terms|::Literal
+) -> u64 {
+    transition {
+        kind == |kinds|::SCALAR_KIND_VALUE -> OP_VALUE,
+        literal.valid && !literal.negative -> OP_LITERAL,
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD -> OP_EXACT_ADD,
+        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> OP_EXACT_SUB,
+        kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY -> OP_EXACT_MUL,
+        kind == |kinds|::SCALAR_KIND_EXACT_DIVIDE -> OP_EXACT_DIV,
+        kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER -> OP_EXACT_REM,
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND -> OP_BIT_AND,
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR -> OP_BIT_OR,
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR -> OP_BIT_XOR,
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT -> OP_BIT_NOT,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_ADD -> OP_WRAP_ADD,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT -> OP_WRAP_SUB,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY -> OP_WRAP_MUL,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_DIVIDE -> OP_WRAP_DIV,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_REMAINDER -> OP_WRAP_REM,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_LEFT -> OP_WRAP_SHL,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> OP_WRAP_SHR,
+        kind == |kinds|::SCALAR_KIND_SATURATING_DIVIDE -> OP_SAT_DIV,
+        kind == |kinds|::SCALAR_KIND_SATURATING_REMAINDER -> OP_SAT_REM,
+        kind == |kinds|::SCALAR_KIND_SATURATING_ADD || kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT || kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY ->
+            OP_SAT_ADD_SUB_MUL,
+        kind < |arena|::SCALAR_KIND_COUNT -> OP_CAST_OR_SHIFT,
+        _ -> INVALID_VAL
+    }
+}
+
+machine term_slot(
+    scratch: @ReachScratch,
+    scalar: u32
+) -> u64 {
+    let mapped: u64 = |facts|::get(@scratch.term_slots, scalar as u64) as u64;
+    transition mapped != 0u64 {
+        true -> mapped - 1u64,
+        false -> INVALID_VAL
+    }
+}
+
+data Children [copy] {
+    left: u64;
+    right: u64;
+    valid: bool8;
+}
+
+// A declaration may have more than two operands. Chain its dependency
+// edges in topological order so the same kernel visits every input.
+machine append_child(
+    scratch: @mutable ReachScratch,
+    pair: Children,
+    child: u32
+) -> Children
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = term_slot(@$scratch, child);
+    let index: u64 = scratch.terms.length;
+    let link: TermDef = TermDef {
+        op: OP_CAST_OR_SHIFT,
+        lhs_term: pair.left,
+        rhs_term: pair.right,
+        ..
+    };
+    let result_pair: Children = match {
+        slot >= index -> Children { .. },
+        pair.left == INVALID_VAL -> Children { valid: true, left: slot, right: INVALID_VAL },
+        pair.right == INVALID_VAL -> Children { valid: true, left: pair.left, right: slot },
+        |db|::push_in_place::<TermDef>(@mutable scratch.terms, link) -> Children { valid: true, left: index, right: slot },
+        _ -> Children { .. }
+    };
+    result_pair
+}
+
+machine term_children(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable ReachScratch,
+    term: |facts|::Term,
+    position: u32,
+    pair: Children,
+    remaining: u64
+) -> Children
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let edge: |children|::Edge = |children|::child(storage, term, position);
+    let next: Children = match {
+        edge.status == |children|::STATIC_STEP -> pair,
+        edge.status == |children|::CHILD && edge.term.domain == |facts|::SCALAR -> append_child(scratch, pair, edge.term.handle),
+        _ -> Children { .. }
+    };
+    transition {
+        edge.status == |children|::END -> pair,
+        !next.valid || remaining == 0u64 || position == 4294967295u32 -> Children { .. },
+        _ -> term_children(storage, scratch, term, position + 1u32, next, remaining - 1u64)
+    }
+}
+
+machine set_value_info(
+    values: @mutable [ValueReachInfo],
+    rows: @[|origins|::ValueRow],
+    slot: u64,
+    raw: u32,
+    bound: |orders|::IntegerAffineBound
+) -> bool8 {
+    let identity: u64 = raw as u64;
+    let namespace: |facts|::ProofValues = |facts|::ProofValues { first: 1u64, count: rows.length };
+    let value: |facts|::ValueLookup = |facts|::value_at(namespace, rows, identity);
+    let input: bool8 = value.found && |facts|::scalar_input(value.row);
+    let landed: bool8 = |orders|::singleton(bound) && (bound.lower_source != 0u32 || bound.upper_source != 0u32);
+    let outcome: bool8 = match slot < values.length {
+        false -> false,
+        true -> {
+            values[slot] = ValueReachInfo {
+                is_scalar_input: input,
+                is_landed_literal: landed,
+                lower_sign: sign(bound.lower),
+                has_upper_bound: bound.upper.valid,
+                ..
+            };
+            true
+        }
+    };
+    outcome
+}
+
+machine add_term(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @|orders|::OrderScratch,
+    rows: @[|origins|::ValueRow],
+    scratch: @mutable ReachScratch,
+    handle: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+    let term: |facts|::Term = |facts|::Term { domain: |facts|::SCALAR, handle: handle };
+    let initial: Children = Children { valid: true, left: INVALID_VAL, right: INVALID_VAL };
+    let operands: Children = term_children(storage, scratch, term, 0u32, initial, |children|::walk_steps(storage));
+    let literal: |terms|::Literal = |terms|::literal(storage, handle);
+    let operation: u64 = operation_tag(entry.node.kind, literal);
+    let value: u64 = match operation == OP_VALUE {
+        true -> |value_rows|::arena_value_index(@scratch.members, entry.node.a as u64),
+        false -> literal.magnitude
+    };
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, handle);
+    let bound: |orders|::IntegerAffineBound = |orders|::scalar_bound(cache, handle);
+    let right: |orders|::IntegerAffineBound = |orders|::scalar_bound(cache, entry.node.b);
+    let row: TermDef = TermDef {
+        op: operation,
+        lhs_term: operands.left,
+        rhs_term: operands.right,
+        value_or_lit: value,
+        is_fixed_non_address: carrier.valid && carrier.kind == |terms|::INTEGER && carrier.integer.carrier == |terms|::FIXED,
+        is_signed: carrier.integer.sign == |terms|::SIGNED,
+        wrapping_within_carrier: bound.within_carrier,
+        rhs_is_fixed: |terms|::literal(storage, entry.node.b).valid || |orders|::singleton(right),
+        rhs_lower_sign: sign(right.lower),
+        rhs_upper_sign: sign(right.upper)
+    };
+    let index: u64 = scratch.terms.length;
+    entry.found && operands.valid && operation != INVALID_VAL && index < 4294967295u64 && (operation != OP_VALUE || set_value_info(
+        |db|::as_mut_slice::<ValueReachInfo>(@mutable scratch.values),
+        rows,
+        value,
+        entry.node.a,
+        bound
+    )) && |db|::push_in_place::<TermDef>(@mutable scratch.terms, row) && |db|::push_in_place::<u32>(@mutable scratch.term_slots, (index + 1u64) as u32)
+}
+
+machine add_terms(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @|orders|::OrderScratch,
+    rows: @[|origins|::ValueRow],
+    scratch: @mutable ReachScratch,
+    position: u64,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let saved: bool8 = remaining > 0u64 && position <= 4294967295u64 && add_term(storage, cache, rows, scratch, position as u32);
+    transition {
+        remaining == 0u64 -> true,
+        !saved -> false,
+        _ -> add_terms(storage, cache, rows, scratch, position +| 1u64, remaining - 1u64)
+    }
+}
+
+machine parent_axiom(
+    context: @|facts|::Known,
+    fact: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let row: |facts|::Fact = |facts|::at(context, fact);
+    transition {
+        remaining == 0u64 || row.proposition == 0u32 -> 0u32,
+        row.proof.rule == |facts|::CONJUNCT -> parent_axiom(context, row.proof.source, remaining - 1u64),
+        _ -> row.axiom
+    }
+}
+
+machine record_landing(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable ReachScratch,
+    node: |arena|::PropositionNode,
+    ordinal: u32
+) -> bool8 {
+    let original: u32 = |facts|::get(@scratch.literal_ordinal, node.a as u64);
+    let literal: |terms|::Literal = |terms|::literal(storage, node.b);
+    let compatible: bool8 = |terms|::same(|terms|::carrier(storage, node.a), |terms|::carrier(storage, node.b));
+    let needed: bool8 = ordinal > 0u32 && node.kind == |arena|::PROP_NODE_EQUAL && literal.valid && compatible && (original == 0u32 || ordinal < original);
+    !needed || (|facts|::set(@mutable scratch.literal_ordinal, node.a as u64, ordinal) && |facts|::set(@mutable scratch.literal_terms, node.a as u64, node.b))
+}
+
+machine literal_landings(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable ReachScratch,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let fact: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let row: |facts|::Fact = |facts|::at(context, fact);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, row.proposition);
+    let accepted: bool8 = entry.found && record_landing(storage, scratch, entry.node, row.axiom);
+    transition {
+        remaining == 0u64 -> true,
+        !accepted -> false,
+        _ -> literal_landings(storage, context, scratch, remaining - 1u64)
+    }
+}
+
+machine landed_operand(
+    scratch: @ReachScratch,
+    original: u32,
+    ordinal: u32
+) -> u32 {
+    let first: u32 = |facts|::get(@scratch.literal_ordinal, original as u64);
+    let literal: u32 = |facts|::get(@scratch.literal_terms, original as u64);
+    transition first > 0u32 && first < ordinal && literal > 0u32 {
+        true -> literal,
+        false -> original
+    }
+}
+
+machine read_term(
+    scratch: @ReachScratch,
+    slot: u64
+) -> TermDef {
+    let rows: @[TermDef] = |db|::as_slice::<TermDef>(@scratch.terms);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> TermDef { op: INVALID_VAL, .. }
+    }
+}
+
+// Record the effective mask at the defining axiom. A later equality
+// never turns an earlier variable mask into a literal operand.
+machine definition_slot(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable ReachScratch,
+    expression: u32,
+    ordinal: u32
+) -> u64
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = term_slot(@$scratch, expression);
+    let original: TermDef = read_term(@$scratch, slot);
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, expression);
+    let mask: bool8 = original.op == OP_BIT_AND && ordinal != 0u32;
+    let left: u32 = landed_operand(@$scratch, entry.node.a, ordinal);
+    let right: u32 = landed_operand(@$scratch, entry.node.b, ordinal);
+    let outcome: u64 = match {
+        !entry.found || original.op == INVALID_VAL -> INVALID_VAL,
+        !mask || (left == entry.node.a && right == entry.node.b) -> slot,
+        _ -> {
+            let index: u64 = scratch.terms.length;
+            let mapped: TermDef = TermDef {
+                op: original.op,
+                lhs_term: term_slot(@$scratch, left),
+                rhs_term: term_slot(@$scratch, right),
+                is_fixed_non_address: original.is_fixed_non_address,
+                is_signed: original.is_signed,
+                ..
+            };
+            match mapped.lhs_term < index && mapped.rhs_term < index && |db|::push_in_place::<TermDef>(@mutable scratch.terms, mapped) {
+                true -> index,
+                false -> INVALID_VAL
+            }
+        }
+    };
+    outcome
+}
+
+machine record_definition(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable ReachScratch,
+    subject: u32,
+    expression: u32,
+    ordinal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, subject);
+    let result_def: bool8 = match {
+        !left.found -> false,
+        left.node.kind != |kinds|::SCALAR_KIND_VALUE -> true,
+        _ -> {
+            let subject_position: u64 = |value_rows|::arena_value_index(@scratch.members, left.node.a as u64);
+            let expression_position: u64 = definition_slot(storage, scratch, expression, ordinal);
+            let definition: ValueDefinition = ValueDefinition {
+                subject_value: subject_position,
+                rhs_term: expression_position,
+                from_axiom: ordinal > 0u32
+            };
+            subject_position < scratch.values.length && expression_position < scratch.terms.length && |db|::push_in_place::<ValueDefinition>(
+                @mutable scratch.definitions,
+                definition
+            )
+        }
+    };
+    result_def
+}
+
+machine summarize_use(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @ReachScratch,
+    use_row: |uses|::ValueUse,
+    ordinal: u32,
+    fact: |arena|::PropositionNode
+) -> FactInputUse {
+    let parent: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, use_row.parent.handle);
+    let scalar: bool8 = use_row.parent.domain == |facts|::SCALAR && parent.found;
+    let other: u32 = match use_row.operand == 0u32 {
+        true -> parent.node.b,
+        false -> parent.node.a
+    };
+    let mask: |terms|::Literal = |terms|::literal(storage, landed_operand(scratch, other, ordinal));
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, use_row.parent.handle);
+    let fixed: bool8 = scalar && carrier.valid && carrier.kind == |terms|::INTEGER && carrier.integer.carrier == |terms|::FIXED;
+    let masked: bool8 = fixed && parent.node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND && mask.valid && !mask.negative;
+    let remainder: bool8 = fixed && parent.node.kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER && use_row.operand == 0u32;
+    let bound: bool8 = (fact.kind == |arena|::PROP_NODE_LESS_OR_EQUAL || fact.kind == |arena|::PROP_NODE_LESS_THAN) && use_row.scalar != 0u32
+        && ((fact.a == use_row.scalar && |terms|::literal(storage, fact.b).valid) || (fact.b == use_row.scalar && |terms|::literal(storage, fact.a).valid));
+    FactInputUse {
+        input_value: |value_rows|::arena_value_index(@scratch.members, use_row.value_id as u64),
+        total_uses: 1u64,
+        is_literal_bound_on_input: bound,
+        mask_value: mask.magnitude,
+        masked_uses: match masked {
+            true -> 1u64,
+            false -> 0u64
+        },
+        rem_uses: match remainder {
+            true -> 1u64,
+            false -> 0u64
+        },
+        rem_rhs_term: term_slot(scratch, parent.node.b)
+    }
+}
+
+machine observed_at(
+    scratch: @ReachScratch,
+    position: u64
+) -> |uses|::ValueUse {
+    let rows: @[|uses|::ValueUse] = |db|::as_slice::<|uses|::ValueUse>(@scratch.observed);
+    transition position < rows.length {
+        true -> rows[position],
+        false -> |uses|::ValueUse { .. }
+    }
+}
+
+machine record_uses(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable ReachScratch,
+    ordinal: u32,
+    fact: |arena|::PropositionNode,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let observed: |uses|::ValueUse = observed_at(@$scratch, remaining -| 1u64);
+    let summary: FactInputUse = summarize_use(storage, @$scratch, observed, ordinal, fact);
+    let saved: bool8 = remaining != 0u64 && summary.input_value < scratch.values.length && |db|::push_in_place::<FactInputUse>(
+        @mutable scratch.fact_uses,
+        summary
+    );
+    transition {
+        remaining == 0u64 -> true,
+        !saved -> false,
+        _ -> record_uses(storage, scratch, ordinal, fact, remaining - 1u64)
+    }
+}
+
+machine record_facts(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    query: @mutable |facts|::KnownScratch,
+    scratch: @mutable ReachScratch,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let handle: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let row: |facts|::Fact = |facts|::at(context, handle);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, row.proposition);
+    let ordinal: u32 = parent_axiom(context, handle, context.facts.length);
+    let collected: bool8 = entry.found && |uses|::collect_proposition(storage, query, @mutable scratch.observed, row.proposition);
+    let count: u64 = scratch.observed.length;
+    let accepted: bool8 = collected && record_uses(storage, scratch, ordinal, entry.node, count) && (entry.node.kind != |arena|::PROP_NODE_EQUAL
+        || (record_definition(storage, scratch, entry.node.a, entry.node.b, ordinal) && record_definition(storage, scratch, entry.node.b, entry.node.a, ordinal)));
+    transition {
+        remaining == 0u64 -> true,
+        !accepted -> false,
+        _ -> record_facts(storage, context, query, scratch, remaining - 1u64)
+    }
+}
+
+machine mark_value(
+    values: @mutable [ValueReachInfo],
+    index: u64,
+    exposed: bool8
+) -> bool8 {
+    let ok: bool8 = match index < values.length {
+        false -> false,
+        true -> {
+            match exposed {
+                true -> {
+                    values[index].is_exposed = true;
+                },
+                false -> {
+                    values[index].is_unreached = true;
+                }
+            };
+            true
+        }
+    };
+    ok
+}
+
+machine mark_unreached(
+    scratch: @mutable ReachScratch,
+    unreached: @[u32],
+    remaining: u64
+)
+    terminates by remaining
+{
+    let value: u64 = match remaining > 0u64 && remaining <= unreached.length {
+        true -> unreached[remaining - 1u64] as u64,
+        false -> 0u64
+    };
+    let position: u64 = |value_rows|::arena_value_index(@scratch.members, value);
+    _ = mark_value(|db|::as_mut_slice::<ValueReachInfo>(@mutable scratch.values), position, false);
+    transition {
+        remaining == 0u64 -> {},
+        _ -> mark_unreached(scratch, unreached, remaining - 1u64)
+    }
+}
+
+machine expose_goal(
+    scratch: @mutable ReachScratch,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let use_row: |uses|::ValueUse = observed_at(@$scratch, remaining -| 1u64);
+    let position: u64 = |value_rows|::arena_value_index(@scratch.members, use_row.value_id as u64);
+    let exposed: bool8 = remaining != 0u64 && mark_value(|db|::as_mut_slice::<ValueReachInfo>(@mutable scratch.values), position, true) && |db|::push_in_place::<u64>(
+        @mutable scratch.goals,
+        position
+    );
+    transition {
+        remaining == 0u64 -> true,
+        !exposed -> false,
+        _ -> expose_goal(scratch, remaining - 1u64)
+    }
+}
+
+machine reserve_walk(
+    scratch: @mutable ReachScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let terms: u64 = scratch.terms.length;
+    // Each equality contributes at most two directions. Each direction
+    // can enqueue no more value leaves than the fact contains.
+    let work: u64 = scratch.goals.length +| (2u64 *| scratch.fact_uses.length);
+    |db|::resize_zeroed_in_place::<bool8>(@mutable scratch.within, terms) && |db|::resize_zeroed_in_place::<bool8>(@mutable scratch.seen, scratch.values.length)
+        && |db|::resize_zeroed_in_place::<u64>(@mutable scratch.term_stack, terms +| 1u64) && |db|::resize_zeroed_in_place::<bool8>(
+        @mutable scratch.term_visited,
+        terms
+    ) && |db|::resize_zeroed_in_place::<u64>(@mutable scratch.pending, work)
+}
+
+machine classify(
+    scratch: @mutable ReachScratch
+) -> bool8 {
+    let goals: @[u64] = |db|::as_slice::<u64>(@scratch.goals);
+    let definitions: @[ValueDefinition] = |db|::as_slice::<ValueDefinition>(@scratch.definitions);
+    let terms: @[TermDef] = |db|::as_slice::<TermDef>(@scratch.terms);
+    let values: @[ValueReachInfo] = |db|::as_slice::<ValueReachInfo>(@scratch.values);
+    let fact_uses: @[FactInputUse] = |db|::as_slice::<FactInputUse>(@scratch.fact_uses);
+    let within: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable scratch.within);
+    let seen: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable scratch.seen);
+    let stack: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable scratch.term_stack);
+    let visited: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable scratch.term_visited);
+    let pending: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable scratch.pending);
+    let beyond: bool8 = match goals.length <= pending.length && terms.length <= within.length && values.length <= seen.length && stack.length > 0u64
+            && terms.length <= visited.length {
+        false -> true,
+        true ->
+            beyond_rules_with_scratch(
+                goals,
+                goals.length,
+                definitions,
+                definitions.length,
+                terms,
+                terms.length,
+                values,
+                fact_uses,
+                fact_uses.length,
+                within,
+                seen,
+                stack,
+                visited,
+                pending
+            )
+    };
+    beyond
+}
+
+public machine beyond_rules(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    query: @mutable |facts|::KnownScratch,
+    cache: @mutable |orders|::OrderScratch,
+    rows: @[|origins|::ValueRow],
+    goal: u32,
+    unreached: @[u32],
+    scratch: @mutable ReachScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    clear_reach_scratch(scratch);
+    let ready: bool8 = context.ready && (|orders|::orders_current(@$cache, context) || |orders|::build_translated_order_facts(storage, context, query, cache))
+        && |orders|::prepare_bounds(@$storage, cache);
+    let terms: u64 = storage.scalars.scalar_nodes.length;
+    let prepared: bool8 = ready && |uses|::value_domain(@$storage, @mutable scratch.members) && |db|::resize_zeroed_in_place::<ValueReachInfo>(
+        @mutable scratch.values,
+        scratch.members.length
+    ) && |db|::resize_zeroed_in_place::<u32>(@mutable scratch.literal_ordinal, terms +| 1u64) && |db|::resize_zeroed_in_place::<u32>(
+        @mutable scratch.literal_terms,
+        terms +| 1u64
+    ) && |db|::push_in_place::<u32>(@mutable scratch.term_slots, 0u32) && add_terms(@$storage, @$cache, rows, scratch, 1u64, terms) && literal_landings(
+        @$storage,
+        context,
+        scratch,
+        context.facts.length
+    ) && record_facts(@$storage, context, query, scratch, context.facts.length) && |uses|::collect_proposition(
+        @$storage,
+        query,
+        @mutable scratch.observed,
+        goal
+    );
+    let count: u64 = scratch.observed.length;
+    let complete: bool8 = prepared && expose_goal(scratch, count) && reserve_walk(scratch);
+    mark_unreached(scratch, unreached, unreached.length);
+    transition complete {
+        true -> classify(scratch),
+        false -> true
+    }
+}
+
+public machine beyond_wave_rules(
+    tables: @mutable |wave|::WaveCheckTables,
+    context: @|facts|::Known,
+    query: @mutable |facts|::KnownScratch,
+    cache: @mutable |orders|::OrderScratch,
+    goal: u32,
+    unreached: @[u32],
+    scratch: @mutable ReachScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let rows: @[|origins|::ValueRow] = |db|::as_slice::<|origins|::ValueRow>(@tables.values);
+    beyond_rules(@mutable tables.body_props, context, query, cache, rows, goal, unreached, scratch)
 }

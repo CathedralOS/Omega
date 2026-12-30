@@ -1,0 +1,225 @@
+// The signed vectors are the two's-complement bit patterns of the Rust
+// examples. Each expected position is independent of the vector result.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use simd_kernels.omg as kernels;
+
+public trait IntervalTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine same_edges(
+    actual: @[u32],
+    expected: @[u32],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        actual.length != expected.length || remaining > actual.length || remaining > expected.length -> false,
+        remaining == 0u64 -> true,
+        actual[remaining - 1u64] != expected[remaining - 1u64] -> false,
+        _ -> same_edges(actual, expected, remaining - 1u64)
+    }
+}
+
+machine same_results(
+    actual: @[u8],
+    expected: @[u8],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        actual.length != expected.length || remaining > actual.length || remaining > expected.length -> false,
+        remaining == 0u64 -> true,
+        actual[remaining - 1u64] != expected[remaining - 1u64] -> false,
+        _ -> same_results(actual, expected, remaining - 1u64)
+    }
+}
+
+public machine edge_scan_u64_checks_endpoints_and_rejects_truncated_columns()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable batch: |kernels|::IntervalBatch = |kernels|::create_interval_batch();
+    let lower: [u64; 9] = [
+        0u64, 0u64, 18446744073709551615u64, 10u64, 5u64, 0u64, 100u64, 0u64, 7u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.lower, @lower[..]));
+    let upper: [u64; 9] = [
+        18446744073709551615u64, 0u64, 18446744073709551615u64, 20u64, 10u64, 0u64, 200u64, 18446744073709551615u64, 9u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.upper, @upper[..]));
+    let left_slots: [u32; 9] = [0u32, 0u32, 2u32, 3u32, 4u32, 6u32, 8u32, 7u32, 0u32];
+    expect(|db|::extend_from_slice_in_place::<u32>(@mutable batch.left_slots, @left_slots[..]));
+    let right_slots: [u32; 9] = [2u32, 1u32, 0u32, 4u32, 3u32, 7u32, 5u32, 8u32, 3u32];
+    expect(|db|::extend_from_slice_in_place::<u32>(@mutable batch.right_slots, @right_slots[..]));
+    let strict: [u8; 9] = [1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 0u8, 0u8];
+    expect(|db|::extend_from_slice_in_place::<u8>(@mutable batch.strict, @strict[..]));
+    let high: [u32; 5] = [0u32, 2u32, 3u32, 7u32, 8u32];
+    let low: [u32; 4] = [1u32, 3u32, 5u32, 6u32];
+    expect(|kernels|::scan_rel_edges_u64_simd(@mutable batch).valid);
+    expect(same_edges(|db|::as_slice::<u32>(@batch.high_edges), @high[..], 5u64));
+    expect(same_edges(|db|::as_slice::<u32>(@batch.low_edges), @low[..], 4u64));
+    |db|::truncate::<u32>(@mutable batch.right_slots, 8u64);
+    expect(!|kernels|::scan_rel_edges_u64_simd(@mutable batch).valid);
+    expect(batch.high_edges.length == 0u64 && batch.low_edges.length == 0u64);
+    |kernels|::release_interval_batch(move batch);
+}
+
+public machine edge_scan_i64_checks_endpoints_and_rejects_truncated_columns()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable batch: |kernels|::IntervalBatch = |kernels|::create_interval_batch();
+    let lower: [u64; 5] = [
+        9223372036854775808u64, 18446744073709551606u64, 9223372036854775807u64, 0u64, 18446744073709551611u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.lower, @lower[..]));
+    let upper: [u64; 5] = [
+        9223372036854775807u64, 9223372036854775808u64, 9223372036854775807u64, 5u64, 10u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.upper, @upper[..]));
+    let left_slots: [u32; 5] = [0u32, 0u32, 2u32, 3u32, 4u32];
+    expect(|db|::extend_from_slice_in_place::<u32>(@mutable batch.left_slots, @left_slots[..]));
+    let right_slots: [u32; 5] = [2u32, 1u32, 0u32, 4u32, 3u32];
+    expect(|db|::extend_from_slice_in_place::<u32>(@mutable batch.right_slots, @right_slots[..]));
+    let strict: [u8; 5] = [1u8, 1u8, 1u8, 0u8, 1u8];
+    expect(|db|::extend_from_slice_in_place::<u8>(@mutable batch.strict, @strict[..]));
+    let high: [u32; 3] = [0u32, 2u32, 4u32];
+    let low: [u32; 1] = [3u32];
+    expect(|kernels|::scan_rel_edges_i64_simd(@mutable batch).valid);
+    expect(same_edges(|db|::as_slice::<u32>(@batch.high_edges), @high[..], 3u64));
+    expect(same_edges(|db|::as_slice::<u32>(@batch.low_edges), @low[..], 1u64));
+    |db|::truncate::<u32>(@mutable batch.right_slots, 4u64);
+    expect(!|kernels|::scan_rel_edges_i64_simd(@mutable batch).valid);
+    expect(batch.high_edges.length == 0u64 && batch.low_edges.length == 0u64);
+    |kernels|::release_interval_batch(move batch);
+}
+
+public machine cmp_u64_nine_lanes_and_bad_tail()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable batch: |kernels|::IntervalBatch = |kernels|::create_interval_batch();
+    let first: [u64; 9] = [
+        0u64, 5u64, 5u64, 18446744073709551615u64, 18446744073709551614u64, 10u64, 0u64, 7u64, 100u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.first, @first[..]));
+    let second: [u64; 9] = [
+        0u64, 5u64, 5u64, 18446744073709551615u64, 18446744073709551615u64, 9u64, 1u64, 7u64, 99u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.second, @second[..]));
+    let strict: [u8; 9] = [0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 0u8];
+    expect(|db|::extend_from_slice_in_place::<u8>(@mutable batch.strict, @strict[..]));
+    let expected: [u8; 9] = [1u8, 1u8, 0u8, 1u8, 1u8, 0u8, 1u8, 0u8, 0u8];
+    let result_row: |kernels|::BatchResult = |kernels|::check_cmp_u64_batch_simd(@mutable batch);
+    expect(result_row.valid && result_row.count == 5u64);
+    expect(same_results(|db|::as_slice::<u8>(@batch.proved), @expected[..], 9u64));
+    |db|::truncate::<u8>(@mutable batch.strict, 8u64);
+    expect(|db|::push_in_place::<u8>(@mutable batch.strict, 2u8));
+    expect(!|kernels|::check_cmp_u64_batch_simd(@mutable batch).valid && batch.proved.length == 0u64);
+    |kernels|::release_interval_batch(move batch);
+}
+
+public machine cmp_i64_nine_lanes_and_bad_tail()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable batch: |kernels|::IntervalBatch = |kernels|::create_interval_batch();
+    let first: [u64; 9] = [
+        9223372036854775808u64, 18446744073709551611u64, 18446744073709551611u64, 9223372036854775807u64, 18446744073709551615u64, 0u64, 10u64,
+        9223372036854775806u64, 5u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.first, @first[..]));
+    let second: [u64; 9] = [
+        9223372036854775808u64, 18446744073709551611u64, 18446744073709551612u64, 9223372036854775807u64, 0u64, 18446744073709551615u64, 9u64,
+        9223372036854775807u64, 5u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.second, @second[..]));
+    let strict: [u8; 9] = [0u8, 1u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 0u8];
+    expect(|db|::extend_from_slice_in_place::<u8>(@mutable batch.strict, @strict[..]));
+    let expected: [u8; 9] = [1u8, 0u8, 1u8, 1u8, 1u8, 0u8, 0u8, 1u8, 1u8];
+    let result_row: |kernels|::BatchResult = |kernels|::check_cmp_i64_batch_simd(@mutable batch);
+    expect(result_row.valid && result_row.count == 6u64);
+    expect(same_results(|db|::as_slice::<u8>(@batch.proved), @expected[..], 9u64));
+    |db|::truncate::<u8>(@mutable batch.strict, 8u64);
+    expect(|db|::push_in_place::<u8>(@mutable batch.strict, 2u8));
+    expect(!|kernels|::check_cmp_i64_batch_simd(@mutable batch).valid && batch.proved.length == 0u64);
+    |kernels|::release_interval_batch(move batch);
+}
+
+public machine math_add_u64_nine_lanes_and_bad_tail()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable batch: |kernels|::IntervalBatch = |kernels|::create_interval_batch();
+    let first: [u64; 9] = [
+        18446744073709551614u64, 18446744073709551615u64, 10u64, 10u64, 0u64, 18446744073709551615u64, 5u64, 100u64, 1u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.first, @first[..]));
+    let second: [u64; 9] = [
+        1u64, 1u64, 5u64, 6u64, 18446744073709551615u64, 0u64, 5u64, 1u64, 18446744073709551615u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.second, @second[..]));
+    let limits: [u64; 9] = [
+        18446744073709551615u64, 18446744073709551615u64, 15u64, 15u64, 18446744073709551615u64, 18446744073709551615u64, 9u64, 101u64, 18446744073709551615u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.limits, @limits[..]));
+    let expected: [u8; 9] = [1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 0u8, 1u8, 0u8];
+    let result_row: |kernels|::BatchResult = |kernels|::check_math_add_u64_batch_simd(@mutable batch);
+    expect(result_row.valid && result_row.count == 5u64);
+    expect(same_results(|db|::as_slice::<u8>(@batch.proved), @expected[..], 9u64));
+    |db|::truncate::<u64>(@mutable batch.limits, 8u64);
+    expect(!|kernels|::check_math_add_u64_batch_simd(@mutable batch).valid && batch.proved.length == 0u64);
+    |kernels|::release_interval_batch(move batch);
+}
+
+public machine math_sub_u64_nine_lanes_and_bad_tail()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable batch: |kernels|::IntervalBatch = |kernels|::create_interval_batch();
+    let first: [u64; 9] = [
+        10u64, 10u64, 5u64, 0u64, 18446744073709551615u64, 18446744073709551615u64, 1u64, 20u64, 7u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.first, @first[..]));
+    let second: [u64; 9] = [
+        10u64, 11u64, 2u64, 0u64, 1u64, 18446744073709551615u64, 0u64, 5u64, 3u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.second, @second[..]));
+    let limits: [u64; 9] = [
+        0u64, 0u64, 3u64, 0u64, 18446744073709551614u64, 0u64, 2u64, 16u64, 4u64
+    ];
+    expect(|db|::extend_from_slice_in_place::<u64>(@mutable batch.limits, @limits[..]));
+    let expected: [u8; 9] = [1u8, 0u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 1u8];
+    let result_row: |kernels|::BatchResult = |kernels|::check_math_sub_u64_batch_simd(@mutable batch);
+    expect(result_row.valid && result_row.count == 6u64);
+    expect(same_results(|db|::as_slice::<u8>(@batch.proved), @expected[..], 9u64));
+    |db|::truncate::<u64>(@mutable batch.limits, 8u64);
+    expect(!|kernels|::check_math_sub_u64_batch_simd(@mutable batch).valid && batch.proved.length == 0u64);
+    |kernels|::release_interval_batch(move batch);
+}

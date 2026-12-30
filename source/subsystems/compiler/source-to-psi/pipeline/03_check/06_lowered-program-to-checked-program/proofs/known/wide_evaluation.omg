@@ -1,0 +1,353 @@
+// A closed operand can exceed the native integer in the checker. Use
+// the foundation's canonical sign-magnitude operations and grow its
+// scratch pool on demand. Only the completed literal enters the arena.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {omega_bignum}/bignum.omg as big;
+use {omega_bignum}/bignum_spill.omg as spill;
+use terms.omg;
+use limbs.omg;
+
+public data Operation [copy] {
+    kind: u8;
+    left: |limbs|::Number;
+    right: |limbs|::Number;
+    int_type: u32;
+    carrier: |arena|::IntTypeRow;
+}
+
+machine read_operand(
+    storage: @|arena|::SymbolicPropArena,
+    number: |limbs|::Number,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let source: @[u64] = |db|::as_slice::<u64>(@storage.scalars.wide_limbs);
+    let start: u64 = number.start;
+    let end: u64 = start +| number.count;
+    let magnitude: |big|::BigInt = |big|::bi_from_u64(number.low);
+    transition {
+        !number.valid -> |big|::bi_overflow(),
+        number.count == 0u64 && number.negative -> |big|::bi_negate(magnitude),
+        number.count == 0u64 -> magnitude,
+        start < end && end <= source.length -> |spill|::bi_spill_from_canonical_words(number.negative, @source[start..end], words, pool),
+        _ -> |big|::bi_overflow()
+    }
+}
+
+machine wrapping(
+    kind: u8
+) -> bool8 {
+    kind == |kinds|::SCALAR_KIND_WRAPPING_ADD || kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY
+        || kind == |kinds|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |kinds|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_LEFT
+        || kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT
+}
+
+machine saturating(
+    kind: u8
+) -> bool8 {
+    kind == |kinds|::SCALAR_KIND_SATURATING_ADD || kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT || kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY
+        || kind == |kinds|::SCALAR_KIND_SATURATING_DIVIDE || kind == |kinds|::SCALAR_KIND_SATURATING_REMAINDER
+}
+
+machine positive_residue(
+    value: |big|::BigInt,
+    modulus: |big|::BigInt,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let pair: |big|::BigDivRem = |spill|::bi_spill_div_rem(value, modulus, words, pool);
+    let negative: bool8 = |spill|::bi_spill_is_neg(pair.r);
+    transition {
+        !pair.ok -> |big|::bi_overflow(),
+        negative -> |spill|::bi_spill_add(pair.r, modulus, words, pool),
+        _ -> pair.r
+    }
+}
+
+machine wrap(
+    value: |big|::BigInt,
+    boundary: |big|::BigInt,
+    signed: bool8,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let modulus: |big|::BigInt = match signed {
+        true -> |spill|::bi_spill_shl_bits(boundary, 1u64, words, pool),
+        false -> boundary
+    };
+    let residue: |big|::BigInt = positive_residue(value, modulus, words, pool);
+    let order: u8 = |spill|::bi_spill_cmp_mag(residue, boundary, @words[..]);
+    transition {
+        order == |big|::CMP_UNORDERED -> |big|::bi_overflow(),
+        signed && order != |big|::CMP_LT -> |spill|::bi_spill_sub(residue, modulus, words, pool),
+        _ -> residue
+    }
+}
+
+// The upper endpoint is exclusive. Only the signed lower endpoint can
+// exactly equal the boundary in magnitude.
+machine apply_policy(
+    operation: Operation,
+    value: |big|::BigInt,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let width: u64 = operation.carrier.bits as u64;
+    let signed: bool8 = operation.carrier.sign == |terms|::SIGNED;
+    let negative: bool8 = |spill|::bi_spill_is_neg(value);
+    let positive_bits: u64 = match signed {
+        true -> width -| 1u64,
+        false -> width
+    };
+    let used: u64 = |spill|::bi_spill_bit_length(value, @words[..]);
+    let result_value: |big|::BigInt = match {
+        !|spill|::bi_is_valid(value) -> |big|::bi_overflow(),
+        operation.int_type == 0u32 -> value,
+        operation.carrier.carrier == |terms|::UNBOUNDED && (negative && !signed) -> |big|::bi_overflow(),
+        operation.carrier.carrier == |terms|::UNBOUNDED -> value,
+        operation.carrier.carrier != |terms|::FIXED || width == 0u64 -> |big|::bi_overflow(),
+        used <= positive_bits && (signed || !negative) -> value,
+        _ -> {
+            let one: |big|::BigInt = |big|::bi_one();
+            let boundary: |big|::BigInt = |spill|::bi_spill_shl_bits(one, positive_bits, words, pool);
+            let compared: u8 = |spill|::bi_spill_cmp_mag(value, boundary, @words[..]);
+            match {
+                compared == |big|::CMP_UNORDERED -> |big|::bi_overflow(),
+                signed && negative && compared == |big|::CMP_EQ -> value,
+                wrapping(operation.kind) -> wrap(value, boundary, signed, words, pool),
+                !saturating(operation.kind) -> |big|::bi_overflow(),
+                negative && signed -> |spill|::bi_spill_negate(boundary),
+                negative -> |big|::bi_zero(),
+                _ -> |spill|::bi_spill_sub(boundary, one, words, pool)
+            }
+        }
+    };
+    result_value
+}
+
+machine shift(
+    operation: Operation,
+    value: |big|::BigInt,
+    count: |big|::BigInt,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let width: u64 = operation.carrier.bits as u64;
+    let distance: |big|::BigInt = match wrapping(operation.kind) && width != 0u64 {
+        true -> positive_residue(count, |big|::bi_from_u64(width), words, pool),
+        false -> count
+    };
+    let amount: u64 = |spill|::bi_get_limb(distance, @words[..], 0u64);
+    let left: bool8 = operation.kind == |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT || operation.kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_LEFT;
+    let admitted: bool8 = |spill|::bi_is_valid(distance) && |spill|::bi_limb_count(distance) <= 1u64 && !|spill|::bi_spill_is_neg(distance);
+    transition {
+        !admitted -> |big|::bi_overflow(),
+        operation.int_type != 0u32 && operation.carrier.carrier != |terms|::UNBOUNDED && amount >= width -> |big|::bi_overflow(),
+        left -> |spill|::bi_spill_shl_bits(value, amount, words, pool),
+        _ -> |spill|::bi_spill_shr_bits(value, amount, words, pool)
+    }
+}
+
+machine divide(
+    operation: Operation,
+    left: |big|::BigInt,
+    right: |big|::BigInt,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let kind: u8 = operation.kind;
+    let remainder: bool8 = kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER || kind == |kinds|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |kinds|::SCALAR_KIND_SATURATING_REMAINDER;
+    let width: u64 = operation.carrier.bits as u64;
+    let least: bool8 = operation.int_type != 0u32 && operation.carrier.carrier == |terms|::FIXED && operation.carrier.sign == |terms|::SIGNED
+        && operation.left.negative && operation.left.width == width && operation.left.trailing +| 1u64 == width;
+    let minus_one: bool8 = operation.right.negative && operation.right.width == 1u64;
+    let pair: |big|::BigDivRem = |spill|::bi_spill_div_rem(left, right, words, pool);
+    transition {
+        !pair.ok || (least && minus_one && kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER) -> |big|::bi_overflow(),
+        remainder -> pair.r,
+        _ -> pair.q
+    }
+}
+
+machine calculate(
+    operation: Operation,
+    left: |big|::BigInt,
+    right: |big|::BigInt,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let kind: u8 = operation.kind;
+    let minus_one: |big|::BigInt = |big|::bi_from_i64(-1i64);
+    let admitted: bool8 = |spill|::bi_is_valid(left) && |spill|::bi_is_valid(right);
+    let shifted: bool8 = |terms|::shift(kind);
+    transition {
+        !admitted -> |big|::bi_overflow(),
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD || kind == |kinds|::SCALAR_KIND_WRAPPING_ADD || kind == |kinds|::SCALAR_KIND_SATURATING_ADD ->
+            |spill|::bi_spill_add(left, right, words, pool),
+        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT || kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT ->
+            |spill|::bi_spill_sub(left, right, words, pool),
+        kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY || kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY ->
+            |spill|::bi_spill_mul(left, right, words, pool),
+        kind >= |kinds|::SCALAR_KIND_EXACT_DIVIDE && kind <= |kinds|::SCALAR_KIND_SATURATING_REMAINDER -> divide(operation, left, right, words, pool),
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND -> |spill|::bi_spill_bitwise(left, right, |big|::BITWISE_AND, words, pool),
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR -> |spill|::bi_spill_bitwise(left, right, |big|::BITWISE_OR, words, pool),
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR -> |spill|::bi_spill_bitwise(left, right, |big|::BITWISE_XOR, words, pool),
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT -> |spill|::bi_spill_bitwise(left, minus_one, |big|::BITWISE_XOR, words, pool),
+        kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST -> left,
+        shifted -> shift(operation, left, right, words, pool),
+        _ -> |big|::bi_overflow()
+    }
+}
+
+machine compute(
+    storage: @|arena|::SymbolicPropArena,
+    operation: Operation,
+    words: @mutable [u64],
+    pool: @mutable |spill|::BigIntSpillPool
+) -> |big|::BigInt {
+    let left: |big|::BigInt = read_operand(storage, operation.left, words, pool);
+    let right: |big|::BigInt = read_operand(storage, operation.right, words, pool);
+    let value: |big|::BigInt = calculate(operation, left, right, words, pool);
+    apply_policy(operation, value, words, pool)
+}
+
+machine intern(
+    storage: @mutable |arena|::SymbolicPropArena,
+    type_id: u32,
+    negative: bool8,
+    limbs: @[u64]
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    transition type_id == 0u32 {
+        true -> |arena|::symbolic_arena_intern_math_literal_wide(storage, negative, limbs),
+        false -> |arena|::symbolic_arena_intern_scalar_wide_int(storage, type_id, negative, limbs)
+    }
+}
+
+machine publish(
+    storage: @mutable |arena|::SymbolicPropArena,
+    type_id: u32,
+    value: |big|::BigInt,
+    words: @[u64]
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let count: u64 = |spill|::bi_limb_count(value);
+    let negative: bool8 = |spill|::bi_spill_is_neg(value);
+    let low: u64 = |spill|::bi_get_limb(value, words, 0u64);
+    let start: u64 = |spill|::bi_spill_offset(value);
+    let end: u64 = start +| count;
+    let valid: bool8 = |spill|::bi_is_valid(value);
+    let inline_value: bool8 = |spill|::bi_is_inline(value);
+    let spilled: bool8 = |spill|::bi_is_spilled(value);
+    transition {
+        !valid -> 0u32,
+        count <= 1u64 && type_id == 0u32 -> |arena|::symbolic_arena_intern_math_literal_inline(storage, low, negative),
+        count <= 1u64 -> |arena|::symbolic_arena_intern_scalar_int(storage, type_id, low, negative),
+        inline_value && count <= |big|::BI_MAX_LIMBS -> intern(storage, type_id, negative, @value.limbs[0u64..count]),
+        spilled && start < end && end <= words.length -> intern(storage, type_id, negative, @words[start..end]),
+        _ -> 0u32
+    }
+}
+
+machine attempt(
+    storage: @mutable |arena|::SymbolicPropArena,
+    work: @mutable |db|::DynamicBuffer<u64>,
+    operation: Operation,
+    capacity: u64
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by 18446744073709551615u64 - capacity
+{
+    mutable pool: |spill|::BigIntSpillPool = |spill|::spill_pool_new();
+    let value: |big|::BigInt = compute(@$storage, operation, |db|::as_mut_slice::<u64>(work), @mutable pool);
+    let grow: bool8 = |spill|::spill_pool_needs_grow(pool, capacity);
+    let next: u64 = |spill|::spill_pool_recommended_capacity(pool, capacity);
+    let more: bool8 = grow && next > capacity && |db|::ensure_len_zeroed_in_place::<u64>(work, next);
+    let words: @[u64] = |db|::as_slice::<u64>(@$work);
+    transition {
+        !grow -> publish(storage, operation.int_type, value, words),
+        !more || next <= capacity -> 0u32,
+        _ -> attempt(storage, work, operation, next)
+    }
+}
+
+// Charge the same bit, allocation and limb-work estimates as the Rust
+// closed-integer evaluator before requesting storage for a wide result.
+machine within_budget(
+    operation: Operation
+) -> bool8 {
+    let left: u64 = operation.left.width;
+    let right: u64 = operation.right.width;
+    let first: u64 = (left +| 63u64) / 64u64;
+    let second: u64 = (right +| 63u64) / 64u64;
+    let shift_left: bool8 = operation.kind == |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT;
+    let product: bool8 = operation.kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY;
+    let division: bool8 = operation.kind == |kinds|::SCALAR_KIND_EXACT_DIVIDE || operation.kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER;
+    let result_bits: u64 = match {
+        product -> left +| right,
+        shift_left -> left +| operation.right.low,
+        left >= right -> left +| 1u64,
+        _ -> right +| 1u64
+    };
+    let limbs: u64 = first +| second +| 1u64;
+    let allocation: u64 = 4u64 *| (limbs +| ((result_bits +| 63u64) / 64u64));
+    let work: u64 = match {
+        division || product -> 2u64 *| (first *| second +| limbs),
+        shift_left -> allocation,
+        _ -> 4u64 *| limbs
+    };
+    result_bits <= 65536u64 && allocation <= 262144u64 && work <= 1048576u64 && (!division || right != 0u64) && (!shift_left || (!operation.right.negative
+        && right <= 64u64))
+}
+
+public machine fold(
+    storage: @mutable |arena|::SymbolicPropArena,
+    work: @mutable |db|::DynamicBuffer<u64>,
+    operation: Operation
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let unbounded: bool8 = operation.int_type == 0u32 || operation.carrier.carrier == |terms|::UNBOUNDED;
+    let capacity: u64 = work.length;
+    let admitted: bool8 = operation.left.valid && operation.right.valid && (operation.int_type == 0u32 || |terms|::valid_int(operation.carrier))
+        && (!unbounded || (!wrapping(operation.kind) && !saturating(operation.kind) && within_budget(operation)));
+    transition {
+        !admitted -> 0u32,
+        _ -> attempt(storage, work, operation, capacity)
+    }
+}
+
+public machine mathematical(
+    storage: @mutable |arena|::SymbolicPropArena,
+    work: @mutable |db|::DynamicBuffer<u64>,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let policy: u8 = match kind {
+        |kinds|::MATH_KIND_ADD -> |kinds|::SCALAR_KIND_EXACT_ADD,
+        |kinds|::MATH_KIND_SUBTRACT -> |kinds|::SCALAR_KIND_EXACT_SUBTRACT,
+        |kinds|::MATH_KIND_MULTIPLY -> |kinds|::SCALAR_KIND_EXACT_MULTIPLY,
+        |kinds|::MATH_KIND_QUOTIENT -> |kinds|::SCALAR_KIND_EXACT_DIVIDE,
+        |kinds|::MATH_KIND_REMAINDER -> |kinds|::SCALAR_KIND_EXACT_REMAINDER,
+        |kinds|::MATH_KIND_SHIFT_LEFT -> |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT,
+        _ -> 255u8
+    };
+    let operation: Operation = Operation {
+        kind: policy,
+        left: |terms|::math_number(@$storage, left),
+        right: |terms|::math_number(@$storage, right),
+        ..
+    };
+    transition policy != 255u8 {
+        true -> fold(storage, work, operation),
+        false -> 0u32
+    }
+}

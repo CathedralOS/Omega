@@ -1,0 +1,692 @@
+// Fact handles are one-based positions. A recipe refers to other positions
+// and to a span of equation handles. The slot stays stable when the flat
+// columns grow, so all descendants can cite the same evidence.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as wave;
+
+public const ASSUMPTION: u8 = 1u8;
+public const SEMANTIC_AXIOM: u8 = 2u8;
+public const CONJUNCT: u8 = 3u8;
+public const INTEGER_EQUALITY: u8 = 4u8;
+public const TYPED_IDENTITY: u8 = 5u8;
+public const SYMMETRY: u8 = 6u8;
+public const IMPLICATION_ELIMINATION: u8 = 7u8;
+public const REFLEXIVITY: u8 = 8u8;
+public const CLOSED: u8 = 9u8;
+public const TRANSPORT: u8 = 10u8;
+
+public data ProofValues [copy] {
+    first: u64;
+    count: u64;
+}
+
+public machine proof_values(
+    tables: @|wave|::WaveCheckTables
+) -> ProofValues {
+    ProofValues { first: 1u64, count: tables.values.length }
+}
+
+public machine identity(
+    namespace: ProofValues,
+    position: u64
+) -> u64 {
+    transition position < namespace.count && namespace.first != 0u64 && position <= 18446744073709551615u64 - namespace.first {
+        true -> namespace.first + position,
+        false -> 0u64
+    }
+}
+
+public data ValueLookup [copy] {
+    found: bool8;
+    row: |values|::ValueRow;
+}
+
+// The namespace can be a complete wave or one contiguous value span.
+// A miss carries no origin, even if a zero-initialized row looks like
+// a machine input.
+public machine value_at(
+    namespace: ProofValues,
+    rows: @[|values|::ValueRow],
+    value: u64
+) -> ValueLookup {
+    let position: u64 = value -| namespace.first;
+    let expected: u64 = identity(namespace, position);
+    transition expected == value && value != 0u64 && position < rows.length {
+        true -> ValueLookup { found: true, row: rows[position] },
+        false -> ValueLookup { .. }
+    }
+}
+
+public machine wave_value(
+    tables: @|wave|::WaveCheckTables,
+    value: u64
+) -> ValueLookup {
+    let namespace: ProofValues = proof_values(tables);
+    let rows: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@tables.values);
+    value_at(namespace, rows, value)
+}
+
+public machine scalar_input(
+    row: |values|::ValueRow
+) -> bool8 {
+    !row.is_rigid && row.origin.kind == |values|::ORIGIN_MACHINE_PARAMETER
+}
+
+public machine storage_content(
+    row: |values|::ValueRow
+) -> bool8 {
+    |values|::value_origin_is_storage_observation(row.origin)
+}
+
+public machine entry_storage_content(
+    row: |values|::ValueRow
+) -> bool8 {
+    (row.origin.kind == |values|::ORIGIN_STORAGE_CONTENT && row.origin.secondary_id == 0u64) || (row.origin.kind == |values|::ORIGIN_STORAGE_CASE
+        && row.origin.after_op == 0u64)
+}
+
+public machine block_parameter(
+    row: |values|::ValueRow
+) -> bool8 {
+    row.origin.kind == |values|::ORIGIN_BLOCK_PARAMETER
+}
+
+public data ProofCell [copy] {
+    rule: u8;
+    source: u32;
+    premise: u32;
+    ordinal: u32;
+    equation_start: u64;
+    equation_len: u32;
+    last_assumption: u32;
+}
+
+public data Fact [copy] {
+    proposition: u32;
+    axiom: u32;
+    proof: ProofCell;
+}
+
+public data Definition [copy] {
+    equation: u32;
+    arrival: u32;
+    ordinal: u32;
+    arrival_ordinal: u32;
+}
+
+public data Normalization [copy] {
+    source: u32;
+    result: u32;
+    start: u64;
+    length: u64;
+}
+
+public data ConjunctFrame [copy] {
+    proposition: u32;
+    next: u32;
+    ordinal: u32;
+    children: u32;
+    proof: ProofCell;
+}
+
+public const PROPOSITION: u8 = 1u8;
+public const SCALAR: u8 = 2u8;
+public const MATH: u8 = 3u8;
+public const IDENTITY_OPERAND: u8 = 4u8;
+
+public data Term [copy] {
+    domain: u8;
+    handle: u32;
+}
+
+public data Visit [copy] {
+    term: Term;
+    child: u32;
+    equation: u32;
+}
+
+// A landing replaces a value only with two checked, opposing order facts.
+// Store the proof handles separately from ordinary equality inputs.
+public data Landing [copy] {
+    subject: u32;
+    literal: u32;
+    lower: u32;
+    upper: u32;
+}
+
+public data Guard [copy] {
+    epoch: u32;
+    positive: u32;
+    negative: u32;
+}
+
+public data Mapping [copy] {
+    epoch: u32;
+    result: u32;
+}
+
+public data UserLink [copy] {
+    key: u32;
+    implication: bool8;
+    fact: u32;
+    next: u32;
+}
+
+// Zero-capacity buffers own no pages. Growth is fallible and every caller
+// propagates a failed push or resize before publishing a preparation.
+public machine empty<Item [copy]>(
+) -> |db|::DynamicBuffer<Item>
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let result_buffer: |db|::DynamicBuffer<Item> = match |db|::allocate::<Item>(0u64) {
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |db|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+    result_buffer
+}
+
+public machine trim_column<Item [copy]>(
+    column: @mutable |db|::DynamicBuffer<Item>,
+    retained: u64
+)
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<Item>(column);
+    match |db|::capacity::<Item>(@$column) > retained {
+        false -> {},
+        true -> {
+            match |db|::allocate::<Item>(0u64) {
+                |db|::CreateOutcome::Failed -> |db|::clear::<Item>(column),
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    let old: |db|::DynamicBuffer<Item> = move $column;
+                    $column = move buffer;
+                    |db|::release::<Item>(move old);
+                }
+            };
+        }
+    };
+}
+
+public data Known [linear] {
+    negations: |db|::DynamicBuffer<u32>;
+    disjunctions: |db|::DynamicBuffer<u32>;
+    float_propositions: |db|::DynamicBuffer<u32>;
+    facts: |db|::DynamicBuffer<Fact>;
+    by_proposition: |db|::DynamicBuffer<u32>;
+    equations: |db|::DynamicBuffer<u32>;
+    arrivals: |db|::DynamicBuffer<u32>;
+    definitions: |db|::DynamicBuffer<Definition>;
+    dependencies: |db|::DynamicBuffer<u32>;
+    members: |db|::DynamicBuffer<u64>;
+    normalizations: |db|::DynamicBuffer<Normalization>;
+    assumptions: u64;
+    declarations: u64;
+    ready: bool8;
+}
+
+public machine create_known(
+) -> Known
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    Known {
+        negations: empty::<u32>(),
+        disjunctions: empty::<u32>(),
+        float_propositions: empty::<u32>(),
+        facts: empty::<Fact>(),
+        by_proposition: empty::<u32>(),
+        equations: empty::<u32>(),
+        arrivals: empty::<u32>(),
+        definitions: empty::<Definition>(),
+        dependencies: empty::<u32>(),
+        members: empty::<u64>(),
+        normalizations: empty::<Normalization>(),
+        assumptions: 0u64,
+        declarations: 0u64,
+        ready: false
+    }
+}
+
+public machine release_known(
+    owned: Known
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        negations,
+        disjunctions,
+        float_propositions,
+        facts,
+        by_proposition,
+        equations,
+        arrivals,
+        definitions,
+        dependencies,
+        members,
+        normalizations,
+        assumptions as _,
+        declarations as _,
+        ready as _
+    } = move owned;
+    |db|::release::<u32>(move negations);
+    |db|::release::<u32>(move disjunctions);
+    |db|::release::<u32>(move float_propositions);
+
+    |db|::release::<Fact>(move facts);
+    |db|::release::<u32>(move by_proposition);
+    |db|::release::<u32>(move equations);
+    |db|::release::<u32>(move arrivals);
+    |db|::release::<Definition>(move definitions);
+    |db|::release::<u32>(move dependencies);
+    |db|::release::<u64>(move members);
+    |db|::release::<Normalization>(move normalizations);
+}
+
+public machine clear_known(
+    storage: @mutable Known
+)
+    reaches none
+{
+    |db|::clear::<u32>(@mutable storage.negations);
+    |db|::clear::<u32>(@mutable storage.disjunctions);
+    |db|::clear::<u32>(@mutable storage.float_propositions);
+    |db|::clear::<Fact>(@mutable storage.facts);
+    |db|::clear::<u32>(@mutable storage.by_proposition);
+    |db|::clear::<u32>(@mutable storage.equations);
+    |db|::clear::<u32>(@mutable storage.arrivals);
+    |db|::clear::<Definition>(@mutable storage.definitions);
+    |db|::clear::<u32>(@mutable storage.dependencies);
+    |db|::clear::<u64>(@mutable storage.members);
+    |db|::clear::<Normalization>(@mutable storage.normalizations);
+    storage.assumptions = 0u64;
+    storage.declarations = 0u64;
+    storage.ready = false;
+}
+
+public machine trim_known(
+    storage: @mutable Known
+)
+    reaches |vm|::OsPageMemory
+{
+    trim_column::<u32>(@mutable storage.negations, 4096u64);
+    trim_column::<u32>(@mutable storage.disjunctions, 4096u64);
+    trim_column::<u32>(@mutable storage.float_propositions, 4096u64);
+    clear_known(storage);
+    trim_column::<Fact>(@mutable storage.facts, 4096u64);
+    trim_column::<u32>(@mutable storage.by_proposition, 4096u64);
+    trim_column::<u32>(@mutable storage.equations, 4096u64);
+    trim_column::<u32>(@mutable storage.arrivals, 4096u64);
+    trim_column::<Definition>(@mutable storage.definitions, 4096u64);
+    trim_column::<u32>(@mutable storage.dependencies, 4096u64);
+    trim_column::<u64>(@mutable storage.members, 4096u64);
+    trim_column::<Normalization>(@mutable storage.normalizations, 4096u64);
+}
+
+public data KnownScratch [linear] {
+    wide_words: |db|::DynamicBuffer<u64>;
+    guards: |db|::DynamicBuffer<Guard>;
+    conjuncts: |db|::DynamicBuffer<ConjunctFrame>;
+    pending: |db|::DynamicBuffer<u32>;
+    queued: |db|::DynamicBuffer<bool8>;
+    users: |db|::DynamicBuffer<UserLink>;
+    heads: |db|::DynamicBuffer<u32>;
+    visits: |db|::DynamicBuffer<Visit>;
+    prop_map: |db|::DynamicBuffer<Mapping>;
+    scalar_map: |db|::DynamicBuffer<Mapping>;
+    math_map: |db|::DynamicBuffer<Mapping>;
+    operand_map: |db|::DynamicBuffer<Mapping>;
+    changed: |db|::DynamicBuffer<Term>;
+    selected: |db|::DynamicBuffer<u32>;
+    operands: |db|::DynamicBuffer<u32>;
+    steps: |db|::DynamicBuffer<|arena|::ReadStepRow>;
+    marks: |db|::DynamicBuffer<u32>;
+    values: |db|::DynamicBuffer<u64>;
+    epoch: u32;
+    checks: u64;
+}
+
+public machine create_scratch(
+) -> KnownScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    KnownScratch {
+        wide_words: empty::<u64>(),
+        guards: empty::<Guard>(),
+        conjuncts: empty::<ConjunctFrame>(),
+        pending: empty::<u32>(),
+        queued: empty::<bool8>(),
+        users: empty::<UserLink>(),
+        heads: empty::<u32>(),
+        visits: empty::<Visit>(),
+        prop_map: empty::<Mapping>(),
+        scalar_map: empty::<Mapping>(),
+        math_map: empty::<Mapping>(),
+        operand_map: empty::<Mapping>(),
+        changed: empty::<Term>(),
+        selected: empty::<u32>(),
+        operands: empty::<u32>(),
+        steps: empty::<|arena|::ReadStepRow>(),
+        marks: empty::<u32>(),
+        values: empty::<u64>(),
+        epoch: 0u32,
+        checks: 0u64
+    }
+}
+
+public machine release_scratch(
+    owned: KnownScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        wide_words,
+        guards,
+        conjuncts,
+        pending,
+        queued,
+        users,
+        heads,
+        visits,
+        prop_map,
+        scalar_map,
+        math_map,
+        operand_map,
+        changed,
+        selected,
+        operands,
+        steps,
+        marks,
+        values,
+        epoch as _,
+        checks as _
+    } = move owned;
+    |db|::release::<u64>(move wide_words);
+    |db|::release::<Guard>(move guards);
+
+    |db|::release::<ConjunctFrame>(move conjuncts);
+    |db|::release::<u32>(move pending);
+    |db|::release::<bool8>(move queued);
+    |db|::release::<UserLink>(move users);
+    |db|::release::<u32>(move heads);
+    |db|::release::<Visit>(move visits);
+    |db|::release::<Mapping>(move prop_map);
+    |db|::release::<Mapping>(move scalar_map);
+    |db|::release::<Mapping>(move math_map);
+    |db|::release::<Mapping>(move operand_map);
+    |db|::release::<Term>(move changed);
+    |db|::release::<u32>(move selected);
+    |db|::release::<u32>(move operands);
+    |db|::release::<|arena|::ReadStepRow>(move steps);
+    |db|::release::<u32>(move marks);
+    |db|::release::<u64>(move values);
+}
+
+public machine clear_scratch(
+    storage: @mutable KnownScratch
+)
+    reaches none
+{
+    |db|::clear::<u64>(@mutable storage.wide_words);
+    |db|::clear::<Guard>(@mutable storage.guards);
+    |db|::clear::<ConjunctFrame>(@mutable storage.conjuncts);
+    |db|::clear::<u32>(@mutable storage.pending);
+    |db|::clear::<bool8>(@mutable storage.queued);
+    |db|::clear::<UserLink>(@mutable storage.users);
+    |db|::clear::<u32>(@mutable storage.heads);
+    |db|::clear::<Visit>(@mutable storage.visits);
+    |db|::clear::<Mapping>(@mutable storage.prop_map);
+    |db|::clear::<Mapping>(@mutable storage.scalar_map);
+    |db|::clear::<Mapping>(@mutable storage.math_map);
+    |db|::clear::<Mapping>(@mutable storage.operand_map);
+    |db|::clear::<Term>(@mutable storage.changed);
+    |db|::clear::<u32>(@mutable storage.selected);
+    |db|::clear::<u32>(@mutable storage.operands);
+    |db|::clear::<|arena|::ReadStepRow>(@mutable storage.steps);
+    |db|::clear::<u32>(@mutable storage.marks);
+    |db|::clear::<u64>(@mutable storage.values);
+    storage.epoch = 0u32;
+    storage.checks = 0u64;
+}
+
+public machine trim_scratch(
+    storage: @mutable KnownScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_scratch(storage);
+    trim_column::<u64>(@mutable storage.wide_words, 1024u64);
+    trim_column::<Guard>(@mutable storage.guards, 1024u64);
+    trim_column::<ConjunctFrame>(@mutable storage.conjuncts, 1024u64);
+    trim_column::<u32>(@mutable storage.pending, 1024u64);
+    trim_column::<bool8>(@mutable storage.queued, 1024u64);
+    trim_column::<UserLink>(@mutable storage.users, 1024u64);
+    trim_column::<u32>(@mutable storage.heads, 1024u64);
+    trim_column::<Visit>(@mutable storage.visits, 1024u64);
+    trim_column::<Mapping>(@mutable storage.prop_map, 1024u64);
+    trim_column::<Mapping>(@mutable storage.scalar_map, 1024u64);
+    trim_column::<Mapping>(@mutable storage.math_map, 1024u64);
+    trim_column::<Mapping>(@mutable storage.operand_map, 1024u64);
+    trim_column::<Term>(@mutable storage.changed, 1024u64);
+    trim_column::<u32>(@mutable storage.selected, 1024u64);
+    trim_column::<u32>(@mutable storage.operands, 1024u64);
+    trim_column::<|arena|::ReadStepRow>(@mutable storage.steps, 1024u64);
+    trim_column::<u32>(@mutable storage.marks, 1024u64);
+    trim_column::<u64>(@mutable storage.values, 1024u64);
+}
+
+public machine get(
+    column: @|db|::DynamicBuffer<u32>,
+    index: u64
+) -> u32 {
+    let rows: @[u32] = |db|::as_slice::<u32>(column);
+    transition index < rows.length {
+        true -> rows[index],
+        false -> 0u32
+    }
+}
+
+public machine set(
+    column: @mutable |db|::DynamicBuffer<u32>,
+    index: u64,
+    value: u32
+) -> bool8 {
+    let rows: @mutable [u32] = |db|::as_mut_slice::<u32>(column);
+    let written: bool8 = match index < rows.length {
+        false -> false,
+        true -> {
+            rows[index] = value;
+            true
+        }
+    };
+    written
+}
+
+public machine at(
+    context: @Known,
+    handle: u32
+) -> Fact {
+    let rows: @[Fact] = |db|::as_slice::<Fact>(@context.facts);
+    let index: u64 = handle as u64;
+    transition index > 0u64 && index <= rows.length {
+        true -> rows[index - 1u64],
+        false -> Fact { .. }
+    }
+}
+
+public machine definition(
+    context: @Known,
+    term: u32
+) -> Definition {
+    let rows: @[Definition] = |db|::as_slice::<Definition>(@context.definitions);
+    let index: u64 = term as u64;
+    transition index > 0u64 && index <= rows.length {
+        true -> rows[index - 1u64],
+        false -> Definition { .. }
+    }
+}
+
+public machine find(
+    context: @Known,
+    proposition: u32
+) -> u32 {
+    let handle: u32 = get(@context.by_proposition, proposition as u64);
+    let candidate: Fact = at(context, handle);
+    transition proposition != 0u32 && candidate.proposition == proposition {
+        true -> handle,
+        false -> 0u32
+    }
+}
+
+// Compute the most recent assumption while the evidence is in scope.
+// Implication elimination has two parents. Transport can cite a whole
+// family of equations. Neither operation requires expanding a proof tree.
+machine latest(
+    first: u32,
+    second: u32
+) -> u32 {
+    transition first < second {
+        true -> second,
+        false -> first
+    }
+}
+
+machine dependency_scope(
+    context: @Known,
+    start: u64,
+    remaining: u32,
+    scope: u32
+) -> u32
+    terminates by remaining
+{
+    let handle: u32 = get(@context.dependencies, start);
+    let dependency: Fact = at(context, handle);
+    let current: u32 = latest(scope, dependency.proof.last_assumption);
+    transition {
+        remaining == 0u32 -> scope,
+        _ -> dependency_scope(context, start +| 1u64, remaining - 1u32, current)
+    }
+}
+
+public machine scoped_cell(
+    context: @Known,
+    proof: ProofCell
+) -> ProofCell {
+    let source: Fact = at(context, proof.source);
+    let premise: Fact = at(context, proof.premise);
+    let count: u64 = proof.equation_len as u64;
+    let valid_span: bool8 = proof.equation_start <= context.dependencies.length && count <= context.dependencies.length - proof.equation_start;
+    let stored: bool8 = source.proposition != 0u32;
+    let valid: bool8 = match {
+        proof.rule == ASSUMPTION -> proof.ordinal != 0u32,
+        proof.rule == SEMANTIC_AXIOM -> proof.ordinal != 0u32,
+        proof.rule == CONJUNCT -> proof.source == 0u32 || stored,
+        proof.rule == INTEGER_EQUALITY -> stored,
+        proof.rule == TYPED_IDENTITY -> stored,
+        proof.rule == SYMMETRY -> stored,
+        proof.rule == IMPLICATION_ELIMINATION -> stored && premise.proposition != 0u32,
+        proof.rule == REFLEXIVITY -> proof.source == 0u32 && proof.premise == 0u32,
+        proof.rule == CLOSED -> proof.source == 0u32 && proof.premise == 0u32,
+        proof.rule == TRANSPORT -> stored && valid_span,
+        _ -> false
+    };
+    let scope: u32 = match {
+        !valid -> 0u32,
+        proof.rule == ASSUMPTION -> proof.ordinal,
+        proof.rule == CONJUNCT -> proof.last_assumption,
+        proof.rule == IMPLICATION_ELIMINATION -> latest(source.proof.last_assumption, premise.proof.last_assumption),
+        proof.rule == TRANSPORT -> dependency_scope(context, proof.equation_start, proof.equation_len, source.proof.last_assumption),
+        _ -> source.proof.last_assumption
+    };
+    mutable cell: ProofCell = proof;
+    cell.last_assumption = scope;
+    transition valid {
+        true -> cell,
+        false -> ProofCell { .. }
+    }
+}
+
+public machine append(
+    context: @mutable Known,
+    proposition: u32,
+    proof: ProofCell
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let before: u64 = context.facts.length;
+    let semantic: bool8 = proof.rule == SEMANTIC_AXIOM;
+    let axiom: u32 = match semantic {
+        true -> proof.ordinal,
+        false -> 0u32
+    };
+    let checked: ProofCell = scoped_cell(@$context, proof);
+    let fact: Fact = Fact { proposition: proposition, axiom: axiom, proof: checked };
+    let outcome: u32 = match proposition != 0u32 && before < 4294967295u64 && checked.rule >= ASSUMPTION && checked.rule <= TRANSPORT && |db|::ensure_len_zeroed_in_place::<u32>(
+            @mutable context.by_proposition,
+            (proposition as u64) + 1u64
+        ) && |db|::push_in_place::<Fact>(@mutable context.facts, fact) {
+        false -> 0u32,
+        true -> {
+            let handle: u32 = (before + 1u64) as u32;
+            match get(@context.by_proposition, proposition as u64) != 0u32 || set(@mutable context.by_proposition, proposition as u64, handle) {
+                true -> handle,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+public machine exact_fact(
+    storage: @|arena|::SymbolicPropArena,
+    context: @Known,
+    proposition: u32
+) -> u32 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, proposition);
+    transition context.ready && entry.found && entry.node.kind < |arena|::PROP_NODE_KIND_COUNT {
+        true -> find(context, proposition),
+        false -> 0u32
+    }
+}
+
+// A source disjunction already has a unique fact position for each
+// authored conjunct path. Preserve that identity across direct transport.
+// Flattening a transported conjunction can reorder its children, so those
+// new ordinals must never be mistaken for the original conjunct path.
+machine original_cut(
+    storage: @|arena|::SymbolicPropArena,
+    context: @Known,
+    handle: u32,
+    cut: u32,
+    conjunct: bool8,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let fact: Fact = at(context, handle);
+    let row: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact.proposition);
+    let parent: u32 = fact.proof.source;
+    let disjunction: bool8 = row.found && row.node.kind == |arena|::PROP_NODE_DISJUNCTION;
+    transition {
+        remaining == 0u64 || !row.found -> 0u32,
+        !conjunct && !disjunction -> 0u32,
+        fact.proof.rule == ASSUMPTION || fact.proof.rule == SEMANTIC_AXIOM -> cut,
+        fact.proof.rule == CONJUNCT -> original_cut(storage, context, parent, cut, true, remaining - 1u64),
+        fact.proof.rule == TRANSPORT && !conjunct -> original_cut(storage, context, parent, parent, false, remaining - 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine disjunction_origin(
+    storage: @|arena|::SymbolicPropArena,
+    context: @Known,
+    handle: u32
+) -> u32 {
+    original_cut(storage, context, handle, handle, false, context.facts.length)
+}

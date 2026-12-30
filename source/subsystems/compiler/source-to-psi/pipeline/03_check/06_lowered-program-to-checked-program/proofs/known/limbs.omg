@@ -1,0 +1,249 @@
+// A literal is a view of the arena limb column. The high and low set
+// bits determine carrier fit and floating-point precision even for wide
+// literals. Never narrow the value in order to decide a comparison.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {omega}/language/core/numeric/integer.omg as bits;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+
+public data Number [copy] {
+    valid: bool8;
+    negative: bool8;
+    int_type: u32;
+    start: u64;
+    count: u64;
+    low: u64;
+    width: u64;
+    trailing: u64;
+}
+
+public machine width(
+    value: u64
+) -> u64 {
+    let zeros: u64 = |bits|::leading_zeros_u64(value | 1u64);
+    transition value == 0u64 {
+        true -> 0u64,
+        false -> 64u64 -| zeros
+    }
+}
+
+public machine small(
+    int_type: u32,
+    negative: bool8,
+    magnitude: u64
+) -> Number {
+    let zeros: u64 = match magnitude == 0u64 {
+        true -> 0u64,
+        false -> |bits|::trailing_zeros_u64(magnitude)
+    };
+    Number {
+        valid: true,
+        negative: negative && magnitude != 0u64,
+        int_type: int_type,
+        low: magnitude,
+        width: width(magnitude),
+        trailing: zeros,
+        ..
+    }
+}
+
+machine significant(
+    pool: @[u64],
+    start: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let position: u64 = (start +| remaining) -| 1u64;
+    transition {
+        remaining == 0u64 || position >= pool.length -> 0u64,
+        pool[position] != 0u64 -> remaining,
+        _ -> significant(pool, start, remaining - 1u64)
+    }
+}
+
+machine trailing(
+    pool: @[u64],
+    start: u64,
+    index: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let position: u64 = start +| index;
+    let value: u64 = match position < pool.length {
+        true -> pool[position],
+        false -> 0u64
+    };
+    let zeros: u64 = match value != 0u64 {
+        true -> |bits|::trailing_zeros_u64(value),
+        false -> 0u64
+    };
+    transition {
+        remaining == 0u64 -> 0u64,
+        value != 0u64 -> (index *| 64u64) +| zeros,
+        _ -> trailing(pool, start, index +| 1u64, remaining - 1u64)
+    }
+}
+
+public machine view(
+    storage: @|arena|::SymbolicPropArena,
+    row: |arena|::WideIntRow,
+    int_type: u32
+) -> Number {
+    let pool: @[u64] = |db|::as_slice::<u64>(@storage.scalars.wide_limbs);
+    let start: u64 = row.limb_start as u64;
+    let allocated: u64 = row.limb_len as u64;
+    let valid: bool8 = allocated != 0u64 && start + allocated <= pool.length;
+    let count: u64 = match valid {
+        true -> significant(pool, start, allocated),
+        false -> 0u64
+    };
+    let top: u64 = (start +| count) -| 1u64;
+    let number: Number = match {
+        !valid || start >= pool.length -> Number { .. },
+        count <= 1u64 -> small(int_type, row.is_negative, pool[start]),
+        top >= pool.length -> Number { .. },
+        _ ->
+            Number {
+                valid: true,
+                negative: row.is_negative,
+                int_type: int_type,
+                start: start,
+                count: count,
+                low: pool[start],
+                width: ((count -| 1u64) *| 64u64) +| width(pool[top]),
+                trailing: trailing(pool, start, 0u64, count)
+            }
+    };
+    number
+}
+
+public machine fits(
+    width: u64,
+    signed: bool8,
+    negative: bool8,
+    used: u64,
+    zeroes: u64
+) -> bool8 {
+    transition {
+        width == 0u64 || used > width -> false,
+        !signed -> !negative,
+        used < width -> true,
+        _ -> negative && zeroes == width - 1u64
+    }
+}
+
+public machine word(
+    pool: @[u64],
+    value: Number,
+    index: u64
+) -> u64 {
+    let position: u64 = value.start +| index;
+    transition {
+        index == 0u64 -> value.low,
+        index < value.count && position < pool.length -> pool[position],
+        _ -> 0u64
+    }
+}
+
+public const LESS: u8 = 1u8;
+public const EQUAL: u8 = 2u8;
+public const GREATER: u8 = 3u8;
+
+machine compare_words(
+    pool: @[u64],
+    first: Number,
+    second: Number,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let left: u64 = word(pool, first, remaining -| 1u64);
+    let right: u64 = word(pool, second, remaining -| 1u64);
+    transition {
+        remaining == 0u64 -> EQUAL,
+        left < right -> LESS,
+        left > right -> GREATER,
+        _ -> compare_words(pool, first, second, remaining - 1u64)
+    }
+}
+
+public machine compare(
+    storage: @|arena|::SymbolicPropArena,
+    first: Number,
+    second: Number
+) -> u8 {
+    let pool: @[u64] = |db|::as_slice::<u64>(@storage.scalars.wide_limbs);
+    let count: u64 = (first.width +| 63u64) >> 6u64;
+    let relation: u8 = match {
+        !first.valid || !second.valid -> 0u8,
+        first.negative != second.negative ->
+            match first.negative {
+                true -> LESS,
+                false -> GREATER
+            },
+        first.width != second.width ->
+            match (first.width < second.width) != first.negative {
+                true -> LESS,
+                false -> GREATER
+            },
+        first.negative -> compare_words(pool, second, first, count),
+        _ -> compare_words(pool, first, second, count)
+    };
+    relation
+}
+
+// Check a dyadic integer directly against its at-most-64-bit significand.
+// The trailing-bit test accounts for all words below the shift.
+public machine equals_shifted(
+    storage: @|arena|::SymbolicPropArena,
+    number: Number,
+    negative: bool8,
+    significand: u64,
+    shift: u64
+) -> bool8 {
+    let pool: @[u64] = |db|::as_slice::<u64>(@storage.scalars.wide_limbs);
+    let index: u64 = shift >> 6u64;
+    let offset: u64 = shift & 63u64;
+    let low: u64 = word(pool, number, index) >> offset;
+    let high: u64 = match offset == 0u64 {
+        true -> 0u64,
+        false -> word(pool, number, index +| 1u64) <<% (64u64 - offset)
+    };
+    let used: u64 = width(significand);
+    transition {
+        !number.valid -> false,
+        significand == 0u64 -> number.width == 0u64,
+        _ -> number.negative == negative && number.width == used +| shift && number.trailing >= shift && (low | high) == significand
+    }
+}
+
+machine all_ones(
+    pool: @[u64],
+    value: Number,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = remaining -| 1u64;
+    let top: u64 = (value.width -| 1u64) >> 6u64;
+    let discard: u64 = (63u64 - ((value.width -| 1u64) & 63u64));
+    let mask: u64 = match index == top {
+        true -> 18446744073709551615u64 >> discard,
+        false -> 18446744073709551615u64
+    };
+    let actual: u64 = word(pool, value, index);
+    transition {
+        remaining == 0u64 -> true,
+        actual != mask -> false,
+        _ -> all_ones(pool, value, remaining - 1u64)
+    }
+}
+
+public machine equals_upper(
+    storage: @|arena|::SymbolicPropArena,
+    value: Number,
+    bits: u64
+) -> bool8 {
+    value.valid && !value.negative && value.width == bits && all_ones(|db|::as_slice::<u64>(@storage.scalars.wide_limbs), value, (bits +| 63u64) >> 6u64)
+}

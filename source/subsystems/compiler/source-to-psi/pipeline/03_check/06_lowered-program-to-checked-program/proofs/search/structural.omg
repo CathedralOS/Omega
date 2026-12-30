@@ -1,3 +1,17 @@
+// prove_direct returns a decision over arena handles. The split stack
+// discharges its child obligations and retries failed alternatives.
+// The Cell helpers before Decision serve the current Stage 06 facade.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/flattening.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/limbs.omg;
+use {stage06_proof_known}/transport.omg as substitution;
+use closed.omg;
+use ieee_premises.omg;
 use fact_tables.omg as tables;
 use reach.omg;
 use translation.omg as graph;
@@ -330,4 +344,839 @@ public machine rewind(
             rewind(rows, level, remaining - 1u64)
         }
     };
+}
+
+// These transitions describe the next obligation. Splitting owns the
+// only continuation stack, including introductions of assumptions and
+// elimination of implications. No direct rule calls back into search.
+public const OPEN: u8 = 0u8;
+public const PROVED: u8 = 1u8;
+public const ALL_PARTS: u8 = 2u8;
+public const ONE_PART: u8 = 3u8;
+public const UNDER_PREMISE: u8 = 4u8;
+public const DENOTED: u8 = 5u8;
+public const INVALID_GOAL: u8 = 6u8;
+
+public const EXACT_FACT: u8 = 1u8;
+public const PRIMITIVE: u8 = 2u8;
+public const ORDER: u8 = 3u8;
+public const TRANSPORT: u8 = 4u8;
+public const CASE_EXHAUSTION: u8 = 5u8;
+public const ZERO_XOR: u8 = 6u8;
+public const EFFECT: u8 = 7u8;
+public const MODULAR_OFFSET: u8 = 8u8;
+public const EX_FALSO: u8 = 9u8;
+public const IMPLICATION_ELIMINATION: u8 = 10u8;
+public const INTRODUCTION: u8 = 11u8;
+public const SPLIT: u8 = 12u8;
+public const IEEE_ORDER: u8 = 13u8;
+public const FLOAT_INTEGER_CONVERSION: u8 = 14u8;
+
+public data Decision [copy] {
+    status: u8;
+    rule: u8;
+    source: u32;
+    target: u32;
+}
+
+public data Implication [copy] {
+    source: u32;
+    premise: u32;
+}
+
+machine established(
+    rule: u8,
+    source: u32
+) -> Decision {
+    Decision { status: PROVED, rule: rule, source: source, .. }
+}
+
+machine rule_result(
+    condition: bool8,
+    rule: u8
+) -> Decision {
+    transition condition {
+        true -> established(rule, 0u32),
+        false -> Decision { .. }
+    }
+}
+
+machine same_conclusion(
+    storage: @|arena|::SymbolicPropArena,
+    actual: u32,
+    goal: u32
+) -> bool8 {
+    let first: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, actual);
+    let second: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, goal);
+    let commutative: bool8 = first.node.kind == |arena|::PROP_NODE_EQUAL;
+    first.found && second.found && (actual == goal || (commutative && first.node.kind == second.node.kind && first.node.sub_kind == second.node.sub_kind
+        && first.node.flags == second.node.flags && first.node.a == second.node.b && first.node.b == second.node.a))
+}
+
+machine implication_at(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32,
+    handle: u32
+) -> Implication {
+    let row: |facts|::Fact = |facts|::at(context, handle);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, row.proposition);
+    let applicable: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_IMPLICATION && entry.node.a != goal && same_conclusion(
+        storage,
+        entry.node.b,
+        goal
+    );
+    transition applicable {
+        true -> Implication { source: handle, premise: entry.node.a },
+        false -> Implication { .. }
+    }
+}
+
+machine next_indexed(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @|tables|::WorkerBuffers,
+    goal: u32,
+    after: u32,
+    handle: u32,
+    remaining: u64
+) -> Implication
+    terminates by remaining
+{
+    let entry: Implication = implication_at(storage, context, goal, handle);
+    let next: u32 = |facts|::get(@worker.next_implication, handle as u64);
+    transition {
+        remaining == 0u64 || handle == 0u32 -> Implication { .. },
+        handle > after && entry.source != 0u32 -> entry,
+        next <= handle -> Implication { .. },
+        _ -> next_indexed(storage, context, worker, goal, after, next, remaining - 1u64)
+    }
+}
+
+machine next_local(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32,
+    position: u64,
+    remaining: u64
+) -> Implication
+    terminates by remaining
+{
+    let handle: u32 = match position < 4294967295u64 {
+        true -> (position + 1u64) as u32,
+        false -> 0u32
+    };
+    let entry: Implication = implication_at(storage, context, goal, handle);
+    transition {
+        remaining == 0u64 || handle == 0u32 -> Implication { .. },
+        entry.source != 0u32 -> entry,
+        _ -> next_local(storage, context, goal, position +| 1u64, remaining - 1u64)
+    }
+}
+
+// Select one candidate at a time in fact order. A candidate is evidence
+// only after the caller proves its premise. Cycles remain open.
+public machine by_implication(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @|tables|::WorkerBuffers,
+    goal: u32,
+    after: u32
+) -> Implication
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let reversed: u32 = match entry.node.kind == |arena|::PROP_NODE_EQUAL {
+        true -> |transport|::commuted(storage, entry.node),
+        false -> 0u32
+    };
+    let count: u64 = context.facts.length;
+    let root_count: u64 = worker.next_implication.length -| 1u64;
+    let head: u32 = |tables|::first_implication(@$storage, worker, goal);
+    let flipped: u32 = match reversed != 0u32 && reversed != goal {
+        true -> |tables|::first_implication(@$storage, worker, reversed),
+        false -> 0u32
+    };
+    let direct: Implication = next_indexed(@$storage, context, worker, goal, after, head, root_count);
+    let reverse: Implication = next_indexed(@$storage, context, worker, goal, after, flipped, root_count);
+    let start: u64 = match root_count >(after as u64) {
+        true -> root_count,
+        false -> after as u64
+    };
+    let candidate: Implication = match {
+        !context.ready || !entry.found || root_count > count -> Implication { .. },
+        direct.source != 0u32 && (reverse.source == 0u32 || direct.source <= reverse.source) -> direct,
+        reverse.source != 0u32 -> reverse,
+        _ -> next_local(@$storage, context, goal, start, count -| start)
+    };
+    candidate
+}
+
+// Only a declared endpoint is a carrier fact. In particular, address
+// values have a zero lower bound and no portable upper bound.
+machine scalar_carrier_bound(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> bool8 {
+    let first: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, node.a);
+    let lower: bool8 = |terms|::integer_literal(first.node.kind);
+    let subject: u32 = match lower {
+        true -> node.b,
+        false -> node.a
+    };
+    let bound: u32 = match lower {
+        true -> node.a,
+        false -> node.b
+    };
+    let scalar: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, subject);
+    let literal: |limbs|::Number = |terms|::number(storage, bound);
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, subject);
+    let valid: bool8 = first.found && scalar.found && literal.valid && carrier.kind == |terms|::INTEGER && (scalar.node.kind == |kinds|::SCALAR_KIND_VALUE
+        || scalar.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ) && |terms|::same(carrier, |terms|::from_int_type(storage, literal.int_type));
+    let signed: bool8 = carrier.integer.sign == |terms|::SIGNED;
+    let width: u64 = carrier.integer.bits as u64;
+    let upper_bits: u64 = match signed {
+        true -> width -| 1u64,
+        false -> width
+    };
+    transition {
+        !valid || node.kind != |arena|::PROP_NODE_LESS_OR_EQUAL -> false,
+        lower && !signed -> literal.width == 0u64,
+        carrier.integer.carrier != |terms|::FIXED -> false,
+        lower -> |limbs|::equals_shifted(storage, literal, true, 1u64, upper_bits),
+        _ -> |limbs|::equals_upper(storage, literal, upper_bits)
+    }
+}
+
+machine weaken_strict_order(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    node: |arena|::PropositionNode
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let comparison: u32 = match {
+        context.facts.length == 0u64 -> 0u32,
+        node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL -> |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_LESS_THAN, node.a, node.b),
+        node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+            |arena|::symbolic_arena_intern_math_relation(storage, |arena|::PROP_NODE_MATH_LESS_THAN, node.a, node.b),
+        _ -> 0u32
+    };
+    let source: u32 = |transport|::exact_fact(@$storage, context, comparison);
+    transition source != 0u32 {
+        true -> established(ORDER, source),
+        false -> Decision { .. }
+    }
+}
+
+public machine direct_leaf_proof(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let source: u32 = |transport|::exact_fact(@$storage, context, goal);
+    let closed: u8 = |closed|::judgment(@$storage, goal);
+    let outcome: Decision = match {
+        !entry.found || !context.ready || entry.node.kind >= |arena|::PROP_NODE_KIND_COUNT -> Decision { status: INVALID_GOAL, .. },
+        |terms|::scalar_relation(entry.node.kind) && !|terms|::valid_relation(@$storage, entry.node) -> Decision { status: INVALID_GOAL, .. },
+        entry.node.kind == |arena|::PROP_NODE_FLOAT_SCALARS && !|terms|::valid_float_relation(@$storage, entry.node) -> Decision { status: INVALID_GOAL, .. },
+        source != 0u32 -> established(EXACT_FACT, source),
+        closed == |terms|::HOLDS -> established(PRIMITIVE, 0u32),
+        entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL && scalar_carrier_bound(@$storage, entry.node) -> established(PRIMITIVE, 0u32),
+        entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL || entry.node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+            weaken_strict_order(storage, context, entry.node),
+        |graph|::equality_relation(entry.node.kind) -> {
+            let reverse: u32 = |transport|::commuted(storage, entry.node);
+            let proof: u32 = |transport|::exact_fact(@$storage, context, reverse);
+            match proof != 0u32 {
+                true -> established(EXACT_FACT, proof),
+                false -> Decision { .. }
+            }
+        },
+        _ -> Decision { .. }
+    };
+    outcome
+}
+
+data WrappingOffset [copy] {
+    valid: bool8;
+    subject: u32;
+    residue: u64;
+}
+
+machine residue(
+    number: |terms|::Literal
+) -> u64 {
+    transition number.negative {
+        true -> 0u64 -% number.magnitude,
+        false -> number.magnitude
+    }
+}
+
+// A modular offset is evidence for equality only. Require the carrier
+// at each step, and leave a non-literal operand pair as one opaque term.
+machine wrapping_offset(
+    storage: @|arena|::SymbolicPropArena,
+    carrier: |terms|::Carrier,
+    term: u32,
+    displacement: u64,
+    mask: u64,
+    remaining: u64
+) -> WrappingOffset
+    terminates by remaining
+{
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term);
+    let matching: bool8 = entry.found && |terms|::same(carrier, |terms|::carrier(storage, term));
+    let kind: u8 = entry.node.kind;
+    let addition: bool8 = kind == |kinds|::SCALAR_KIND_WRAPPING_ADD;
+    let subtraction: bool8 = kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT;
+    let literal: |terms|::Literal = |terms|::literal(storage, term);
+    let first: |terms|::Literal = |terms|::literal(storage, entry.node.a);
+    let second: |terms|::Literal = |terms|::literal(storage, entry.node.b);
+    let left: bool8 = (addition || subtraction) && second.valid && |terms|::same(carrier, |terms|::carrier(storage, entry.node.b));
+    let right: bool8 = addition && first.valid && |terms|::same(carrier, |terms|::carrier(storage, entry.node.a));
+    let value: u64 = residue(literal);
+    let offset: u64 = residue(second);
+    let other: u64 = residue(first);
+    transition {
+        !matching || remaining == 0u64 -> WrappingOffset { .. },
+        literal.valid -> WrappingOffset { valid: true, residue: (displacement +% value) & mask, .. },
+        left && subtraction -> wrapping_offset(storage, carrier, entry.node.a, displacement -% offset, mask, remaining - 1u64),
+        left -> wrapping_offset(storage, carrier, entry.node.a, displacement +% offset, mask, remaining - 1u64),
+        right -> wrapping_offset(storage, carrier, entry.node.b, displacement +% other, mask, remaining - 1u64),
+        _ -> WrappingOffset { valid: true, subject: term, residue: displacement & mask }
+    }
+}
+
+public machine proves_modular_offset(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let carrier: |terms|::Carrier = |terms|::carrier(@$storage, entry.node.a);
+    let width: u64 = carrier.integer.bits as u64;
+    let allowed: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_EQUAL && carrier.valid && carrier.kind == |terms|::INTEGER && carrier.integer.carrier == |terms|::FIXED
+        && width > 0u64 && width <= 64u64 && |terms|::same(carrier, |terms|::carrier(@$storage, entry.node.b));
+    let mask: u64 = match width < 64u64 {
+        true -> (1u64 << width) -| 1u64,
+        false -> 18446744073709551615u64
+    };
+    let remaining: u64 = storage.scalars.scalar_nodes.length;
+    let first: WrappingOffset = wrapping_offset(@$storage, carrier, entry.node.a, 0u64, mask, remaining);
+    let second: WrappingOffset = wrapping_offset(@$storage, carrier, entry.node.b, 0u64, mask, remaining);
+    let proved: bool8 = match {
+        !context.ready || !allowed || !first.valid || !second.valid || first.residue != second.residue -> false,
+        first.subject == second.subject -> true,
+        first.subject == 0u32 || second.subject == 0u32 -> false,
+        _ -> {
+            let base: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, first.subject, second.subject);
+            |transport|::exact_or_closed(storage, context, base)
+        }
+    };
+    proved
+}
+
+machine known_xor(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32,
+    mode: u64,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let handle: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let premise: u32 = |facts|::at(context, handle).proposition;
+    let applies: bool8 = |transport|::equality_from_zero_xor(storage, context, premise, goal, mode);
+    transition {
+        remaining == 0u64 -> 0u32,
+        applies -> handle,
+        _ -> known_xor(storage, context, goal, mode, remaining - 1u64)
+    }
+}
+
+public machine by_normalized_integer_fact(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let normalized: u32 = |graph|::lift_integer_relation(storage, goal);
+    normalized != 0u32 && |transport|::exact_or_closed(storage, context, normalized)
+}
+
+machine scalar_consequence(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    goal: u32,
+    kind: u8,
+    mode: u64
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let equality: bool8 = kind == |arena|::PROP_NODE_EQUAL;
+    let full: bool8 = mode == |tables|::MODE_FULL;
+    let result_step: Decision = match {
+        |transport|::by_transport_direct(storage, context, @mutable worker.known, goal) -> established(TRANSPORT, 0u32),
+        by_normalized_integer_fact(storage, context, goal) -> established(ORDER, 0u32),
+        |transport|::antisymmetry(storage, context, goal) -> established(ORDER, 0u32),
+        |graph|::translated_fact_order(storage, context, @mutable worker.known, cache, goal, mode) -> established(ORDER, 0u32),
+        !full -> Decision { .. },
+        |transport|::landed_transport(storage, context, worker, goal, true) -> established(TRANSPORT, 0u32),
+        equality && proves_modular_offset(storage, context, goal) -> established(MODULAR_OFFSET, 0u32),
+        equality -> {
+            let premise: u32 = known_xor(@$storage, context, goal, mode, context.facts.length);
+            match premise > 0u32 {
+                true -> established(ZERO_XOR, premise),
+                false -> Decision { .. }
+            }
+        },
+        _ -> Decision { .. }
+    };
+    result_step
+}
+
+machine same_operand(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    left: u32,
+    right: u32,
+    mode: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let compatible: bool8 = |terms|::same(|terms|::carrier(@$storage, left), |terms|::carrier(@$storage, right));
+    let result_operand: bool8 = match {
+        !compatible -> false,
+        left == right -> true,
+        _ -> {
+            let proposition: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, left, right);
+            |transport|::exact_or_closed(storage, context, proposition) || scalar_consequence(
+                storage,
+                context,
+                worker,
+                cache,
+                proposition,
+                |arena|::PROP_NODE_EQUAL,
+                mode
+            ).status == PROVED
+        }
+    };
+    result_operand
+}
+
+machine assembly_effect_by_equality(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    goal: |arena|::PropositionNode,
+    mode: u64,
+    remaining: u64
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let handle: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let candidate: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, |facts|::at(context, handle).proposition);
+    let supported: bool8 = candidate.found && candidate.node.kind == goal.kind && same_operand(storage, context, worker, cache, goal.a, candidate.node.a, mode)
+        && same_operand(storage, context, worker, cache, goal.b, candidate.node.b, mode);
+    transition {
+        remaining == 0u64 -> 0u32,
+        supported -> handle,
+        _ -> assembly_effect_by_equality(storage, context, worker, cache, goal, mode, remaining - 1u64)
+    }
+}
+
+machine exact_disjunct(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    node: |arena|::PropositionNode,
+    position: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+    requires position <= node.b
+    terminates by node.b - position
+{
+    let part: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(@$storage, node, position);
+    let available: bool8 = part.found && direct_leaf_proof(storage, context, part.handle).status == PROVED;
+    transition {
+        position == node.b || !part.found -> 0u32,
+        available -> part.handle,
+        _ -> exact_disjunct(storage, context, node, position + 1u32)
+    }
+}
+
+machine disjunction(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    goal: u32,
+    node: |arena|::PropositionNode,
+    subject: u32,
+    cases: @[u64]
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let direct: u32 = exact_disjunct(storage, context, node, 0u32);
+    let result_step: Decision = match {
+        direct != 0u32 -> Decision { status: PROVED, rule: INTRODUCTION, target: direct, .. },
+        |transport|::case_exhaustion(@$storage, goal, subject, cases) -> established(CASE_EXHAUSTION, 0u32),
+        |transport|::fast_transport_exact(storage, context, @mutable worker.known, goal) -> established(TRANSPORT, 0u32),
+        node.b == 0u32 -> Decision { .. },
+        _ -> Decision { status: ONE_PART, .. }
+    };
+    result_step
+}
+
+machine implication(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    node: |arena|::PropositionNode,
+    mode: u64
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let premise: u8 = |closed|::judgment(@$storage, node.a);
+    let result_step: Decision = match {
+        node.a == node.b || premise == |terms|::REFUTED -> established(INTRODUCTION, 0u32),
+        direct_leaf_proof(storage, context, node.b).status == PROVED -> established(INTRODUCTION, 0u32),
+        |transport|::equality_from_zero_xor(@$storage, context, node.a, node.b, mode) -> established(ZERO_XOR, 0u32),
+        _ -> Decision { status: UNDER_PREMISE, target: node.b, .. }
+    };
+    result_step
+}
+
+machine typed_integer_identity(
+    storage: @mutable |arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let comparison: u32 = |flattening|::integer_identity(storage, node);
+    transition comparison != 0u32 {
+        true -> Decision { status: DENOTED, rule: TRANSPORT, target: comparison, .. },
+        false -> Decision { .. }
+    }
+}
+
+machine effect(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    node: |arena|::PropositionNode,
+    mode: u64
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let source: u32 = assembly_effect_by_equality(storage, context, worker, cache, node, mode, context.facts.length);
+    transition source != 0u32 {
+        true -> established(EFFECT, source),
+        false -> Decision { .. }
+    }
+}
+
+machine ieee_consequence(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    goal: u32,
+    node: |arena|::PropositionNode
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let ordered: bool8 = node.kind == |arena|::PROP_NODE_FLOAT_SCALARS && |ieee_premises|::follows(@$storage, context, @mutable worker.floats, node, false);
+    let step: |ieee_premises|::ConversionStep = match ordered {
+        true -> |ieee_premises|::ConversionStep { .. },
+        false -> |ieee_premises|::conversion_step(storage, context, @mutable worker.floats, goal, node)
+    };
+    transition {
+        ordered -> established(IEEE_ORDER, 0u32),
+        step.source == 0u32 -> Decision { .. },
+        step.target == 0u32 -> established(FLOAT_INTEGER_CONVERSION, step.source),
+        _ -> Decision {
+                status: DENOTED,
+                rule: FLOAT_INTEGER_CONVERSION,
+                source: step.source,
+                target: step.target
+            }
+    }
+}
+
+// Every proposition tag has an explicit disposition. A provider-owned
+// predicate with no exact, closed or transported evidence stays open.
+public machine prove_structural(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    goal: u32,
+    mode: u64,
+    subject: u32,
+    cases: @[u64]
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let node: |arena|::PropositionNode = entry.node;
+    let leaf: Decision = direct_leaf_proof(storage, context, goal);
+    let result_step: Decision = match {
+        !entry.found || (mode != |tables|::MODE_FULL && mode != |tables|::MODE_FLOOR_ONLY) -> Decision { status: INVALID_GOAL, .. },
+        leaf.status != OPEN -> leaf,
+        node.kind == |arena|::PROP_NODE_TRUTH -> established(PRIMITIVE, 0u32),
+        node.kind == |arena|::PROP_NODE_FALSEHOOD || node.kind == |arena|::PROP_NODE_ATOM || node.kind == |arena|::PROP_NODE_CPU_SUPPORTS || node.kind == |arena|::PROP_NODE_CONTENT || node.kind == |arena|::PROP_NODE_FLOAT_FIELDS ->
+            Decision { .. },
+        node.kind == |arena|::PROP_NODE_EQUAL || node.kind == |arena|::PROP_NODE_LESS_THAN || node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL || node.kind == |arena|::PROP_NODE_MATH_EQUAL || node.kind == |arena|::PROP_NODE_MATH_LESS_THAN || node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+            scalar_consequence(storage, context, worker, cache, goal, node.kind, mode),
+        node.kind == |arena|::PROP_NODE_CASE -> rule_result(|transport|::case_exhaustion(@$storage, goal, subject, cases), CASE_EXHAUSTION),
+        node.kind == |arena|::PROP_NODE_CONJUNCTION && node.b == 0u32 -> established(INTRODUCTION, 0u32),
+        node.kind == |arena|::PROP_NODE_CONJUNCTION -> Decision { status: ALL_PARTS, .. },
+        node.kind == |arena|::PROP_NODE_DISJUNCTION -> disjunction(storage, context, worker, goal, node, subject, cases),
+        node.kind == |arena|::PROP_NODE_IMPLICATION -> implication(storage, context, node, mode),
+        node.kind == |arena|::PROP_NODE_IDENTITY -> typed_integer_identity(storage, node),
+        node.kind == |arena|::PROP_NODE_FLOAT_SCALARS || node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT ->
+            ieee_consequence(storage, context, worker, goal, node),
+        node.kind == |arena|::PROP_NODE_CONVERSION || node.kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT || node.kind == |arena|::PROP_NODE_IS_MERE || node.kind == |arena|::PROP_NODE_SQUASH || node.kind == |arena|::PROP_NODE_BOXED || node.kind == |arena|::PROP_NODE_UNIVERSAL ->
+            Decision { .. },
+        node.kind == |arena|::PROP_NODE_PORT_WRITTEN || node.kind == |arena|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+            effect(storage, context, worker, cache, node, mode),
+        _ -> Decision { status: INVALID_GOAL, .. }
+    };
+    result_step
+}
+
+// A transported target must itself be proved. Preserve the original goal
+// so a failed reduction can still be established by an implication or by
+// splitting a premise. Normalizing never establishes a proposition alone.
+public machine prove_direct(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    goal: u32,
+    mode: u64,
+    subject: u32,
+    cases: @[u64]
+) -> Decision
+    reaches |vm|::OsPageMemory
+{
+    let direct: Decision = prove_structural(storage, context, worker, cache, goal, mode, subject, cases);
+    let next: Decision = match {
+        direct.status != OPEN -> direct,
+        _ -> {
+            let target: u32 = |substitution|::transported_goal(storage, context, @mutable worker.known, goal, true);
+            match {
+                target == 0u32 -> Decision { status: INVALID_GOAL, .. },
+                target == goal -> direct,
+                direct_leaf_proof(storage, context, target).status == PROVED -> Decision { status: PROVED, rule: TRANSPORT, target: target, .. },
+                _ -> Decision { status: DENOTED, rule: TRANSPORT, target: target, .. }
+            }
+        }
+    };
+    next
+}
+
+machine reverse_order(
+    storage: @mutable |arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode,
+    swap: bool8
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let left: u32 = match swap {
+        true -> node.b,
+        false -> node.a
+    };
+    let right: u32 = match swap {
+        true -> node.a,
+        false -> node.b
+    };
+    let strict: bool8 = |graph|::strict_relation(node.kind);
+    let result_id: u32 = match {
+        |terms|::scalar_relation(node.kind) -> {
+            let first: |terms|::Carrier = |terms|::carrier(@$storage, left);
+            let second: |terms|::Carrier = |terms|::carrier(@$storage, right);
+            let kind: u8 = match strict {
+                true -> |arena|::PROP_NODE_LESS_OR_EQUAL,
+                false -> |arena|::PROP_NODE_LESS_THAN
+            };
+            match first.valid && second.valid && first.kind == |terms|::INTEGER && second.kind == |terms|::INTEGER {
+                false -> 0u32,
+                true -> |arena|::symbolic_arena_intern_scalar_relation(storage, kind, left, right)
+            }
+        },
+        |terms|::math_relation(node.kind) -> {
+            let kind: u8 = match strict {
+                true -> |arena|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                false -> |arena|::PROP_NODE_MATH_LESS_THAN
+            };
+            |arena|::symbolic_arena_intern_math_relation(storage, kind, left, right)
+        },
+        _ -> 0u32
+    };
+    result_id
+}
+
+machine contrary_order(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    node: |arena|::PropositionNode,
+    swap: bool8,
+    full: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let reverse: u32 = reverse_order(storage, node, swap);
+    reverse != 0u32 && (|transport|::exact_or_closed(storage, context, reverse) || (full && |graph|::translated_fact_order(
+        storage,
+        context,
+        @mutable worker.known,
+        cache,
+        reverse,
+        |tables|::MODE_FULL
+    )))
+}
+
+machine other_case(
+    storage: @|arena|::SymbolicPropArena,
+    rows: @[|facts|::Fact],
+    node: |arena|::PropositionNode,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let source: u32 = match remaining > 0u64 && remaining <= rows.length {
+        true -> rows[remaining - 1u64].proposition,
+        false -> 0u32
+    };
+    let candidate: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, source);
+    let different: bool8 = candidate.found && candidate.node.kind == |arena|::PROP_NODE_CASE && candidate.node.a == node.a && (candidate.node.b != node.b
+        || candidate.node.aux != node.aux);
+    transition {
+        remaining == 0u64 || remaining > rows.length -> false,
+        different -> true,
+        _ -> other_case(storage, rows, node, remaining - 1u64)
+    }
+}
+
+machine negative_fact(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32,
+    falsehood: u32
+) -> bool8 {
+    let handle: u32 = |facts|::get(@context.negations, goal as u64);
+    let fact: |facts|::Fact = |facts|::at(context, handle);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact.proposition);
+    entry.found && entry.node.kind == |arena|::PROP_NODE_IMPLICATION && entry.node.a == goal && entry.node.b == falsehood
+}
+
+public machine direct_arm_refutation(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    arm: u32,
+    falsehood: u32,
+    full: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, arm);
+    let node: |arena|::PropositionNode = entry.node;
+    let bottom: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, falsehood);
+    let contradiction: bool8 = match {
+        !entry.found || !context.ready || !bottom.found || bottom.node.kind != |arena|::PROP_NODE_FALSEHOOD -> false,
+        |closed|::judgment(@$storage, arm) == |terms|::REFUTED -> true,
+        negative_fact(@$storage, context, arm, falsehood) -> true,
+        node.kind == |arena|::PROP_NODE_FLOAT_SCALARS && |ieee_premises|::follows(@$storage, context, @mutable worker.floats, node, true) -> true,
+        node.kind == |arena|::PROP_NODE_CASE -> other_case(@$storage, |db|::as_slice::<|facts|::Fact>(@context.facts), node, context.facts.length),
+        node.kind == |arena|::PROP_NODE_IMPLICATION && |closed|::judgment(@$storage, node.b) == |terms|::REFUTED ->
+            |transport|::exact_or_closed(storage, context, node.a),
+        node.kind == |arena|::PROP_NODE_EQUAL && |transport|::establishes_opposite_boolean(storage, context, arm) -> true,
+        |graph|::order_relation(node.kind) && contrary_order(storage, context, worker, cache, node, true, full) -> true,
+        |graph|::equality_relation(node.kind) && contrary_order(storage, context, worker, cache, node, false, full) -> true,
+        _ -> {
+            let target: u32 = |substitution|::transported_goal(storage, context, @mutable worker.known, arm, true);
+            target != 0u32 && target != arm && (|closed|::judgment(@$storage, target) == |terms|::REFUTED || negative_fact(
+                @$storage,
+                context,
+                target,
+                falsehood
+            ))
+        }
+    };
+    contradiction
+}
+
+machine conflicting_fact(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    falsehood: u32,
+    remaining: u64
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let handle: u32 = match remaining <= 4294967295u64 {
+        true -> remaining as u32,
+        false -> 0u32
+    };
+    let fact: |facts|::Fact = |facts|::at(context, handle);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, fact.proposition);
+    let kind: u8 = entry.node.kind;
+    let check: bool8 = entry.found && (kind == |arena|::PROP_NODE_IMPLICATION || kind == |arena|::PROP_NODE_CASE || kind == |arena|::PROP_NODE_FLOAT_SCALARS
+        || kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT || kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT || kind == |arena|::PROP_NODE_CONVERSION
+        || |graph|::order_relation(kind));
+    let impossible: bool8 = check && direct_arm_refutation(storage, context, worker, cache, fact.proposition, falsehood, false);
+    transition {
+        remaining == 0u64 -> 0u32,
+        impossible -> handle,
+        _ -> conflicting_fact(storage, context, worker, cache, falsehood, remaining - 1u64)
+    }
+}
+
+public machine contradiction(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    falsehood: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, falsehood);
+    let explicit: u32 = |transport|::exact_fact(@$storage, context, falsehood);
+    let valid: bool8 = entry.found && context.ready && entry.node.kind == |arena|::PROP_NODE_FALSEHOOD;
+    let direct: u32 = match valid && explicit == 0u32 {
+        true -> conflicting_fact(storage, context, worker, cache, falsehood, context.facts.length),
+        false -> explicit
+    };
+    transition {
+        !valid -> 0u32,
+        direct != 0u32 -> direct,
+        _ -> |graph|::inconsistent_orders(storage, context, @mutable worker.known, cache)
+    }
 }

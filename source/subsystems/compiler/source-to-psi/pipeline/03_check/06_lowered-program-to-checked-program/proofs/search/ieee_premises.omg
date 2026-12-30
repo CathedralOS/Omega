@@ -1,0 +1,450 @@
+// Supply the float order provider with the comparisons in this proof
+// scope. Sort literal endpoints once and bridge neighbors. The graph
+// therefore needs at most two extra edges per distinct literal.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/value_rows.omg;
+use {stage06_proof_floats}/ieee_float_order.omg as ieee;
+use {stage06_proof_floats}/symbolic_adapter.omg as adapter;
+use {stage06_proof_floats}/float_integer.omg as conversion;
+use fact_tables.omg as tables;
+use closed.omg;
+
+const TERM: u32 = 1u32;
+const LITERAL: u32 = 2u32;
+
+// This permutation preserves all bits and spreads a float's exponent
+// over the low bits used to select a slot.
+machine key(
+    bits: u64
+) -> u64 {
+    (bits ^ (bits >> 32u64) ^ (bits >> 48u64)) *% 11400714819323198485u64
+}
+
+machine literal_rank(
+    literal: |closed|::FloatLiteral
+) -> u64 {
+    transition literal.negative {
+        true -> 9223372036854775807u64 -| literal.magnitude,
+        false -> 9223372036854775808u64 | literal.magnitude
+    }
+}
+
+machine bind(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |tables|::FloatScratch,
+    handle: u32,
+    format: u16
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let hash: u64 = key(handle as u64);
+    let previous: u32 = |tables|::dirty_find(@scratch.indices, hash, TERM);
+    let count: u64 = scratch.count;
+    let slot: u32 = match {
+        handle == 0u32 -> 0u32,
+        previous != 0u32 -> previous,
+        count >= 4294967295u64 -> 0u32,
+        _ -> {
+            let next: u32 = (count + 1u64) as u32;
+            let literal: |closed|::FloatLiteral = |closed|::float_literal(storage, handle, format);
+            let rank: u64 = literal_rank(literal);
+            let ready: bool8 = |tables|::dirty_insert_if_absent(@mutable scratch.indices, hash, TERM, next) && (!literal.valid || literal.nan
+                || (|tables|::dirty_insert_if_absent(@mutable scratch.indices, key(rank), LITERAL, next) && |db|::push_in_place::<u64>(
+                @mutable scratch.literals,
+                rank
+            )));
+            match ready {
+                true -> {
+                    scratch.count = count + 1u64;
+                    next
+                },
+                false -> 0u32
+            }
+        }
+    };
+    slot
+}
+
+machine edge(
+    scratch: @mutable |tables|::FloatScratch,
+    first: u32,
+    second: u32,
+    strict: bool8,
+    source: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let step: u8 = match source == 0u32 {
+        true -> |ieee|::STEP_CLOSED_BRIDGE,
+        false -> |ieee|::STEP_FACT
+    };
+    let arc: |ieee|::OrderEdge = |ieee|::OrderEdge {
+        from_term: (first as u64) -| 1u64,
+        to_term: (second as u64) -| 1u64,
+        strict: strict,
+        step_kind: step,
+        fact_index: (source as u64) -| 1u64
+    };
+    first != 0u32 && second != 0u32 && |db|::push_in_place::<|ieee|::OrderEdge>(@mutable scratch.edges, arc)
+}
+
+machine add_fact(
+    storage: @|arena|::SymbolicPropArena,
+    scratch: @mutable |tables|::FloatScratch,
+    node: |arena|::PropositionNode,
+    source: u32,
+    equality: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let same: bool8 = node.sub_kind == |kinds|::FLOAT_CMP_EQUAL;
+    let strict: bool8 = node.sub_kind == |kinds|::FLOAT_CMP_LESS_THAN;
+    let accepted: bool8 = match {
+        !|terms|::valid_float_relation(storage, node) -> false,
+        !same && (equality || (!strict && node.sub_kind != |kinds|::FLOAT_CMP_LESS_OR_EQUAL)) -> true,
+        _ -> {
+            let left: u32 = bind(storage, scratch, node.a, node.flags);
+            let right: u32 = bind(storage, scratch, node.b, node.flags);
+            edge(scratch, left, right, strict, source) && (!same || edge(scratch, right, left, false, source))
+        }
+    };
+    accepted
+}
+
+machine collect(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |tables|::FloatScratch,
+    format: u16,
+    equality: bool8,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let premise: u32 = |facts|::get(@context.float_propositions, remaining -| 1u64);
+    let source: u32 = |facts|::find(context, premise);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, premise);
+    let relevant: bool8 = entry.node.kind == |arena|::PROP_NODE_FLOAT_SCALARS && entry.node.flags == format;
+    let ready: bool8 = entry.found && source != 0u32 && (!relevant || add_fact(storage, scratch, entry.node, source, equality));
+    transition {
+        remaining == 0u64 -> true,
+        !ready -> false,
+        _ -> collect(storage, context, scratch, format, equality, remaining - 1u64)
+    }
+}
+
+machine bridge(
+    scratch: @mutable |tables|::FloatScratch,
+    equality: bool8,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let ranks: @[u64] = |db|::as_slice::<u64>(@scratch.literals);
+    let ready: bool8 = match remaining >= 2u64 && remaining <= ranks.length {
+        false -> false,
+        true -> {
+            let low: u64 = ranks[remaining - 2u64];
+            let high: u64 = ranks[remaining - 1u64];
+            let first: u32 = |tables|::dirty_find(@scratch.indices, key(low), LITERAL);
+            let second: u32 = |tables|::dirty_find(@scratch.indices, key(high), LITERAL);
+            // The two representations of zero are equal in IEEE
+            // comparisons. Their bits stay distinct in the arena.
+            let zeros: bool8 = low == 9223372036854775807u64 && high == 9223372036854775808u64;
+            match {
+                zeros -> edge(scratch, first, second, false, 0u32) && edge(scratch, second, first, false, 0u32),
+                equality -> low < high,
+                _ -> low < high && edge(scratch, first, second, true, 0u32)
+            }
+        }
+    };
+    transition {
+        remaining < 2u64 -> true,
+        !ready -> false,
+        _ -> bridge(scratch, equality, remaining - 1u64)
+    }
+}
+
+machine prove_path(
+    scratch: @mutable |tables|::FloatScratch,
+    left: u32,
+    right: u32,
+    strict: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let count: u64 = scratch.count;
+    let states: u64 = count *| 2u64;
+    let size: u64 = scratch.edges.length;
+    let reserved: bool8 = size != 0u64 && |db|::resize_zeroed_in_place::<u64>(@mutable scratch.offsets, count +| 1u64) && |db|::resize_zeroed_in_place::<u64>(
+        @mutable scratch.cursors,
+        count
+    ) && |db|::resize_zeroed_in_place::<|ieee|::OrderEdge>(@mutable scratch.outgoing, size) && |db|::resize_zeroed_in_place::<bool8>(
+        @mutable scratch.seen,
+        states
+    ) && |db|::resize_zeroed_in_place::<|ieee|::BfsNode>(@mutable scratch.reached, states);
+    let arcs: @[|ieee|::OrderEdge] = |db|::as_slice::<|ieee|::OrderEdge>(@scratch.edges);
+    let offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable scratch.offsets);
+    let cursors: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable scratch.cursors);
+    let outgoing: @mutable [|ieee|::OrderEdge] = |db|::as_mut_slice::<|ieee|::OrderEdge>(@mutable scratch.outgoing);
+    let written: u64 = match reserved && count < offsets.length && count <= cursors.length {
+        true -> |ieee|::build_order_csr_from_edges(count, arcs.length, arcs, offsets, cursors, outgoing),
+        false -> 0u64
+    };
+    let result_path: |ieee|::ChainResult = match written > 0u64 && written == arcs.length && written == outgoing.length && count < offsets.length {
+        true ->
+            |ieee|::prove_order_from_csr(
+                (left as u64) -| 1u64,
+                (right as u64) -| 1u64,
+                strict,
+                count,
+                @offsets[..],
+                @outgoing[..],
+                |db|::as_mut_slice::<bool8>(@mutable scratch.seen),
+                |db|::as_mut_slice::<|ieee|::BfsNode>(@mutable scratch.reached)
+            ),
+        false -> |ieee|::ChainResult { .. }
+    };
+    result_path.proved && result_path.step_count > 0u64
+}
+
+// Negative IEEE comparisons include unordered operands. Only the
+// positive complement can refute one, and only positive facts form edges.
+public machine follows(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |tables|::FloatScratch,
+    goal: |arena|::PropositionNode,
+    refute: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |tables|::clear_float_scratch(scratch);
+    let original: u8 = |adapter|::symbolic_map_float_cmp(goal.sub_kind);
+    let comparison: u8 = match refute {
+        true -> |ieee|::cmp_negated(original),
+        false -> original
+    };
+    let equality: bool8 = comparison == |ieee|::CMP_EQ;
+    let strict: bool8 = comparison == |ieee|::CMP_LT;
+    let eligible: bool8 = context.ready && (equality || strict || comparison == |ieee|::CMP_LE) && |terms|::valid_float_relation(storage, goal);
+    let left: u32 = match eligible {
+        true -> bind(storage, scratch, goal.a, goal.flags),
+        false -> 0u32
+    };
+    let right: u32 = match eligible {
+        true -> bind(storage, scratch, goal.b, goal.flags),
+        false -> 0u32
+    };
+    let prepared: bool8 = left != 0u32 && right != 0u32 && collect(storage, context, scratch, goal.flags, equality, context.float_propositions.length);
+    |value_rows|::finish_members(@mutable scratch.literals);
+    let count: u64 = scratch.literals.length;
+    prepared && bridge(scratch, equality, count) && prove_path(scratch, left, right, strict)
+}
+
+// An exact cast implies the three trapping-converter requirements. The
+// upper endpoint is an exclusive power of two. At the signed lower end,
+// round -(2^k + 1) to the source format. When that rounds to -2^k the
+// lower test is non-strict. With wider targets both limits can be infinite.
+machine endpoint(
+    storage: @|arena|::SymbolicPropArena,
+    goal: |arena|::PropositionNode,
+    source: u32,
+    target: |arena|::IntTypeRow
+) -> bool8 {
+    let upper: bool8 = goal.a == source;
+    let handle: u32 = match upper {
+        true -> goal.b,
+        false -> goal.a
+    };
+    let literal: |closed|::FloatLiteral = |closed|::float_literal(storage, handle, goal.flags);
+    let signed: bool8 = target.sign == |terms|::SIGNED;
+    let width: u64 = target.bits as u64;
+    let exponent: u64 = match signed {
+        true -> width -| 1u64,
+        false -> width
+    };
+    let fraction_bits: u64 = literal.fraction_bits;
+    let exponent_field: u64 = match exponent > literal.bias {
+        true -> (literal.bias *| 2u64) +| 1u64,
+        false -> literal.bias +| exponent
+    };
+    let power: u64 = exponent_field <<% fraction_bits;
+    let rounded: bool8 = signed && exponent > fraction_bits;
+    let distance: u64 = fraction_bits -| exponent;
+    let magnitude: u64 = match {
+        upper || rounded -> power,
+        !signed -> literal.bias <<% fraction_bits,
+        _ -> power +| (1u64 <<% distance)
+    };
+    let comparison: u8 = match !upper && rounded {
+        true -> |kinds|::FLOAT_CMP_LESS_OR_EQUAL,
+        false -> |kinds|::FLOAT_CMP_LESS_THAN
+    };
+    literal.valid && literal.negative != upper && literal.magnitude == magnitude && goal.sub_kind == comparison
+}
+
+machine matches_condition(
+    storage: @|arena|::SymbolicPropArena,
+    goal: |arena|::PropositionNode,
+    exact: |arena|::PropositionNode
+) -> bool8 {
+    let row: |arena|::FloatIntExactLookup = |arena|::symbolic_arena_get_float_int_exact(storage, exact.a);
+    let source: u32 = row.row.source_term_id;
+    let target: |terms|::Carrier = |terms|::from_int_type(storage, row.row.target_int_type_id);
+    transition {
+        !row.found || !target.valid || target.integer.carrier != |terms|::FIXED -> false,
+        goal.a != source && goal.b != source -> false,
+        goal.a == source && goal.b == source -> goal.sub_kind == |kinds|::FLOAT_CMP_EQUAL,
+        _ -> endpoint(storage, goal, source, target.integer)
+    }
+}
+
+machine condition_source(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: |arena|::PropositionNode,
+    position: u64,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let premise: u32 = |facts|::get(@context.float_propositions, position);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, premise);
+    let allowed: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT && matches_condition(storage, goal, entry.node);
+    transition {
+        remaining == 0u64 || !entry.found -> 0u32,
+        allowed -> |facts|::find(context, premise),
+        _ -> condition_source(storage, context, goal, position +| 1u64, remaining - 1u64)
+    }
+}
+
+public data ConversionStep [copy] {
+    source: u32;
+    target: u32;
+}
+
+// The candidate index is a hint. Check its cited equality in the actual
+// source format before substituting it. In particular +0 == -0 does not
+// authorize either representation as the subject of an exact cast.
+machine replace_endpoint(
+    storage: @mutable |arena|::SymbolicPropArena,
+    goal: |arena|::PropositionNode,
+    subject: u32,
+    replacement: u32,
+    format: u16
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let literal: |closed|::FloatLiteral = |closed|::float_literal(@$storage, replacement, format);
+    let original: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, subject);
+    let result_goal: u32 = match {
+        !literal.valid || literal.magnitude == 0u64 || literal.nan || literal.infinite -> 0u32,
+        !original.found || original.node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> 0u32,
+        goal.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+            let row: |arena|::FloatIntExactLookup = |arena|::symbolic_arena_get_float_int_exact(@$storage, goal.a);
+            let target: |terms|::Carrier = |terms|::from_int_type(@$storage, row.row.target_int_type_id);
+            match row.found && row.row.source_term_id == subject && target.valid && target.integer.carrier == |terms|::FIXED {
+                true -> |arena|::symbolic_arena_intern_float_int_exact(storage, replacement, row.row.target_int_type_id),
+                false -> 0u32
+            }
+        },
+        goal.kind == |arena|::PROP_NODE_FLOAT_SCALARS && goal.flags == format && (goal.a == subject || goal.b == subject) -> {
+            let left: u32 = match goal.a == subject {
+                true -> replacement,
+                false -> goal.a
+            };
+            let right: u32 = match goal.b == subject {
+                true -> replacement,
+                false -> goal.b
+            };
+            |arena|::symbolic_arena_intern_float_scalars_cmp(storage, goal.sub_kind, format, left, right)
+        },
+        _ -> 0u32
+    };
+    result_goal
+}
+
+machine try_equality(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: |arena|::PropositionNode,
+    index: u64
+) -> ConversionStep
+    reaches |vm|::OsPageMemory
+{
+    let premise: u32 = |facts|::get(@context.float_propositions, index);
+    let fact: u32 = |facts|::find(context, premise);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, premise);
+    let node: |arena|::PropositionNode = entry.node;
+    let right: bool8 = |closed|::float_literal(@$storage, node.b, node.flags).valid;
+    let subject: u32 = match right {
+        true -> node.a,
+        false -> node.b
+    };
+    let literal: u32 = match right {
+        true -> node.b,
+        false -> node.a
+    };
+    let valid: bool8 = entry.found && fact != 0u32 && node.sub_kind == |kinds|::FLOAT_CMP_EQUAL && |terms|::valid_float_relation(@$storage, node);
+    let target: u32 = match valid {
+        true -> replace_endpoint(storage, goal, subject, literal, node.flags),
+        false -> 0u32
+    };
+    transition target != 0u32 {
+        true -> ConversionStep { source: fact, target: target },
+        false -> ConversionStep { .. }
+    }
+}
+
+public machine conversion_step(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |tables|::FloatScratch,
+    handle: u32,
+    goal: |arena|::PropositionNode
+) -> ConversionStep
+    reaches |vm|::OsPageMemory
+{
+    let premises: @[u32] = |db|::as_slice::<u32>(@context.float_propositions);
+    let count: u64 = premises.length;
+    let condition: u32 = match goal.kind == |arena|::PROP_NODE_FLOAT_SCALARS && |terms|::valid_float_relation(@$storage, goal) {
+        true -> condition_source(@$storage, context, goal, 0u64, count),
+        false -> 0u32
+    };
+    let ready: bool8 = context.ready && count != 0u64 && condition == 0u32 && |db|::ensure_len_zeroed_in_place::<|conversion|::FloatIntKeyRow>(
+        @mutable scratch.preconditions,
+        count
+    ) && |db|::ensure_len_zeroed_in_place::<|conversion|::FloatIntKeyRow>(@mutable scratch.subjects, count);
+    let plan: |conversion|::FloatIntCandidatePlan = match ready {
+        true ->
+            |adapter|::symbolic_plan_float_integer_conversion(
+                @$storage,
+                premises,
+                count,
+                handle,
+                |db|::as_mut_slice::<|conversion|::FloatIntKeyRow>(@mutable scratch.preconditions),
+                |db|::as_mut_slice::<|conversion|::FloatIntKeyRow>(@mutable scratch.subjects)
+            ),
+        false -> |conversion|::FloatIntCandidatePlan { .. }
+    };
+    let substitute: bool8 = plan.kind == |conversion|::PLAN_SUBSTITUTE_ONE || plan.kind == |conversion|::PLAN_SUBSTITUTE_TWO;
+    let primary: ConversionStep = match substitute && plan.primary_fact < count {
+        true -> try_equality(storage, context, goal, plan.primary_fact),
+        false -> ConversionStep { .. }
+    };
+    transition {
+        !context.ready -> ConversionStep { .. },
+        condition != 0u32 -> ConversionStep { source: condition, .. },
+        primary.source != 0u32 -> primary,
+        plan.kind == |conversion|::PLAN_SUBSTITUTE_TWO && plan.secondary_fact < count -> try_equality(storage, context, goal, plan.secondary_fact),
+        _ -> ConversionStep { .. }
+    }
+}

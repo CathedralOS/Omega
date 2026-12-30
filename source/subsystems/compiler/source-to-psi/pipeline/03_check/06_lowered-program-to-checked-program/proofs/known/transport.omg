@@ -1,0 +1,502 @@
+// Postorder substitution follows only definitions reachable from the query.
+// Every visited node belongs to one generation. Repeated operands reuse the
+// first result, and an unfinished operand closes a cycle and rejects the walk.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use children.omg;
+use facts.omg;
+use terms.omg;
+use normalization.omg as norm;
+use rebuild.omg;
+use value_rows.omg;
+
+public data Selection [copy] {
+    arrivals: bool8;
+    inspect: bool8;
+    blocked: u32;
+}
+
+public data Denotation [copy] {
+    handle: u32;
+    cycle: bool8;
+    matched: bool8;
+}
+
+const MORE: u8 = 1u8;
+const CYCLE: u8 = 2u8;
+const INVALID: u8 = 3u8;
+
+machine definition_handle(
+    context: @|facts|::Known,
+    handle: u32,
+    arrivals: bool8
+) -> u32 {
+    let definition: |facts|::Definition = |facts|::definition(context, handle);
+    transition definition.equation == 0u32 && arrivals {
+        true -> definition.arrival,
+        false -> definition.equation
+    }
+}
+
+public machine rhs(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    subject: u32,
+    equation: u32
+) -> u32 {
+    let fact: |facts|::Fact = |facts|::at(context, equation);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact.proposition);
+    transition entry.found && entry.node.kind == |arena|::PROP_NODE_EQUAL && entry.node.a == subject {
+        true -> entry.node.b,
+        false -> 0u32
+    }
+}
+
+machine ordinal(
+    context: @|facts|::Known,
+    subject: u32
+) -> u64 {
+    let selected: |facts|::Definition = |facts|::definition(context, subject);
+    transition selected.equation != 0u32 {
+        true -> selected.ordinal as u64,
+        false -> context.equations.length +| (selected.arrival_ordinal as u64)
+    }
+}
+
+machine enter(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    term: |facts|::Term,
+    policy: Selection
+) -> u8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = term.handle as u64;
+    let valid: bool8 = match {
+        term.domain == |facts|::PROPOSITION -> slot <= storage.props.prop_nodes.length,
+        term.domain == |facts|::SCALAR -> slot <= storage.scalars.scalar_nodes.length,
+        term.domain == |facts|::MATH -> slot <= storage.maths.math_nodes.length,
+        term.domain == |facts|::IDENTITY_OPERAND -> slot <= storage.cold.identity_operands.length,
+        _ -> false
+    };
+    let mapped: |facts|::Mapping = |norm|::lookup(@$scratch, term.domain, term.handle);
+    let subject: bool8 = match term.domain == |facts|::SCALAR {
+        false -> false,
+        true -> {
+            let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term.handle);
+            entry.found && (entry.node.kind == |kinds|::SCALAR_KIND_VALUE || entry.node.kind == |kinds|::SCALAR_KIND_APPLICATION)
+        }
+    };
+    let equation: u32 = match subject {
+        true -> definition_handle(context, term.handle, policy.arrivals),
+        false -> 0u32
+    };
+    let outcome: u8 = match {
+        !valid || term.handle == 0u32 -> INVALID,
+        subject && term.handle == policy.blocked -> CYCLE,
+        mapped.epoch == scratch.epoch && mapped.result == 0u32 -> CYCLE,
+        mapped.epoch == scratch.epoch -> MORE,
+        !|norm|::mark(scratch, term, 0u32) -> INVALID,
+        subject && !|db|::push_in_place::<|facts|::Term>(@mutable scratch.changed, term) -> INVALID,
+        equation != 0u32 && !policy.inspect && !|db|::push_in_place::<u64>(@mutable scratch.values, ordinal(context, term.handle)) -> INVALID,
+        _ -> {
+            let visit: |facts|::Visit = |facts|::Visit { term: term, child: 0u32, equation: equation };
+            match |db|::push_in_place::<|facts|::Visit>(@mutable scratch.visits, visit) {
+                true -> MORE,
+                false -> INVALID
+            }
+        }
+    };
+    outcome
+}
+
+machine next_child(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    visit: |facts|::Visit
+) -> |children|::Edge
+    reaches |vm|::OsPageMemory
+{
+    let term: |facts|::Term = visit.term;
+    let outcome: |children|::Edge = match {
+        visit.equation != 0u32 && visit.child == 0u32 ->
+            |children|::Edge {
+                status: |children|::CHILD,
+                term: |facts|::Term {
+                    domain: |facts|::SCALAR,
+                    handle: rhs(@$storage, context, term.handle, visit.equation)
+                }
+            },
+        visit.equation != 0u32 -> |children|::Edge { status: |children|::END, .. },
+        term.domain == |facts|::MATH && visit.child == 0u32 -> {
+            let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(@$storage, term.handle);
+            match entry.found && entry.node.kind == |kinds|::MATH_KIND_VALUE {
+                true ->
+                    |children|::Edge {
+                        status: |children|::CHILD,
+                        term: |facts|::Term {
+                            domain: |facts|::SCALAR,
+                            handle: |rebuild|::math_value_scalar(storage, entry.node)
+                        }
+                    },
+                false -> |children|::child(@$storage, term, visit.child)
+            }
+        },
+        _ -> |children|::child(@$storage, term, visit.child)
+    };
+    outcome
+}
+
+machine complete(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    visit: |facts|::Visit,
+    inspect: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let term: |facts|::Term = visit.term;
+    let result_handle: u32 = match {
+        inspect -> term.handle,
+        visit.equation != 0u32 -> |norm|::mapped(@$scratch, |facts|::SCALAR, rhs(@$storage, context, term.handle, visit.equation)),
+        term.domain == |facts|::SCALAR -> |rebuild|::scalar(storage, scratch, term.handle),
+        term.domain == |facts|::MATH -> |rebuild|::math(storage, scratch, term.handle),
+        term.domain == |facts|::IDENTITY_OPERAND -> |rebuild|::identity_operand(storage, scratch, term.handle),
+        term.domain == |facts|::PROPOSITION -> |rebuild|::proposition(storage, scratch, term.handle),
+        _ -> 0u32
+    };
+    let mark: u64 = scratch.visits.length -| 1u64;
+    |db|::truncate::<|facts|::Visit>(@mutable scratch.visits, mark);
+    result_handle != 0u32 && |norm|::mark(scratch, term, result_handle)
+}
+
+machine step(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    policy: Selection
+) -> u8
+    reaches |vm|::OsPageMemory
+{
+    let stack: @mutable [|facts|::Visit] = |db|::as_mut_slice::<|facts|::Visit>(@mutable scratch.visits);
+    let current: |facts|::Visit = match stack.length > 0u64 {
+        false -> |facts|::Visit { .. },
+        true -> {
+            let visit: |facts|::Visit = stack[stack.length - 1u64];
+            stack[stack.length - 1u64].child = visit.child +| 1u32;
+            visit
+        }
+    };
+    let edge: |children|::Edge = next_child(storage, context, current);
+    let outcome: u8 = match edge.status {
+        |children|::END ->
+            match complete(storage, context, scratch, current, policy.inspect) {
+                true -> MORE,
+                false -> INVALID
+            },
+        |children|::CHILD -> enter(@$storage, context, scratch, edge.term, policy),
+        |children|::STATIC_STEP -> MORE,
+        _ -> INVALID
+    };
+    outcome
+}
+
+machine walk(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    policy: Selection,
+    remaining: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let empty: bool8 = scratch.visits.length == 0u64;
+    let status: u8 = match !empty && remaining > 0u64 {
+        true -> step(storage, context, scratch, policy),
+        false -> INVALID
+    };
+    transition {
+        empty -> MORE,
+        remaining == 0u64 || status != MORE -> status,
+        _ -> walk(storage, context, scratch, policy, remaining - 1u64)
+    }
+}
+
+machine gather(
+    context: @|facts|::Known,
+    positions: @[u64],
+    position: u64,
+    selected: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    requires position <= positions.length
+    reaches |vm|::OsPageMemory
+    terminates by positions.length - position
+{
+    let ordinal: u64 = match position < positions.length {
+        true -> positions[position],
+        false -> 0u64
+    };
+    let equation: u32 = match {
+        ordinal == 0u64 -> 0u32,
+        ordinal <= context.equations.length -> |facts|::get(@context.equations, ordinal - 1u64),
+        _ -> |facts|::get(@context.arrivals, ordinal - context.equations.length - 1u64)
+    };
+    let copied: bool8 = equation != 0u32 && |db|::push_in_place::<u32>(selected, equation);
+    transition {
+        position == positions.length -> true,
+        !copied -> false,
+        _ -> gather(context, positions, position + 1u64, selected)
+    }
+}
+
+machine holds_bound(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    fact: u32,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let row: |facts|::Fact = |facts|::at(context, fact);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, row.proposition);
+    entry.found && entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL && entry.node.a == left && entry.node.b == right
+}
+
+machine seed_landings(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    landings: @[|facts|::Landing],
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let landing: |facts|::Landing = match remaining > 0u64 && remaining <= landings.length {
+        true -> landings[remaining - 1u64],
+        false -> |facts|::Landing { .. }
+    };
+    let subject: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, landing.subject);
+    let value: |terms|::Literal = |terms|::literal(storage, landing.literal);
+    let term: |facts|::Term = |facts|::Term { domain: |facts|::SCALAR, handle: landing.subject };
+    let valid: bool8 = subject.found && subject.node.kind == |kinds|::SCALAR_KIND_VALUE && value.valid && |terms|::same(
+        |terms|::carrier(storage, landing.subject),
+        |terms|::carrier(storage, landing.literal)
+    ) && holds_bound(storage, context, landing.lower, landing.literal, landing.subject) && holds_bound(
+        storage,
+        context,
+        landing.upper,
+        landing.subject,
+        landing.literal
+    ) && |norm|::mark(scratch, term, landing.literal);
+    transition {
+        remaining == 0u64 -> true,
+        !valid -> false,
+        _ -> seed_landings(storage, context, scratch, landings, remaining - 1u64)
+    }
+}
+
+public machine denotation(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    root: |facts|::Term,
+    policy: Selection
+) -> Denotation
+    reaches |vm|::OsPageMemory
+{
+    let none: [|facts|::Landing; 0] = [];
+    denote_with_bounds(storage, context, scratch, root, policy, @none[..])
+}
+
+// Seed this query's epoch only. Rebuilding a goal neither changes a
+// definition nor publishes an additional assumption to a sibling branch.
+public machine denote_with_bounds(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    root: |facts|::Term,
+    policy: Selection,
+    landings: @[|facts|::Landing]
+) -> Denotation
+    reaches |vm|::OsPageMemory
+{
+    |norm|::begin_query(scratch);
+    |db|::clear::<u64>(@mutable scratch.values);
+    let remaining: u64 = |children|::walk_steps(@$storage);
+    let seeded: bool8 = landings.length == 0u64 || (context.ready && !policy.inspect && seed_landings(@$storage, context, scratch, landings, landings.length));
+    let entered: u8 = match seeded {
+        true -> enter(@$storage, context, scratch, root, policy),
+        false -> INVALID
+    };
+    let status: u8 = match entered == MORE {
+        true -> walk(storage, context, scratch, policy, remaining),
+        false -> entered
+    };
+    |value_rows|::sort_equations(|db|::as_mut_slice::<u64>(@mutable scratch.values));
+    let complete_inputs: bool8 = status == MORE && gather(context, |db|::as_slice::<u64>(@scratch.values), 0u64, @mutable scratch.selected);
+    let outcome: Denotation = match complete_inputs {
+        false -> Denotation { cycle: status == CYCLE, .. },
+        true ->
+            Denotation {
+                handle: |norm|::mapped(@$scratch, root.domain, root.handle),
+                cycle: false,
+                matched: scratch.selected.length != 0u64 || landings.length != 0u64
+            }
+    };
+    outcome
+}
+
+public machine transported_goal(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    proposition: u32,
+    arrivals: bool8
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let root: |facts|::Term = |facts|::Term { domain: |facts|::PROPOSITION, handle: proposition };
+    denotation(storage, context, scratch, root, Selection { arrivals: arrivals,.. }).handle
+}
+
+public machine check_definition(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    subject: u32,
+    definition: u32,
+    arrivals: bool8
+) -> Denotation
+    reaches |vm|::OsPageMemory
+{
+    let root: |facts|::Term = |facts|::Term { domain: |facts|::SCALAR, handle: definition };
+    denotation(storage, context, scratch, root, Selection { arrivals: arrivals, inspect: true, blocked: subject })
+}
+
+// Changes enqueue only predicates which read that still-undefined value.
+// A separate head per premise handles implication elimination. Links for
+// either kind keep their previous head so a child can rewind in O(changes).
+public machine enqueue(
+    scratch: @mutable |facts|::KnownScratch,
+    handle: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = handle as u64;
+    let grown: bool8 = slot != 0u64 && |db|::ensure_len_zeroed_in_place::<bool8>(@mutable scratch.queued, slot);
+    let flags: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable scratch.queued);
+    let outcome: bool8 = match {
+        !grown || slot == 0u64 || slot > flags.length -> false,
+        flags[slot - 1u64] -> true,
+        |db|::push_in_place::<u32>(@mutable scratch.pending, handle) -> {
+            flags[slot - 1u64] = true;
+            true
+        },
+        _ -> false
+    };
+    outcome
+}
+
+public machine take_next(
+    scratch: @mutable |facts|::KnownScratch,
+    position: u64
+) -> u32 {
+    let handle: u32 = |facts|::get(@scratch.pending, position);
+    let slot: u64 = handle as u64;
+    let flags: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable scratch.queued);
+    let outcome: u32 = match slot != 0u64 && slot <= flags.length && flags[slot - 1u64] {
+        true -> {
+            flags[slot - 1u64] = false;
+            handle
+        },
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine watch(
+    heads: @mutable |db|::DynamicBuffer<u32>,
+    users: @mutable |db|::DynamicBuffer<|facts|::UserLink>,
+    key: u32,
+    fact: u32,
+    implication: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = key as u64;
+    let next: u32 = |facts|::get(@$heads, slot);
+    let link: |facts|::UserLink = |facts|::UserLink { next: next, fact: fact, key: key, implication: implication };
+    let count: u64 = users.length;
+    let outcome: bool8 = match key > 0u32 && fact > 0u32 && count < 4294967295u64 && |db|::ensure_len_zeroed_in_place::<u32>(heads, slot + 1u64)
+            && |db|::push_in_place::<|facts|::UserLink>(users, link) {
+        true -> |facts|::set(heads, slot, (count + 1u64) as u32),
+        false -> false
+    };
+    outcome
+}
+
+machine wake_links(
+    scratch: @mutable |facts|::KnownScratch,
+    link: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by link
+{
+    let users: @[|facts|::UserLink] = |db|::as_slice::<|facts|::UserLink>(@scratch.users);
+    let slot: u64 = link as u64;
+    let entry: |facts|::UserLink = match slot != 0u64 && slot <= users.length {
+        true -> users[slot - 1u64],
+        false -> |facts|::UserLink { .. }
+    };
+    let scheduled: bool8 = entry.fact != 0u32 && enqueue(scratch, entry.fact);
+    transition {
+        link == 0u32 -> true,
+        !scheduled || entry.next >= link -> false,
+        _ -> wake_links(scratch, entry.next)
+    }
+}
+
+public machine wake(
+    scratch: @mutable |facts|::KnownScratch,
+    key: u32,
+    implication: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = key as u64;
+    let link: u32 = match implication {
+        true -> |facts|::get(@scratch.marks, slot),
+        false -> |facts|::get(@scratch.heads, slot)
+    };
+    wake_links(scratch, link)
+}
+
+public machine record_users(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    fact: u32,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let visited: @[|facts|::Term] = |db|::as_slice::<|facts|::Term>(@scratch.changed);
+    let subject: u32 = match remaining > 0u64 && remaining <= visited.length {
+        true -> visited[remaining - 1u64].handle,
+        false -> 0u32
+    };
+    let defined: bool8 = |facts|::definition(@$context, subject).equation != 0u32;
+    let tracked: bool8 = subject != 0u32 && (context.ready || |value_rows|::collect_member(storage, @mutable context.members, subject)) && (defined
+        || watch(@mutable scratch.heads, @mutable scratch.users, subject, fact, false));
+    transition {
+        remaining == 0u64 -> true,
+        !tracked -> false,
+        _ -> record_users(storage, context, scratch, fact, remaining - 1u64)
+    }
+}
