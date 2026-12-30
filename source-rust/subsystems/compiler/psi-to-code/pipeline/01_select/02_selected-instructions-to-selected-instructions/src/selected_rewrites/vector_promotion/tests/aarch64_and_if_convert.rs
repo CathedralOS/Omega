@@ -15,6 +15,37 @@ use semantic_vocabulary::{ObligationId, OperationId};
 use super::super::fixtures::*;
 use super::*;
 
+fn compare_cleanup(fixture: &TestFixture, input: &SelectedFunction) -> SelectedFunction {
+    let environment = &fixture.environment;
+    let keys = &fixture.keys;
+    let packed = PackedRegKeys::from_keys(keys, environment).unwrap();
+    let run = |repeat_cleanup| {
+        let mut function = input.clone();
+        let mut slab = selected_instructions::SelSlab::default();
+        slab.fill(&function);
+        let mut scratch = block_promotion::PromoteScratch::default();
+        scratch.repeat_cleanup = repeat_cleanup;
+        let outcome = promote_function(
+            &mut function,
+            environment,
+            keys,
+            &packed,
+            fixture.row(packed.add_reg).operands[2].class,
+            fixture.gpr_class,
+            PromotionMode::Explicit(&mut None, None),
+            None,
+            None,
+            &mut scratch,
+            &mut slab,
+        )
+        .unwrap();
+        (function, outcome)
+    };
+    let actual = run(false);
+    assert_eq!(actual, run(true));
+    actual.0
+}
+
 struct TestFixture(SelectedIrFixture);
 
 impl Deref for TestFixture {
@@ -1113,6 +1144,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
         ],
     );
 
+    compare_cleanup(&fixture, &function);
     let check_selects = |candidate: &SelectedFunction, expected: &[(u32, u32)]| {
         assert!(candidate.blocks.iter().all(|block| matches!(
             block.terminator,
@@ -1327,6 +1359,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
         ),
     ];
     for (label, impure_instruction) in cases {
+        let effect = impure_instruction.kind;
         let needs_copy = matches!(
             impure_instruction.kind,
             Kind::Store { .. } | Kind::CallUnit { .. }
@@ -1372,6 +1405,18 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
             ],
         );
 
+        let cleaned = compare_cleanup(&fixture, &function);
+        assert!(
+            cleaned
+                .instructions_and_terminators()
+                .any(|row| row.kind == effect),
+            "cleanup must preserve the live {label} in its conditional arm"
+        );
+        assert!(cleaned.blocks.iter().any(|block| matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+        )));
         let changed = fixture.if_convert(&mut function);
         assert!(
             !changed,
@@ -3974,6 +4019,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
         // shares the remapped Operation(7) owner. Folding must prune the dead block AND its
         // orphaned outgoing_arguments slot so frame layout does not reject !contains_call.
         let mut dead_in_branch = build_case(false);
+        compare_cleanup(&fixture, &dead_in_branch);
         assert!(
             fixture.fold_constant_branches(&mut dead_in_branch),
             "{target:?}: constant branch must fold"
@@ -4090,6 +4136,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             vec![fixture.load64_local(6, slot_a, 0, 4)],
             4,
         );
+        compare_cleanup(&fixture, &cset_function);
         assert!(
             fixture.run_if_convert_and_cleanup(&mut cset_function),
             "{target:?}: 0/1 local-slot diamond must if-convert"
@@ -4274,6 +4321,17 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             vec![fixture.store64_local(4, slot_a, 0, 1, 4)],
             Vec::new(),
             0,
+        );
+        // The slot is never read. DCE may retire the proved arithmetic
+        // with the dead store but must transfer its obligation exactly once.
+        let cleaned = compare_cleanup(&fixture, &trap_function);
+        assert_eq!(
+            cleaned
+                .instructions_and_terminators()
+                .flat_map(|row| row.provenance.obligations_slice())
+                .copied()
+                .collect::<Vec<_>>(),
+            [obligation]
         );
         assert!(
             !fixture.if_convert(&mut trap_function),
@@ -7418,4 +7476,46 @@ fn fuse_packed_reg_ops_fuses_aarch64_mls_4s_only_for_single_use_subtrahend_produ
             .iter()
             .all(|instruction| instruction.kind != Kind::PackedMulSubI32x4Reg)
     );
+}
+
+#[test]
+fn promotion_matches_with_one_and_sixteen_workers_across_scratch_sizes() {
+    for fixture in [TestFixture::linux_x64(), TestFixture::linux_arm64()] {
+        let functions: Vec<_> = (1..=64)
+            .map(|machine| {
+                let depth = 1 + (machine % 7) as u32;
+                let mut registers = fixture.u64_registers(&[(0, entry_origin(0, 1))]);
+                let mut body = Vec::new();
+                for step in 0..depth {
+                    let source = step * 2;
+                    let literal = source + 1;
+                    let destination = source + 2;
+                    registers.extend(fixture.u64_registers(&[
+                        (literal, scratch_origin(source, 0)),
+                        (destination, scratch_origin(literal, 2)),
+                    ]));
+                    body.push(fixture.full_materialize_u64(source, u128::from(machine), literal));
+                    body.push(fixture.full_add_i64(literal, source, literal, destination));
+                }
+                fixture.single_block_for_machine(
+                    machine,
+                    registers,
+                    body,
+                    fixture.full_return_scalar(depth * 2, depth * 2, 1),
+                )
+            })
+            .collect();
+        let run = |workers| {
+            let mut batch = functions.clone();
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    promote_and_simplify(&mut batch, &fixture.environment).unwrap();
+                });
+            batch
+        };
+        let serial = run(1);
+        assert_ne!(serial, functions);
+        assert_eq!(serial, run(16));
+    }
 }

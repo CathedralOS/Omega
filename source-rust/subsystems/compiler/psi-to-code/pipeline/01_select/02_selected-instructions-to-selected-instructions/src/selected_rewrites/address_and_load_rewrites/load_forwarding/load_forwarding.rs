@@ -16,7 +16,8 @@ mod frame;
 mod synthesis;
 pub(crate) use synthesis::MAX_PREFIX;
 mod index;
-pub(crate) use index::ForwardingIndex;
+pub(crate) use admission::ForwardingScratch;
+use index::ForwardingIndex;
 mod work;
 use work::ForwardingWork;
 
@@ -27,7 +28,7 @@ pub(crate) fn forward_selected_stored_load(
     position: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
-    index: &mut Option<std::sync::Arc<ForwardingIndex>>,
+    index: &mut Option<Box<ForwardingScratch>>,
 ) -> (
     Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError>,
     u64,

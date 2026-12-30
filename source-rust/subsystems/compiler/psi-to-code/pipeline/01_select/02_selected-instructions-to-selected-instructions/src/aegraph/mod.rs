@@ -197,19 +197,29 @@ pub(crate) fn optimize_function_aegraph_with_model(
     model: &TargetCostModel,
     machine: &selected_instruction_analyses::FunctionMachineContext,
 ) -> bool {
-    AeGraphBodyScratch::default().optimize_function(
-        function,
-        AeGraphTarget {
-            environment,
-            keys,
-            gpr64_class,
-            proved_value_ranges,
-            model,
-            machine,
-            known_has_candidate: false,
-            emit_rows: None,
-        },
-    )
+    let target = AeGraphTarget {
+        environment,
+        keys,
+        gpr64_class,
+        proved_value_ranges,
+        model,
+        machine,
+        known_has_candidate: false,
+        emit_rows: None,
+    };
+    // Run the full region optimizer as a differential oracle for the scalar,
+    // SIMD, range, lookback and barrier fixtures using this test entry point.
+    #[cfg(not(feature = "dag-bytes"))]
+    let mut reference = function.clone();
+    let changed = AeGraphBodyScratch::default().optimize_function(function, target);
+    #[cfg(not(feature = "dag-bytes"))]
+    {
+        let mut full = AeGraphBodyScratch::default();
+        full.force_regions = true;
+        assert_eq!(changed, full.optimize_function(&mut reference, target));
+        assert_eq!(*function, reference);
+    }
+    changed
 }
 
 impl AeGraphBodyScratch {

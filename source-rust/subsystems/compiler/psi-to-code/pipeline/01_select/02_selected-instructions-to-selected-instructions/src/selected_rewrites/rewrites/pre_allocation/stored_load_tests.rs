@@ -56,7 +56,7 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
         access(store, SelectedMemoryAccessRole::WritePlace),
         access(load, SelectedMemoryAccessRole::ReadPlace),
     ];
-    let attempt = |function: &SelectedFunction, others: u64, steps| {
+    let attempt_at = |function: &SelectedFunction, others: u64, steps, block_index, position| {
         let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
         plan.target = env.target();
         plan.entry = function.machine;
@@ -76,8 +76,8 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
             SelectedProgramRef::new(&program),
             CandidateSite {
                 function_index: 0,
-                block_index: 0,
-                position: CandidatePosition::Body(1),
+                block_index,
+                position: CandidatePosition::Body(position),
             },
             &mut PreAllocationAdmissionContext::new(
                 &env,
@@ -85,6 +85,24 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
             ),
         )
     };
+    let attempt =
+        |function: &SelectedFunction, others, steps| attempt_at(function, others, steps, 0, 1);
+    let mut successor = function.clone();
+    let read = successor.blocks[0].instructions.pop().unwrap();
+    successor.blocks[1].instructions = vec![read];
+    let CandidateAttempt::Applied { transformation, .. } =
+        attempt_at(&successor, 0, 64_000_000, 1, 0).unwrap()
+    else {
+        panic!("expected forwarding across the jump");
+    };
+    let copy = &transformation.transformed().functions[0].blocks[1].instructions[0];
+    assert_eq!(copy.kind, SelectedInstructionKind::CopyI64);
+    assert_eq!(copy.operands[0].virtual_register, input);
+    successor.memory_accesses[0].role = SelectedMemoryAccessRole::WriteBacking;
+    assert!(matches!(
+        attempt_at(&successor, 0, 64_000_000, 1, 0).unwrap(),
+        CandidateAttempt::Clean { declined: 1, .. }
+    ));
     let applied = |function: &SelectedFunction, others, steps| {
         let CandidateAttempt::Applied {
             transformation,

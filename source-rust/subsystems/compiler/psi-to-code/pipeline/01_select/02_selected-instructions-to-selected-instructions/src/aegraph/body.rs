@@ -93,6 +93,8 @@ fn trim_vec_to_l2<T>(buffer: &mut Vec<T>) {
 
 #[derive(Default)]
 pub(crate) struct AeGraphBodyScratch {
+    #[cfg(all(test, not(feature = "dag-bytes")))]
+    pub(super) force_regions: bool,
     region_scratch: Option<RegionScratch>,
     live_implicit: LiveImplicitUnits,
     def_count: Vec<u32>,
@@ -194,17 +196,75 @@ fn is_lookback_separator_inst(instruction: &SelectedInstruction) -> bool {
         && instruction.provenance.edges_slice().is_empty()
 }
 
-/// Fast pre-initialization gate that skips allocating/clearing all 15 per-vreg
-/// scratch tables and running interval propagation when no block has a bitwise
-/// root, a `>= 2`-node pure region (consecutive or lookback-reachable), or a
-/// potentially reducible single-instruction pure region.
+/// Prove independence before building range and use tables. Only plain
+/// scalar entry operands can bypass propagation. A repeated input (including
+/// commuted CSE), a producer dependency, or a mask collision keeps the run.
+/// Distinct literals are compared by bits, irrespective of signed spelling.
 #[cfg(not(feature = "dag-bytes"))]
-fn has_actionable_aegraph_region(
+#[derive(Default)]
+struct IndependentRoots {
+    inputs: u64,
+    literals: u64,
+}
+
+#[cfg(not(feature = "dag-bytes"))]
+impl IndependentRoots {
+    fn record(
+        &mut self,
+        function: &SelectedFunction,
+        inst: &SelectedInstruction,
+        architecture: Architecture,
+        has_ranges: bool,
+    ) -> bool {
+        use SelectedInstructionKind as Kind;
+        if let Kind::MaterializeI64 { value } = inst.kind {
+            let Some(bits) = integer_value_to_u64(value) else {
+                return false;
+            };
+            if inst.operands.len() != 1 || (architecture == Architecture::X86_64 && bits == 0) {
+                return false;
+            }
+            let bit = 1u64 << (bits.wrapping_mul(0x9e3779b97f4a7c15) >> 58);
+            let distinct = self.literals & bit == 0;
+            self.literals |= bit;
+            return distinct;
+        }
+        if has_ranges
+            || !matches!(
+                inst.kind,
+                Kind::BitwiseNotI64
+                    | Kind::WrappingAddI64
+                    | Kind::WrappingSubtractI64
+                    | Kind::BitwiseAndI64
+                    | Kind::BitwiseOrI64
+                    | Kind::BitwiseXorI64
+            )
+        {
+            return false;
+        }
+        for input in inst.vreg_uses() {
+            let bit = 1u64 << (input.0 % 64);
+            if self.inputs & bit != 0 || !function.virtual_register(input).is_some_and(|register|
+                matches!(register.origin, VirtualRegisterOrigin::EntryParameter { .. })
+                && matches!(register.scalar_type, semantic_vocabulary::ScalarType::Integer(integer) if integer.bits() == Some(64))) {
+                return false;
+            }
+            self.inputs |= bit;
+        }
+        true
+    }
+}
+
+/// Dead roots are actionable even without algebraic simplification. Require
+/// a witnessed later use for every independent result before skipping it.
+#[cfg(not(feature = "dag-bytes"))]
+pub(super) fn has_actionable_aegraph_region(
     function: &SelectedFunction,
     architecture: Architecture,
     machine: &selected_instruction_analyses::FunctionMachineContext,
     model: &TargetCostModel,
     emit_rows: &EmitRows<'_>,
+    has_ranges: bool,
 ) -> bool {
     use super::dp_extract::bitwise;
 
@@ -234,12 +294,11 @@ fn has_actionable_aegraph_region(
             }
         }
 
-        let mut run_len = 0usize;
+        let mut roots = IndependentRoots::default();
         let mut prev_lookback_def: Option<VirtualRegisterId> = None;
         for (inst_index, inst) in block.instructions.iter().enumerate() {
             if is_syntactically_pure_aegraph_inst(inst, available_features, emit_rows) {
-                run_len += 1;
-                if run_len >= 2 {
+                if !roots.record(function, inst, architecture, has_ranges) {
                     return true;
                 }
                 if check_lookback
@@ -248,51 +307,44 @@ fn has_actionable_aegraph_region(
                 {
                     return true;
                 }
-                // A standalone 0-input non-zero `MaterializeI64` whose result is
-                // read later in the same block is guaranteed irreducible by
-                // `is_irreducible_single_inst` regardless of constants or ranges.
-                let provably_irreducible_single =
-                    if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
-                        && inst.operands.len() == 1
-                        && !(architecture == Architecture::X86_64
-                            && integer_value_to_u64(value) == Some(0))
-                    {
-                        let dest = inst.operands[0].virtual_register;
-                        let used_in_body =
-                            block.instructions[inst_index + 1..].iter().any(|later| {
-                                later
-                                    .operands
-                                    .iter()
-                                    .any(|op| op.access.reads() && op.virtual_register == dest)
-                            });
-                        let used_in_term = !used_in_body
-                            && (terminator_instruction(&block.terminator)
+                let Some(destination) = inst.operands.last() else {
+                    return true;
+                };
+                let dest = destination.virtual_register;
+                let used_in_body =
+                    block.instructions[inst_index + 1..]
+                        .iter()
+                        .take(16)
+                        .any(|later| {
+                            later
                                 .operands
                                 .iter()
                                 .any(|op| op.access.reads() && op.virtual_register == dest)
-                                || terminator_successors(&block.terminator).into_iter().any(
-                                    |succ| {
-                                        let mut found = false;
-                                        successor_registers(succ, |role, reg| {
-                                            if reg == dest
-                                                && matches!(
-                                                    role,
-                                                    EdgeRegister::Argument
-                                                        | EdgeRegister::Case
-                                                        | EdgeRegister::Structural
-                                                )
-                                            {
-                                                found = true;
-                                            }
-                                        });
-                                        found
-                                    },
-                                ));
-                        used_in_body || used_in_term
-                    } else {
-                        false
-                    };
-                if !provably_irreducible_single {
+                        });
+                let used_in_term = !used_in_body
+                    && (terminator_instruction(&block.terminator)
+                        .operands
+                        .iter()
+                        .any(|op| op.access.reads() && op.virtual_register == dest)
+                        || terminator_successors(&block.terminator)
+                            .into_iter()
+                            .any(|succ| {
+                                let mut found = false;
+                                successor_registers(succ, |role, reg| {
+                                    if reg == dest
+                                        && matches!(
+                                            role,
+                                            EdgeRegister::Argument
+                                                | EdgeRegister::Case
+                                                | EdgeRegister::Structural
+                                        )
+                                    {
+                                        found = true;
+                                    }
+                                });
+                                found
+                            }));
+                if !used_in_body && !used_in_term {
                     return true;
                 }
                 prev_lookback_def = if check_lookback && is_lookback_tail_producer_kind(inst) {
@@ -301,7 +353,7 @@ fn has_actionable_aegraph_region(
                     None
                 };
             } else {
-                run_len = 0;
+                roots = IndependentRoots::default();
                 if check_lookback && !is_lookback_separator_inst(inst) {
                     prev_lookback_def = None;
                 }
@@ -359,6 +411,29 @@ impl AeGraphBodyScratch {
             }
         };
 
+        #[cfg(not(feature = "dag-bytes"))]
+        {
+            let _ = known_has_candidate;
+            #[cfg(test)]
+            let force_regions = body_scratch.force_regions;
+            #[cfg(not(test))]
+            let force_regions = false;
+            if !force_regions
+                && !has_actionable_aegraph_region(
+                    function,
+                    architecture,
+                    machine,
+                    model,
+                    emit_rows,
+                    proved_value_ranges.is_some(),
+                )
+            {
+                return false;
+            }
+        }
+        #[cfg(feature = "dag-bytes")]
+        let _ = known_has_candidate;
+
         let vreg_cap = function
             .virtual_registers
             .iter()
@@ -370,26 +445,18 @@ impl AeGraphBodyScratch {
             byte_sites::bypass(architecture, function, 'n');
             return false;
         }
-        #[cfg(not(feature = "dag-bytes"))]
-        {
-            let _ = known_has_candidate;
-            if !has_actionable_aegraph_region(function, architecture, machine, model, emit_rows) {
-                return false;
-            }
-        }
-        #[cfg(feature = "dag-bytes")]
-        let _ = known_has_candidate;
-
         // Dense per-vreg tables (zero HashMap/BTreeMap), reused via L2-trimmed scratch.
         let def_count = &mut body_scratch.def_count;
         def_count.clear();
         def_count.resize(vreg_cap, 0u32);
         let banks = &mut body_scratch.banks;
+        // Both columns are overwritten for every dense register. Initialize
+        // only holes if a pre-compaction function has sparse register IDs.
         banks.clear();
-        banks.resize(vreg_cap, None);
+        banks.reserve(vreg_cap);
         let is_vec128 = &mut body_scratch.is_vec128;
         is_vec128.clear();
-        is_vec128.resize(vreg_cap, false);
+        is_vec128.reserve(vreg_cap);
         let known_consts = &mut body_scratch.known_consts;
         known_consts.clear();
         known_consts.resize(vreg_cap, None);
@@ -397,10 +464,23 @@ impl AeGraphBodyScratch {
         entry_ranges.clear();
         entry_ranges.resize(vreg_cap, None);
 
+        let total_uses = &mut body_scratch.total_uses;
+        total_uses.clear();
+        total_uses.resize(vreg_cap, 0u32);
         for vr in &function.virtual_registers {
             let idx = vr.id.0 as usize;
-            banks[idx] = emit_rows.value_bank(vr);
-            is_vec128[idx] = banks[idx] == Some(RegFileClass::Vec128);
+            let bank = emit_rows.value_bank(vr);
+            if idx == banks.len() {
+                banks.push(bank);
+                is_vec128.push(bank == Some(RegFileClass::Vec128));
+            } else {
+                if idx >= banks.len() {
+                    banks.resize(idx + 1, None);
+                    is_vec128.resize(idx + 1, false);
+                }
+                banks[idx] = bank;
+                is_vec128[idx] = bank == Some(RegFileClass::Vec128);
+            }
             if vr.origin.is_entry_defined()
                 || vr.entry_fixed_view.is_some()
                 || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
@@ -422,12 +502,6 @@ impl AeGraphBodyScratch {
                     ranges.incoming(vr)
                 };
             }
-        }
-
-        let total_uses = &mut body_scratch.total_uses;
-        total_uses.clear();
-        total_uses.resize(vreg_cap, 0u32);
-        for vr in &function.virtual_registers {
             if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
                 let vr_idx = vr.id.0 as usize;
                 if vr_idx < vreg_cap {
