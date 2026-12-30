@@ -63,6 +63,58 @@
 (def e_load_local ((s Int) (slot Int)) Int
   (if (lt slot 32) (i_call s (- slot 64))
     (i_call (n_load_u32_a s (* slot 16)) 57)))
+
+; Delta patterns expand into chains of first/second on a lexical home.
+; Consume only adjacent, validated projection actions. There is no call,
+; allocation or branch target inside the chain, so rax can hold each pair
+; offset until the final tagged value reaches its home or the stack.
+(def n_next_primitive ((work Int)) Int
+  (if (p_length work)
+    (let action Int (p_head work)
+      (if (eq (first action) 1) (c_a (second action)) 0)) 0))
+
+(def n_local_tag ((s Int) (offset Int) (trap Int)) Int
+  (let tag Int (i_field (i_field (i_field (n_stack_check s) 3 12419913)
+                   4 (+ offset 8)) 1 0) ; cmp qword [r13+offset+8], 0
+    (i_address (i_field tag 2 trap) 1)))
+
+(def n_project_action ((s Int) (kind Int) (work Int) (functions Int) (parameters Int)) Int
+  (let ((offset Int (if (eq kind 17) 0 16))
+        (next Int (n_next_primitive work)))
+    (if (+ (eq next 17) (eq next 18))
+      (let ((tag Int (i_field (i_field (i_field s 4 125600585) 1 (+ offset 8)) 1 0))
+            (valid Int (i_address (i_field tag 2 33807) 1)) ; cmp [r15+rax+offset+8],0; je trap
+            (child Int (i_field (i_field valid 4 121932617) 1 offset))) ; mov rax,[r15+rax+offset]
+        (n_project_action child next (p_tail work) functions parameters))
+      (let ((value Int (i_field (i_field s 4 122456905) 1 offset)) ; mov rcx,[r15+rax+offset]
+            (tag Int (i_field (i_field value 4 122981193) 1 (+ offset 8)))) ; mov rdx,[r15+rax+offset+8]
+        (if (if (p_length work) (eq (first (p_head work)) 7) 0)
+          (let ((home Int (* 16 (s_slots s)))
+                (word Int (i_field (i_field tag 3 9275721) 4 home)) ; mov [r13+home],rcx
+                (bound Int (i_field (i_field word 3 9800009) 4 (+ home 8)))) ; mov [r13+home+8],rdx
+            (c_bound bound (p_tail work) functions parameters (second (p_head work))))
+          (let pushed Int (i_field (i_field (i_field tag 4 655133003) 5 35019589963) 4 281314121)
+            (c_loop pushed work functions parameters)))))))
+
+; Match dispatch often compares a local tag to a small literal and
+; immediately branches. Keep the scalar check and branch on flags directly.
+(def e_local_action ((s Int) (slot Int) (work Int) (functions Int) (parameters Int)) Int
+  (let ((kind Int (n_next_primitive work)) (offset Int (* slot 16)))
+    (if (+ (eq kind 17) (eq kind 18))
+      (let base Int (i_field (i_field (n_local_tag s offset 33807) 3 8751945) 4 offset)
+        (n_project_action base kind (p_tail work) functions parameters))
+      (if (if (+ (eq kind 12) (eq kind 13))
+            (let ((operand Int (second (p_head work))) (rest Int (p_tail work)))
+              (if (* (c_b operand) (n_fits_i32 (c_c operand)))
+                (if (p_length rest) (eq (first (p_head rest)) 3) 0) 0)) 0)
+        (let ((literal Int (c_c (second (p_head work))))
+              (branch Int (p_tail work))
+              (checked Int (n_local_tag s offset 34063))
+              (compare Int (i_field (i_field (i_field checked 3 12419401) 4 offset) 4 literal))
+              (jump Int (i_field compare 2 (if (eq kind 12) 34063 36111)))) ; jne / jge
+          (c_loop (i_address jump (c_a (second (p_head branch)))) (p_tail branch) functions parameters))
+        (c_loop (e_load_local s slot) work functions parameters)))))
+
 (def n_store_local_body ((s Int) (slot Int)) Int
   (let ((off Int (* slot 16))
         (st0 Int (i_field (i_field s 7 3530854243271497) 6 8965015161639))) ; sub r12,16; mov rcx,[r15+r12]; mov rdx,[r15+r12+8]
@@ -96,7 +148,7 @@
 ; The old first tag becomes -1 so shared children are copied only once.
 (def n_forward_cell ((s Int) (top Int) (cell Int) (source_end Int) (forward_tag Int)) Int
   (let ((p1 Int (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (s_mark s 44) 7 24436968265) 7 32651131917992777) 7 16687352475502877) 7 4641038581231750) 7 33212982225568585) 7 38642366701848841) 7 51939319920922396) 3 5)))
-    (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (n_promotion_room p1 top) 7 24570661705) 7 24169581385) 7 4293623039397697) 7 4801846720285712) 7 8809360432111364) 7 38642474998908944) 7 38642336158556310) 7 2259791796307740) 7 40122596636753919) 7 8032245973517744) 2 49935)))
+    (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field p1 7 24570661705) 7 24169581385) 7 4293623039397697) 7 4801846720285712) 7 8809360432111364) 7 38642474998908944) 7 38642336158556310) 7 2259791796307740) 7 40122596636753919) 7 8032245973517744) 2 49935)))
 
 ; Evacuate reachable pairs into the region starting at top. Each stack or
 ; copied child cell is visited once. Label 44 forwards shared references.
@@ -116,39 +168,90 @@
 (def n_old_middle () Int
   (+ (n_young_end) (* 32 (/ (- (e_pair_heap_end) (n_young_end)) 64))))
 
-; Once the nursery is empty every reachable pair is in the old region. If
-; that region occupies less than half the available space, its entire live
-; closure fits in the upper half. Copy it there, then back to the old base.
-; Keeping the old base fixed leaves the entire heap available to large live
-; sets. The next scan requires growth relative to the surviving population.
-(def n_collect_old_pairs ((s Int) (top Int) (source_end Int)) Int
-  (let ((next_scan Int 179) (limit Int 188)
-        (old_base Int (n_young_end)) (growth Int (* 8 (n_young_size)))
-        (mid Int (n_old_middle))
-        (floor Int (i_imm (s_mark s 65) limit (+ old_base growth)))
-        (small Int (i_jlt floor top limit 67))
-        (recent Int (i_jlt small top next_scan 67))
-        (room Int (i_jlt (i_imm recent limit mid) top limit 66))
-        (skip Int (i_ret (s_mark room 67)))
-        (old_end Int (i_mov (s_mark skip 66) source_end top))
-        (first_pass Int (i_call (i_imm old_end top mid) 64))
-        (copy_end Int (i_mov first_pass source_end top))
-        (second_pass Int (i_call (i_imm copy_end top old_base) 64))
-        (live Int (e_add (i_mov second_pass next_scan top) next_scan (- 0 old_base)))
-        (threshold Int (e_add (i_add live next_scan top) next_scan growth)))
-    (i_ret threshold)))
+; On entry rbp is the nursery end. r9 saves the old top, r11 the nursery
+; base. Scan [rsi,rdi) starting at the value stack, then pop pending pairs
+; from r8. Bit 0 of each first tag remains the actual child tag. Bit 1 marks
+; discovery and the remaining bits hold the next pending offset. Reading
+; both tags by bit 0 keeps arbitrary integer words out of the worklist.
+(def n_mark_live ((s Int)) Int
+  (let ((end Int (i_field (s_mark s 66) 7 24168532813)) ; mov r9,[r14+180*8]
+        (base Int (i_field (i_field end 2 47937) 4 (e_pair_heap_base)))
+        (empty Int (i_field base 3 12595525)) ; xor r8d,r8d
+        (roots Int (i_field (i_field empty 1 190) 4 (e_value_stack_base)))
+        (test Int (i_field (i_field roots 7 32930619288160588) 1 42)) ; mov rdi,r12; trace: cmp rsi,rdi; je pop
+        (tag Int (i_field (i_field test 7 32652232097068609) 1 28)) ; test byte [r15+rsi+8],1; jz next
+        (pair_at Int (i_field (i_field tag 7 21545244801928009) 2 2055)) ; rax = field; rcx = first tag
+        (seen Int (i_field pair_at 6 14787622306632)) ; cmp rcx,2; jae next
+        (link Int (i_field (i_field seen 7 38642344887356745) 6 211695868315468)) ; store r8+rcx+2 in tag; r8 = rax
+        (next Int (i_field link 6 230807528964936)) ; add rsi,16; jmp trace
+        (pop Int (i_field (i_field next 7 38645713961256269) 1 198)) ; test r8,r8; jz assign; mov rsi,r8
+        (tail Int (i_field (i_field pop 7 36953521584900941) 2 64736))) ; r8 = [r15+rsi+8] & -4
+    (i_field tail 6 205519025245512))) ; lea rdi,[rsi+32]; jmp trace
 
-(def n_minor_collection ((s Int)) Int (i_call (i_call s 64) 65))
+; Assign destinations in old-then-young order. Store each aligned offset
+; in the first tag with its original low bit. The second pass below copies
+; in exactly this order, so no destination overwrites an unread pair.
+(def n_old_then_young ((s Int) (visit Int)) Int
+  (let ((old Int (i_field (i_field s 7 21654371631335752) 2 53129)) ; rbx = rsi = rbp; rdi = r9
+        (young Int (i_field (i_call old visit) 6 263372912101708))) ; rsi = r11; rdi = rbp
+    (i_call young visit)))
+
+; Rewrite roots and both children of every marked pair while all original
+; headers are intact. Unmarked cells may contain arbitrary stale pointers.
+(def n_relocate_live ((s Int)) Int
+  (let ((roots Int (i_field (i_field s 1 190) 4 (e_value_stack_base)))
+        (more Int (i_field roots 5 49205885260)) ; cmp rsi,r12; je heap
+        (advance Int (i_field (i_call more 70) 6 264892389425992)) ; add rsi,16; jmp roots
+        (heap Int (i_field (i_field advance 7 32877842796546380) 1 32)) ; mov rsi,r11; fix: cmp rsi,r9; je slide
+        (live Int (i_field (i_field heap 7 32090381658915657) 1 18)) ; cmp [r15+rsi+8],2; jb skip
+        (right Int (i_field (i_call live 70) 4 281445192)) ; add rsi,16
+        (left Int (i_field (i_call right 70) 4 284066632))) ; sub rsi,16
+    (i_field left 6 241802913678152))) ; skip: add rsi,32; jmp fix
+
+(def n_slide_helpers ((s Int)) Int
+  (let ((tag Int (i_field (i_field (s_mark s 70) 7 32652232097068609) 1 17)) ; test byte [r15+rsi+8],1; jz done
+        (target Int (i_field (i_field tag 7 19293444988242761) 2 2055)) ; rax = first tag of referenced pair
+        (patch Int (i_field (i_field target 7 1276850305270600) 2 49975)) ; and rax,-32; store to field; done: ret
+        (layout Int (i_field (s_mark patch 71) 5 139401771336)) ; cmp rsi,rdi; je finish
+        (marked Int (i_field (i_field layout 7 36952422073797449) 4 259130105)) ; rcx = tag; cmp rcx,2; jb advance
+        (address Int (i_field (i_field marked 7 20786307185893763) 4 137841801)) ; tag = (rcx & 1) | rbx
+        (placed Int (i_field (i_field address 7 55876391199277896) 3 14412576)) ; add rbx,32; advance: add rsi,32; jmp layout
+        (move Int (i_field (s_mark (i_ret placed) 72) 5 1075704641864)) ; cmp rsi,rdi; je finish
+        (keep Int (i_field (i_field move 7 32090381658915657) 1 32)) ; cmp [r15+rsi+8],2; jb step
+        (restore Int (i_field keep 6 1134800700233)) ; and qword [r15+rsi+8],1
+        (load Int (i_field (i_field restore 7 4293829197827905) 4 272059408)) ; movups xmm0/xmm1 from r15+rsi
+        (store Int (i_field (i_field load 7 4293726118678337) 4 270486545))) ; movups xmm0/xmm1 to r15+rbx
+    (i_field (i_field store 7 55876391199277896) 3 13495072))) ; add rbx,32; step: add rsi,32; jmp move
+
+; Check the live limit before relocation. Allow one quarter of the live
+; size plus eight nurseries of growth before tracing the old graph again.
+(def n_collect_old_pairs ((s Int)) Int
+  (let ((assigned Int (n_old_then_young (n_mark_live s) 71))
+        (limit Int (i_field (i_field assigned 2 47176) 8 (n_collection_limit)))
+        (checked Int (i_address (i_field limit 5 580085037384) 3)) ; cmp rbx,rax; ja exhausted
+        (growth Int (i_field (i_field checked 7 20521462336620872) 3 190657)) ; rax = (rbx - rbp) >> 2
+        (threshold Int (i_field (i_field growth 4 59018568) 4 (* 8 (n_young_size))))
+        (saved Int (i_field (i_field threshold 7 24033790281) 7 24169580873)) ; save next scan and old top
+        (moved Int (n_old_then_young (n_relocate_live saved) 72)))
+    (n_slide_helpers (i_ret moved))))
+
+; The policy has made room for an entire nursery. Trace both generations
+; instead of promoting if old storage has reached the growth threshold.
+(def n_minor_collection ((s Int)) Int
+  (let ((due Int (i_jlt s 180 179 74))
+        (major Int (i_jmp (i_call due 66) 75))
+        (minor Int (i_call (s_mark major 74) 64)))
+    (s_mark minor 75)))
 
 ; The selected storage policy accounts for a full nursery and chooses
 ; when to trace the old region. Both use the same roots and forwarding.
 (def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
   (let ((walk Int (n_trace_pairs s top cell))
-        (compact Int (n_collect_old_pairs walk top young_end))
+        (compact Int (n_collect_old_pairs walk))
         (initialized Int (i_jnz (n_start_refill (i_imm (s_mark compact 48) young_end (n_young_end))) top 50))
         (initial_top Int (i_mov initialized top young_end))
         (marker Int (i_imm (s_mark initial_top 50) forward_tag -1))
-        (collected Int (n_evacuate_nursery marker top))
+        (collected Int (n_evacuate_nursery (i_mov marker 192 246) top))
         (reset Int (i_imm collected 248 (e_pair_heap_base))))
     (i_jmp reset 55)))
 
@@ -270,6 +373,17 @@
   (if (eq kind 20) s
     (n_primitive_helpers (n_primitive_helper (s_mark s (+ 20 kind)) kind) (+ kind 1))))
 
+; A reused frame above the last collection's stack top may hold stale
+; references. Register 192 is the end of the initialized stack prefix.
+; Clear new locals only when growing past it. The caller sets up r8 (end),
+; rbx (local bytes), and rcx (saved frame offset). Preserve rcx across stosq.
+(def n_init_locals ((s Int)) Int
+  (let ((test Int (i_field (i_field s 7 25778600781) 2 7798)) ; cmp r8,[r14+1536]; jbe ready
+        (extend Int (i_field test 7 25778620749)) ; mov [r14+1536],r8
+        (start Int (i_field (i_field extend 7 38642405540138315) 1 203)) ; lea rdi,[r15+r12+16]; save rcx
+        (count Int (i_field start 7 1101441290307912))) ; mov rcx,rbx; shr rcx,3
+    (i_field (i_field count 7 38646370356412465) 1 217))) ; xor eax,eax; rep stosq; restore rcx
+
 ; Labels 56..63 share literal push, local slot access, boolean branch test,
 ; tail-call frame transfer, function entry (with fused call-depth check), and return.
 (def n_frame_helpers ((s Int)) Int
@@ -284,7 +398,7 @@
         (h61 Int (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (s_mark h59 61) 7 54403835430734669) 7 11620611848406243) 7 38645734358993370) 7 32889937355944431) 7 39208644986489880) 7 4235908476309084) 7 36952421403756876) 7 71821529279303873) 7 12540269939690828) 5 840924350727))
         (p0 Int (i_address (i_field (i_field (s_mark h61 62) 7 275433195241289) 5 614431982080) 2)) ; inc r10; cmp r10,0x20000; jg 2
         (p1 Int (i_address (i_field (i_field (i_field (i_field p0 7 21666054009358668) 7 39773468027839113) 7 273234160262212) 5 614432505856) 2)) ; fp/stack check; jg 2
-        (h62 Int (i_field (i_field (i_field p1 7 19359424007932235) 7 21673573206722599) 7 55103714441505933))
+        (h62 Int (i_field (i_field (i_field (n_init_locals p1) 7 19359424007932235) 7 21673573206722599) 7 55103714441505933))
         (h63 Int (i_field (i_field (i_field (i_field (i_field (i_field (i_field (s_mark h62 63) 7 39208516586343243) 7 1482739982804820) 7 24357794866612480) 7 38642337459030280) 7 11626152356284501) 7 39774905151212028) 6 215276633786156)))
     h63))
 

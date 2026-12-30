@@ -10,3 +10,6 @@
 ; allocated before this refill. Full collection only copies a fitting bank.
 (def n_promotion_room ((s Int) (top Int)) Int s)
 (def n_evacuate_nursery ((s Int) (top Int)) Int (n_minor_collection s))
+
+; The in-place Linux collector checks this bound before relocation.
+(def n_collection_limit () Int (e_pair_heap_end))

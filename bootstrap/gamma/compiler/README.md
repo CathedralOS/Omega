@@ -14,6 +14,30 @@
 
 [Host and target comparisons](../../../wiki/development/bootstrap/gamma-hosts.md)
 
+## Linux x86-64 pair storage
+
+Delta pattern matches often select several nested pair members from one
+local. The Linux emitter keeps the intermediate offsets in a register.
+It checks the stack limit before the first load and the pair tag before
+every projection. Only consecutive projections can share that register.
+A call or branch ends the sequence.
+
+The [Linux backend](linux_x86_64/native.gamma) allocates immutable pairs in
+an 8 MiB nursery. A minor collection follows tagged stack roots and copies
+young survivors once. Old pairs cannot point into the nursery. The next
+full collection is due after the old region grows by one quarter of the
+previous live size plus 64 MiB, or sooner if the live policy cannot reserve
+a whole nursery for promotion.
+
+A full collection marks both generations from the stack. It uses the first
+tag of each marked pair for a worklist link, then for the new offset. Bit
+zero preserves the child tag throughout. The collector patches all live
+references before moving any pair. It slides old survivors down first
+and appends young survivors in the space they leave. The second bank stays
+untouched under the [live policy](linux_x86_64/pairs/live.gamma). The
+[default policy](linux_x86_64/pairs/cumulative.gamma) still charges all
+allocations, including those reclaimed by either collection.
+
 ## Alpha memory layout
 
 The Alpha backend emits one flat, directly executable tape. The current

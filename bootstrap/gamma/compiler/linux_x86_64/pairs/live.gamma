@@ -17,3 +17,6 @@
         (minor Int (i_jmp (n_minor_collection full) 69))
         (major Int (i_call (s_mark minor 68) 66)))
     (s_mark major 69)))
+
+; The in-place Linux collector checks this bound before relocation.
+(def n_collection_limit () Int (n_old_middle))

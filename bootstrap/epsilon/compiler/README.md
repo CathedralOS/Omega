@@ -100,6 +100,14 @@ other expressions run with the store and output left by the base. The index
 operation checks bounds and reads live storage after any index effects.
 [Stored indexing tests](../../../tests/bootstrap/independent/epsilon/storage/stored_index_operands.epsilon)
 
+The [stored array runtime](runtime/fast_arrays.delta) checks a subscript
+against the logical element count before mapping it to a sparse tree.
+An aggregate occupies one leaf. A scalar leaf holds eight signed 32-bit
+integers or 56 bytes. Each of its eight words can hold seven bytes without
+setting the sign bit. A write replaces the selected word and the path to
+its page. A saved array value still sees the previous page, while a view
+of a place reads the updated root. Unwritten elements read as typed zeros.
+
 ## Assemble and run a program
 
 `compiler.parts` lists the complete compiler source in order. Paths are relative

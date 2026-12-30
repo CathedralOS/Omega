@@ -89,6 +89,8 @@
   (if words (e_move_args (e_move_arg_word s) (- words 1)) s))
 (def e_push_imm ((s Int) (value Int)) Int
   (e_push (i_imm (i_imm s 0 value) 1 0)))
+(def e_local_action ((s Int) (slot Int) (work Int) (functions Int) (parameters Int)) Int
+  (c_loop (e_load_local s slot) work functions parameters))
 (def e_load_local ((s Int) (slot Int)) Int
   (e_push (e_slot s slot 0)))
 (def e_store_local ((s Int) (slot Int)) Int
