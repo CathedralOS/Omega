@@ -289,14 +289,15 @@ public machine test_custody_and_reconcile_numeric_meaning()
     // Competing selected execution rejected; direct numeric merge updates FMA if op matches, refuses mismatch.
     mutable operations: [|admission|::AdmittedOperation; 4];
     mutable count: u64 = 0u64;
+    mutable is_sorted: bool8 = true;
     let fma_result: |catalog|::OptRealization = |catalog|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
     let muladd_result: |catalog|::OptRealization = |catalog|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
     require_true(fma_result.some && muladd_result.some);
-    require_true(|admission|::record_admitted_operation(@mutable operations[..], @mutable count, 10u64, fma_result.value) == |admission|::ADMIT_OK);
-    require_true(|admission|::record_admitted_operation(@mutable operations[..], @mutable count, 10u64, fma_result.value) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
-    require_true(|admission|::merge_direct_numeric_operation(@mutable operations[..], @mutable count, 10u64, muladd_result.value) == |admission|::ADMIT_ERR_PROVIDER_DISAGREES);
-    require_true(|admission|::merge_direct_numeric_operation(@mutable operations[..], @mutable count, 10u64, fma_result.value) == |admission|::ADMIT_OK);
-    require_true(count == 1u64 && |admission|::realizes_boundary(@operations[..], 1u64, 10u64));
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 10u64, fma_result.value) == |admission|::ADMIT_OK);
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 10u64, fma_result.value) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|admission|::merge_direct_numeric_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 10u64, muladd_result.value) == |admission|::ADMIT_ERR_PROVIDER_DISAGREES);
+    require_true(|admission|::merge_direct_numeric_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 10u64, fma_result.value) == |admission|::ADMIT_OK);
+    require_true(count == 1u64 && |admission|::realizes_boundary_sorted(@operations[..], 1u64, 10u64));
 }
 
 public machine test_retained_provider_owners_and_signatures()
@@ -325,14 +326,14 @@ public machine test_retained_provider_owners_and_signatures()
     // Contract matching & float arithmetic signature checks.
     let plan_rows: [|signature|::PlanRowContract; 1] = [|signature|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 }];
     let schema_methods: [|signature|::SchemaMethodContract; 1] = [schema_method_contract(10u64, |signature|::COMPLETION_NORMAL_RETURN, true)];
-    require_true(|signature|::boundary_contract_matches_selected_schema(
+    require_true(|signature|::boundary_contract_matches_selected_schema_sorted(
         |signature|::COMPLETION_NORMAL_RETURN,
         true,
         @plan_rows[..],
         @schema_methods[..],
         100u64
     ));
-    require_true(!|signature|::boundary_contract_matches_selected_schema(
+    require_true(!|signature|::boundary_contract_matches_selected_schema_sorted(
         |signature|::COMPLETION_NORMAL_RETURN,
         false,
         @plan_rows[..],
@@ -694,5 +695,5 @@ public machine test_wired_all_numeric_intrinsics_entrypoints()
     // 5. signature.omg (fail-closed absent requirement in empty plan rows)
     let empty_plan_rows: [|signature|::PlanRowContract; 0] = [];
     let empty_schema_methods: [|signature|::SchemaMethodContract; 0] = [];
-    require_true(!|numeric_intrinsics|::ni_boundary_contract_matches_selected_schema(0u8, true, @empty_plan_rows[..], @empty_schema_methods[..], 1u64));
+    require_true(!|signature|::boundary_contract_matches_selected_schema_sorted(0u8, true, @empty_plan_rows[..], @empty_schema_methods[..], 1u64));
 }

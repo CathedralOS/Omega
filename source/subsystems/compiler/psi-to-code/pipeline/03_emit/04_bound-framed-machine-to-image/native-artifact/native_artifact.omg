@@ -346,17 +346,6 @@ public machine na_validate_unique_root_descriptors(
     |runtime_layout|::validate_unique_root_descriptors(rows)
 }
 
-public machine validate_exact_physical_child_coordinates(
-    projection_id: u64,
-    expected: @[|evidence|::PhysicalOccurrence],
-    children: @[|evidence|::PhysicalChildCoord],
-    seen: @mutable [u8]
-) -> u8
-    requires expected.length <= seen.length
-{
-    |evidence|::validate_exact_physical_child_coordinates(projection_id, expected, children, seen)
-}
-
 public machine validate_exact_physical_child_coordinates_indexed(
     projection_id: u64,
     expected: @[|evidence|::PhysicalOccurrence],

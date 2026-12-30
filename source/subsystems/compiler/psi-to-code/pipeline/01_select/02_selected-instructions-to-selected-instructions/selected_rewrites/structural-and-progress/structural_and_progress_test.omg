@@ -18,7 +18,6 @@ public data TestBufs {
     pending: [u32; 4];
     before_calls: [u32; 3];
     after_calls: [u32; 3];
-    used: [bool8; 3];
     pm_blocks: [|progress_measure|::PmBlock; 2];
     pm_insts: [|progress_measure|::PmInstruction; 5];
     pm_ops: [|progress_measure|::PmOperand; 10];
@@ -313,33 +312,11 @@ public machine test_call_reachability_and_promotion_invariants(
     require_true(!check_reach_in_bufs(bufs, 3u64, 0u32, 1u64, 1u64, false));
     bufs.target_lens[0u64] = 1u32;
 
-    // Promotion calls_and_entry_unchanged: lockstep match, reordered multiset match, mismatch
-    bufs.before_calls = [1u32, 2u32, 1u32];
-    bufs.after_calls = [1u32, 2u32, 1u32];
-    require_true(|structural_validation|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
-
-    // Reordered multiset [2, 1, 1] -> matches via fallback
-    bufs.after_calls = [2u32, 1u32, 1u32];
-    fill_bool_slice(@mutable bufs.used[..], 0u64, false);
-    require_true(|structural_validation|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
-
-    // Wrong multiplicity [2, 2, 1] -> rejects
-    bufs.after_calls[1u64] = 2u32;
-    fill_bool_slice(@mutable bufs.used[..], 0u64, false);
-    require_true(!|structural_validation|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
-
-    // Sorted-multiset check mirrors `checks.rs::calls_and_entry_unchanged`:
+    // Reuse scratch across lockstep, reordered, and mismatched call multisets.
     mutable before_scratch: [u32; 3];
     mutable after_scratch: [u32; 3];
-    require_true(!|structural_validation|::calls_and_entry_unchanged_sorted(
-        0u32,
-        0u32,
-        @bufs.before_calls[..],
-        @bufs.after_calls[..],
-        @mutable before_scratch[..],
-        @mutable after_scratch[..]
-    ));
-    bufs.after_calls[1u64] = 1u32;
+    bufs.before_calls = [1u32, 2u32, 1u32];
+    bufs.after_calls = [1u32, 2u32, 1u32];
     require_true(|structural_validation|::calls_and_entry_unchanged_sorted(
         0u32,
         0u32,
@@ -349,9 +326,37 @@ public machine test_call_reachability_and_promotion_invariants(
         @mutable after_scratch[..]
     ));
 
-    // Dirty scratch positive twin for calls_and_entry_unchanged: stale `true` entries in `used` must be cleared.
-    fill_bool_slice(@mutable bufs.used[..], 0u64, true);
-    require_true(|structural_validation|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
+    // Reordered multiset [2, 1, 1] -> matches after sorting
+    bufs.after_calls = [2u32, 1u32, 1u32];
+    require_true(|structural_validation|::calls_and_entry_unchanged_sorted(
+        0u32,
+        0u32,
+        @bufs.before_calls[..],
+        @bufs.after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
+
+    // Wrong multiplicity [2, 2, 1] -> rejects
+    bufs.after_calls[1u64] = 2u32;
+    require_true(!|structural_validation|::calls_and_entry_unchanged_sorted(
+        0u32,
+        0u32,
+        @bufs.before_calls[..],
+        @bufs.after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
+
+    bufs.after_calls[1u64] = 1u32;
+    require_true(|structural_validation|::calls_and_entry_unchanged_sorted(
+        0u32,
+        0u32,
+        @bufs.before_calls[..],
+        @bufs.after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
 
     // Dirty scratch negative & positive twins for calls_stay_within_reach:
     // stale `reached`/`expanded` flags must be cleared before DFS.
@@ -903,12 +908,27 @@ public machine test_wired_all_structural_and_progress_entrypoints(
     satisfies StructuralAndProgressTests::run
     crashes? Trap
 {
-    // 1. structural_validation via sp_calls_and_entry_unchanged
+    // 1. Structural validation also requires the same entry.
     let calls: [u32; 2] = [10u32, 20u32];
     let reordered: [u32; 2] = [20u32, 10u32];
-    mutable used: [bool8; 2];
-    require_true(|structural_and_progress|::sp_calls_and_entry_unchanged(1u32, 1u32, @calls[..], @reordered[..], @mutable used[..]));
-    require_true(!|structural_and_progress|::sp_calls_and_entry_unchanged(1u32, 2u32, @calls[..], @reordered[..], @mutable used[..]));
+    mutable before_scratch: [u32; 2];
+    mutable after_scratch: [u32; 2];
+    require_true(|structural_validation|::calls_and_entry_unchanged_sorted(
+        1u32,
+        1u32,
+        @calls[..],
+        @reordered[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
+    require_true(!|structural_validation|::calls_and_entry_unchanged_sorted(
+        1u32,
+        2u32,
+        @calls[..],
+        @reordered[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
 
     // 2. progress_measure via sp_function_progress_contribution
     let pm_blocks: [|progress_measure|::PmBlock; 1] = [|progress_measure|::PmBlock { insts_start: 0u32, insts_len: 1u32, term_is_branch_reader: false, term_implicit_uses_len: 0u32 }];

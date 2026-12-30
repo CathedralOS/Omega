@@ -372,7 +372,14 @@ public machine test_physical_evidence_custody_and_bijection(
             parent_role: |evidence|::ROLE_OPERATOR
         }
     ];
-    require_ok(|evidence|::validate_exact_physical_child_coordinates(77u64, @expected[..], @good_children[..], @mutable bufs.seen_buf[..]) == |evidence|::EVIDENCE_OK);
+    mutable child_order: [u64; 2];
+    require_ok(|evidence|::validate_exact_physical_child_coordinates_indexed(
+        77u64,
+        @expected[..],
+        @good_children[..],
+        @mutable child_order[..],
+        @mutable bufs.seen_buf[..]
+    ) == |evidence|::EVIDENCE_OK);
 
     // Detached projection, swapped role, duplicate observed, missing occurrence, duplicate expected.
     let detached: [|evidence|::PhysicalChildCoord; 2] = [
@@ -383,7 +390,13 @@ public machine test_physical_evidence_custody_and_bijection(
         },
         good_children[0u64]
     ];
-    require_ok(|evidence|::validate_exact_physical_child_coordinates(77u64, @expected[..], @detached[..], @mutable bufs.seen_buf[..]) == |evidence|::EVIDENCE_DETACHED_PROJECTION);
+    require_ok(|evidence|::validate_exact_physical_child_coordinates_indexed(
+        77u64,
+        @expected[..],
+        @detached[..],
+        @mutable child_order[..],
+        @mutable bufs.seen_buf[..]
+    ) == |evidence|::EVIDENCE_DETACHED_PROJECTION);
 
     let swapped_role: [|evidence|::PhysicalChildCoord; 2] = [
         |evidence|::PhysicalChildCoord {
@@ -393,16 +406,40 @@ public machine test_physical_evidence_custody_and_bijection(
         },
         good_children[0u64]
     ];
-    require_ok(|evidence|::validate_exact_physical_child_coordinates(77u64, @expected[..], @swapped_role[..], @mutable bufs.seen_buf[..]) == |evidence|::EVIDENCE_ROLE_MISMATCH);
+    require_ok(|evidence|::validate_exact_physical_child_coordinates_indexed(
+        77u64,
+        @expected[..],
+        @swapped_role[..],
+        @mutable child_order[..],
+        @mutable bufs.seen_buf[..]
+    ) == |evidence|::EVIDENCE_ROLE_MISMATCH);
 
     let dup_obs: [|evidence|::PhysicalChildCoord; 2] = [good_children[0u64], good_children[0u64]];
-    require_ok(|evidence|::validate_exact_physical_child_coordinates(77u64, @expected[..], @dup_obs[..], @mutable bufs.seen_buf[..]) == |evidence|::EVIDENCE_DUP_OBSERVED);
+    require_ok(|evidence|::validate_exact_physical_child_coordinates_indexed(
+        77u64,
+        @expected[..],
+        @dup_obs[..],
+        @mutable child_order[..],
+        @mutable bufs.seen_buf[..]
+    ) == |evidence|::EVIDENCE_DUP_OBSERVED);
 
     let partial: [|evidence|::PhysicalChildCoord; 1] = [good_children[0u64]];
-    require_ok(|evidence|::validate_exact_physical_child_coordinates(77u64, @expected[..], @partial[..], @mutable bufs.seen_buf[..]) == |evidence|::EVIDENCE_MISSING_OCCURRENCE);
+    require_ok(|evidence|::validate_exact_physical_child_coordinates_indexed(
+        77u64,
+        @expected[..],
+        @partial[..],
+        @mutable child_order[..],
+        @mutable bufs.seen_buf[..]
+    ) == |evidence|::EVIDENCE_MISSING_OCCURRENCE);
 
     let dup_exp: [|evidence|::PhysicalOccurrence; 2] = [expected[0u64], expected[0u64]];
-    require_ok(|evidence|::validate_exact_physical_child_coordinates(77u64, @dup_exp[..], @good_children[..], @mutable bufs.seen_buf[..]) == |evidence|::EVIDENCE_DUP_EXPECTED);
+    require_ok(|evidence|::validate_exact_physical_child_coordinates_indexed(
+        77u64,
+        @dup_exp[..],
+        @good_children[..],
+        @mutable child_order[..],
+        @mutable bufs.seen_buf[..]
+    ) == |evidence|::EVIDENCE_DUP_EXPECTED);
 }
 
 public machine test_provider_execution_report_validation(
@@ -4233,7 +4270,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     satisfies NativeArtifactTests::run
     crashes? Trap
 {
-    // 1. 150 reverse-ordered occurrences: parity between indexed and direct validators (with dirty seen scratch).
+    // 1. Reverse-ordered occurrences with dirty seen scratch.
     mutable rev_expected: [|evidence|::PhysicalOccurrence; 150];
     mutable rev_children: [|evidence|::PhysicalChildCoord; 150];
     mutable rev_seen: [u8; 150];
@@ -4247,10 +4284,9 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
         @mutable rev_order[..],
         @mutable rev_seen[..]
     );
-    let r_dir: u8 = |native_artifact|::validate_exact_physical_child_coordinates(42u64, @rev_expected[..], @rev_children[..], @mutable rev_seen[..]);
-    require_ok(r_idx == |evidence|::EVIDENCE_OK && r_dir == |evidence|::EVIDENCE_OK);
+    require_ok(r_idx == |evidence|::EVIDENCE_OK);
 
-    // Negative twins on indexed & direct child coordinate validators.
+    // Reject malformed child coordinates.
     let saved_child: |evidence|::PhysicalChildCoord = rev_children[75u64];
     rev_children[75u64].projection_id = 41u64;
     require_ok(|native_artifact|::validate_exact_physical_child_coordinates_indexed(
@@ -4300,8 +4336,15 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     mutable big_expected: [|evidence|::PhysicalOccurrence; 4200];
     mutable big_children: [|evidence|::PhysicalChildCoord; 4200];
     mutable big_seen: [u8; 4200];
+    mutable big_order: [u64; 4200];
     init_sorted_4200_occurrences_loop(@mutable big_expected[..], @mutable big_children[..], @mutable big_seen[..], 0u64);
-    require_ok(|native_artifact|::validate_exact_physical_child_coordinates(99u64, @big_expected[..], @big_children[..], @mutable big_seen[..]) == |evidence|::EVIDENCE_OK);
+    require_ok(|native_artifact|::validate_exact_physical_child_coordinates_indexed(
+        99u64,
+        @big_expected[..],
+        @big_children[..],
+        @mutable big_order[..],
+        @mutable big_seen[..]
+    ) == |evidence|::EVIDENCE_OK);
 
     // 3. 200 sorted SelectedPlanRow + 100 ProviderExecutionRow via O(log P) binary search.
     mutable plans: [|evidence|::SelectedPlanRow; 200];

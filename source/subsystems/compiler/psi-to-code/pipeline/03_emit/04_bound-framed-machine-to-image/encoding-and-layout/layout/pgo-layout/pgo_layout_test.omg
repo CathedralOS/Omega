@@ -284,13 +284,13 @@ public machine test_branch_flip_inversions_and_resolved_controls()
     |test_support|::assert_true(overrides[0u64].instruction_id == 10u32 && overrides[1u64].instruction_id == 30u32);
 
     // Instruction 10 returns overridden flipped alternative; 20 falls back to base; 30 hits override; 99 misses.
-    let hit_10: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 10u32);
+    let hit_10: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(@base_entries[..], 2u64, @overrides[..], 2u64, 10u32);
     |test_support|::assert_true(hit_10.some && hit_10.alternatives.baseline.bytes[1u64] == 0x83u8);
-    let hit_20: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 20u32);
+    let hit_20: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(@base_entries[..], 2u64, @overrides[..], 2u64, 20u32);
     |test_support|::assert_true(hit_20.some && hit_20.alternatives.baseline.bytes[0u64] == 0x0bu8);
-    let hit_30: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 30u32);
+    let hit_30: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(@base_entries[..], 2u64, @overrides[..], 2u64, 30u32);
     |test_support|::assert_true(hit_30.some && hit_30.alternatives.baseline.bytes[0u64] == 0x0au8);
-    let miss_99: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(@base_entries[..], 2u64, @overrides[..], 2u64, 99u32);
+    let miss_99: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(@base_entries[..], 2u64, @overrides[..], 2u64, 99u32);
     |test_support|::assert_true(!miss_99.some);
 }
 
@@ -695,9 +695,9 @@ public machine test_sort_control_overrides_heapsort_and_lookup()
     |test_support|::verify_sorted_overrides_48(@base_entries[..], @overrides[..], 0u64);
 
     // 2. Fallback to base table and miss on absent ID.
-    let base_hit: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(@base_entries[..], 1u64, @overrides[..], 48u64, 2048u32);
+    let base_hit: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(@base_entries[..], 1u64, @overrides[..], 48u64, 2048u32);
     |test_support|::assert_true(base_hit.some && base_hit.alternatives.baseline.alternative_variant == 999u32);
-    let absent: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(@base_entries[..], 1u64, @overrides[..], 48u64, 4096u32);
+    let absent: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(@base_entries[..], 1u64, @overrides[..], 48u64, 4096u32);
     |test_support|::assert_true(!absent.some);
 
     // 3. Sorted fast-path re-sort leaves all 48 entries unchanged.

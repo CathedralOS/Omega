@@ -30,6 +30,7 @@ machine require_true(
 
 data RosterScratchSmall [copy] {
     states: [u8; 8];
+    seen_marks: [u32; 8];
     stack_index: [u64; 16];
     stack_ret: [bool8; 16];
     scratch: [u64; 8];
@@ -52,12 +53,13 @@ machine validate_roster_small(
 ) -> u8
     requires components.length <= 8u64
 {
-    |publication|::validate_component_roster(
+    |publication|::validate_component_roster_indexed(
         root_psi,
         root_calls,
         components,
         component_calls,
         @mutable buffers.states[..],
+        @mutable buffers.seen_marks[..],
         @mutable buffers.stack_index[..],
         @mutable buffers.stack_ret[..],
         @mutable buffers.scratch[..]
@@ -427,7 +429,7 @@ public machine test_host_provision_admission_and_foreign_call_formals()
         calling_app_commitment: zero_digest,
         calling_app_recomputed_commitment: zero_digest
     };
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable exit_provision) == |runtime_provisions|::PROV_OK);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable exit_provision) == |runtime_provisions|::PROV_OK);
     require_true(exit_provision.realization_kind == |runtime_provisions|::REALIZATION_BUILTIN_EXIT_PROCESS);
 
     // 4. Foreign import without calling application is refused; valid commitment admitted; altered commitment refused.
@@ -436,24 +438,24 @@ public machine test_host_provision_admission_and_foreign_call_formals()
     import_provision.realization_kind = |runtime_provisions|::REALIZATION_NORMALIZED_FOREIGN_CALL;
     import_provision.mechanism_kind = |runtime_provisions|::MECH_FOREIGN_IMPORT;
     import_provision.has_calling_app = false;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable import_provision) == |runtime_provisions|::PROV_ERR_IMPORT_MISSING_CALLING_APP);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable import_provision) == |runtime_provisions|::PROV_ERR_IMPORT_MISSING_CALLING_APP);
 
     import_provision.has_calling_app = true;
     import_provision.calling_app_target_matches = true;
     import_provision.calling_app_plan_matches = true;
     import_provision.calling_app_commitment = app_commitment;
     import_provision.calling_app_recomputed_commitment = app_commitment;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable import_provision) == |runtime_provisions|::PROV_OK);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable import_provision) == |runtime_provisions|::PROV_OK);
 
     import_provision.calling_app_recomputed_commitment = other_commitment;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable import_provision) == |runtime_provisions|::PROV_ERR_CALLING_APP_MISMATCH);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable import_provision) == |runtime_provisions|::PROV_ERR_CALLING_APP_MISMATCH);
 
     mutable bad_mechanism_provision: |runtime_provisions|::HostProvisionInput = exit_provision;
     bad_mechanism_provision.boundary_id = 200u64;
     bad_mechanism_provision.realization_kind = |runtime_provisions|::REALIZATION_NORMALIZED_FOREIGN_CALL;
     bad_mechanism_provision.mechanism_kind = 99u8;
     bad_mechanism_provision.has_calling_app = false;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable bad_mechanism_provision) == |runtime_provisions|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable bad_mechanism_provision) == |runtime_provisions|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
 
     // Native binding match requires a calling application on MECH_NATIVE_OR_SYSCALL too (cannot skip commitment check).
     mutable native_missing_app: |runtime_provisions|::HostProvisionInput = import_provision;
@@ -462,22 +464,22 @@ public machine test_host_provision_admission_and_foreign_call_formals()
     native_missing_app.native_calling_app_unique = true;
     native_missing_app.native_execution_matches = true;
     native_missing_app.has_calling_app = false;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable native_missing_app) == |runtime_provisions|::PROV_ERR_MISSING_CALLING_APP);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable native_missing_app) == |runtime_provisions|::PROV_ERR_MISSING_CALLING_APP);
     native_missing_app.has_calling_app = true;
     native_missing_app.calling_app_recomputed_commitment = app_commitment;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable native_missing_app) == |runtime_provisions|::PROV_OK);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable native_missing_app) == |runtime_provisions|::PROV_OK);
 
     // Unknown realization_kind tag fails closed on both linear and sorted entrypoints.
     mutable bad_realization_provision: |runtime_provisions|::HostProvisionInput = exit_provision;
     bad_realization_provision.realization_kind = 99u8;
-    require_true(|runtime_provisions|::admit_host_provision_entry(@runtime_input, @boundaries[..], @mutable bad_realization_provision) == |runtime_provisions|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
+    require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable bad_realization_provision) == |runtime_provisions|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
     require_true(|runtime_provisions|::admit_host_provision_entry_sorted(@runtime_input, @boundaries[..], @mutable bad_realization_provision) == |runtime_provisions|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
 
     // 5. Unique host requirement matching (rejects duplicates).
     let rows_ok: [|runtime_provisions|::HostRequirementRow; 1] = [host_requirement_row(200u64, 11u64, 22u64, app_commitment, 33u64, true, true)];
     let rows_dup: [|runtime_provisions|::HostRequirementRow; 2] = [rows_ok[0u64], rows_ok[0u64]];
-    require_true(|runtime_provisions|::matches_host_requirement(@rows_ok[..], 200u64, 11u64, 22u64, app_commitment, 33u64));
-    require_true(!|runtime_provisions|::matches_host_requirement(@rows_dup[..], 200u64, 11u64, 22u64, app_commitment, 33u64));
+    require_true(|runtime_provisions|::matches_host_requirement_sorted(@rows_ok[..], 200u64, 11u64, 22u64, app_commitment, 33u64));
+    require_true(!|runtime_provisions|::matches_host_requirement_sorted(@rows_dup[..], 200u64, 11u64, 22u64, app_commitment, 33u64));
 }
 
 public machine test_callable_and_native_runtime_plan_admission()

@@ -331,7 +331,7 @@ machine verify_sorted_overrides_48(
             let expected_variant: u32 = (500u64 + entry_index) as u32;
             assert_true(overrides[entry_index].instruction_id == expected_id);
             assert_true(overrides[entry_index].alternatives.baseline.alternative_variant == expected_variant);
-            let found: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(
+            let found: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get_sorted(
                 base_entries,
                 base_entries.length,
                 overrides,

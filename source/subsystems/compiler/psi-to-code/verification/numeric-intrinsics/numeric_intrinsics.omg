@@ -8,7 +8,6 @@ use admission.omg;
 use catalog.omg as cat;
 use direct.omg;
 use selection.omg;
-use signature.omg;
 
 // 1. admission.omg
 public machine ni_operations_for_artifact(
@@ -39,15 +38,4 @@ public machine ni_validate_retained_provider_owners(
     retained_requirements: @[u64]
 ) -> u8 {
     |selection|::validate_retained_provider_owners(plans, rows, external_providers, retained_requirements)
-}
-
-// 5. signature.omg
-public machine ni_boundary_contract_matches_selected_schema(
-    boundary_completion: u8,
-    boundary_unconditional_termination: bool8,
-    plan_rows: @[|signature|::PlanRowContract],
-    schema_methods: @[|signature|::SchemaMethodContract],
-    requirement_id: u64
-) -> bool8 {
-    |signature|::boundary_contract_matches_selected_schema(boundary_completion, boundary_unconditional_termination, plan_rows, schema_methods, requirement_id)
 }

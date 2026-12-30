@@ -1,6 +1,7 @@
 // Published binary container (ELF64, PE32+, Mach-O 64-bit), published-object
 // custody, ISA conformance, and runtime publication verification.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {published_object_verification}/verify_published_objects.omg as published_objects;
 use {published_object_verification}/geometry/backing_geometry.omg;
 use {published_object_verification}/fact_transport/fact_transport.omg;
@@ -657,16 +658,25 @@ public machine verify_runtime_publication_custody(
     let outcome: DomainCheckResult = match !reload_ok {
         true -> domain_fail(RUNTIME_PUB_ERR_SPILLED_RELOAD, 1u32),
         false -> {
-            let roster_status: u8 = |runtime_pub|::validate_component_roster(
-                input.root_psi,
-                root_calls,
-                components,
-                component_calls,
-                visit_states,
-                dfs_stack_indices,
-                dfs_stack_returns,
-                children_scratch
-            );
+            let roster_status: u8 = match |dynamic_buffer|::allocate_zeroed::<u32>(components.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |runtime_pub|::ROSTER_ERR_SCRATCH_SMALL,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable marks: |dynamic_buffer|::DynamicBuffer<u32> = move storage;
+                    let status: u8 = |runtime_pub|::validate_component_roster_indexed(
+                        input.root_psi,
+                        root_calls,
+                        components,
+                        component_calls,
+                        visit_states,
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable marks),
+                        dfs_stack_indices,
+                        dfs_stack_returns,
+                        children_scratch
+                    );
+                    |dynamic_buffer|::release::<u32>(move marks);
+                    status
+                }
+            };
             match roster_status != |runtime_pub|::ROSTER_OK {
                 true -> domain_fail(RUNTIME_PUB_ERR_COMPONENT_ROSTER, roster_status as u32),
                 false -> verify_runtime_publication_provisions(input, sorted_boundary_ids, host_provision, sorted_host_requirements)

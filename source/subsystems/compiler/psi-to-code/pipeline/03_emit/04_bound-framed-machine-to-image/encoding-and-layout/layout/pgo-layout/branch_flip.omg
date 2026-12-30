@@ -485,52 +485,6 @@ machine binary_search_overrides(
     outcome
 }
 
-// Binary search sorted PGO overrides, falling back to an unsorted stage-11 base table
-// (mirrors `ResolvedControls::get`).
-public machine resolved_controls_get(
-    base_entries: @[ControlOverrideEntry],
-    base_count: u64,
-    sorted_overrides: @[ControlOverrideEntry],
-    override_count: u64,
-    instruction_id: u32
-) -> OptControlAlternatives
-    requires base_count <= base_entries.length && override_count <= sorted_overrides.length
-{
-    let outcome: OptControlAlternatives = match override_count > 0u64 {
-        true -> {
-            let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
-            match override_hit.some {
-                true -> override_hit,
-                false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
-            }
-        },
-        false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
-    };
-    outcome
-
-    machine linear_lookup(
-        entries: @[ControlOverrideEntry],
-        count: u64,
-        target_id: u32,
-        entry_index: u64
-    ) -> OptControlAlternatives
-        requires count <= entries.length && entry_index <= count
-        terminates by count - entry_index
-    {
-        let outcome: OptControlAlternatives = match entry_index < count {
-            true -> {
-                let entry: ControlOverrideEntry = entries[entry_index];
-                match entry.instruction_id == target_id {
-                    true -> OptControlAlternatives { some: true, alternatives: entry.alternatives },
-                    false -> linear_lookup(entries, count, target_id, entry_index + 1u64)
-                }
-            },
-            false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-        };
-        outcome
-    }
-}
-
 // O(log N) lookup when both `sorted_overrides` and `sorted_base_entries` are sorted by
 // `instruction_id` (1:1 with `ResolvedControls::get` backed by sorted `EncodedControlIndex`).
 public machine resolved_controls_get_sorted(

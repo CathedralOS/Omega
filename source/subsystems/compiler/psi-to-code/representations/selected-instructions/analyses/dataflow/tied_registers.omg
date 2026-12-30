@@ -182,49 +182,6 @@ machine dedup_edges_loop(
     outcome
 }
 
-machine find_u32_loop(
-    registers: @[u32],
-    byte_length: u64,
-    target: u32,
-    index: u64
-) -> u64
-    requires byte_length <=
-    registers.length && index <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: u64 = match (index >= byte_length) {
-        true -> byte_length,
-        false -> {
-            match (registers[index] == target) {
-                true -> index,
-                false -> find_u32_loop(registers, byte_length, target, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine find_edge_loop(
-    edges: @[TiedEdge],
-    byte_length: u64,
-    target: TiedEdge,
-    index: u64
-) -> bool8
-    requires byte_length <= edges.length && index <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: bool8 = match (index >= byte_length) {
-        true -> false,
-        false -> {
-            match (edge_eq(edges[index], target)) {
-                true -> true,
-                false -> find_edge_loop(edges, byte_length, target, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine collect_edge_regs_loop(
     edges: @[TiedEdge],
     end: u64,
@@ -585,18 +542,6 @@ public machine build_tied_registers(
     outcome
 }
 
-public machine tied_contains(
-    registers: @[u32],
-    reg_len: u64,
-    register: u32
-) -> bool8
-    requires reg_len <=
-    registers.length
-{
-    let index: u64 = find_u32_loop(registers, reg_len, register, 0u64);
-    index < reg_len
-}
-
 public machine tied_contains_sorted(
     registers: @[u32],
     reg_len: u64,
@@ -606,40 +551,6 @@ public machine tied_contains_sorted(
     registers.length
 {
     find_u32_sorted(@registers[0u64..reg_len], 0u64, reg_len, register) < reg_len
-}
-
-public machine is_only_early_definition(
-    edges: @[TiedEdge],
-    edge_len: u64,
-    registers: @[u32],
-    comps: @[TiedComponent],
-    reg_len: u64,
-    source: u32,
-    definition: u32
-) -> bool8
-    requires edge_len <= edges.length && reg_len <=
-    registers.length && reg_len <= comps.length
-{
-    let has_edge: bool8 = find_edge_loop(edges, edge_len, TiedEdge { source: source, definition: definition }, 0u64);
-    let outcome: bool8 = match (!has_edge) {
-        true -> false,
-        false -> {
-            let index: u64 = find_u32_loop(registers, reg_len, definition, 0u64);
-            match (index >= reg_len) {
-                true -> false,
-                false -> {
-                    let root: u64 = comps[index].root;
-                    match (root >= comps.length || root >= reg_len) {
-                        true -> false,
-                        false -> {
-                            comps[root].early_definitions == 1u64
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
 }
 
 public machine is_only_early_definition_sorted(
