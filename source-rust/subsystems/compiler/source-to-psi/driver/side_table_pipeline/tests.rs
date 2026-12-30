@@ -2456,6 +2456,17 @@ fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
 }
 
 #[test]
+fn indexed_record_guard_identifies_the_same_nested_field() {
+    let source = include_str!("../../tests/fixtures/boolean_match/run/nested_index/main.omg");
+    assert_pipeline_accepts(source);
+    let other_field = source.replace(
+        "values[nodes[node.child].slot]",
+        "values[nodes[node.child].child]",
+    );
+    assert_pipeline_refuses(&other_field, "cannot prove storage index bounds");
+}
+
+#[test]
 fn indexed_record_remaining_capacity_bounds_the_exact_sum() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/indexed_capacity/main.omg");
     let borrowed = source.replace("span: Span = spans", "span: @Span = @spans");

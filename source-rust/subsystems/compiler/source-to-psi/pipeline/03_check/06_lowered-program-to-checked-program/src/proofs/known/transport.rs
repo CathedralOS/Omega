@@ -293,6 +293,74 @@ impl<'source> Known<'source> {
         }
     }
 
+    /// A guard on a loaded integer has two uses. Repeated loads need the
+    /// structural identity of the cell, including its index. Exact arithmetic
+    /// needs a scalar operand the kernel can lift inside a sum or difference.
+    /// Keep the ordinary transport and derive the scalar order from the same
+    /// premise, citing only the definitions used for that form.
+    fn retain_scalar_order(context: &PropositionContext, facts: &mut Vec<Fact<'_>>, result: usize) {
+        let expanded = facts[result].proposition();
+        if !matches!(
+            expanded,
+            Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+        ) {
+            return;
+        }
+        let Origin::Transport {
+            premise,
+            equalities,
+        } = &facts[result].origin
+        else {
+            return;
+        };
+        let premise = *premise;
+        let is_read = |&index: &usize| {
+            matches!(
+                facts[index].proposition(),
+                Proposition::Equal(
+                    ScalarTerm::Value {
+                        scalar_type: ScalarType::Integer(_),
+                        ..
+                    },
+                    ScalarTerm::StructuralRead { .. }
+                )
+            )
+        };
+        if !equalities.iter().any(is_read) {
+            return;
+        }
+        let retained = equalities.iter().copied().filter(|index| !is_read(index));
+        let source = facts[premise].proposition();
+        let Ok(order) = check_value_equality_denotation(
+            context,
+            source,
+            retained.clone().map(|index| facts[index].proposition()),
+        ) else {
+            return;
+        };
+        if order == *source
+            || order == *expanded
+            || !matches!(
+                order,
+                Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+            )
+        {
+            return;
+        }
+        let equalities: Vec<_> = retained.collect();
+        if !equalities.is_empty() {
+            facts.push(Fact {
+                proof_cell: ProofCell::new(),
+                proposition: FactProp::Shared(Arc::new(order)),
+                origin: Origin::Transport {
+                    premise,
+                    equalities,
+                },
+                axiom: None,
+            });
+        }
+    }
+
     pub(super) fn normalize(
         &mut self,
         context: &PropositionContext,
@@ -421,6 +489,7 @@ impl<'source> Known<'source> {
                         let first = self.facts.len();
                         let result =
                             flatten_shared(proposition, origin, None, &mut self.facts, conjuncts);
+                        Self::retain_scalar_order(context, &mut self.facts, result);
                         if let Some((parent_facts, parent_result)) = shared_parent {
                             let count = result + 1 - first;
                             if parent_result + 1 >= count {
@@ -666,6 +735,7 @@ impl<'source> Known<'source> {
                     flatten_shared(shared, origin, None, &mut self.facts, conjuncts)
                 }
             };
+            Self::retain_scalar_order(context, &mut self.facts, result);
             if let Some((parent_facts, parent_result)) = shared_parent {
                 let count = result + 1 - first;
                 if parent_result + 1 >= count {
@@ -1412,7 +1482,8 @@ impl<'source> Known<'source> {
                     .collect(),
             };
             let first = facts.len();
-            flatten_owned(derived, origin, None, facts, &mut conjuncts);
+            let result = flatten_owned(derived, origin, None, facts, &mut conjuncts);
+            Self::retain_scalar_order(context, facts, result);
             let after_flatten = facts.len();
             if after_flatten > max_tail_facts {
                 return false;

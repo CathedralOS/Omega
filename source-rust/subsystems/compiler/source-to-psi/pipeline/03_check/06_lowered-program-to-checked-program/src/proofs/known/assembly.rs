@@ -408,19 +408,12 @@ impl<'source> Known<'source> {
                                 true
                             }
                         }
-                        // Keep the scalar name in arithmetic guards. An indexed
-                        // read identifies the cell but cannot be lifted inside
-                        // an exact sum or difference. Transport can still use
-                        // its equation on demand in arrival_definitions.
-                        ScalarTerm::StructuralRead { .. } => {
-                            subject.scalar_type()
-                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                        }
                         // Exact operation definitions retain their selected
                         // integer meaning. A compound scalar equality learned
                         // from an arrival remains a proof premise for bounds.
                         ScalarTerm::DeclarationApplication { .. }
                         | ScalarTerm::Application { .. }
+                        | ScalarTerm::StructuralRead { .. }
                         | ScalarTerm::BooleanField { .. }
                         | ScalarTerm::IntegerField { .. }
                         | ScalarTerm::IeeeFloatField { .. }
@@ -724,8 +717,7 @@ impl<'source> Known<'source> {
         result
     }
 
-    /// Prepare `arrival_equations` from checked premises and deferred read
-    /// equations. Each has the form `v == t`, with `t` compound
+    /// Prepare `arrival_equations`: a checked premise `v == t`, `t` compound
     /// and not naming `v`, for an integer `v` with no definition. Each value
     /// keeps at most one definition, so transport through them terminates
     /// as it does through `equations`.
@@ -742,7 +734,7 @@ impl<'source> Known<'source> {
             else {
                 continue;
             };
-            if (fact.axiom.is_some() && !matches!(definition, ScalarTerm::StructuralRead { .. }))
+            if fact.axiom.is_some()
                 || matches!(
                     definition,
                     ScalarTerm::Value { .. }
