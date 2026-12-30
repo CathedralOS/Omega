@@ -740,7 +740,6 @@ fn propagate_machine_effects(module: &TerminalModule, effects: &mut [MachineEffe
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

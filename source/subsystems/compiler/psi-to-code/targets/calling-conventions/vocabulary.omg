@@ -606,7 +606,7 @@ public machine shape_for_closed_scalar(
 ) -> OptValueShape {
     let outcome: OptValueShape = match scalar_kind {
         0u8 -> OptValueShape { some: true, shape: shape_integer(8u32, 8u16) },
-        1u8 -> OptValueShape { some: true, shape: shape_integer(1u32, 1u16) },
+        1u8 -> shape_standalone_integer(bits_or_bytes),
         2u8 -> {
             match bits_or_bytes == 4u16 || bits_or_bytes == 8u16 {
                 true -> OptValueShape { some: true, shape: shape_float(bits_or_bytes) },
@@ -1482,17 +1482,18 @@ public machine encode_state_plan_identity(
         position: u64,
         state: EntryStack
     ) -> |codec_bytes|::WriteResult {
-        let outcome: |codec_bytes|::WriteResult = match
-        state.kind {
-            0u8 -> |codec_bytes|::write_byte(output_bytes, position, 1u8), 1u8 -> {
+        let outcome: |codec_bytes|::WriteResult = match state.kind {
+            0u8 -> |codec_bytes|::write_byte(output_bytes, position, 1u8),
+            1u8 -> {
                 let left: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, position, 2u8);
                 match !left.ok {
                     true -> left,
                     false -> |codec_bytes|::write_u16(output_bytes, left.next_pos, state.dedicated_class)
                 }
-            }, 2u8 -> |codec_bytes|::write_byte(output_bytes, position, 3u8), _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
-        }
-        ;
+            },
+            2u8 -> |codec_bytes|::write_byte(output_bytes, position, 3u8),
+            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
+        };
         outcome
     }
 

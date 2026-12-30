@@ -660,8 +660,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 canonical_ids,
             )?
         }
-        OperationKind::ScalarStructuralField { .. }
-        | OperationKind::BooleanStructuralField { .. } => {
+        OperationKind::ScalarStructuralField { .. } => {
             storage_foundations::validate_scalar_structural_field(
                 analyses,
                 machine,

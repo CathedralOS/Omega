@@ -24,7 +24,6 @@ public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
 
 public const SUSP_TARGET_MACHINE: u8 = 1u8;
 public const SUSP_TARGET_BOUNDARY: u8 = 2u8;
-public const SUSP_TARGET_DYNAMIC: u8 = 5u8;
 public const SUSP_TARGET_CALLABLE: u8 = 6u8;
 
 public const SUSP_PLACE_SCALAR: u8 = 1u8;
@@ -79,8 +78,6 @@ public data SuspensionCallTargetEntry [copy] {
     tag: u8;
     first_id: u64;
     second_id: u64;
-    interface_index: u32;
-    slot_index: u32;
 }
 
 public data SuspensionCallSiteEntry [copy] {
@@ -414,17 +411,6 @@ machine write_call_target(
             match tag_res.code == |semantic_extension_tables|::EXT_OK {
                 true -> |semantic_extension_tables|::write_id_checked(output_bytes, tag_res.next_pos, target.first_id),
                 false -> tag_res
-            }
-        },
-        tag == SUSP_TARGET_DYNAMIC -> {
-            let tag_res: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(output_bytes, offset, tag);
-            let iface_result: |semantic_extension_tables|::ExtensionWriteStatus = match tag_res.code == |semantic_extension_tables|::EXT_OK {
-                true -> |semantic_extension_tables|::write_u32_checked(output_bytes, tag_res.next_pos, target.interface_index),
-                false -> tag_res
-            };
-            match iface_result.code == |semantic_extension_tables|::EXT_OK {
-                true -> |semantic_extension_tables|::write_u32_checked(output_bytes, iface_result.next_pos, target.slot_index),
-                false -> iface_result
             }
         },
         tag == SUSP_TARGET_CALLABLE -> {

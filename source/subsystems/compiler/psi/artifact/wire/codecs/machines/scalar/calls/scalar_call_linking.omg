@@ -38,11 +38,15 @@ public machine forwards_result(
         index >= operations.length || |scalar|::final_call(operations, block.first_op, end) != index -> false,
         _ ->
             match |scalar|::return_path(blocks, first, count, block, block_parameters, arguments, operation) {
-                |scalar|::ScalarExit::Return { edge, value } -> operation.kind == |scalar|::SCALAR_CALL && value == operation.result.id,
-                |scalar|::ScalarExit::ReturnUnit { edge } -> operation.kind == |scalar|::UNIT_CALL,
+                |scalar|::ScalarExit::Return { edge, value } ->
+                    (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) && value == operation.result.id,
+                |scalar|::ScalarExit::ReturnUnit { edge } -> (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_UNIT),
                 |scalar|::ScalarExit::ReturnStructural { edge, source } ->
-                    operation.kind == |scalar|::SCALAR_CALL && |scalar|::get_record_result(record_results, rr_rows, operation.record_result_slot).storage != 0
-                        && source == |scalar|::get_record_result(record_results, rr_rows, operation.record_result_slot).place,
+                    (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) && |scalar|::get_record_result(
+                        record_results,
+                        rr_rows,
+                        operation.record_result_slot
+                    ).storage != 0 && source == |scalar|::get_record_result(record_results, rr_rows, operation.record_result_slot).place,
                 _ -> false
             }
     };
@@ -57,11 +61,11 @@ machine call_result(
 ) -> bool8 {
     let outcome: bool8 = match {
         operation.invoke_no_normal ->
-            callee.declared_must_crash && callee.record_result.storage == 0 && operation.kind == |scalar|::UNIT_CALL && operation.result.id == 0
-                && |scalar|::same_qualified_type(operation.result.scalar_type, |scalar|::unit_result_type()),
+            callee.declared_must_crash && callee.record_result.storage == 0 && (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_UNIT)
+                && operation.result.id == 0 && |scalar|::same_qualified_type(operation.result.scalar_type, |scalar|::unit_result_type()),
         _ ->
-            |scalar|::direct_call(operation.kind) && (operation.kind == |scalar|::UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0)
-                && |scalar|::same_qualified_type(operation.result.scalar_type, callee.result.scalar_type)
+            |scalar|::direct_call(operation.kind) && ((operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_UNIT)) == (callee.result.id == 0
+                && callee.record_result.storage == 0) && |scalar|::same_qualified_type(operation.result.scalar_type, callee.result.scalar_type)
     };
     outcome
 }

@@ -19,7 +19,6 @@ use publication/sections/tables/semantic_extension_tables.omg;
 use publication/sections/tables/semantic_extension_tables_prelude_theorems.omg;
 
 public const FLOAT_VALUE_MEANING_TAG: u8 = 1u8;
-public const FLOAT_SRC_TRANSITIONAL: u8 = 1u8;
 public const FLOAT_SRC_EXACT_F32: u8 = 2u8;
 public const FLOAT_SRC_EXACT_F64: u8 = 3u8;
 public const FLOAT_SRC_MACHINE_PARAM: u8 = 4u8;
@@ -89,7 +88,6 @@ public data FloatAppOperandEntry [copy] {
 public data FloatMeaningProjectionEntry [copy] {
     result_id: u32;
     source_tag: u8;
-    transitional_input_id: u32;
     format_tag: u8;
     exact_bits: u64;
     first_id: u64;
@@ -550,119 +548,46 @@ public machine encode_declaration_envelopes_section(
 // Slots 2-3: `float_meaning_projections` & `float_meaning_equalities`
 // ============================================================================
 
-data FloatSourceWriteResult [copy] {
-    status: |semantic_extension_tables|::ExtensionWriteStatus;
-    next_transitional_id: u32;
-}
-
 machine write_float_source(
     out: @mutable [u8],
     offset: u64,
     entry: FloatMeaningProjectionEntry,
     leaf_segments: @[FloatLeafSegmentEntry],
-    app_operands: @[FloatAppOperandEntry],
-    next_transitional_id: u32
-) -> FloatSourceWriteResult {
+    app_operands: @[FloatAppOperandEntry]
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
     let tag: u8 = entry.source_tag;
-    let outcome: FloatSourceWriteResult = match {
-        tag == FLOAT_SRC_TRANSITIONAL -> {
-            let order_ok: bool8 = entry.transitional_input_id < next_transitional_id || (entry.transitional_input_id == next_transitional_id && next_transitional_id < 4294967295u32);
-            match !order_ok {
-                true ->
-                    FloatSourceWriteResult {
-                        status: |semantic_extension_tables|::ExtensionWriteStatus {
-                            code: |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER,
-                            next_pos: offset
-                        },
-                        next_transitional_id: next_transitional_id
-                    },
-                false -> {
-                    let next_id: u32 = match entry.transitional_input_id == next_transitional_id {
-                        true -> next_transitional_id + 1u32,
-                        false -> next_transitional_id
-                    };
-                    let t_res: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, offset, tag);
-                    let identifier_result: |semantic_extension_tables|::ExtensionWriteStatus = match t_res.code == |semantic_extension_tables|::EXT_OK {
-                        true -> |semantic_extension_tables|::write_u32_checked(out, t_res.next_pos, entry.transitional_input_id),
-                        false -> t_res
-                    };
-                    let fmt_res: |semantic_extension_tables|::ExtensionWriteStatus = match identifier_result.code == |semantic_extension_tables|::EXT_OK {
-                        true -> write_float_format_checked(out, identifier_result.next_pos, entry.format_tag),
-                        false -> identifier_result
-                    };
-                    FloatSourceWriteResult { status: fmt_res, next_transitional_id: next_id }
-                }
-            }
-        },
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match {
         tag == FLOAT_SRC_EXACT_F32 -> {
             match entry.exact_bits > 4294967295u64 {
-                true ->
-                    FloatSourceWriteResult {
-                        status: |semantic_extension_tables|::ExtensionWriteStatus {
-                            code: |semantic_extension_tables|::EXT_ERR_INVALID_TAG,
-                            next_pos: offset
-                        },
-                        next_transitional_id: next_transitional_id
+                true -> |semantic_extension_tables|::ExtensionWriteStatus {
+                        code: |semantic_extension_tables|::EXT_ERR_INVALID_TAG,
+                        next_pos: offset
                     },
                 false -> {
                     let t_res: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, offset, tag);
-                    let b_res: |semantic_extension_tables|::ExtensionWriteStatus = match t_res.code == |semantic_extension_tables|::EXT_OK {
+                    match t_res.code == |semantic_extension_tables|::EXT_OK {
                         true -> |semantic_extension_tables|::write_u32_checked(out, t_res.next_pos, entry.exact_bits as u32),
                         false -> t_res
-                    };
-                    FloatSourceWriteResult { status: b_res, next_transitional_id: next_transitional_id }
+                    }
                 }
             }
         },
         tag == FLOAT_SRC_EXACT_F64 -> {
             let t_res: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, offset, tag);
-            let b_res: |semantic_extension_tables|::ExtensionWriteStatus = match t_res.code == |semantic_extension_tables|::EXT_OK {
+            match t_res.code == |semantic_extension_tables|::EXT_OK {
                 true -> |semantic_extension_tables|::write_u64_checked(out, t_res.next_pos, entry.exact_bits),
                 false -> t_res
-            };
-            FloatSourceWriteResult { status: b_res, next_transitional_id: next_transitional_id }
+            }
         },
-        tag == FLOAT_SRC_MACHINE_PARAM || tag == FLOAT_SRC_MACHINE_RESULT -> {
-            let res: |semantic_extension_tables|::ExtensionWriteStatus = write_ids_and_format(
-                out,
-                offset,
-                tag,
-                false,
-                entry.first_id,
-                entry.second_id,
-                0u64,
-                entry.format_tag
-            );
-            FloatSourceWriteResult { status: res, next_transitional_id: next_transitional_id }
-        },
-        tag == FLOAT_SRC_OP_RESULT || tag == FLOAT_SRC_BLOCK_PARAM || tag == FLOAT_SRC_CALL_RESULT -> {
-            let res: |semantic_extension_tables|::ExtensionWriteStatus = write_ids_and_format(
-                out,
-                offset,
-                tag,
-                true,
-                entry.first_id,
-                entry.second_id,
-                entry.third_id,
-                entry.format_tag
-            );
-            FloatSourceWriteResult { status: res, next_transitional_id: next_transitional_id }
-        },
-        tag == FLOAT_SRC_STRUCTURAL_LEAF -> {
-            let res: |semantic_extension_tables|::ExtensionWriteStatus = write_leaf_source(out, offset, entry, leaf_segments);
-            FloatSourceWriteResult { status: res, next_transitional_id: next_transitional_id }
-        },
-        tag == FLOAT_SRC_SEMANTIC_APP -> {
-            let res: |semantic_extension_tables|::ExtensionWriteStatus = write_semantic_app_source(out, offset, entry, app_operands);
-            FloatSourceWriteResult { status: res, next_transitional_id: next_transitional_id }
-        },
-        _ ->
-            FloatSourceWriteResult {
-                status: |semantic_extension_tables|::ExtensionWriteStatus {
-                    code: |semantic_extension_tables|::EXT_ERR_INVALID_TAG,
-                    next_pos: offset
-                },
-                next_transitional_id: next_transitional_id
+        tag == FLOAT_SRC_MACHINE_PARAM || tag == FLOAT_SRC_MACHINE_RESULT ->
+            write_ids_and_format(out, offset, tag, false, entry.first_id, entry.second_id, 0u64, entry.format_tag),
+        tag == FLOAT_SRC_OP_RESULT || tag == FLOAT_SRC_BLOCK_PARAM || tag == FLOAT_SRC_CALL_RESULT ->
+            write_ids_and_format(out, offset, tag, true, entry.first_id, entry.second_id, entry.third_id, entry.format_tag),
+        tag == FLOAT_SRC_STRUCTURAL_LEAF -> write_leaf_source(out, offset, entry, leaf_segments),
+        tag == FLOAT_SRC_SEMANTIC_APP -> write_semantic_app_source(out, offset, entry, app_operands),
+        _ -> |semantic_extension_tables|::ExtensionWriteStatus {
+                code: |semantic_extension_tables|::EXT_ERR_INVALID_TAG,
+                next_pos: offset
             }
     };
     outcome
@@ -997,7 +922,7 @@ public machine encode_float_meaning_projections_section(
                 projections.length as u32
             );
             match projections_length_write_status.code == |semantic_extension_tables|::EXT_OK {
-                true -> write_rows(out, projections_length_write_status.next_pos, projections, leaf_segments, app_operands, payload_pool, 0u64, 0u32),
+                true -> write_rows(out, projections_length_write_status.next_pos, projections, leaf_segments, app_operands, payload_pool, 0u64),
                 false -> projections_length_write_status
             }
         }
@@ -1011,8 +936,7 @@ public machine encode_float_meaning_projections_section(
         leaf_segments: @[FloatLeafSegmentEntry],
         app_operands: @[FloatAppOperandEntry],
         payload_pool: @[u8],
-        index: u64,
-        next_transitional_id: u32
+        index: u64
     ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= projections.length
         terminates by projections.length - index
@@ -1047,34 +971,20 @@ public machine encode_float_meaning_projections_section(
                             true -> |semantic_extension_tables|::write_byte_checked(out, identifier_result.next_pos, FLOAT_VALUE_MEANING_TAG),
                             false -> identifier_result
                         };
-                        let source_result: FloatSourceWriteResult = match float_value_meaning_tag_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true ->
-                                write_float_source(out, float_value_meaning_tag_write_status.next_pos, entry, leaf_segments, app_operands, next_transitional_id),
-                            false -> FloatSourceWriteResult {
-                                    status: float_value_meaning_tag_write_status,
-                                    next_transitional_id: next_transitional_id
-                                }
+                        let source_result: |semantic_extension_tables|::ExtensionWriteStatus = match float_value_meaning_tag_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> write_float_source(out, float_value_meaning_tag_write_status.next_pos, entry, leaf_segments, app_operands),
+                            false -> float_value_meaning_tag_write_status
                         };
-                        let operation_tag_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match source_result.status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_byte_checked(out, source_result.status.next_pos, entry.operation_tag),
-                            false -> source_result.status
+                        let operation_tag_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match source_result.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_byte_checked(out, source_result.next_pos, entry.operation_tag),
+                            false -> source_result
                         };
                         let fixed_raw_span_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match operation_tag_write_status.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_fixed_raw_span(out, operation_tag_write_status.next_pos, payload_pool, entry.contract_bytes, 38u64),
                             false -> operation_tag_write_status
                         };
                         match fixed_raw_span_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true ->
-                                write_rows(
-                                    out,
-                                    fixed_raw_span_write_status.next_pos,
-                                    projections,
-                                    leaf_segments,
-                                    app_operands,
-                                    payload_pool,
-                                    index + 1u64,
-                                    source_result.next_transitional_id
-                                ),
+                            true -> write_rows(out, fixed_raw_span_write_status.next_pos, projections, leaf_segments, app_operands, payload_pool, index + 1u64),
                             false -> fixed_raw_span_write_status
                         }
                     }

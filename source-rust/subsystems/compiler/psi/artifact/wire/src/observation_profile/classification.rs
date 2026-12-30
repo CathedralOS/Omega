@@ -126,7 +126,6 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         | ScalarRepresentationView { .. }
         | NearestIeeeFloatFusedMultiplyAdd { .. }
         | IntegerBitOp { .. }
-        | BooleanStructuralField { .. }
         | ScalarStructuralField { .. }
         | BooleanNot { .. }
         | BooleanEqual { .. }

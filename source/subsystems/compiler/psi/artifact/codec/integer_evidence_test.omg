@@ -223,12 +223,11 @@ public machine test_address_goals_preserve_operand_types_and_result_bounds()
     require_ok(expected.cursor.next_pos == 1u64 && arena.props[h4].kind == |terms|::PROP_TRUTH);
 }
 
-public machine test_contract_prop_lists_unbounded_heapsort()
+public machine test_contract_prop_list_ordering()
     satisfies IntegerEvidenceTests::run
     crashes? Trap
 {
-    // 48 propositions (48 * 47 = 2256 bytes) exceed both MAX_MACHINE_CONTRACT_PROPS (32)
-    // and the legacy 2048-byte pool.
+    // Each value-to-literal comparison encodes as 47 bytes.
     mutable rev_props: [|evidence|::ScalarContractProp; 48];
     mutable asc_props: [|evidence|::ScalarContractProp; 48];
     fill_contract_props_48(@mutable rev_props[..], true, 0u64);
@@ -236,13 +235,13 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     mutable out_rev: [u8; 4096];
     mutable out_asc: [u8; 4096];
-    mutable pool: [u8; 4096];
+    mutable pool: [u8; 2256];
     mutable starts: [u64; 48];
     mutable lens: [u64; 48];
     mutable order: [u64; 48];
 
-    // 1. Reversed 48 props -> O(N log N) heapsort produces canonical byte stream.
-    let reversed_write_result: |bytes|::WriteResult = |evidence|::write_contract_requires_list_with_scratch(
+    // Reversed input exercises heapsort.
+    let reversed_write_result: |bytes|::WriteResult = |evidence|::write_contract_requires_list(
         @mutable out_rev[..],
         0u64,
         @rev_props[..],
@@ -251,11 +250,11 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable lens[..],
         @mutable order[..]
     );
-    require_ok(reversed_write_result.ok && reversed_write_result.next_pos > 2048u64 && reversed_write_result.next_pos <= 4096u64);
+    require_ok(reversed_write_result.ok && reversed_write_result.next_pos == 2260u64);
     require_ok(out_rev[0u64] == 48u8 && out_rev[1u64] == 0u8 && out_rev[2u64] == 0u8 && out_rev[3u64] == 0u8);
 
-    // 2. Already-sorted 48 props -> O(N) fast path produces byte-for-byte identical output.
-    let result_asc: |bytes|::WriteResult = |evidence|::write_contract_requires_list_with_scratch(
+    // Sorted input must produce the same bytes without sorting.
+    let result_asc: |bytes|::WriteResult = |evidence|::write_contract_requires_list(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -267,18 +266,15 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     require_ok(result_asc.ok && result_asc.next_pos == reversed_write_result.next_pos);
     require_ok(contract_bytes_eq(@out_rev[0u64..reversed_write_result.next_pos], @out_asc[0u64..reversed_write_result.next_pos], 0u64));
 
-    // 3. Unbounded ensures writer encodes 48 props cleanly with count header == 48.
-    let ensures_write_result: |bytes|::WriteResult = |evidence|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
-    require_ok(ensures_write_result.ok && ensures_write_result.next_pos > 2048u64 && out_asc[0u64] == 48u8);
+    // Ensures keep source order and prefix each proposition with its u64 obligation ID.
+    let ensures_write_result: |bytes|::WriteResult = |evidence|::write_contract_ensures_list(@mutable out_asc[..], 0u64, @rev_props[..]);
+    require_ok(ensures_write_result.ok && ensures_write_result.next_pos == 2644u64 && out_asc[0u64] == 48u8);
+    require_ok(out_asc[4u64] == 1u8 && contract_bytes_eq(@out_asc[12u64..59u64], @out_rev[2213u64..2260u64], 0u64));
+    require_ok(!|evidence|::write_contract_ensures_list(@mutable out_asc[..2643u64], 0u64, @rev_props[..]).ok);
 
-    // 4. Pure stack requires wrapper refuses > 32 inline props while ensures wrapper is unbounded.
-    require_ok(!|evidence|::write_contract_requires_list(@mutable out_asc[..], 0u64, @asc_props[..]).ok);
-    let ensures_direct: |bytes|::WriteResult = |evidence|::write_contract_ensures_list(@mutable out_asc[..], 0u64, @asc_props[..]);
-    require_ok(ensures_direct.ok && ensures_direct.next_pos == ensures_write_result.next_pos);
-
-    // 5. Negative twin 1: non-adjacent duplicate past index 32 (heapsort path) fails closed.
+    // Reject non-adjacent duplicates after sorting.
     rev_props[44u64] = rev_props[5u64];
-    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list(
         @mutable out_rev[..],
         0u64,
         @rev_props[..],
@@ -288,9 +284,9 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable order[..]
     ).ok);
 
-    // 6. Negative twin 2: adjacent duplicate in ascending order (O(N) fast path) fails closed.
+    // Reject adjacent duplicates in sorted input.
     asc_props[40u64] = asc_props[39u64];
-    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -300,25 +296,25 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable order[..]
     ).ok);
 
-    // 7. Negative twin 3: undersized pool (2048 < 2256 bytes) or order scratch fails closed.
+    // Reject scratch that is one byte or one row short.
     fill_contract_props_48(@mutable asc_props[..], false, 0u64);
-    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
-        @mutable pool[0u64..2048u64],
+        @mutable pool[..2255u64],
         @mutable starts[..],
         @mutable lens[..],
         @mutable order[..]
     ).ok);
-    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
         @mutable pool[..],
         @mutable starts[..],
         @mutable lens[..],
-        @mutable order[0u64..32u64]
+        @mutable order[..47u64]
     ).ok);
 }
 
@@ -339,7 +335,8 @@ public machine test_embedded_sum_prop_encoding_and_refusals()
     };
     require_ok(|evidence|::encode_scalar_contract_prop(@mutable payload, ok_prop));
     // Matches dsc_mn_s1.psi:64221 byte-for-byte: count(1), tag(16), left count(5), ..., right count(1), lit(99).
-    require_ok(payload.cursor.next_pos == 91u64 && payload.bytes[4] == 16u8 && payload.bytes[5] == 5u8 && payload.bytes[69] == 1u8 && payload.bytes[75] == 99u8);
+    require_ok(payload.cursor.next_pos == |evidence|::SCALAR_CONTRACT_PROP_BYTE_BOUND && payload.bytes[4] == 16u8 && payload.bytes[5] == 5u8 && payload.bytes[69] == 1u8
+        && payload.bytes[75] == 99u8);
 
     // Negative twin 1: signed carrier fails closed.
     payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };

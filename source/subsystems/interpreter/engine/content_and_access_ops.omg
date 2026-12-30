@@ -125,7 +125,7 @@ machine is_borrow_access(
 machine is_backing_record_shape_tag(
     shape_tag: u8
 ) -> bool8 {
-    shape_tag == |stype|::TAG_RECORD_PACKED || shape_tag == |stype|::TAG_RECORD_AUTHORED || shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || shape_tag == |stype|::TAG_RECORD_WITH_REQUIRES
+    shape_tag == |stype|::TAG_RECORD_PACKED || shape_tag == |stype|::TAG_RECORD_AUTHORED || shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT
 }
 
 machine access_admits(
@@ -2184,7 +2184,7 @@ machine exec_establish_access_reference(
     outcome
 }
 
-// Opcode 145 (`BorrowAt`): `address: ValueId`.
+// Opcode 145 (`BorrowAt`): `address: ValueId`, `element_count: OptionalId`.
 machine exec_borrow_at(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -2199,18 +2199,32 @@ machine exec_borrow_at(
         |st|::frame_get_place(vm, site.place).found -> invalid,
         site.multiplicity != |tags|::MULTIPLICITY_AFFINE || site.qualification_start != 0u64 || site.claims.count != 0u64 -> invalid,
         !ref_row.found || ref_row.index >= stypes.length -> invalid,
-        stypes[ref_row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE -> invalid,
-        !is_borrow_access(stypes[ref_row.index].target_access) -> invalid,
         site.payload_end > semantic.length || site.payload_start > site.payload_end || reader.offset != site.payload_start -> invalid,
         _ -> {
             let bounded: @[u8] = @semantic[..site.payload_end];
             let address_id: |wire|::ReadU64Result = |wire|::read_id(reader, bounded);
+            let element_count: |wire|::ReadOptIdResult = match address_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, bounded),
+                false -> |wire|::ReadOptIdResult { status: address_id.status, present: false, value: 0u64 }
+            };
             let address_lookup: |st|::ScalarLookupResult = match address_id.status == |codec|::CODEC_OK {
                 true -> |st|::frame_get_scalar(vm, address_id.value),
                 false -> |st|::ScalarLookupResult { found: false, val: |vals|::zero_val() }
             };
-            match address_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && address_lookup.found && address_lookup.val.tag == |vals|::VAL_INT
-                    && address_lookup.val.sign == |places|::INT_WIRE_ADDRESS {
+            let shape_tag: u8 = stypes[ref_row.index].header.shape.shape_tag;
+            let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+            let result_ok: bool8 = match element_count.present {
+                false -> shape_tag == |stype|::TAG_REFERENCE && is_borrow_access(stypes[ref_row.index].target_access),
+                true -> {
+                    let count_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, element_count.value);
+                    let slice_ok: bool8 = (shape_tag == |stype|::TAG_ELEMENT_VIEW && is_borrow_access(stypes[ref_row.index].target_access)) || (shape_tag == |stype|::TAG_BYTE_SEQUENCE
+                        && ref_row.index < shapes.length && shapes[ref_row.index].is_byte_view && is_borrow_access(shapes[ref_row.index].byte_carrier_access));
+                    slice_ok && count_lookup.found && count_lookup.val.tag == |vals|::VAL_INT && count_lookup.val.sign == |places|::INT_WIRE_UNSIGNED
+                        && count_lookup.val.width_bits == 64u16
+                }
+            };
+            match element_count.status == |codec|::CODEC_OK && reader.offset == site.payload_end && address_lookup.found && address_lookup.val.tag == |vals|::VAL_INT
+                    && address_lookup.val.sign == |places|::INT_WIRE_ADDRESS && result_ok {
                 true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 false -> invalid
             }

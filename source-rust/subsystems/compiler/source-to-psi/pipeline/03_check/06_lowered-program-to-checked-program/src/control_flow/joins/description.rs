@@ -554,7 +554,7 @@ pub(super) fn describe(
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
-                        if (matches!(subject.scalar_type(), ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) | ScalarType::Integer(_))
+                        if (matches!(subject.scalar_type(), ScalarType::BooleanBits(_) | ScalarType::Integer(_))
                             || matches!(definition, ScalarTerm::IeeeFloatLiteral(_))
                             // A float read back from storage is the stored
                             // value's exact bits, so it may take that name.
@@ -654,8 +654,7 @@ pub(super) fn describe(
                     || !available_value(lowered, tables, dominating_bindings, join.id, *value))
                     && (matches!(
                         subject.scalar_type(),
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                            | ScalarType::Integer(_)
+                        ScalarType::BooleanBits(_) | ScalarType::Integer(_)
                     ) || entry_content(definition)) =>
             {
                 equations.push(proposition)
@@ -793,7 +792,7 @@ pub(super) fn describe(
     let acyclic = !graph.in_cycle(join.id)?;
     let boolean_join = acyclic
         && join.parameters.len() == 1
-        && join.parameters[0].scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        && matches!(join.parameters[0].scalar_type, ScalarType::BooleanBits(_))
         // Only an immediate branch keeps this definition in scope. An inner
         // result forwarded to an outer diamond must carry its alternatives
         // across the merge, where the inner guard no longer dominates.
@@ -910,10 +909,7 @@ pub(super) fn describe(
                             && part.any_value_id(|value| {
                                 fixed_values.binary_search(&value).is_err()
                                     && tables.values.get(value).is_some_and(|row| {
-                                        row.scalar_type
-                                            == ScalarType::BooleanBits(
-                                                semantic_vocabulary::BooleanWidth::BYTE,
-                                            )
+                                        matches!(row.scalar_type, ScalarType::BooleanBits(_))
                                             && matches!(
                                                 row.origin,
                                                 ValueOrigin::BlockParameter { .. }
@@ -1029,7 +1025,7 @@ pub(super) fn describe(
     // but the conclusion can once its operands are restated in scope.
     let mut imp_scope_table: Vec<u8> = Vec::new();
     let mut available_by_hash: Option<Vec<(u64, &Proposition)>> = None;
-    let mut decided_booleans: Option<Vec<(ValueId, &ScalarTerm)>> = None;
+    let mut decided_booleans = None;
     for &(justification, proposition, path, _, _) in &available {
         if !path {
             continue;
@@ -1075,11 +1071,13 @@ pub(super) fn describe(
             }
             // A guarantee may instead equate the result with a comparison.
             // The decided literal then states that comparison's outcome.
-            Proposition::Equal(result @ ScalarTerm::Value { id: result_id, .. }, meaning)
-                if matches!(justification, Justification::CalleeGuarantee { .. })
-                    && result.scalar_type()
-                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
-            {
+            Proposition::Equal(
+                ScalarTerm::Value {
+                    id: result_id,
+                    scalar_type: ScalarType::BooleanBits(result_width),
+                },
+                meaning,
+            ) if matches!(justification, Justification::CalleeGuarantee { .. }) => {
                 if in_scope_indexed(
                     lowered,
                     tables,
@@ -1092,28 +1090,26 @@ pub(super) fn describe(
                     continue;
                 }
                 let bools = decided_booleans.get_or_insert_with(|| {
-                    let mut rows: Vec<(ValueId, &ScalarTerm)> = Vec::new();
+                    let mut rows = Vec::new();
                     for &(_, known, _, _, _) in &available {
                         if let Proposition::Equal(
                             ScalarTerm::Value {
                                 id: subject_id,
-                                scalar_type,
+                                scalar_type: ScalarType::BooleanBits(width),
                             },
                             literal @ ScalarTerm::Boolean(_),
                         ) = known
-                            && *scalar_type
-                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                         {
-                            rows.push((*subject_id, literal));
+                            rows.push(((*subject_id, *width), literal));
                         }
                     }
-                    // Preserve first-seen order per ValueId so lookup matches `find_map`.
-                    rows.sort_by_key(|&(subject_id, _)| subject_id);
-                    rows.dedup_by_key(|(subject_id, _)| *subject_id);
+                    // Preserve the first decision for each typed subject.
+                    rows.sort_by_key(|&(subject, _)| subject);
+                    rows.dedup_by_key(|(subject, _)| *subject);
                     rows
                 });
                 let Some(decided) = bools
-                    .binary_search_by_key(result_id, |&(subject_id, _)| subject_id)
+                    .binary_search_by_key(&(*result_id, *result_width), |&(subject, _)| subject)
                     .ok()
                     .map(|position| bools[position].1)
                 else {

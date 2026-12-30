@@ -1532,7 +1532,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                             BooleanConstant => flow execute_boolean_constant,
                             StructuralCaseMembership => flow execute_structural_case_membership,
                             StructuralLeafCopy | StructuralCaseLeafCopy => advance execute_structural_leaf_copy,
-                            BooleanStructuralField => flow execute_boolean_structural_field,
                             ScalarStructuralField => flow execute_scalar_structural_field,
                             BooleanNot => flow execute_boolean_not,
                             BooleanEqual => flow execute_boolean_equal,

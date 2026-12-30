@@ -2034,10 +2034,7 @@ impl<'a> Prover<'a> {
                             | ScalarTerm::SaturatingIntegerMultiply { .. }
                             | ScalarTerm::ByteSequencePredicate { .. }
                             | ScalarTerm::IeeeFloatBits { .. } => {
-                                if *subject_type
-                                    == ScalarType::BooleanBits(
-                                        semantic_vocabulary::BooleanWidth::BYTE,
-                                    )
+                                if matches!(*subject_type, ScalarType::BooleanBits(_))
                                     && let Some(eq_idx) = existing
                                     && self.facts[self.equations[eq_idx]].axiom.is_none()
                                     && crate::known::is_branch_fact(

@@ -71,7 +71,7 @@ machine contract_offset(
     outcome
 }
 
-// The same Rust Format 331 field vectors as the codec's machine_columns_test.
+// The same Rust Format 332 field vectors as the codec's machine_columns_test.
 // The machines column is compressed. The block and operation columns are inline.
 public machine stream_one_body_and_reject_bad_counts()
     satisfies StreamingTests::run
@@ -79,7 +79,7 @@ public machine stream_one_body_and_reject_bad_counts()
 {
     let machines: @[u8] = "\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\x5e\x01\0\0\x5f\x01\0\0\x5d\x01\0\0\0\0\0\0\x60\x01\0\0\x61\x01\0\0\x2a\xb5\xcd\x2c\xd5\x62\xf6\xd6\xb3\x16\x89\x90\x72\x8a\xea\x9b\x19\x8d\x63\xe3\xbf\x43\x19\x56\x2d\x78\x13\x65\xe1\x5b\xc9\x33\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let blocks: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0";
-    let operations: @[u8] = "\x01\x01\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x27\x03\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let operations: @[u8] = "\x01\x01\x03\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x21\x03\x03\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     mutable nested: [u8; 1024];
     mutable pages: [u8; 1024];
     mutable actual: [u8; 1024];

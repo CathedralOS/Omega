@@ -381,12 +381,8 @@ machine read_projected_scalar(
                                     false
                                 },
                                 _ -> {
-                                    let op_tag: u8 = match |scalar|::is_boolean(carrier) {
-                                        true -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
-                                        false -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
-                                    };
                                     input.struct_ops[struct_index] = |codec|::PublishedStructOp {
-                                        op_tag: op_tag,
+                                        op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
                                         result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
                                         id_a: place.id,
                                         id_b: leaf.u64_a,

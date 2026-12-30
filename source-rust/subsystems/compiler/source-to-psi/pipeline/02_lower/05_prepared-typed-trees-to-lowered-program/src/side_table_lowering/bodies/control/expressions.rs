@@ -530,16 +530,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             left_fmt,
                             is_comparison,
                         );
+                        // Core float predicates return bool8. Keep the call at its exact
+                        // ABI type and materialize its truth at the expression's width.
                         let call_result = if is_comparison {
-                            result_type.or_else(|| {
-                                Some(ValueType::plain(ScalarType::BooleanBits(
-                                    semantic_vocabulary::BooleanWidth::BYTE,
-                                )))
-                            })
+                            ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ))
                         } else {
-                            Some(float_type)
+                            float_type
                         };
-                        return Ok(Expression::new(
+                        let call = Expression::new(
                             ExpressionKind::Call {
                                 callee: CallTarget::Boundary {
                                     boundary: boundary_id,
@@ -553,9 +553,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arguments: std::sync::Arc::from([left, right]),
                                 designated: None,
                             },
-                            call_result,
+                            Some(call_result),
                             source,
-                        ));
+                        );
+                        if is_comparison
+                            && let Some(ValueType::Scalar(ScalarType::BooleanBits(width), _)) =
+                                result_type
+                            && width != semantic_vocabulary::BooleanWidth::BYTE
+                        {
+                            return Ok(Expression::new(
+                                ExpressionKind::Strict {
+                                    operation: Strict::Equal,
+                                    policy: None,
+                                    left: std::sync::Arc::new(call),
+                                    right: std::sync::Arc::new(Expression::new(
+                                        ExpressionKind::Boolean(true),
+                                        Some(call_result),
+                                        source,
+                                    )),
+                                },
+                                result_type,
+                                source,
+                            ));
+                        }
+                        return Ok(call);
                     }
                 }
                 let strict_op = lower_binary_operator(other);

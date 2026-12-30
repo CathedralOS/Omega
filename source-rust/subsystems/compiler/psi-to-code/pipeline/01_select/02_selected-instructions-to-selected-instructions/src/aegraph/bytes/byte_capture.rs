@@ -47,13 +47,13 @@ fn instructions(
             row.clobbers
         )
         .unwrap();
-        for operation in &row.provenance.operations {
+        for operation in row.provenance.operations_slice() {
             write!(result, "{},", operation.get()).unwrap();
         }
-        for value in &row.provenance.values {
+        for value in row.provenance.values_slice() {
             write!(result, "v{},", value.get()).unwrap();
         }
-        for obligation in &row.provenance.obligations {
+        for obligation in row.provenance.obligations_slice() {
             write!(result, "o{},", obligation.get()).unwrap();
         }
         result.push(';');

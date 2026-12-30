@@ -252,11 +252,11 @@ public machine issue_package_record(
 {
     // Rust codegen_heavy owner row, with empty machine provenance and calling
     // lists, as in the publication codec's package-custody fixture.
-    let expected: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
+    let expected: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0\0\0";
     prepare_owners(buffers);
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     fail_if(round_trip(buffers) != expected.length);
-    fail_if(!same_bytes(expected, @buffers.bytes[..46], 0));
+    fail_if(!same_bytes(expected, @buffers.bytes[..48], 0));
 }
 
 public machine linux_entry_and_policy_record(
@@ -268,7 +268,7 @@ public machine linux_entry_and_policy_record(
     // Rust --emit-psi --target linux_x86_64 record with the relocated entry path.
     // Compare the published record after machine provenance. Its one schema
     // declaration owns both the program entry and its calling policy.
-    let expected: @[u8] = "\0\x01$\x02\0\0\0\x04\0\x01$\x02\0\0\0\x04\x01$\x02\0\0\x26entry/platforms/linux/x86_64/entry.omg\x0d\x01\0\0d\0\0\0";
+    let expected: @[u8] = "\0\x01$\x02\0\0\0\x04\0\x01$\x02\0\0\0\x04\x01$\x02\0\0\x26entry/platforms/linux/x86_64/entry.omg\x0d\x01\0\0d\0\0\0\0\0";
     let name: @[u8] = "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application";
     let declaration: |selections|::TextSpan = |selections|::push_bytes_slice(@mutable buffers.module_view.pool[..], @mutable buffers.module_view.pool_len, name);
     buffers.module_view.schema_reqs[0] = |selections|::SchemaRequestInfo {
@@ -293,8 +293,8 @@ public machine linux_entry_and_policy_record(
     ));
     prepare_owners(buffers);
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
-    fail_if(round_trip(buffers) != 70);
-    fail_if(!same_bytes(expected, @buffers.bytes[2..70], 0));
+    fail_if(round_trip(buffers) != 72);
+    fail_if(!same_bytes(expected, @buffers.bytes[2..72], 0));
 }
 
 public machine shared_schema_and_calling_owners(

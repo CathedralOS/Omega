@@ -12,7 +12,7 @@ first records declarations and cross-machine facts one body at a time.
 It then lowers up to 256 machines from the prepared pages into reusable
 instruction storage. Stage 06 checks the live range and carries forward
 only the evidence needed for later calls and final admission. Stage 07
-encodes that range into Format 330 columns before the next range reuses
+encodes that range into Format 332 columns before the next range reuses
 its slots. A refusal at any point prevents publication.
 
 For a prior artifact, [portable Psi](../psi/proof_reuse.omg) validates its

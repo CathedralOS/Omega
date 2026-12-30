@@ -64,10 +64,11 @@ impl<'a> SideTableContext<'a> {
                     path,
                     scalar_type,
                 },
-                ScalarType::BooleanBits(_) => semantic_vocabulary::ScalarTerm::BooleanField {
+                ScalarType::BooleanBits(width) => semantic_vocabulary::ScalarTerm::BooleanField {
                     version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: root_place,
                     path,
+                    width,
                 },
                 _ => return Vec::new(),
             };
@@ -912,11 +913,14 @@ impl<'a> SideTableContext<'a> {
                             scalar_type,
                         }
                     }
-                    ScalarType::BooleanBits(_) => semantic_vocabulary::ScalarTerm::BooleanField {
-                        version: semantic_vocabulary::ContentPlaceVersion::Current,
-                        root: root_place,
-                        path,
-                    },
+                    ScalarType::BooleanBits(width) => {
+                        semantic_vocabulary::ScalarTerm::BooleanField {
+                            version: semantic_vocabulary::ContentPlaceVersion::Current,
+                            root: root_place,
+                            path,
+                            width,
+                        }
+                    }
                     _ => return Vec::new(),
                 };
                 struct FieldSubject {

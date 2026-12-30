@@ -363,11 +363,16 @@ machine layout_constant(
     range: |checked_verdict|::Interval
 ) -> |lowered_ir|::LoweredInst {
     let result: |typed_table|::LayoutQueryResult = |typed_table|::primitive_layout_query(@typed.pool, query.arg_a, query.op == |lowered_ir|::OP_ALIGN_OF);
+    // Only aggregate layouts can rely on the checked composite size or alignment.
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, query.arg_a);
+    let aggregate: bool8 = kind == |typed_table|::TY_KIND_ARRAY || kind == |typed_table|::TY_KIND_DATA || (kind == |typed_table|::TY_KIND_GENERIC_INSTANCE
+        && |typed_table|::valid_data_application(typed, query.arg_a));
     let singleton_u64: bool8 = range.known && range.minimum == range.maximum && range.minimum >= 0i128 && range.minimum <= 18446744073709551615i128
         && (query.op != |lowered_ir|::OP_ALIGN_OF || range.minimum >= 1i128);
     transition {
         query.type_id != |typed_table|::TYPE_U64 || query.arg_b != 0 || query.imm_u64 != 0 || query.selection != 0 -> |lowered_ir|::LoweredInst { .. },
-        !singleton_u64 -> |lowered_ir|::LoweredInst { .. },
+        query.arg_a == |typed_table|::TYPE_NONE || query.arg_a > typed.pool.count || (!result.known && !aggregate) || !singleton_u64 ->
+            |lowered_ir|::LoweredInst { .. },
         result.known && range.minimum != result.bytes as i128 -> |lowered_ir|::LoweredInst { .. },
         _ -> |lowered_ir|::LoweredInst {
                 op: |lowered_ir|::OP_CONST_UINT,
@@ -490,7 +495,7 @@ machine emit_inequality(
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             mutable next: |block_state|::MachineBlockState = state;
-            let value: u64 = emit_negated(kind, left, right, |scalar_body|::boolean_type(), carrier, @mutable next, workspace);
+            let value: u64 = emit_negated(kind, left, right, |scalar_body|::boolean_storage_type(8), carrier, @mutable next, workspace);
             match value == 0 {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 false -> {

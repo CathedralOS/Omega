@@ -159,7 +159,7 @@ machine accepts(
                 found || row.has_requirement || row.envelope.suspends || row.envelope.blocks -> false,
                 row.scalar_parameter_count != shape.scalars || row.structural_parameter_count != shape.structural || row.parameter_order_count != shape.scalars +| shape.structural ->
                     false,
-                row.entry_claim_path_count != 0 || row.result_claim_path_count != 0 || row.result_reference_region_count != 0 -> false,
+                row.entry_claim_path_count != 0 || row.result_claim_path_count != 0 -> false,
                 site.scalar.identity != 0 && row.result_tag != |tags|::CALL_RESULT_SCALAR -> false,
                 site.place != 0 && (row.result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.proof_result_tag != |callable|::MACHINE_RESULT_STRUCTURAL || !structural_result(semantic, site, row.result_start, row.result_end, false) || !structural_result(semantic, site, row.result_end, row.proof_contract_start, true)) ->
                     false,

@@ -137,10 +137,10 @@ pub fn encode_structural_place_kind(writer: &mut Writer, kind: StructuralPlaceKi
             structural_type,
             construction,
         } => {
-            // Tag 3 omits construction metadata; tag 7 appends root type and element index.
-            writer.u8(if construction.is_some() { 7 } else { 3 });
+            writer.u8(3);
             writer.u32(declaration_ordinal);
             writer.id(structural_type);
+            writer.boolean(construction.is_some());
             if let Some(construction) = construction {
                 writer.id(construction.root_structural_type);
                 writer.u64(construction.index);
@@ -337,15 +337,14 @@ pub fn decode_structural_place_kind(
         3 => StructuralPlaceKind::TrivialAffineLocal {
             declaration_ordinal: reader.u32()?,
             structural_type: reader.id("StructuralTypeId")?,
-            construction: None,
-        },
-        7 => StructuralPlaceKind::TrivialAffineLocal {
-            declaration_ordinal: reader.u32()?,
-            structural_type: reader.id("StructuralTypeId")?,
-            construction: Some(semantic_vocabulary::AffineConstructionElement {
-                root_structural_type: reader.id("StructuralTypeId")?,
-                index: reader.u64()?,
-            }),
+            construction: if reader.boolean()? {
+                Some(semantic_vocabulary::AffineConstructionElement {
+                    root_structural_type: reader.id("StructuralTypeId")?,
+                    index: reader.u64()?,
+                })
+            } else {
+                None
+            },
         },
         tag => return Err(CodecError::InvalidTag("StructuralPlaceKind", tag)),
     })
@@ -392,4 +391,40 @@ fn require_declared_lifetime_path(path: &[StructuralPathSegment]) -> Result<(), 
         return crate::malformed("declared lifetime path is not a static family");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod place_kind_wire_tests {
+    use super::*;
+    use semantic_vocabulary::{AffineConstructionElement, StructuralTypeId};
+
+    #[test]
+    fn trivial_affine_local_uses_tag_3_and_retires_tag_7() {
+        let structural_type = StructuralTypeId::new(2).unwrap();
+        let root_structural_type = StructuralTypeId::new(3).unwrap();
+        for construction in [
+            None,
+            Some(AffineConstructionElement {
+                root_structural_type,
+                index: 5,
+            }),
+        ] {
+            let kind = StructuralPlaceKind::TrivialAffineLocal {
+                declaration_ordinal: 1,
+                structural_type,
+                construction,
+            };
+            let mut writer = Writer::default();
+            encode_structural_place_kind(&mut writer, kind);
+            let bytes = writer.finish();
+            assert_eq!(bytes[0], 3);
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(decode_structural_place_kind(&mut reader).unwrap(), kind);
+            assert_eq!(reader.remaining(), 0);
+        }
+        assert_eq!(
+            decode_structural_place_kind(&mut Reader::new(&[7u8])),
+            Err(CodecError::InvalidTag("StructuralPlaceKind", 7))
+        );
+    }
 }

@@ -531,11 +531,6 @@ fn referent_read_path(
             source,
             path,
             field,
-        }
-        | OperationKind::BooleanStructuralField {
-            source,
-            path,
-            field,
         } if path.contains(&Canonical::Referent) => {
             let root_type = machine.structural_place_type(*source)?;
             let mut segments = Vec::with_capacity(path.len() + 1);

@@ -316,15 +316,15 @@ machine preserved(
                         extent,
                         operation.record_arguments.count as u64
                     ),
-                kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
+                (kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) ->
                     // A store to any alias has to preserve the same
                     // receiving bound, even on a later backedge.
                     operation.left != 0 && operation.store_obligation != 0 && (operation.store_predicates & mask) == mask,
                 kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> operation.left != 0 && operation.left != place,
                 |scalar|::local_record_operation(kind) ->
-                    kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_RELEASE_REFERENCE
-                        || kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |storage_ops|::OP_ELEMENT_VIEW_READ || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE
-                        || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW,
+                    (kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                        || kind == |structural|::OP_RELEASE_REFERENCE || kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |storage_ops|::OP_ELEMENT_VIEW_READ
+                        || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW,
                 _ ->
                     !(|scalar|::leaf_operands(kind) in |scalar|::ScalarLeafOperands::Unsupported) || kind == |structural|::OP_EXACT_INTEGER_ADD
                         || kind == |structural|::OP_INTEGER_EXACT_CAST

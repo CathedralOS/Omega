@@ -1,6 +1,8 @@
 // Orchestrate whole-function `aegraph` optimization: compute per-vreg def/use/barrier tables, partition blocks into maximal pure regions, run optional single-producer lookback folds, and resync virtual-register origin anchors after rewrites.
 
-use super::admission::{is_pure_aegraph_inst, is_syntactically_pure_aegraph_inst};
+use super::admission::is_pure_aegraph_inst;
+#[cfg(not(feature = "dag-bytes"))]
+use super::admission::is_syntactically_pure_aegraph_inst;
 use super::dp_extract::TargetCostModel;
 use super::egraph::RegFileClass;
 use super::egraph::{self, VectorLaneWidth};

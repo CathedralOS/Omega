@@ -911,7 +911,6 @@ impl<'a> Storage<'a> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }
@@ -953,11 +952,6 @@ impl<'a> Storage<'a> {
         }
         match &operation.kind {
             OperationKind::ScalarStructuralField {
-                source,
-                path,
-                field,
-            }
-            | OperationKind::BooleanStructuralField {
                 source,
                 path,
                 field,
@@ -1537,7 +1531,6 @@ impl<'a> Storage<'a> {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -1949,7 +1942,6 @@ impl<'a> Storage<'a> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }

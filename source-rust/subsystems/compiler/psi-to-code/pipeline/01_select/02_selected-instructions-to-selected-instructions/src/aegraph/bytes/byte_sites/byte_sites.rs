@@ -175,10 +175,10 @@ fn bindings(
                 write!(result, "{},", register.0).unwrap();
             }
             result.push('~');
-            for value in &instruction.provenance.values {
+            for value in instruction.provenance.values_slice() {
                 write!(result, "v{},", value.get()).unwrap();
             }
-            for obligation in &instruction.provenance.obligations {
+            for obligation in instruction.provenance.obligations_slice() {
                 write!(result, "o{},", obligation.get()).unwrap();
             }
             result.push(';');
@@ -411,7 +411,7 @@ fn roster(
                 classify(settled, block.id, instruction)
             };
             write!(sites, "{kind}{}", instruction.id.0).unwrap();
-            for operation in &instruction.provenance.operations {
+            for operation in instruction.provenance.operations_slice() {
                 write!(sites, ".{}", operation.get()).unwrap();
             }
             sites.push(',');
@@ -641,8 +641,8 @@ fn entry_use(function: &SelectedFunction, formal: u64) -> Option<String> {
     let source = compare.vreg_uses().next()?;
     let ordinal = block.instructions[..count].iter().position(|row| {
         row.vreg_defs().eq([source])
-            && row.provenance.operations.is_empty()
-            && matches!(row.provenance.values.as_slice(), [value] if value.get() == formal)
+            && row.provenance.operations_slice().is_empty()
+            && matches!(row.provenance.values_slice(), [value] if value.get() == formal)
     })?;
     Some(format!("{count}:{ordinal}:{:?}", compare.kind))
 }

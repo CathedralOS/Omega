@@ -522,8 +522,9 @@ public machine result_interval(
     // A fixed array projection names a scalar initializer just like a
     // record field. A dynamic index carries a value ID instead.
     let index: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, operation.runtime_index_slot);
-    let projected: bool8 = operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        && (index.field != 0 || (index.value == 0 && operation.left != 0 && operation.left <= body.layout.array_elements.length && body.layout.array_elements[operation.left - 1].tag != 0)));
+    let projected: bool8 = operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || ((operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ
+        && operation.projected) && (index.field != 0 || (index.value == 0 && operation.left != 0 && operation.left <= body.layout.array_elements.length
+        && body.layout.array_elements[operation.left - 1].tag != 0)));
     let scalar_type_2: |scalar|::ScalarType = operation.result.scalar_type;
     let outcome: |ranges|::ScalarInterval = match {
         operation.result.id == 0 -> |ranges|::ScalarInterval { .. },
@@ -1066,7 +1067,8 @@ public machine same_observation(
             let first: u64 = |scalar|::operation_block(blocks, body, left, body.block_count);
             let second: u64 = |scalar|::operation_block(blocks, body, right, body.block_count);
             match {
-                ops[left].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[left].kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> false,
+                ops[left].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && !(ops[left].kind == |structural|::OP_PRIMITIVE_SCALAR_READ && ops[left].projected) ->
+                    false,
                 indexed != (ops[right].runtime_index_slot != 0) || first >= blocks.length || second >= blocks.length -> false,
                 indexed && !same_index(|scalar|::get_runtime_index(@table.runtime_indices, indices, ops[left].runtime_index_slot), |scalar|::get_runtime_index(@table.runtime_indices, indices, ops[right].runtime_index_slot)) ->
                     false,
@@ -1203,7 +1205,7 @@ machine outside_store(
     field: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || place == 0 || operation.left != place -> false,
+        !(operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) || place == 0 || operation.left != place -> false,
         _ -> {
             let projection: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(pool, rows, operation.runtime_index_slot);
             let width: u64 = match projection.outer_value != 0 {
@@ -1264,7 +1266,7 @@ machine unchanged(
         _ -> {
             let kind: u8 = operations[at].kind;
             let pure_read: bool8 = (kind >= |scalar|::INTEGER_CONSTANT && kind <= |scalar|::INTEGER_WIDEN) || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
-                || |leaf_checks|::native_checked_integer(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD
+                || |leaf_checks|::native_checked_integer(kind) || (kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operations[at].projected)
                 || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
             let sibling: bool8 = kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && operations[at].left == place && place != 0 && operations[at].runtime_index_slot == 0
                 && operations[at].constant != field;
@@ -1299,7 +1301,8 @@ machine ieee_guard(
             match {
                 scalar_operation.kind == |structural|::OP_IEEE_FLOAT_COMPARE && scalar_operation.constant <= (|structural|::FLOAT_CMP_GREATER_OR_EQUAL as u64) ->
                     matches(goal, ops, at, params, scalar_operation.constant as u8, scalar_operation.left, scalar_operation.right, expected),
-                scalar_operation.kind != |scalar|::SCALAR_CALL || scalar_operation.argument_count != 2 -> false,
+                !(scalar_operation.kind == |scalar|::DIRECT_CALL && scalar_operation.call_kind != |scalar|::CALL_UNIT) || scalar_operation.argument_count != 2 ->
+                    false,
                 scalar_operation.argument_start >= arguments.length || next >= arguments.length -> false,
                 _ ->
                     match scalar_operation.external {

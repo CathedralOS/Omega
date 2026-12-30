@@ -285,17 +285,18 @@ public machine check_array_reads(
             let runtime: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, @rt_rows[..], operation.runtime_index_slot);
             let view_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0 && runtime.extent == 0;
             let array_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0 && runtime.extent != 0;
-            let replace_store: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING;
-            let view_replace: bool8 = replace_store && runtime.value != 0 && runtime.extent == 0;
-            let array_replace: bool8 = replace_store && runtime.value != 0 && runtime.extent != 0;
-            let array_write: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-            let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
-                || (replace_store && runtime.value == 0);
+            let view_replace: bool8 = (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8) && runtime.value != 0
+                && runtime.extent == 0;
+            let array_replace: bool8 = (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8) && runtime.value != 0
+                && runtime.extent != 0;
+            let array_write: bool8 = (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected);
+            let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || ((operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD
+                && operation.disposition == 1u8) && runtime.value == 0);
             let predicate: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE;
             let byte_equal: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL;
             let read: bool8 = slice || view || view_write || view_copy || array_copy || view_replace || array_replace || measure || observation
                 || (operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && runtime.value != 0) || array_write || predicate || byte_equal
-                || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+                || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected);
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> |scalar|::get_record_result(@table.record_results, rr_rows, operation.record_result_slot).place

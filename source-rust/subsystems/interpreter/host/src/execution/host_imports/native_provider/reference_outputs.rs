@@ -49,9 +49,7 @@ impl ReferenceOutputs {
         capture_candidate: Option<terminal_psi::TerminalDynamicReferenceRegion>,
     ) -> Self {
         let types = &program.module().types.structural_types;
-        let retain_types = !declaration.reference_outputs.is_empty()
-            || capture_candidate.is_some()
-            || !declaration.result_reference_regions.is_empty();
+        let retain_types = !declaration.reference_outputs.is_empty() || capture_candidate.is_some();
         Self {
             types: if retain_types {
                 types.clone()
@@ -65,11 +63,7 @@ impl ReferenceOutputs {
                 .collect(),
             outputs: declaration.reference_outputs.clone(),
             exact_result_capture: capture_candidate.is_some(),
-            result_regions: if let Some(candidate) = capture_candidate {
-                vec![candidate]
-            } else {
-                declaration.result_reference_regions.clone()
-            },
+            result_regions: capture_candidate.into_iter().collect(),
             codecs: ReferenceCodecs::new(
                 types
                     .iter()

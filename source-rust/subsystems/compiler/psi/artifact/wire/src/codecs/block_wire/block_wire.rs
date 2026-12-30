@@ -2,12 +2,11 @@
 // This module owns canonical wire encoding and decoding for `TerminalMachine`
 // control-flow blocks (`Block`, `Operation`, `OperationKind`, and `Terminator`).
 // `BlockRow` and `OperationRow` serialize the uniform block/operation envelopes,
-// while `operation_wire!` splits `OperationKind` into three buckets: uniform
-// single-tag `rows`, `paired` tags that select between two opcodes based on an
-// optional trailing `ObligationId`, and custom multi-tag encodings delegated to
-// `atomic_operations`, `call_operations`, `scalar_operations`, and
-// `storage_operations`. Terminator edges live in `terminator_wire`, and checked
-// assembly exit constraints live in `assembly_exit`.
+// while `operation_wire!` splits `OperationKind` into uniform single-tag `rows`
+// and custom encodings delegated to `atomic_operations`, `call_operations`,
+// `scalar_operations`, and `storage_operations`. Terminator edges live in
+// `terminator_wire`, and checked assembly exit constraints live in
+// `assembly_exit`.
 
 // Scope boundary:
 // We encode and decode block syntax and local wire invariants (tag validity,
@@ -186,11 +185,6 @@ pub(crate) fn decode_operation(reader: &mut Reader<'_>) -> Result<Operation, Cod
 macro_rules! operation_wire {
     (
         rows { $($tag:literal => $variant:ident { $($field:ident: $kind:ty),* $(,)? }),* $(,)? }
-        paired {
-            $($absent:literal | $present:literal => $paired:ident {
-                $($paired_field:ident: $paired_kind:ty),* ; $optional:ident
-            }),* $(,)?
-        }
         encode($writer:ident) { $($encode_pattern:pat => $encode_body:expr),* $(,)? }
         decode($reader:ident) { $($decode_tag:pat => $decode_body:expr),* $(,)? }
     ) => {
@@ -204,13 +198,6 @@ macro_rules! operation_wire {
                     $writer.u8($tag);
                     $(<$kind as Field<_>>::write($writer, $field)?;)*
                 })*
-                $(OperationKind::$paired { $($paired_field,)* $optional } => {
-                    $writer.u8(if $optional.is_some() { $present } else { $absent });
-                    $(<$paired_kind as Field<_>>::write($writer, $paired_field)?;)*
-                    if let Some(obligation) = *$optional {
-                        $writer.id(obligation);
-                    }
-                })*
                 $($encode_pattern => {
                     $encode_body;
                 })*
@@ -223,14 +210,6 @@ macro_rules! operation_wire {
             Ok(match $reader.u8()? {
                 $($tag => OperationKind::$variant {
                     $($field: <$kind as Field<_>>::read($reader)?),*
-                },)*
-                $($absent => OperationKind::$paired {
-                    $($paired_field: <$paired_kind as Field<_>>::read($reader)?,)*
-                    $optional: None,
-                },
-                $present => OperationKind::$paired {
-                    $($paired_field: <$paired_kind as Field<_>>::read($reader)?,)*
-                    $optional: Some($reader.id("ObligationId")?),
                 },)*
                 $($decode_tag => $decode_body,)*
                 tag => return Err(CodecError::InvalidTag("OperationKind", tag)),
@@ -275,24 +254,6 @@ operation_wire! {
         30 => WrappingIntegerRemainder { left: Id, right: Id, obligation: Id },
         31 => SaturatingIntegerDivide { left: Id, right: Id, obligation: Id },
         32 => SaturatingIntegerRemainder { left: Id, right: Id, obligation: Id },
-        33 => Call {
-            callee: Id,
-            arguments: Ids,
-            erased_arguments: ScalarTerms,
-            erased_proof_arguments: ProofTerms,
-            requirement_obligations: Ids,
-            crash_continuations: CrashRoutes,
-        },
-        34 => CallUnit {
-            callee: Id,
-            arguments: Ids,
-            erased_arguments: ScalarTerms,
-            erased_proof_arguments: ProofTerms,
-            structural_arguments: Arguments,
-            claim_transfers: ClaimTransfers,
-            requirement_obligations: Ids,
-            crash_continuations: CrashRoutes,
-        },
         35 => BoundaryCall {
             boundary: Id,
             arguments: Ids,
@@ -302,41 +263,17 @@ operation_wire! {
         },
         36 => PortWrite { service: Id, port: U16, value: U8 },
         37 => EstablishTrivialAffineLocal { destination: Id },
-        38 => BooleanStructuralField { source: Id, path: FieldPath, field: Id },
-        39 => CallStructuralScalar {
-            callee: Id,
-            arguments: Ids,
-            erased_arguments: ScalarTerms,
-            erased_proof_arguments: ProofTerms,
-            structural_arguments: Arguments,
-            claim_transfers: ClaimTransfers,
-            requirement_obligations: Ids,
-            crash_continuations: CrashRoutes,
-        },
         40 => EstablishByteSequenceLiteral { destination: Id, bytes: Bytes, qualifications: Ids },
-        41 => CallStructural {
-            callee: Id,
-            structural_arguments: Arguments,
-            claim_transfers: ClaimTransfers,
-            requirement_obligations: Ids,
-            crash_continuations: CrashRoutes,
-            selected_evidence: SelectedEvidence,
-        },
         42 => EstablishScalarCase { result_case: Id, fields: ScalarCaseFields },
+        43 => WriteOnlyPrimitiveStore {
+            destination: Id, path: Path, value: Id, range_obligation: OptionalId,
+        },
         44 => IeeeFloatConstant { value: Float },
         45 => NearestIeeeFloatFusedMultiplyAdd { left: Id, right: Id, addend: Id },
-        47 => ScalarStructuralField { source: Id, path: FieldPath, field: Id },
-        50 => CallStructuralWithScalarArguments {
-            callee: Id,
-            arguments: Ids,
-            erased_arguments: ScalarTerms,
-            erased_proof_arguments: ProofTerms,
-            structural_arguments: Arguments,
-            claim_transfers: ClaimTransfers,
-            requirement_obligations: Ids,
-            crash_continuations: CrashRoutes,
-            selected_evidence: SelectedEvidence,
+        46 => StructuralScalarFieldStore {
+            destination: Id, path: Path, field: Id, value: Id, range_obligation: OptionalId,
         },
+        47 => ScalarStructuralField { source: Id, path: FieldPath, field: Id },
         58 => StructuralByteSequenceFieldStore {
             destination: Id, path: Path, field: Id, source: Id, length: Id, obligation: Id,
         },
@@ -344,10 +281,12 @@ operation_wire! {
         60 => StructuralByteSequenceFieldByteStore {
             destination: Id, path: Path, field: Id, index: Id, value: Id, length: Id, obligation: Id,
         },
+        62 => PrimitiveScalarRead { source: Id, path: Path },
         64 => EstablishScalarArray { elements: Ids },
         65 => IeeeFloatCompare { comparison: FloatComparison, left: Id, right: Id },
         66 => StructuralCaseMembership { source: Id, path: Path, case: Id },
         68 => EstablishRecord { fields: RecordFields },
+        70 => ReleaseReference { source: Id, path: Path },
         77 => MoveStructuralField { source: Id, path: Path, field: OptionalField },
         79 => EstablishElementView { destination: Id, source: Argument, element: Id, region: Region },
         83 => EstablishStructuralCase { result_case: Id, fields: RecordFields },
@@ -366,6 +305,10 @@ operation_wire! {
         },
         98 => EstablishMutableElementView { destination: Id, source: Argument, element: Id, region: Region },
         99 => FloatResultPolicy { policy: scalar_operations::FloatPolicy },
+        100 => StructuralByteViewFieldStore {
+            destination: Id, path: Path, field: OptionalField, source: Id, predicate_obligation: OptionalId,
+        },
+        101 => ScalarRepresentationView { operand: Id, landing_obligation: OptionalId },
         103 => EstablishStructuralLocal {},
         104 => ByteSequencePredicate { operand: ByteOperand, predicate: Predicate },
         105 => ByteSequenceEqual { left: ByteOperand, right: ByteOperand },
@@ -417,6 +360,7 @@ operation_wire! {
         142 => PackedIntegerBinary { operation: PackedIntegerBinary, left: Argument, right: Argument },
         143 => PackedIntegerUnary { operation: PackedIntegerUnary, source: Argument },
         144 => ElementViewFixedArray { source: Argument, length: Id, extent: U64, obligation: Id },
+        145 => BorrowAt { address: Id, element_count: OptionalId },
         146 => UpgradeMutability { source: Argument },
         147 => FixedArrayLength { source: Argument },
         148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
@@ -430,31 +374,113 @@ operation_wire! {
         156 => PackedIntegerTernary { operation: wire_fields::PackedIntegerTernary, a: Argument, b: Argument, c: Argument },
         159 => CpuSupports { feature: CpuFeatureField },
     }
-    paired {
-        100 | 106 => StructuralByteViewFieldStore {
-            destination: Id, path: Path, field: OptionalField, source: Id; predicate_obligation
-        },
-        46 | 75 => StructuralScalarFieldStore {
-            destination: Id, path: Path, field: Id, value: Id; range_obligation
-        },
-        101 | 102 => ScalarRepresentationView { operand: Id; landing_obligation },
-    }
     encode(writer) {
-        OperationKind::BorrowAt { address, element_count } => {
-            writer.u8(if element_count.is_some() { 158 } else { 145 });
-            writer.id(*address);
-            if let Some(count) = element_count {
-                writer.id(*count);
-            }
-        },
+        OperationKind::Call {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            requirement_obligations,
+            crash_continuations,
+        } => call_operations::encode_direct_call(
+            writer,
+            call_operations::DirectCall::Scalar {
+                callee: *callee,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                requirement_obligations,
+                crash_continuations,
+            },
+        )?,
+        OperationKind::CallUnit {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+        } => call_operations::encode_direct_call(
+            writer,
+            call_operations::DirectCall::Unit {
+                callee: *callee,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                structural_arguments,
+                claim_transfers,
+                requirement_obligations,
+                crash_continuations,
+            },
+        )?,
+        OperationKind::CallStructuralScalar {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+        } => call_operations::encode_direct_call(
+            writer,
+            call_operations::DirectCall::StructuralScalar {
+                callee: *callee,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                structural_arguments,
+                claim_transfers,
+                requirement_obligations,
+                crash_continuations,
+            },
+        )?,
+        OperationKind::CallStructural {
+            callee,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            selected_evidence,
+        } => call_operations::encode_direct_call(
+            writer,
+            call_operations::DirectCall::Structural {
+                callee: *callee,
+                structural_arguments,
+                claim_transfers,
+                requirement_obligations,
+                crash_continuations,
+                selected_evidence,
+            },
+        )?,
+        OperationKind::CallStructuralWithScalarArguments {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            selected_evidence,
+        } => call_operations::encode_direct_call(
+            writer,
+            call_operations::DirectCall::StructuralWithScalarArguments {
+                callee: *callee,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                structural_arguments,
+                claim_transfers,
+                requirement_obligations,
+                crash_continuations,
+                selected_evidence,
+            },
+        )?,
         OperationKind::EstablishReference { source, storage } => {
             storage_operations::encode_establish_reference(writer, source, *storage)?
-        },
-        OperationKind::ReleaseReference { source, path } => {
-            storage_operations::encode_optional_path_op(writer, 70, 108, *source, path)?
-        },
-        OperationKind::PrimitiveScalarRead { source, path } => {
-            storage_operations::encode_optional_path_op(writer, 62, 89, *source, path)?
         },
         OperationKind::TransformContent { source, parents, derivations } => {
             writer.u8(125);
@@ -470,11 +496,6 @@ operation_wire! {
             super::super::structural_field_wire::encode_canonical_structural_field(
                 writer, *source, path, "case leaf copy path",
             )?;
-        },
-        OperationKind::WriteOnlyPrimitiveStore { destination, value, path, range_obligation } => {
-            storage_operations::encode_write_only_primitive_store(
-                writer, *destination, *value, path, *range_obligation,
-            )?
         },
         OperationKind::StoreStructuralField { streaming, disposition, destination, path, field, value } => {
             storage_operations::encode_store_structural_field(
@@ -494,23 +515,8 @@ operation_wire! {
         },
     }
     decode(reader) {
-        145 => OperationKind::BorrowAt { address: reader.id("ValueId")?, element_count: None },
-        158 => OperationKind::BorrowAt {
-            address: reader.id("ValueId")?,
-            element_count: Some(reader.id("ValueId")?),
-        },
-        69 => storage_operations::decode_establish_reference(reader, false)?,
-        111 => storage_operations::decode_establish_reference(reader, true)?,
-        70 => OperationKind::ReleaseReference { source: reader.id("PlaceId")?, path: Vec::new() },
-        108 => OperationKind::ReleaseReference {
-            source: reader.id("PlaceId")?,
-            path: storage_operations::decode_nonempty_path(reader, "projected release requires a nonempty path")?,
-        },
-        62 => OperationKind::PrimitiveScalarRead { source: reader.id("PlaceId")?, path: Vec::new() },
-        89 => OperationKind::PrimitiveScalarRead {
-            source: reader.id("PlaceId")?,
-            path: storage_operations::decode_nonempty_path(reader, "empty projected primitive path")?,
-        },
+        33 => call_operations::decode_direct_call(reader)?,
+        69 => storage_operations::decode_establish_reference(reader)?,
         125 => {
             if reader.count()? != 1 {
                 return crate::codec_error::malformed(
@@ -528,33 +534,10 @@ operation_wire! {
             let (source, path) = super::super::structural_field_wire::decode_canonical_structural_field(reader)?;
             OperationKind::StructuralCaseLeafCopy { source, path }
         },
-        43 => OperationKind::WriteOnlyPrimitiveStore {
-            destination: reader.id("PlaceId")?,
-            path: Vec::new(),
-            value: reader.id("ValueId")?,
-            range_obligation: None,
-        },
-        90 => OperationKind::WriteOnlyPrimitiveStore {
-            destination: reader.id("PlaceId")?,
-            path: storage_operations::decode_nonempty_path(reader, "empty projected primitive path")?,
-            value: reader.id("ValueId")?,
-            range_obligation: None,
-        },
-        116 => OperationKind::WriteOnlyPrimitiveStore {
-            destination: reader.id("PlaceId")?,
-            path: super::super::structural_place_wire::decode_structural_path(reader)?,
-            value: reader.id("ValueId")?,
-            range_obligation: Some(reader.id("ObligationId")?),
-        },
-        78 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::Vacant, false)?,
-        118 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::ReplaceDiscardable, false)?,
-        157 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::ReplaceDiscardable, true)?,
-        81 => storage_operations::decode_element_view_read(reader, false)?,
-        92 => storage_operations::decode_element_view_read(reader, true)?,
-        121 => call_operations::decode_register_access(reader, true)?,
-        126 => call_operations::decode_register_access(reader, false)?,
-        93 => atomic_operations::decode_atomic_access(reader, false)?,
-        131 => atomic_operations::decode_atomic_access(reader, true)?,
+        78 => storage_operations::decode_store_structural_field(reader)?,
+        160 => storage_operations::decode_element_view_read(reader)?,
+        121 => call_operations::decode_register_access(reader)?,
+        93 => atomic_operations::decode_atomic_access(reader)?,
     }
 }
 

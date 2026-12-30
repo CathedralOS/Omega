@@ -20,7 +20,19 @@ public machine store_field_value(
     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     operation.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     operation.right = value.value;
-    value.ok && value.value != 0 && |local_records|::mark_write(locals, place, index)
+    let present: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let valid: bool8 = match {
+        !value.ok || value.value == 0 || !present.ok -> false,
+        present.value == 0u8 -> true,
+        present.value == 1u8 -> {
+            let proof: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            operation.has_range_obligation = true;
+            operation.store_obligation = proof.value;
+            proof.ok && proof.value != 0u64
+        },
+        _ -> false
+    };
+    valid && |local_records|::mark_write(locals, place, index)
 }
 
 // Keep the scalar values dense. A record operand names a separate

@@ -331,7 +331,6 @@ pub(super) fn cleanup_control_flow_lazy(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::IntegerEqual { .. }
                 | OperationKind::IntegerLessThan { .. }
@@ -823,7 +822,6 @@ pub(super) fn propagate_copies_lazy(
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -957,7 +955,6 @@ pub(super) fn propagate_copies_lazy(
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanEqual { .. }
                     | OperationKind::IntegerEqual { .. }
@@ -1291,7 +1288,6 @@ pub(super) fn propagate_copies_lazy(
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

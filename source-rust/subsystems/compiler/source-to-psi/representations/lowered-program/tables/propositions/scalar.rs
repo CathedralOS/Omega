@@ -3,9 +3,10 @@
 
 use super::arena::{INLINE_RECURSION_DEPTH, Rows, Slices, Span, postorder};
 use semantic_vocabulary::{
-    ByteSequencePredicate, CanonicalStructuralPathSegment as Segment, ClauseDeclaration,
-    ContentPlaceVersion, IeeeFloatFormat, IeeeFloatValue, IntegerType, IntegerValue, PlaceId,
-    ScalarApplicationId, ScalarReadProjection, ScalarTerm, ScalarType, ValueId,
+    BooleanWidth, ByteSequencePredicate, CanonicalStructuralPathSegment as Segment,
+    ClauseDeclaration, ContentPlaceVersion, IeeeFloatFormat, IeeeFloatValue, IntegerType,
+    IntegerValue, PlaceId, ScalarApplicationId, ScalarReadProjection, ScalarTerm, ScalarType,
+    ValueId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,7 +102,7 @@ enum ColdKind {
     IeeeFloatLiteral(IeeeFloatValue),
     DeclarationApplication(ClauseDeclaration, ScalarType),
     StructuralRead(PlaceId, Span, ScalarType),
-    BooleanField(ContentPlaceVersion, PlaceId, Span),
+    BooleanField(ContentPlaceVersion, PlaceId, Span, BooleanWidth),
     IntegerField(ContentPlaceVersion, PlaceId, Span, IntegerType),
     IeeeFloatField(ContentPlaceVersion, PlaceId, Span, IeeeFloatFormat),
     ViewExtent(PlaceId, Span, IntegerType),
@@ -179,8 +180,8 @@ macro_rules! term_forms {
                         ScalarTerm::StructuralRead { root, path: _, scalar_type } => {
                             ColdKind::StructuralRead(*root, $path, *scalar_type)
                         }
-                        ScalarTerm::BooleanField { version, root, path } =>
-                            ColdKind::BooleanField(*version, *root, slice!($mode, $tables.paths, path)),
+                        ScalarTerm::BooleanField { version, root, path, width } =>
+                            ColdKind::BooleanField(*version, *root, slice!($mode, $tables.paths, path), *width),
                         ScalarTerm::IntegerField { version, root, path, scalar_type } =>
                             ColdKind::IntegerField(*version, *root, slice!($mode, $tables.paths, path), *scalar_type),
                         ScalarTerm::IeeeFloatField { version, root, path, format } =>
@@ -284,7 +285,8 @@ impl Terms {
                     })
                     .collect(),
             },
-            ColdKind::BooleanField(version, root, span) => ScalarTerm::BooleanField {
+            ColdKind::BooleanField(version, root, span, width) => ScalarTerm::BooleanField {
+                width,
                 version,
                 root,
                 path: self.paths.get(span).to_vec(),

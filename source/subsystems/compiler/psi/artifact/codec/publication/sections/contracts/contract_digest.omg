@@ -91,17 +91,16 @@ machine publish_empty_frame(
             // IEEE operations. Omit the claim in both the digest and wire.
             tag == |structural_operation_encode|::OP_IEEE_FLOAT_CONSTANT || tag == |structural_operation_encode|::OP_IEEE_FLOAT_COMPARE || tag == |structural_operation_encode|::OP_FLOAT_RESULT_POLICY ->
                 true,
-            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
+            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
                 true,
             // Atomic accesses/fences (93, 119, 131) and mutating descriptor/FX-state
             // operations (133 Store, 134, 136, 154 Save) cannot claim an empty write frame.
-            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE ->
-                true,
+            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE -> true,
             tag == |packed_enc|::OP_ACTIVATE_TASK_REGISTER || tag == |packed_enc|::OP_RELOAD_SEGMENT_DESCRIPTORS -> true,
             (tag == |packed_enc|::OP_GLOBAL_DESCRIPTOR_TABLE && operation.sub_tag == |packed_enc|::GDT_OP_STORE) || (tag == |packed_enc|::OP_FX_STATE && operation.sub_tag == |packed_enc|::FX_STATE_SAVE) ->
                 true,
             |machine_graph|::is_struct_direct_call_tag(tag) -> true,
-            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE ->
                 writable(parameters, operation.id_a, 0),
             _ -> false
         };
@@ -868,10 +867,6 @@ machine encode_portable_scalar_type_wire(
     scalar_type: |decl_places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
-        scalar_type.tag == |decl_places|::SCALAR_BOOLEAN -> {
-            |digest|::dde_byte(enc, 0u8);
-            true
-        },
         scalar_type.tag == |decl_places|::SCALAR_BOOLEAN_BITS ->
             match {
                 scalar_type.width_bits == 0u16 || scalar_type.width_bits > 4096u16 -> false,
@@ -921,13 +916,13 @@ machine is_record_shape(
     shape_tag: u8
 ) -> bool8 {
     shape_tag == |stype|::TAG_RECORD_PACKED || shape_tag == |stype|::TAG_RECORD_AUTHORED || shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || shape_tag == |stype|::TAG_RECORD_ACCESS_VIEW
-        || shape_tag == |stype|::TAG_RECORD_ACCESSOR || shape_tag == |stype|::TAG_RECORD_WITH_REQUIRES
+        || shape_tag == |stype|::TAG_RECORD_ACCESSOR
 }
 
 machine is_sum_shape(
     shape_tag: u8
 ) -> bool8 {
-    shape_tag == |stype|::TAG_SUM || shape_tag == |stype|::TAG_SUM_WITH_REQUIRES || shape_tag == |stype|::TAG_TARGET_SUM || shape_tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES
+    shape_tag == |stype|::TAG_SUM || shape_tag == |stype|::TAG_TARGET_SUM
 }
 
 data TextSpan [copy] {

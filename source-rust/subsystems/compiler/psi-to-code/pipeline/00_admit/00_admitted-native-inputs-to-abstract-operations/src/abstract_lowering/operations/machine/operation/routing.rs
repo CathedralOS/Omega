@@ -943,7 +943,6 @@ pub(super) fn lower(
             ieee_float::lower(operation, value_types)
         }
         OperationKind::BooleanConstant { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::BooleanNot { .. }
         | OperationKind::BooleanEqual { .. } => boolean::lower(operation),
         OperationKind::IntegerEqual { .. }

@@ -471,7 +471,7 @@ public machine test_varint_operations_and_columns(
     );
     require_ok(cols.ok && cols.declarations == 8 && cols.proofs == 9 && cols.machines == 13 && cols.blocks == 17 && cols.operations == 17 && cols.end == 17);
     require_ok(bytes_same("ABCDEFGHX1234WXYZ", @bufs.out[..17], 17));
-    // Zero-copy Format 330 table/columns inspection + 4-byte prefix decode.
+    // Zero-copy Format 332 table/columns inspection + 4-byte prefix decode.
     let inspected: |columns|::EncodedTables = |columns|::inspect(@bufs.wire[..col_len]);
     require_ok(inspected.ok && inspected.total_uncompressed == 17 && inspected.identities.inline && inspected.identities.uncompressed_len == 8
         && inspected.declarations.uncompressed_len == 1 && inspected.proofs.uncompressed_len == 4 && inspected.machines.uncompressed_len == 4

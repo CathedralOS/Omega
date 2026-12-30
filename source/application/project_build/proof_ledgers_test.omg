@@ -150,7 +150,7 @@ machine encode_test_psi_artifact(
     crashes? Trap
     ensures result > 47u64 && result <= out_artifact.length
 {
-    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let semantic: [u8; 12] = "PSITERM\0\x4c\x01\x8f\0";
     let env_res: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode(@semantic[..], "", false, "", false, "", out_artifact);
     require_true(env_res.status == |envelope|::ENV_OK && env_res.written == 47u64 && out_artifact.length >= 512u64);
     mutable dde: |digest_encoder|::DomainDigestEncoder;

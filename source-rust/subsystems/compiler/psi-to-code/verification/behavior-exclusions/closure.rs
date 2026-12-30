@@ -1109,7 +1109,6 @@ fn inspect_machine<'module>(
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -1481,7 +1480,6 @@ mod boundary_reach_tests {
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             requires: Vec::new(),
             membership_requires: Vec::new(),
@@ -2029,7 +2027,6 @@ mod boundary_reach_tests {
                 proof_result: TerminalMachineResult::Unit,
                 entry_claim_paths: Vec::new(),
                 result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
                 proof: callable_proof,
                 evidence_contract: Vec::new(),
                 envelope: TerminalCallableEnvelope {

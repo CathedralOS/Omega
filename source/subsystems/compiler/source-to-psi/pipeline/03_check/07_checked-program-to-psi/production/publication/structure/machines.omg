@@ -951,7 +951,7 @@ machine storage_parameter(
         true -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
         false -> {
             let selected: |storage|::Declaration = match {
-                |views|::byte_view_access(@typed.pool, local.type_id as u32) != 0 || |views|::shared_byte_list(@typed.pool, local.type_id as u32) -> {
+                |views|::byte_view_access(@typed.pool, local.type_id as u32) != 0 || |views|::write_only_bytes(@typed.pool, local.type_id as u32) || |views|::shared_byte_list(@typed.pool, local.type_id as u32) -> {
                     let id: u64 = |views|::parameter(
                         @typed.pool,
                         local.type_id as u32,

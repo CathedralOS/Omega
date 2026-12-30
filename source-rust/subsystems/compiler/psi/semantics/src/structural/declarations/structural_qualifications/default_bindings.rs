@@ -662,10 +662,11 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
                 path,
                 scalar_type,
             },
-            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
                 version,

@@ -64,10 +64,12 @@ fn hash_scalar_term_bounded<H: Hasher>(term: &ScalarTerm, state: &mut H, depth: 
             version,
             root,
             path,
+            width,
         } => {
             version.hash(state);
             root.hash(state);
             path.hash(state);
+            width.hash(state);
         }
         IntegerField {
             version,
@@ -351,10 +353,12 @@ fn hash_scalar_term_iterative<H: Hasher>(root: &ScalarTerm, state: &mut H) {
                 version,
                 root,
                 path,
+                width,
             } => {
                 version.hash(state);
                 root.hash(state);
                 path.hash(state);
+                width.hash(state);
             }
             IntegerField {
                 version,

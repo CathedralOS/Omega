@@ -2136,9 +2136,9 @@ written by the programmer still owes immediate establishment.
 
 **The Terminal Psi forms.** Operands of a literal are evaluated in authored
 order and the one `EstablishRecord` follows them with its roster in
-declaration order. A scalar field read is `ScalarStructuralField` (integers)
-or `BooleanStructuralField` (`bool`), naming the whole root, the carrier path
-by `StructuralFieldId` and the final field; neither holds text. A record used
+declaration order. A scalar field read uses `ScalarStructuralField` for
+integers, floats and Booleans of every width. Its result preserves the exact
+carrier. It names the root, path and final field by ID. A record used
 as a value is a root nothing else names: a literal or call is its own root, a
 local, formal or member path is copied whole by `StructuralLeafCopy`. A call
 takes each record argument whole and owned
@@ -2268,10 +2268,8 @@ worked around by adding to `terminal-check-tables`.
     `authored_service_reach_rows` ([Service reach](#service-reach)).
 10. **A field read is `ScalarStructuralField`, not `PrimitiveScalarRead`.**
     The lane plan's table names `PrimitiveScalarRead`; the specification
-    gives a static field path the other form
-    ([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
-    "A carrier with neither a runtime element nor a reference crossing keeps
-    the canonical `ScalarStructuralField` or `BooleanStructuralField` read.").
+    uses [`ScalarStructuralField`](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary)
+    for a static field path without a reference crossing.
     It is also the form with no text in it: its path is `CanonicalStructuralPathSegment::Field(StructuralFieldId)`.
 11. **`StructuralLeafCopy` of a member path needs the interned text index.**
     Its path is `StructuralPathSegment::Field(TerminalIdentityIndex)`.

@@ -818,6 +818,10 @@ public machine test_primitive_layout_uses_standalone_integer_geometry()
     require_true(!|side|::primitive_layout_query(@typed.pool, oversized, false).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_ADDRESS, true).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
+    require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_BOOL, false).known);
+    require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_BOOL, true).known);
+    require_true(|side|::primitive_geometry(@typed.pool, |side|::TYPE_BOOL, false) in |side|::PrimitiveGeometry::Unknown);
+    require_true(|side|::primitive_geometry(@typed.pool, |side|::TYPE_BOOL, true) in |side|::PrimitiveGeometry::Unknown);
     |side|::typed_syntax_side_table_release(move typed);
 }
 

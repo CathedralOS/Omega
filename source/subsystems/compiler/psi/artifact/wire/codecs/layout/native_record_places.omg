@@ -148,10 +148,12 @@ machine shared_record_view(
 machine local_scalar(
     value: |places|::ScalarTypeWire
 ) -> bool8 {
-    let bits: u16 = value.width_bits;
+    let bits: u16 = match value.tag {
+        |places|::SCALAR_BOOLEAN_BITS -> |places|::boolean_width(value),
+        _ -> value.width_bits
+    };
     transition {
-        value.tag == |places|::SCALAR_BOOLEAN -> true,
-        value.tag == |places|::SCALAR_BOOLEAN_BITS -> bits > 0 && bits <= 64 && bits != |places|::BOOLEAN_STORAGE_BITS,
+        value.tag == |places|::SCALAR_BOOLEAN_BITS -> bits > 0 && bits <= 64,
         value.tag == |places|::SCALAR_IEEE_FLOAT -> value.sub_tag == |places|::FLOAT_BINARY32 || value.sub_tag == |places|::FLOAT_BINARY64,
         value.tag != |places|::SCALAR_INTEGER -> false,
         value.sub_tag == |places|::INT_WIRE_UNSIGNED || value.sub_tag == |places|::INT_WIRE_SIGNED -> bits > 0 && bits <= 64,
@@ -166,16 +168,10 @@ public machine scalar_type(
     anonymous: bool8
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-    let outcome: |places|::ScalarTypeWire = match {
-        !plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR, anonymous) || row.payload_end > bytes.length || reader.offset >= row.payload_end -> absent,
-        _ -> {
-            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..row.payload_end]);
-            match scalar.status == |codec|::CODEC_OK && reader.offset == row.payload_end && local_scalar(scalar.value) {
-                true -> scalar.value,
-                false -> absent
-            }
-        }
+    let scalar: |places|::ScalarTypeWire = |catalog|::unrestricted_scalar(bytes, row);
+    let outcome: |places|::ScalarTypeWire = match plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR, anonymous) && local_scalar(scalar) {
+        true -> scalar,
+        false -> absent
     };
     outcome
 }
@@ -957,10 +953,7 @@ machine view_align_up(
 machine view_scalar_bytes(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
-    let bits: u16 = match scalar.tag == |places|::SCALAR_BOOLEAN {
-        true -> |places|::BOOLEAN_STORAGE_BITS,
-        false -> scalar.width_bits
-    };
+    let bits: u16 = scalar.width_bits;
     transition bits == 0 || bits > 64 {
         true -> 0,
         false -> ((bits as u64) +| 7u64) / 8u64
@@ -2267,10 +2260,7 @@ machine repeat_fields(
 machine sum_storage(
     row: @|catalog|::StructuralRow
 ) -> bool8 {
-    let shape: u8 = row.header.shape.shape_tag;
-    let constrained: bool8 = shape == |types|::TAG_SUM_WITH_REQUIRES;
-    (shape == |types|::TAG_SUM || constrained) && row.case_count > 0 && row.header.shape.declares_requires == constrained && (row.clause_count != 0) == constrained
-        && passive_cleanup(row)
+    row.header.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && row.header.shape.declares_requires == (row.clause_count != 0) && passive_cleanup(row)
 }
 
 // A nested payload has no independent constructor proof.
@@ -3892,9 +3882,9 @@ public machine valid_additional_input_qualifications(
     machine scalar_type_valid(
         scalar: |places|::ScalarTypeWire
     ) -> bool8 {
+        let width: u16 = |places|::boolean_width(scalar);
         transition scalar.tag {
-            |places|::SCALAR_BOOLEAN -> true,
-            |places|::SCALAR_BOOLEAN_BITS -> scalar.width_bits != 0u16,
+            |places|::SCALAR_BOOLEAN_BITS -> width != 0u16,
             |places|::SCALAR_INTEGER ->
                 scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED || scalar.sub_tag == |places|::INT_WIRE_ADDRESS
                     || scalar.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED,
@@ -3926,17 +3916,7 @@ public machine valid_additional_input_qualifications(
             left_rank == 255u8 || right_rank == 255u8 -> 2i8,
             left_rank < right_rank -> -1i8,
             left_rank > right_rank -> 1i8,
-            left_rank == 0u8 -> {
-                let left_bits: u64 = match left.tag == |places|::SCALAR_BOOLEAN {
-                    true -> |places|::BOOLEAN_STORAGE_BITS as u64,
-                    false -> left.width_bits as u64
-                };
-                let right_bits: u64 = match right.tag == |places|::SCALAR_BOOLEAN {
-                    true -> |places|::BOOLEAN_STORAGE_BITS as u64,
-                    false -> right.width_bits as u64
-                };
-                compare_u64(left_bits, right_bits)
-            },
+            left_rank == 0u8 -> compare_u64(left.width_bits as u64, right.width_bits as u64),
             left_rank == 1u8 -> {
                 let left_carrier: u8 = integer_carrier_rank(left.sub_tag);
                 let right_carrier: u8 = integer_carrier_rank(right.sub_tag);
@@ -3968,7 +3948,6 @@ public machine valid_additional_input_qualifications(
             tag: u8
         ) -> u8 {
             transition tag {
-                |places|::SCALAR_BOOLEAN -> 0u8,
                 |places|::SCALAR_BOOLEAN_BITS -> 0u8,
                 |places|::SCALAR_INTEGER -> 1u8,
                 |places|::SCALAR_IEEE_FLOAT -> 2u8,

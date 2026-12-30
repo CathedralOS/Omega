@@ -239,7 +239,7 @@ machine check_proof_ledger()
     crashes? Trap
 {
     mutable artifact: [u8; 2048];
-    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let semantic: [u8; 12] = "PSITERM\0\x4c\x01\x8f\0";
     let bare: |env|::EnvelopeEncodeResult = |env|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
     require_ok(bare.status == |env|::ENV_OK && bare.written == 47u64);
     mutable encoder: |digest_encoder|::DomainDigestEncoder;
@@ -732,6 +732,9 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
         }
     ];
     let waits: [|closed_module|::BuildCallSite; 1] = [|closed_module|::BuildCallSite { machine_id: 2u64, operation_id: 200u64, boundary_id: 7u64 }];
+    let no_descriptors: [u64; 0] = [];
+    let no_candidates: [|closed_module|::DirectGraphProviderCandidateRow; 0] = [];
+    let no_boundaries: [u64; 0] = [];
     mutable covered: [bool8; 4];
     let graph_ok: bool8 = |closed_module|::direct_suspension_graph_admits_waits(
         globals,
@@ -740,6 +743,10 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
         @plans[..],
         @plans[..],
         @waits[..],
+        @no_descriptors[..],
+        @no_candidates[..],
+        @no_boundaries[..],
+        false,
         @mutable covered[..]
     );
     require_ok(graph_ok);
@@ -757,6 +764,10 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
         @plans[..],
         @plans[..],
         @waits[..],
+        @no_descriptors[..],
+        @no_candidates[..],
+        @no_boundaries[..],
+        false,
         @mutable covered[..]
     ));
     let empty_waits: [|closed_module|::BuildCallSite; 0] = [];
@@ -767,6 +778,10 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
         @plans[..],
         @plans[..],
         @empty_waits[..],
+        @no_descriptors[..],
+        @no_candidates[..],
+        @no_boundaries[..],
+        false,
         @mutable covered[..]
     ));
 
@@ -788,6 +803,10 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
         @empty_plans[..],
         @empty_plans[..],
         @empty_waits[..],
+        @no_descriptors[..],
+        @no_candidates[..],
+        @no_boundaries[..],
+        false,
         @mutable covered[..]
     ));
 
@@ -1205,7 +1224,7 @@ public machine test_inspection_reads_independent_records(
 {
     // Contains the module header and empty interned identity only. A record
     // reader can advance to the first theorem table without closing a module.
-    let semantic: [u8; 35] = "PSITERM\0K\x01\x8F\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
+    let semantic: [u8; 35] = "PSITERM\0L\x01\x8F\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
     |digest_encoder|::dde_init(@mutable buffers.enc, "psi-terminal-semantic-fingerprint\0");
     |digest_encoder|::dde_bytes(@mutable buffers.enc, @semantic[..]);
     let fp: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
@@ -1217,7 +1236,7 @@ public machine test_inspection_reads_independent_records(
     require_ok(encoded.len <= 111);
     let opt_length: u64 = encoded.len;
     // PublishedEntryMetadata from Rust's named-machine exporter + canonical empty v3 PSIOEVD\0.
-    let declaration: [u8; 21] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0";
+    let declaration: [u8; 23] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0\0\0";
     mutable evidence: [u8; 128];
     mutable scratch_rows: [u8; 256];
     mutable page: |prefix|::PageScratch;
@@ -1330,7 +1349,7 @@ public machine test_scalar_inspection_refusals(
             _ -> false
         }
     );
-    let semantic: [u8; 35] = "PSITERM\0K\x01\x8F\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
+    let semantic: [u8; 35] = "PSITERM\0L\x01\x8F\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
     |digest_encoder|::dde_init(@mutable buffers.enc, "psi-terminal-semantic-fingerprint\0");
     |digest_encoder|::dde_bytes(@mutable buffers.enc, @semantic[..]);
     let fp: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
@@ -2383,7 +2402,7 @@ public machine test_boolean_cell_has_storage_without_a_numeric_view(
 {
     |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
-    let cell: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::boolean_type(), false, 0);
+    let cell: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::boolean_storage_type(8), false, 0);
     require_ok(cell == 1);
     require_ok(|canon|::push_primitive_local(@mutable buffers.input, 2, cell, 1) == 1);
     require_ok(|canon|::reference_type(@mutable buffers.input, cell, |decl_tags|::ACCESS_OWNED) == 0);
@@ -2400,7 +2419,7 @@ public machine test_boolean_cell_has_storage_without_a_numeric_view(
         ..
     };
     require_ok(|canon|::push_primitive_local(@mutable buffers.input, 3, cell, 1) == 0);
-    buffers.input.structural_types[0].primitive_scalar = |canon|::publication_type(|scalar|::boolean_type());
+    buffers.input.structural_types[0].primitive_scalar = |canon|::publication_type(|scalar|::boolean_storage_type(8));
     buffers.input.structural_types[0].multiplicity = |decl_tags|::MULTIPLICITY_AFFINE;
     require_ok(|canon|::push_primitive_local(@mutable buffers.input, 3, cell, 1) == 0);
 }
@@ -2443,22 +2462,23 @@ public machine test_published_boolean_storage_widths(
     require_ok(|canon|::structural_type_is_primitive_scalar(@row, bit));
     require_ok(!|canon|::structural_type_is_primitive_scalar(@row, byte));
 
-    // Match the Rust declaration codec's canonical bytes, including the byte shorthand.
-    round_trip(0, 8, "\x01");
-    round_trip(8, 8, "\x01");
-    round_trip(1, 1, "\x05\x01\0");
-    round_trip(9, 9, "\x05\x09\0");
-    round_trip(257, 257, "\x05\x01\x01");
-    round_trip(4096, 4096, "\x05\0\x10");
+    // Match the Rust declaration codec at each width.
+    round_trip(8, "\x05\x08\0");
+    round_trip(1, "\x05\x01\0");
+    round_trip(9, "\x05\x09\0");
+    round_trip(257, "\x05\x01\x01");
+    round_trip(4096, "\x05\0\x10");
 
     |canon|::reset_publish_input(@mutable buffers.input);
     let invalid: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 4097 };
+    let missing: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0 };
+    require_ok(!|canon|::push_boundary_scalar_spec_param(@mutable buffers.input, missing));
     require_ok(!|canon|::push_boundary_scalar_spec_param(@mutable buffers.input, invalid));
     require_ok(buffers.input.boundary_scalar_param_count == 0);
 
     machine round_trip(
         width: u16,
-        expected: u16,
+
         wire: @[u8]
     )
         requires wire.length <= 3
@@ -2473,7 +2493,7 @@ public machine test_published_boolean_storage_widths(
         require_ok(writer.offset == size && slices_eq(@bytes[..size], wire));
         mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
         let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..size]);
-        require_ok(decoded.status == |decl_err|::CODEC_OK && reader.offset == size && |places|::boolean_width(decoded.value) == expected);
+        require_ok(decoded.status == |decl_err|::CODEC_OK && reader.offset == size && |places|::boolean_width(decoded.value) == width);
     }
 }
 
@@ -2594,7 +2614,7 @@ public machine test_indexed_field_read_preserves_runtime_selector_and_seal(
     bufs.input.path_segs[1].u64_b = 7;
     require_ok(|canon|::push_indexed_scalar_read(@mutable bufs.input, 1, 4, 0, result));
     let read: |canon|::PublishedStructOp = bufs.input.struct_ops[0];
-    require_ok(read.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.id_a == 4);
+    require_ok(read.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ && read.id_a == 4);
     require_ok(read.first_a == 0 && read.count_a == 3 && bufs.input.ops[0].result.id == 5);
     require_ok(bufs.input.path_segs[1].u64_a == 3 && bufs.input.path_segs[1].u64_b == 7);
     bufs.input.path_segs[1] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, .. };
@@ -2900,7 +2920,7 @@ public machine test_scalar_leaf_program(
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::check");
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(13);
     let wide: |scalar|::ScalarType = |scalar|::unsigned_type(32);
-    let flag: |scalar|::ScalarType = |scalar|::boolean_type();
+    let flag: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
     bufs.input.params[0] = immutable_param(1, word);
     bufs.input.params[1] = immutable_param(2, |scalar|::signed_type(64));
     bufs.input.param_count = 2;
@@ -2939,18 +2959,18 @@ public machine test_scalar_leaf_program(
     require_ok(published.ok && used <= 8192);
     check_opt_out(@bufs.artifact[0..used], true);
     let inspected: |scalar_inspection|::Inspection = read_scalar_published(bufs, used);
-    mutable profile: [u8; 125];
+    mutable profile: [u8; 127];
     require_ok(
         match inspected {
             |scalar_inspection|::Inspection::Program { summary } -> {
-                let short: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.inspection_entry, @mutable bufs.scratch, @mutable profile[0..124]);
+                let short: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.inspection_entry, @mutable bufs.scratch, @mutable profile[0..126]);
                 let length: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.inspection_entry, @mutable bufs.scratch, @mutable profile[..]);
-                summary.count == 1 && bufs.machines[0].body.operation_count == 8 && bufs.machines[0].body.result.id == 10 && short == 0 && length == 125
+                summary.count == 1 && bufs.machines[0].body.operation_count == 8 && bufs.machines[0].body.result.id == 10 && short == 0 && length == 127
                     && profile[37] == 2 && profile[41] == published.fingerprint[0] && profile[73] == 1 && profile[77] == 1 && profile[78] == 1
                     && profile[86] == 2
                     // Two exact integer inputs (u13, i64), a Boolean result and five empty groups.
                     && profile[90] == 1 && profile[91] == 1 && profile[92] == 2 && profile[93] == 2 && profile[94] == 13 && profile[99] == 1 && profile[100] == 64
-                    && profile[102] == 2 && profile[103] == 1 && profile[104] == 1 && profile[124] == 0
+                    && profile[102] == 2 && profile[103] == 1 && profile[104] == 5 && profile[105] == 8 && profile[106] == 0 && profile[126] == 0
             },
             _ -> false
         }
@@ -3340,7 +3360,8 @@ public machine test_unit_call_sites(
     bufs.input.ops[1] = |scalar|::ScalarOperation {
         id: 2,
         result: unit,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 2,
         argument_count: 1,
         ..
@@ -3467,9 +3488,10 @@ public machine test_unit_call_sites(
         require_ok(
             match inspected {
                 |scalar_inspection|::Inspection::Program { summary } ->
-                    accepted && summary.count == 2 && bufs.machines[0].body.site_count == 2 && bufs.operations[1].kind == |scalar|::UNIT_CALL
-                        && bufs.operations[1].result.id == 0 && bufs.operations[2].result.id == 2 && bufs.operations[3].kind == |scalar|::UNIT_CALL
-                        && bufs.operations[3].argument_start == 1 && bufs.arguments[0] == 1 && bufs.arguments[1] == 2,
+                    accepted && summary.count == 2 && bufs.machines[0].body.site_count == 2 && (bufs.operations[1].kind == |scalar|::DIRECT_CALL
+                        && bufs.operations[1].call_kind == |scalar|::CALL_UNIT) && bufs.operations[1].result.id == 0 && bufs.operations[2].result.id == 2
+                        && (bufs.operations[3].kind == |scalar|::DIRECT_CALL && bufs.operations[3].call_kind == |scalar|::CALL_UNIT) && bufs.operations[3].argument_start == 1
+                        && bufs.arguments[0] == 1 && bufs.arguments[1] == 2,
                 |scalar_inspection|::Inspection::UnsupportedShape -> !accepted,
                 _ -> false
             }
@@ -3659,7 +3681,8 @@ machine repeated_calls(
                         let first: u64 = index * 16;
                         mutable call: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
                             id: index + 2,
-                            kind: |scalar|::UNIT_CALL,
+                            kind: |scalar|::DIRECT_CALL,
+                            call_kind: |scalar|::CALL_UNIT,
                             result: input.machines[0].result,
                             callee: 2,
                             argument_start: input.args.length - 2048 + first,
@@ -3672,7 +3695,8 @@ machine repeated_calls(
                                 call.constant = index;
                                 call.callee = 0;
                                 input.struct_ops[index] = |canon|::PublishedStructOp {
-                                    op_tag: |structural_operation_encode|::OP_CALL_UNIT,
+                                    op_tag: |structural_operation_encode|::OP_DIRECT_CALL,
+                                    call_kind: |scalar|::CALL_UNIT,
                                     result_kind: |bwire|::TAG_OP_RESULT_UNIT,
                                     id_a: 2,
                                     first_a: (input.struct_args.length - 2048 + first) as u32,
@@ -4499,7 +4523,7 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     buffers.input.interfaces.entries[0].policy.end = 3;
     buffers.input.interfaces.entries[0].policy.base = 0;
     require_publish_rejected(buffers);
-    // Retired Format 330 policy wave: flush_wave clears input.blocks.count,
+    // Retired Format 332 policy wave: flush_wave clears input.blocks.count,
     // so bind_installed_policy admits retired machines only while !exhausted.
     buffers.input.interfaces.entries[0].policy = |interfaces|::PolicyProgram { .. };
     buffers.input.interfaces.calling.request_count = 0;
@@ -4741,7 +4765,8 @@ public machine test_canonical_publish_roundtrip(
     buffers.input.ops[0u64] = |scalar|::ScalarOperation {
         id: 1u64,
         result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 1u64,
         ..
@@ -5027,7 +5052,7 @@ public machine test_canonical_publish_cyclic_cfg(
     };
     buffers.input.ops[3u64] = |scalar|::ScalarOperation {
         id: 4u64,
-        result: |scalar|::ScalarValue { id: 7u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 7u64, scalar_type: |scalar|::boolean_storage_type(8) },
         kind: |scalar|::INTEGER_LESS_THAN,
         left: 5u64,
         right: 6u64,
@@ -5133,15 +5158,16 @@ public machine test_canonical_publish_crash_routes(
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let caller_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::caller_crash");
     let guard_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::guard_trap");
-    buffers.input.params[0u64] = immutable_param(1u64, |scalar|::boolean_type());
-    buffers.input.params[1u64] = immutable_param(1u64, |scalar|::boolean_type());
+    buffers.input.params[0u64] = immutable_param(1u64, |scalar|::boolean_storage_type(8));
+    buffers.input.params[1u64] = immutable_param(1u64, |scalar|::boolean_storage_type(8));
     buffers.input.param_count = 2u64;
     buffers.input.args[0u64] = 1u64;
     buffers.input.arg_count = 1u64;
     buffers.input.ops[0u64] = |scalar|::ScalarOperation {
         id: 1u64,
         result: unit_scalar_value(),
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 2u64,
         argument_count: 1u64,
         ..
@@ -5223,9 +5249,9 @@ public machine test_canonical_publish_crash_routes(
                     @mutable buffers.scratch,
                     @mutable prof[..]
                 );
-                // 114 bytes (1 bool param, unit result) + 26 bytes for 1 OBS_GROUP_CRASH_EDGE row = 140 bytes.
+                // 116 bytes (one bool8 parameter and a unit result) plus a 26-byte crash edge.
                 summary.count == 2u64 && buffers.machines[0u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP && buffers.machines[1u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP
-                    && buffers.operations[0].constant == (|scalar|::CRASH_MASK_TRAP as u64) && prof_length == 140u64
+                    && buffers.operations[0].constant == (|scalar|::CRASH_MASK_TRAP as u64) && prof_length == 142u64
             },
             _ -> false
         }
@@ -5311,7 +5337,7 @@ machine require_structural_requirements(
     require_ok(first < end && end <= semantic.length);
     require_ok(|lists|::bytes_equal(@semantic[first..end], pair, 0));
     require_ok(slices.structural_types[2].target_type == 2 && !slices.structural_types[2].header.shape.declares_requires);
-    require_ok(slices.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM_WITH_REQUIRES && slices.structural_types[4].header.shape.declares_requires);
+    require_ok(slices.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM && slices.structural_types[4].header.shape.declares_requires);
     require_ok(slices.structural_types[4].case_count == 2 && slices.structural_types[4].field_count == 1 && slices.structural_types[4].clause_count == 1);
     let cases: u64 = slices.structural_types[4].payload_end;
     let after: u64 = slices.structural_types[4].end;
@@ -5354,7 +5380,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     let n_c_some: u64 = |canon|::push_name_bytes(@mutable buffers.input, "Some");
 
     let wire_u32: |places|::ScalarTypeWire = scalar_type_wire_u32();
-    let wire_bool: |places|::ScalarTypeWire = |canon|::publication_type(|scalar|::boolean_type());
+    let wire_bool: |places|::ScalarTypeWire = |canon|::publication_type(|scalar|::boolean_storage_type(8));
 
     // Fields: [0..2] belong to Pair, [2..3] belong to Choice::Some.
     buffers.input.structural_fields[0] = relevant_field(1u64, n_f_x, 1u64, |sfield|::FieldType::Scalar { value: wire_u32 });
@@ -7435,7 +7461,7 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     require_ok(name != |canon|::NAME_PUSH_FAILED);
     let u32_t: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
     let sp_u32: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 };
-    let sp_bool: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0u16 };
+    let sp_bool: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 8u16 };
 
     buffers.input.params[0] = immutable_param(1u64, u32_t);
     buffers.input.param_count = 1u64;
@@ -7454,7 +7480,7 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     };
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_storage_type(8) },
         kind: |scalar|::INTEGER_LESS_THAN,
         left: 4u64,
         right: 3u64,
@@ -8135,7 +8161,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
     };
     // 8: CallStructuralWithScalars (50) callee=2, scalar [v1], struct [struct_args[3]] -> result[4] (place 99)
     buffers.input.struct_ops[8] = |canon|::PublishedStructOp {
-        op_tag: |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS,
+        op_tag: |structural_operation_encode|::OP_DIRECT_CALL,
+        call_kind: |scalar|::CALL_STRUCTURAL_WITH_SCALARS,
         result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
         result_idx: 4u32,
         id_a: 2u64,
@@ -8441,7 +8468,7 @@ public machine test_canonical_publish_conditional_structural_edges(
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
 
-    let bool_t: |scalar|::ScalarType = |scalar|::boolean_type();
+    let bool_t: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
     let unit_v: |scalar|::ScalarValue = unit_scalar_value();
     let u32_field: |sfield|::FieldType = |canon|::field_type_scalar(|canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 });
 
@@ -9746,7 +9773,7 @@ public machine test_multiblock_shared_borrowed_return_origins(
     require_ok(ref_type == 2u64);
 
     // Parameters: scalar bool (flag), @Box (a), @Box (b).
-    buffers.input.params[0] = immutable_param(1u64, |scalar|::boolean_type());
+    buffers.input.params[0] = immutable_param(1u64, |scalar|::boolean_storage_type(8));
     buffers.input.param_count = 1u64;
     let parameter_a: u64 = |canon|::push_parameter_place(@mutable buffers.input, 0u64, 1u64, |decl_tags|::ACCESS_SHARED_BORROW, false);
     let parameter_b: u64 = |canon|::push_parameter_place(@mutable buffers.input, 0u64, 1u64, |decl_tags|::ACCESS_SHARED_BORROW, false);
@@ -10221,7 +10248,8 @@ public machine test_conditional_requires_ensures_soundness(
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 1u64,
         result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_type },
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         callee: 1u64,
         argument_count: 2u64,
         ..
@@ -10546,7 +10574,7 @@ public machine test_generalized_views_shifts_trapping_and_float_roundtrip(
     };
     // Machine 2: f32 constant 1.0f32 (0x3f800000) + 2.0f32 (0x40000000) + LessThan compare -> bool
     let f32_type: |scalar|::ScalarType = |scalar|::ScalarType { tag: |places|::SCALAR_IEEE_FLOAT, width: 32u16, .. };
-    let bool_type: |scalar|::ScalarType = |scalar|::ScalarType { tag: |places|::SCALAR_BOOLEAN, .. };
+    let bool_type: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
     buffers.input.struct_ops[1] = |canon|::PublishedStructOp {
         op_tag: |structural_operation_encode|::OP_IEEE_FLOAT_CONSTANT,
         sub_tag: |places|::FLOAT_BINARY32,
@@ -11202,7 +11230,7 @@ public machine test_atomic_cell_publication_and_refusal(
     |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
-    let ty_bool: |scalar|::ScalarType = |scalar|::boolean_type();
+    let ty_bool: |scalar|::ScalarType = |scalar|::boolean_storage_type(8u64);
     let ty_u64: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
     let ty_u128: |scalar|::ScalarType = |scalar|::unsigned_type(128u16);
     let ty_u32: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);

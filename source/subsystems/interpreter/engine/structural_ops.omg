@@ -743,8 +743,12 @@ machine exec_struct_field_store(
                         true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
                     };
+                    let range_obligation: |wire|::ReadOptIdResult = match value_id_read.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: value_id_read.status, present: false, value: 0u64 }
+                    };
                     let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
-                    match value_id_read.status == |codec|::CODEC_OK && got.found {
+                    match range_obligation.status == |codec|::CODEC_OK && got.found {
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 84u8 }),
                         true -> {
                             let owner: u64 = |indexing|::unwrap_ref_type_loop(structural_types, base_type, 8u64);
@@ -808,8 +812,12 @@ machine exec_struct_field_store_general(
                 true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
             };
+            let range_obligation: |wire|::ReadOptIdResult = match value_id_read.status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, semantic),
+                false -> |wire|::ReadOptIdResult { status: value_id_read.status, present: false, value: 0u64 }
+            };
             let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
-            match value_id_read.status == |codec|::CODEC_OK && got.found {
+            match range_obligation.status == |codec|::CODEC_OK && got.found && origin.access != |tags|::ACCESS_SHARED_BORROW {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 84u8 }),
                 true -> {
                     let selected: u64 = |storage|::parent_case_id_ref(@pr.path);
@@ -879,10 +887,7 @@ machine unpack_stored_scalar_type(
     let tag: u8 = (packed & 255u64) as u8;
     let sub_tag: u8 = ((packed >> 8u64) & 255u64) as u8;
     let width_bytes: u16 = ((packed >> 16u64) & 255u64) as u16;
-    let width_bits: u16 = match tag == |places|::SCALAR_BOOLEAN {
-        true -> 0u16,
-        false -> width_bytes *| 8u16
-    };
+    let width_bits: u16 = width_bytes *| 8u16;
     |places|::ScalarTypeWire {
         tag: tag,
         sub_tag: sub_tag,
@@ -900,7 +905,7 @@ machine is_non_address_int_layout(
 machine is_boolean_layout(
     layout: |storage|::ScalarViewLayout
 ) -> bool8 {
-    layout.tag == |places|::SCALAR_BOOLEAN || layout.tag == |places|::SCALAR_BOOLEAN_BITS
+    layout.tag == |places|::SCALAR_BOOLEAN_BITS
 }
 
 machine is_float_layout(
@@ -980,7 +985,7 @@ machine scalar_from_raw_bits(
     hi: u64
 ) -> |scalar_values|::ArithResult {
     let outcome: |scalar_values|::ArithResult = match {
-        target_type.tag == |places|::SCALAR_BOOLEAN || target_type.tag == |places|::SCALAR_BOOLEAN_BITS ->
+        target_type.tag == |places|::SCALAR_BOOLEAN_BITS ->
             match |places|::boolean_width(target_type) != 0u16 && hi == 0u64 && lo <= 1u64 {
                 true -> |scalar_values|::ArithResult {
                         status: |scalar_values|::ARITH_OK,
@@ -1263,7 +1268,7 @@ machine scalar_val_matches_layout(
     let expected_bits: u16 = (layout.element_bytes as u16) *| 8u16;
     let outcome: bool8 = match {
         layout.element_bytes == 0u8 || layout.element_bytes > 16u8 -> false,
-        layout.tag == |places|::SCALAR_BOOLEAN || layout.tag == |places|::SCALAR_BOOLEAN_BITS ->
+        layout.tag == |places|::SCALAR_BOOLEAN_BITS ->
             value.tag == |scalar_values|::VAL_BOOL && layout.element_bytes == 1u8 && value.hi == 0u64 && value.lo <= 1u64,
         layout.tag == |places|::SCALAR_INTEGER -> value.tag == |scalar_values|::VAL_INT && value.sign == layout.sub_tag && value.width_bits == expected_bits,
         layout.tag == |places|::SCALAR_IEEE_FLOAT && layout.sub_tag == |places|::FLOAT_BINARY32 ->
@@ -1501,9 +1506,23 @@ public machine establish_stored_reference(
     let outcome: |engine|::OpOutcome = match {
         !has_result || reader.offset == 0 || |references|::decode_establish_reference(@mutable cursor, semantic, @mutable operation) != |codec|::CODEC_OK ->
             invalid,
-        !operation.has_storage -> invalid,
+        !operation.has_storage -> {
+            let outcome_rebind: |engine|::OpOutcome = exec_rebind_struct_arg(
+                reader,
+                semantic,
+                structural_types,
+                interpreter,
+                has_result,
+                result,
+                reference,
+                multiplicity
+            );
+            reader.offset = cursor.offset;
+            outcome_rebind
+        },
         !operation.storage_view.has_scalar -> {
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, structural_types, interpreter);
+            reader.offset = cursor.offset;
             match source.status == |codec|::CODEC_OK {
                 false -> invalid,
                 true -> form_storage_loan(semantic, structural_types, interpreter, source.binding, operation.storage_view, result, reference, multiplicity)
@@ -1511,6 +1530,7 @@ public machine establish_stored_reference(
         },
         _ -> {
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, structural_types, interpreter);
+            reader.offset = cursor.offset;
             let offset: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, operation.storage_view.byte_offset);
             let row: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(structural_types, reference, 0);
             match {
@@ -1658,13 +1678,9 @@ machine verify_scalar_ref_deref_path(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     interpreter: @|storage|::InterpreterState,
-    loan: |storage|::PlaceBinding,
-    projected: bool8
+    loan: |storage|::PlaceBinding
 ) -> bool8 {
-    let count: |wire|::ReadU32Result = match projected {
-        true -> |wire|::read_u32(reader, semantic),
-        false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: 0u32 }
-    };
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     let outcome: bool8 = match count.status != |codec|::CODEC_OK {
         true -> false,
         false ->
@@ -1689,12 +1705,11 @@ public machine read_scalar_reference(
     structural_types: @[|structural|::StructuralRow],
     interpreter: @mutable |storage|::InterpreterState,
     loan: |storage|::PlaceBinding,
-    projected: bool8,
     result: |contracts|::ScalarDeclaration
 ) -> |engine|::OpOutcome {
     // If the caller already selected the referent, the callee can read
     // the scalar directly. Otherwise demand one explicit dereference.
-    let valid_path: bool8 = verify_scalar_ref_deref_path(reader, semantic, structural_types, interpreter, loan, projected);
+    let valid_path: bool8 = verify_scalar_ref_deref_path(reader, semantic, structural_types, interpreter, loan);
     let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 52 });
     let width_bytes: u64 = loan.layout.element_bytes as u64;
     let outcome: |engine|::OpOutcome = match {
@@ -1764,7 +1779,7 @@ machine write_scalar_reference(
 ) -> |engine|::OpOutcome {
     let invalid_arg: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 80u8 });
     let invalid_store: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 81u8 });
-    let valid_path: bool8 = verify_scalar_ref_deref_path(reader, semantic, structural_types, interpreter, loan, true);
+    let valid_path: bool8 = verify_scalar_ref_deref_path(reader, semantic, structural_types, interpreter, loan);
     let value_id_read: |wire|::ReadU64Result = match valid_path {
         true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
@@ -1867,10 +1882,15 @@ machine exec_store_struct_field(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     interpreter: @mutable |storage|::InterpreterState,
-    has_result: bool8,
-    replace: bool8
+    has_result: bool8
 ) -> |engine|::OpOutcome {
-    let place_id_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let mode: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let mode_ok: bool8 = mode.status == |codec|::CODEC_OK && mode.value <= 2u8;
+    let replace: bool8 = mode.value != 0u8;
+    let place_id_read: |wire|::ReadU64Result = match mode_ok {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+    };
     let place_lookup: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id_read.value);
     let pr: |paths|::PathRead = match place_id_read.status == |codec|::CODEC_OK && place_lookup.found {
         true -> |paths|::eval_structural_path(reader, semantic, structural_types, interpreter, place_lookup.binding.type_id),
@@ -2267,10 +2287,11 @@ machine eval_projected_release_segments_loop(
     outcome
 }
 
-// Tag 108: Projected ReleaseReference.
-// Validates non-empty Referent-free path into a live structural home, verifies
-// the projected slot holds a reference/view carrier and has not already been
-// released, marks the projection released, and removes any stored byte descriptor.
+// Tag 70: ReleaseReference (root when segment_count == 0, projected when > 0).
+// Root release ends the carrier. Projected release validates the non-empty
+// Referent-free path into a live structural home, verifies the projected slot
+// holds a reference/view carrier and has not already been released, marks the
+// projection released, and removes any stored byte descriptor.
 machine exec_projected_release_reference(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -2279,16 +2300,21 @@ machine exec_projected_release_reference(
     unit_result: bool8,
     payload_end: u64
 ) -> |engine|::OpOutcome {
-    let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 108u8 });
+    let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 70u8 });
     let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let place_lookup: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id.value);
     let segment_count: |wire|::ReadU32Result = match unit_result && place_id.status == |codec|::CODEC_OK && place_lookup.found {
         true -> |wire|::read_u32(reader, semantic),
         false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
     };
-    let outcome: |engine|::OpOutcome = match segment_count.status == |codec|::CODEC_OK && segment_count.value > 0u32 && (segment_count.value as u64) <= |storage|::CANONICAL_PATH_SEGMENTS {
-        false -> invalid,
-        true -> {
+    let outcome: |engine|::OpOutcome = match {
+        segment_count.status != |codec|::CODEC_OK || (segment_count.value as u64) > |storage|::CANONICAL_PATH_SEGMENTS -> invalid,
+        segment_count.value == 0u32 ->
+            match reader.offset == payload_end && |storage|::frame_release_place(interpreter, place_id.value) {
+                true -> |engine|::cont_op(),
+                false -> invalid
+            },
+        _ -> {
             let proj: |paths|::PathRead = eval_projected_release_segments_loop(
                 reader,
                 semantic,

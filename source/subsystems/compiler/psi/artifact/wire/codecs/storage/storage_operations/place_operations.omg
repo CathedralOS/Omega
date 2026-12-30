@@ -1,14 +1,14 @@
-// Storage operations with one place and an executable path. The opcode
-// determines whether the path count is omitted, required, or may be zero.
+// Storage operations with one place and an executable path (Format 332).
+// Every canonical place operation carries an explicit path (including empty
+// root paths), and WriteOnlyPrimitiveStore carries an explicit OptionalId
+// range obligation. Retired split opcodes (89, 90, 108, 116) fail closed.
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use storage_operations.omg as storage;
 
-const READ_ROOT: u8 = 62;
-const READ_PROJECTED: u8 = 89;
-const RELEASE_ROOT: u8 = 70;
-const RELEASE_PROJECTED: u8 = 108;
+const READ_PLACE: u8 = 62;
+const RELEASE_PLACE: u8 = 70;
 const LEAF_COPY: u8 = 84;
 
 public data PlaceAction [copy] {
@@ -26,22 +26,15 @@ public data PlaceOperation [copy] {
 }
 
 machine opcode(
-    action: PlaceAction,
-    count: u32
+    action: PlaceAction
 ) -> u8 {
     transition action {
-        PlaceAction::PrimitiveScalarRead -> |storage|::select_optional_step_opcode(READ_ROOT, READ_PROJECTED, count),
-        PlaceAction::ReleaseReference -> |storage|::select_optional_step_opcode(RELEASE_ROOT, RELEASE_PROJECTED, count),
+        PlaceAction::PrimitiveScalarRead -> READ_PLACE,
+        PlaceAction::ReleaseReference -> RELEASE_PLACE,
         PlaceAction::StructuralLeafCopy -> LEAF_COPY,
-        PlaceAction::WriteOnlyPrimitiveStore { value } -> |storage|::select_write_only_primitive_store_opcode(false, count),
-        PlaceAction::RestrictedPrimitiveStore { value, obligation } -> |storage|::select_write_only_primitive_store_opcode(true, count)
+        PlaceAction::WriteOnlyPrimitiveStore { value } -> |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        PlaceAction::RestrictedPrimitiveStore { value, obligation } -> |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE
     }
-}
-
-machine omits_path(
-    tag: u8
-) -> bool8 {
-    tag == READ_ROOT || tag == RELEASE_ROOT || tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE
 }
 
 public machine encode_place_operation(
@@ -52,16 +45,15 @@ public machine encode_place_operation(
     let outcome: u8 = match operation.path.len <= |places|::PL_MAX_SEGMENTS {
         false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let tag: u8 = opcode(operation.action, operation.path.len as u32);
+            let tag: u8 = opcode(operation.action);
             let header: u8 = |wire|::write_u8(writer, bytes, tag);
             match header == |codec|::CODEC_OK {
                 false -> header,
                 true -> {
                     let place: u8 = |wire|::write_id(writer, bytes, operation.place);
-                    match {
-                        place != |codec|::CODEC_OK -> place,
-                        omits_path(tag) -> write_tail(writer, bytes, operation.action),
-                        _ -> {
+                    match place == |codec|::CODEC_OK {
+                        false -> place,
+                        true -> {
                             let path: u8 = |places|::encode_structural_path(writer, bytes, @operation.path);
                             match path == |codec|::CODEC_OK {
                                 false -> path,
@@ -82,47 +74,23 @@ machine write_tail(
     action: PlaceAction
 ) -> u8 {
     let outcome: u8 = match action {
-        PlaceAction::WriteOnlyPrimitiveStore { value } -> |wire|::write_id(writer, bytes, value),
+        PlaceAction::WriteOnlyPrimitiveStore { value } -> {
+            let stored: u8 = |wire|::write_id(writer, bytes, value);
+            match stored == |codec|::CODEC_OK {
+                false -> stored,
+                true -> |wire|::write_optional_id(writer, bytes, false, 0u64)
+            }
+        },
         PlaceAction::RestrictedPrimitiveStore { value, obligation } -> {
             let stored: u8 = |wire|::write_id(writer, bytes, value);
             match stored == |codec|::CODEC_OK {
                 false -> stored,
-                true -> |wire|::write_id(writer, bytes, obligation)
+                true -> |wire|::write_optional_id(writer, bytes, true, obligation)
             }
         },
         PlaceAction::PrimitiveScalarRead -> |codec|::CODEC_OK,
         PlaceAction::ReleaseReference -> |codec|::CODEC_OK,
         PlaceAction::StructuralLeafCopy -> |codec|::CODEC_OK
-    };
-    outcome
-}
-
-machine needs_projection(
-    tag: u8
-) -> bool8 {
-    tag == READ_PROJECTED || tag == RELEASE_PROJECTED || tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
-}
-
-// Projected opcodes require at least one step. Leaf copy and restricted
-// store always carry an explicit path, including the empty root path.
-machine read_path(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    tag: u8,
-    path: @mutable |places|::StructuralPathList
-) -> u8 {
-    let outcome: u8 = match omits_path(tag) {
-        true -> {
-            path.len = 0;
-            |codec|::CODEC_OK
-        },
-        false -> {
-            let status: u8 = |places|::decode_structural_path(reader, bytes, path);
-            match status == |codec|::CODEC_OK && needs_projection(tag) && path.len == 0 {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> status
-            }
-        }
     };
     outcome
 }
@@ -137,7 +105,7 @@ public machine decode_place_operation(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
     let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
-        !omits_path(tag.value) && !needs_projection(tag.value) && tag.value != LEAF_COPY && tag.value != |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+        tag.value != READ_PLACE && tag.value != RELEASE_PLACE && tag.value != LEAF_COPY && tag.value != |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE ->
             |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             let place: |wire|::ReadU64Result = |wire|::read_id(@mutable cursor, bytes);
@@ -145,7 +113,7 @@ public machine decode_place_operation(
                 false -> place.status,
                 true -> {
                     mutable path: |places|::StructuralPathList;
-                    let status: u8 = read_path(@mutable cursor, bytes, tag.value, @mutable path);
+                    let status: u8 = |places|::decode_structural_path(@mutable cursor, bytes, @mutable path);
                     match status == |codec|::CODEC_OK {
                         false -> status,
                         true -> {
@@ -175,11 +143,11 @@ machine read_action(
     operation: @mutable PlaceOperation
 ) -> u8 {
     let outcome: u8 = match {
-        tag == READ_ROOT || tag == READ_PROJECTED -> {
+        tag == READ_PLACE -> {
             operation.action = PlaceAction::PrimitiveScalarRead;
             |codec|::CODEC_OK
         },
-        tag == RELEASE_ROOT || tag == RELEASE_PROJECTED -> {
+        tag == RELEASE_PLACE -> {
             operation.action = PlaceAction::ReleaseReference;
             |codec|::CODEC_OK
         },
@@ -189,21 +157,23 @@ machine read_action(
         },
         _ -> {
             let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match {
-                value.status != |codec|::CODEC_OK -> value.status,
-                tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED -> {
-                    let proof: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match value.status == |codec|::CODEC_OK {
+                false -> value.status,
+                true -> {
+                    let proof: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match proof.status == |codec|::CODEC_OK {
                         false -> proof.status,
                         true -> {
-                            operation.action = PlaceAction::RestrictedPrimitiveStore { value: value.value, obligation: proof.value };
+                            operation.action = match
+                            proof.present {
+                                true -> PlaceAction::RestrictedPrimitiveStore { value: value.value, obligation: proof.value }, false -> PlaceAction::WriteOnlyPrimitiveStore {
+                                    value: value.value
+                                }
+                            }
+                            ;
                             |codec|::CODEC_OK
                         }
                     }
-                },
-                _ -> {
-                    operation.action = PlaceAction::WriteOnlyPrimitiveStore { value: value.value };
-                    |codec|::CODEC_OK
                 }
             }
         }

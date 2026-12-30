@@ -1551,10 +1551,10 @@ fn machine_needs_ingress_scalar_premises(
         return true;
     }
     let has_bool_param_and_structural_result = machine.result.structural().is_some()
-        && machine.parameters.iter().any(|parameter| {
-            parameter.scalar_type
-                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-        });
+        && machine
+            .parameters
+            .iter()
+            .any(|parameter| matches!(parameter.scalar_type, ScalarType::BooleanBits(_)));
     let mut has_conditional = false;
     if machine
         .parameters
@@ -1737,7 +1737,6 @@ fn machine_needs_ingress_scalar_premises(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }
@@ -3298,7 +3297,6 @@ impl<'m> ModuleAnalyses<'m> {
                         | OperationKind::IeeeFloatCompare { .. }
                         | OperationKind::ScalarRepresentationView { .. }
                         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | OperationKind::BooleanStructuralField { .. }
                         | OperationKind::ScalarStructuralField { .. }
                         | OperationKind::BooleanNot { .. }
                         | OperationKind::BooleanEqual { .. }
@@ -4259,7 +4257,6 @@ mod immutable_reuse_tests {
                 proof_result: TerminalMachineResult::Unit,
                 entry_claim_paths: Vec::new(),
                 result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
                 proof: MachineContract::empty(ContractId::new(1).unwrap()),
                 evidence_contract: Vec::new(),
                 envelope: TerminalCallableEnvelope {
@@ -4613,7 +4610,6 @@ mod immutable_reuse_tests {
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: terminal_psi::BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),

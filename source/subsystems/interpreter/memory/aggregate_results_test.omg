@@ -56,7 +56,7 @@ machine declaration(
         ..
     };
     field.field_type = |fields|::FieldType::Scalar {
-        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8, .. }
     };
     |fixtures|::require_ok(|fields|::encode_field(writer, @mutable buffers.semantic[..], @field) == 0);
     field.header.field_id = 3;

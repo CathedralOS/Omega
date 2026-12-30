@@ -318,7 +318,7 @@ machine reverify_at_call_transport_with_state(
     let call_policy: |model|::TransportPolicy = |model|::TransportPolicy {
         mode: |model|::TRANSPORT_MODE_FORMAL_ACTUAL,
         override_scalar_type: false,
-        forced_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        forced_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         assumption_index_offset: 0u64,
         axiom_index_offset: 0u64,
         witness_formal_count: 0u64,

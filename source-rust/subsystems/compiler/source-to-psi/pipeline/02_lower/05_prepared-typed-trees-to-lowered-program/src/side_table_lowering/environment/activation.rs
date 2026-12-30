@@ -1660,13 +1660,11 @@ fn activation_boolean_argument_identity_preserves_both_width_words() {
     let context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let mut module = TerminalModule::declarations();
     let mut identities = TerminalIdentityTableBuilder::default();
-    let mut identity = |ty: TypeId| {
-        identity_from_type_arg(&context, &mut module, &mut identities, ty.raw()).unwrap()
-    };
-    let truth = identity(TypeId::BOOL);
-    let narrow = identity(byte);
-    let full = identity(wide);
-    assert_eq!(truth, compiler_type_identity("bool"));
+    let mut identity =
+        |ty: TypeId| identity_from_type_arg(&context, &mut module, &mut identities, ty.raw());
+    assert!(identity(TypeId::BOOL).is_err());
+    let narrow = identity(byte).unwrap();
+    let full = identity(wide).unwrap();
     assert_eq!(narrow, compiler_type_identity("bool8"));
     assert_eq!(full, compiler_type_identity("bool4294967304"));
     let (_, declared, issued) = publication_types("RequestRole", &narrow, 0);

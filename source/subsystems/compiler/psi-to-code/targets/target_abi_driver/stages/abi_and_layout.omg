@@ -467,10 +467,7 @@ public machine verify_runtime_abi_contracts(
                                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_SCALAR_REF_INVALID, 1u8),
                                 false -> {
                                     let encoded_word: |scalar_reference|::OptU64 = |scalar_reference|::scalar_storage_codec_encode(opt_codec.value);
-                                    let decoded_codec: |scalar_reference|::OptScalarStorageCodec = match encoded_word.some {
-                                        true -> |scalar_reference|::scalar_storage_codec_decode(encoded_word.value),
-                                        false -> |scalar_reference|::OptScalarStorageCodec { some: false, value: |scalar_reference|::codec_boolean() }
-                                    };
+                                    let decoded_codec: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_decode(encoded_word.value);
                                     match !encoded_word.some || !decoded_codec.some || !|scalar_reference|::scalar_storage_codec_eq(
                                             opt_codec.value,
                                             decoded_codec.value

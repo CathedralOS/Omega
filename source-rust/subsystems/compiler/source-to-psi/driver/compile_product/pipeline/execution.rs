@@ -2571,7 +2571,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     // Run unsafe-service collection, target dependency admission, and native
     // supply completion while `program_arc` still owns the in-memory checked
     // module (whose blocks are cold) so Stage 07 can stream the module directly
-    // into compact Format 330 wire bytes without any downstream rehydration.
+    // into compact Format 332 wire bytes without any downstream rehydration.
     let pre_summary = crate::publication::AcceptedTerminalSummary::new(
         checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
             program_arc,

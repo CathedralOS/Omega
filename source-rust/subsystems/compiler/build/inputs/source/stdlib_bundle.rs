@@ -1,4 +1,4 @@
-//! Explicit shipped Format 330 stdlib `.psi` artifact discovery, live-source
+//! Explicit shipped Format 332 stdlib `.psi` artifact discovery, live-source
 //! BLAKE3 digest computation, and zero-copy `mmap` proof-ledger verification.
 //!
 //! Zero implicit caches: this module never creates directories, never writes to
@@ -11,7 +11,7 @@ use build_consent::source_acquisition::capture::CapturedSourceTree;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use terminal_codec::proof_ledger::MappedStdlibLedger;
+use terminal_codec::proof_ledger::MappedProofLedger;
 use wire::digest_encoder::DomainDigestEncoder;
 
 const BUILD_SOURCE_DIGEST_DOMAIN: &[u8] = b"omega-stdlib-build-psi-source-v1\0";
@@ -220,7 +220,7 @@ pub fn bundled_product_source_digest(
 /// `(stdlib_dir, compiler_identity, source_digest)`. Never persists across
 /// invocations and never masks live source edits because `source_digest` is
 /// derived freshly from the live `CapturedSourceTree`.
-type RetainedLedgerEntry = (PathBuf, [u8; 32], [u8; 32], Option<Arc<MappedStdlibLedger>>);
+type RetainedLedgerEntry = (PathBuf, [u8; 32], [u8; 32], Option<Arc<MappedProofLedger>>);
 
 static RETAINED_STDLIB_LEDGERS: OnceLock<Mutex<Vec<RetainedLedgerEntry>>> = OnceLock::new();
 
@@ -248,7 +248,7 @@ pub fn load_verified_stdlib_product_ledger(
     target_name: &str,
     package_tree: &CapturedSourceTree,
     core_tree: &CapturedSourceTree,
-) -> Option<Arc<MappedStdlibLedger>> {
+) -> Option<Arc<MappedProofLedger>> {
     let stdlib_dir = shipped_stdlib_dir()?;
     let compiler = compiler_identity::compiler_identity();
     let expected_source_digest =

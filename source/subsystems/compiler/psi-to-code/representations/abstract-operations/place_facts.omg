@@ -173,17 +173,9 @@ public machine pf_scalar_layout(
 ) -> PfLayoutResult {
     let outcome: PfLayoutResult = match scalar.kind == |scalars|::SCALAR_TYPE_BOOLEAN || scalar.kind == |scalars|::SCALAR_TYPE_INTEGER {
         true -> {
-            let bits: u16 = match scalar.kind == |scalars|::SCALAR_TYPE_BOOLEAN {
-                true ->
-                    match scalar.int_bits == 0u16 {
-                        true -> 1u16,
-                        false -> scalar.int_bits
-                    },
-                false ->
-                    match scalar.int_bits == 0u16 {
-                        true -> 64u16,
-                        false -> scalar.int_bits
-                    }
+            let bits: u16 = match scalar.kind == |scalars|::SCALAR_TYPE_INTEGER && scalar.int_bits == 0u16 {
+                true -> 64u16,
+                false -> scalar.int_bits
             };
             let raw_bytes: u32 = ((bits as u32) +| 7u32) / 8u32;
             let bytes: u32 = pf_clamp_u32(pf_next_power_of_two_u32(raw_bytes), 1u32, 16u32);

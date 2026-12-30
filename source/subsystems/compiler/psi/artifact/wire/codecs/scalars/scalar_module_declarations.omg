@@ -467,8 +467,7 @@ machine scalar_atom_identity(
     let outcome: |body|::ScalarType = match {
         width != 0 && text.length > 0 && text[0] == 105 -> |body|::signed_type(width),
         width != 0 -> |body|::unsigned_type(width),
-        text.length == 4 && piece(text, 0, "bool", 0) -> |body|::boolean_type(),
-        text.length == 5 && piece(text, 0, "bool8", 0) -> |body|::boolean_type(),
+        text.length > 4 && text.length <= 8 && piece(text, 0, "bool", 0) && text[4] != 48 -> |body|::boolean_storage_type(boolean_width_digits(text, 4, 0)),
         text.length == 3 && piece(text, 0, "f32", 0) -> |body|::float_type(32u16),
         text.length == 3 && piece(text, 0, "f64", 0) -> |body|::float_type(64u16),
         text.length == 7 && piece(text, 0, "address", 0) -> |body|::address_type(),
@@ -476,6 +475,21 @@ machine scalar_atom_identity(
         _ -> |body|::unknown_type()
     };
     outcome
+}
+
+machine boolean_width_digits(
+    text: @[u8],
+    index: u64,
+    width: u64
+) -> u64
+    requires index <= text.length
+    terminates by text.length - index
+{
+    transition {
+        index == text.length -> width,
+        width > 409 || text[index] < 48 || text[index] > 57 -> 0,
+        _ -> boolean_width_digits(text, index + 1, width * 10 + ((text[index] - 48) as u64))
+    }
 }
 
 machine atom_integer_width(
@@ -560,9 +574,9 @@ machine widths(
             let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
             match row.ok {
                 true -> {
-                    output[identity_index] = match row.scalar_type.signed {
-                        true -> 0,
-                        _ -> row.scalar_type.width
+                    output[identity_index] = match |body|::fixed_integer(row.scalar_type) && !row.scalar_type.signed {
+                        true -> row.scalar_type.width,
+                        false -> 0
                     };
                     widths(bytes, rr, count, output, identity_index + 1)
                 },

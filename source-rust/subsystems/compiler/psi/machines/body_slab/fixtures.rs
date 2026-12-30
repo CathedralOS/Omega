@@ -494,14 +494,6 @@ fn kinds() -> Vec<OperationKind> {
             right: ValueId::new(2).unwrap(),
             addend: value,
         },
-        OperationKind::BooleanStructuralField {
-            source: place,
-            path: vec![
-                CanonicalStructuralPathSegment::FixedIndex(1),
-                CanonicalStructuralPathSegment::FixedIndex(2),
-            ],
-            field: StructuralFieldId::new(u64::MAX).unwrap(),
-        },
         OperationKind::ScalarStructuralField {
             source: place,
             path: vec![
@@ -777,11 +769,12 @@ pub(super) fn blocks_with_type(scalar_type: ScalarType) -> Vec<Block> {
         .into_iter()
         .enumerate()
         .map(|(index, kind)| {
-            Operation::unsuspended(
-                OperationId::new(index as u64 + 1).unwrap(),
-                OperationResult::Unit,
-                kind,
-            )
+            let result = if matches!(kind, OperationKind::ScalarStructuralField { .. }) {
+                OperationResult::Scalar(scalar)
+            } else {
+                OperationResult::Unit
+            };
+            Operation::unsuspended(OperationId::new(index as u64 + 1).unwrap(), result, kind)
         })
         .collect();
     operations[0].id = OperationId::new(u64::MAX).unwrap();

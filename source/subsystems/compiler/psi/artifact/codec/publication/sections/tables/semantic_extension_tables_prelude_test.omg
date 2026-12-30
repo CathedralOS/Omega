@@ -52,9 +52,9 @@ machine make_scalar_u32(
 machine make_scalar_bool(
 ) -> |decl_places|::ScalarTypeWire {
     |decl_places|::ScalarTypeWire {
-        tag: |decl_places|::SCALAR_BOOLEAN,
+        tag: |decl_places|::SCALAR_BOOLEAN_BITS,
         sub_tag: 0u8,
-        width_bits: 0u16,
+        width_bits: 8u16,
         contract_id: 0u64
     }
 }

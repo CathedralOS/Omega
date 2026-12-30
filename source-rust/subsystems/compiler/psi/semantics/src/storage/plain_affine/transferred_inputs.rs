@@ -143,7 +143,6 @@ fn stays_moved(
             }
             match &operation.kind {
                 OperationKind::ScalarStructuralField { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::PrimitiveScalarRead { .. } => continue,
                 OperationKind::MoveStructuralValue { source }
                     if source.access == StructuralAccess::Owned =>

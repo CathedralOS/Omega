@@ -53,7 +53,7 @@ machine make_digest(
 
 // Builds a minimal valid PSIART v4 prefix (header + semantic + opt + pub)
 // whose exact byte length `find_psiart_prefix_len` must recover without
-// decompressing any Format 330 table.
+// decompressing any Format 332 table.
 machine write_minimal_psiart_prefix(
     output: @mutable [u8]
 ) -> u64 {

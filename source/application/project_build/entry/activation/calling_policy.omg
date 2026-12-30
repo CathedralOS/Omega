@@ -1838,7 +1838,7 @@ machine find_sum_case_by_name(
         false -> {
             let row: |catalog|::StructuralRow = records[index];
             let shape_tag: u8 = row.header.shape.shape_tag;
-            match (shape_tag != |stypes|::TAG_SUM && shape_tag != |stypes|::TAG_SUM_WITH_REQUIRES) || row.header.owns_linear_claim {
+            match shape_tag != |stypes|::TAG_SUM || row.header.owns_linear_claim {
                 true -> missing,
                 false -> {
                     let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);

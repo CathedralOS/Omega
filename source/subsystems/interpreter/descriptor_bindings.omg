@@ -799,10 +799,9 @@ machine borrowed_scalar(
         _ -> {
             reader.offset = types[found.index].header.shape.offset;
             let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
-            scalar_type_read.status == |codec|::CODEC_OK && (scalar_type_read.value.tag == |places|::SCALAR_BOOLEAN || scalar_type_read.value.tag == |places|::SCALAR_BOOLEAN_BITS
-                || scalar_type_read.value.tag == |places|::SCALAR_IEEE_FLOAT || (scalar_type_read.value.tag == |places|::SCALAR_INTEGER && (scalar_type_read.value.sub_tag == |places|::INT_WIRE_SIGNED
-                || scalar_type_read.value.sub_tag == |places|::INT_WIRE_UNSIGNED) && scalar_type_read.value.width_bits >= 8 && scalar_type_read.value.width_bits <= 128
-                && scalar_type_read.value.width_bits % 8 == 0))
+            scalar_type_read.status == |codec|::CODEC_OK && (scalar_type_read.value.tag == |places|::SCALAR_BOOLEAN_BITS || scalar_type_read.value.tag == |places|::SCALAR_IEEE_FLOAT
+                || (scalar_type_read.value.tag == |places|::SCALAR_INTEGER && (scalar_type_read.value.sub_tag == |places|::INT_WIRE_SIGNED || scalar_type_read.value.sub_tag == |places|::INT_WIRE_UNSIGNED)
+                && scalar_type_read.value.width_bits >= 8 && scalar_type_read.value.width_bits <= 128 && scalar_type_read.value.width_bits % 8 == 0))
         }
     };
     outcome

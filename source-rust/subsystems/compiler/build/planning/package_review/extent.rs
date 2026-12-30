@@ -1,7 +1,7 @@
 // Reviews public constants and open fixed-array type aliases, preserving extent expressions and declaration coordinates until const arguments are supplied.
 use super::{callables::declared_type, declarations::unavailable};
 use application_identity::type_identity::{
-    compiler_type_identity,
+    compiler_type_atom, compiler_type_identity,
     encoding::{atom, byte_atom, compound},
     vocabulary::{ArrayLengthForm, IndexForm, Label, NameForm, OwnerForm, TypeForm},
 };
@@ -15,6 +15,14 @@ use syntax_trees::{
     item::{ConstDefinition, Item, TypeAliasDefinition, TypeParameter, TypeParameterKind},
     types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode},
 };
+
+fn is_boolean_storage(spelling: &str) -> bool {
+    spelling
+        .strip_prefix("bool")
+        .and_then(numerics::integer_carrier::positive_decimal_width)
+        .and_then(|width| semantic_vocabulary::BooleanWidth::new(width.get()))
+        .is_some()
+}
 
 fn fixed_integer_type(canonical: &str) -> Option<numeric_literals::LandedIntegerType> {
     use numeric_literals::LandedIntegerType;
@@ -114,28 +122,23 @@ pub(super) fn layout_query_operand(
         });
     }
     if type_arg.path.len() == 1
-        && matches!(
-            spelling,
-            "bool"
-                | "bool1"
-                | "bool8"
-                | "bool16"
-                | "bool32"
-                | "bool64"
-                | "f32"
-                | "f64"
-                | "address"
-                | "i8"
-                | "i16"
-                | "i32"
-                | "i64"
-                | "i128"
-                | "u8"
-                | "u16"
-                | "u32"
-                | "u64"
-                | "u128"
-        )
+        && (is_boolean_storage(spelling)
+            || matches!(
+                spelling,
+                "f32"
+                    | "f64"
+                    | "address"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+            ))
     {
         return Ok(PackageReviewTypeIdentity {
             canonical: compiler_type_identity(spelling),
@@ -587,7 +590,11 @@ pub(super) fn constant(
                 .ok_or_else(|| unavailable("a checked constant integer"))?;
             PackageReviewConstMeaning::Evaluated(number.to_string())
         }
-        ExpressionNode::Boolean(value) if canonical == compiler_type_identity("bool") => {
+        ExpressionNode::Boolean(value)
+            if compiler_type_atom(&canonical)
+                .as_deref()
+                .is_some_and(is_boolean_storage) =>
+        {
             PackageReviewConstMeaning::Evaluated(value.to_string())
         }
         ExpressionNode::Float(spelling) if float_format_for_canonical(&canonical).is_some() => {

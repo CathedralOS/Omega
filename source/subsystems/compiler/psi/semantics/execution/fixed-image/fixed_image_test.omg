@@ -27,7 +27,6 @@ machine clean_obligations(
         has_numeric_intrinsic: false,
         has_attachment: false,
         result_lifetimes_empty_some: true,
-        result_reference_regions_empty: true,
         scalar_ensures_empty: true,
         normal_qualifications_empty: true,
         scalar_domain_requirements_empty: true,
@@ -415,10 +414,9 @@ public machine test_load_provider_and_boundary_contract_columns()
     assert_true(|fixed_image|::validate_load_provider_admission(invalid_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_MISSING_ERA_PIN);
     assert_true(|fixed_image|::validate_load_provider_admission(valid_request, 13u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH);
 
-    // 2. AUD3-07: six structural boundary-contract verification columns
+    // 2. AUD3-07: five structural boundary-contract verification columns
     mutable nonempty_flags: |fixed_image|::ObligationFlags = clean_obligations();
     nonempty_flags.unconditional_termination = false;
-    nonempty_flags.result_reference_regions_empty = false;
     nonempty_flags.normal_qualifications_empty = false;
     nonempty_flags.scalar_domain_requirements_empty = false;
     nonempty_flags.reference_outputs_empty = false;
@@ -430,7 +428,6 @@ public machine test_load_provider_and_boundary_contract_columns()
         scalar_domain_requirements_verified: true,
         reference_outputs_verified: true,
         content_guarantees_verified: true,
-        result_reference_regions_verified: true,
         program_local_root_introductions_authorized: true
     };
     assert_true(|fixed_image|::verify_boundary_contract_obligations(valid_contract) == |fixed_image|::BOUNDARY_CONTRACT_OK);
@@ -446,9 +443,6 @@ public machine test_load_provider_and_boundary_contract_columns()
     invalid_contract = valid_contract;
     invalid_contract.content_guarantees_verified = false;
     assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES);
-    invalid_contract = valid_contract;
-    invalid_contract.result_reference_regions_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_RESULT_REGIONS);
     invalid_contract = valid_contract;
     invalid_contract.program_local_root_introductions_authorized = false;
     assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS);

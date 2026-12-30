@@ -749,7 +749,6 @@ fn reference_result_plan(result: StructuralTypeId) -> abstract_operations::Abstr
                 projected_qualifications: Vec::new(),
             },
         ),
-        result_reference_regions: Vec::new(),
         result_lifetimes: Some(vec![terminal_psi::DeclaredResultLifetime {
             inputs: Vec::new(),
             results: vec![Vec::new()],

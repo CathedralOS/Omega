@@ -765,7 +765,6 @@ fn scalar_operation(kind: &terminal_psi::OperationKind) -> bool {
         | OperationKind::PortWrite { .. }
         | OperationKind::RegisterAccess { .. }
         | OperationKind::ScalarRepresentationView { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
@@ -1992,7 +1991,6 @@ mod tests {
                 crash_routes: Vec::new(),
                 structural_parameters: vec![structural_parameter.clone()],
                 result: BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),

@@ -8,10 +8,10 @@ use {wire}/hashes/digest_encoder.omg;
 use identity/identity_and_unoptimized.omg;
 
 // --- Scalar & Float wire tags (carrier_encoding.rs, proposition_encoding.rs) ---
-public const SCALAR_BOOL: u8 = 0u8;
-public const SCALAR_INTEGER: u8 = 1u8;
-public const SCALAR_FLOAT: u8 = 2u8;
-public const SCALAR_CALLABLE: u8 = 3u8;
+public const SCALAR_BOOL: u8 = 5u8;
+public const SCALAR_INTEGER: u8 = 2u8;
+public const SCALAR_FLOAT: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
 
 public const FLOAT_FMT_BINARY32: u8 = 1u8;
 public const FLOAT_FMT_BINARY64: u8 = 2u8;
@@ -285,8 +285,9 @@ public machine encode_scalar_type(
     st: WireScalarType
 ) -> bool8 {
     let outcome: bool8 = match {
-        st.kind == SCALAR_BOOL -> {
+        st.kind == SCALAR_BOOL && st.int_type.bits >= 1u16 && st.int_type.bits <= 4096u16 -> {
             |digest_encoder|::dde_byte(enc, SCALAR_BOOL);
+            |digest_encoder|::dde_u16(enc, st.int_type.bits);
             true
         },
         st.kind == SCALAR_INTEGER -> {

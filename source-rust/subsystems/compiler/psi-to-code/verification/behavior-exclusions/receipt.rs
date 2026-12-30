@@ -831,7 +831,6 @@ mod tests {
                 }],
                 structural_parameters: Vec::new(),
                 result: terminal_psi::BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 membership_requires: Vec::new(),

@@ -442,7 +442,17 @@ machine follow_call(
     site: |storage|::IndexedOp
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.op.payload_start };
-    let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+    let call_kind_ok: bool8 = match site.op.tag == 35u8 {
+        true -> true,
+        false -> {
+            let call_kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+            call_kind.status == |codec|::CODEC_OK && call_kind.value >= 1u8 && call_kind.value <= 5u8
+        }
+    };
+    let id: |wire|::ReadU64Result = match call_kind_ok {
+        true -> |wire|::read_id(@mutable reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+    };
     let outcome: bool8 = match {
         id.status != |codec|::CODEC_OK || reader.offset > site.op.payload_end -> false,
         site.op.tag != 35u8 -> expand(semantic, machines, interpreter, id.value),

@@ -248,7 +248,7 @@ machine encode_sample_identity_bundle(
     |identity_codec|::encode_option_u64(encoder, true, 77u64);
     |identity_codec|::encode_integer(encoder, |identity_codec|::WireIntegerValue { is_unsigned: true, raw_bits: 123u64 });
     |identity_codec|::encode_register(encoder, wire_register(|identity_codec|::REG_AARCH64_X, 5u8));
-    |identity_codec|::encode_scalar_type(encoder, |identity_codec|::WIRE_SCALAR_INTEGER, count_type, 0u8, 0u64);
+    |identity_codec|::encode_scalar_type(encoder, |identity_codec|::ScalarKind::Integer, count_type, 0u8, 0u64);
     |identity_codec|::encode_work(encoder, work);
     |identity_codec|::encode_shape(encoder, shape);
     |identity_codec|::encode_suspension_site(encoder, false, 0u64);
@@ -390,7 +390,7 @@ machine wire_accessor_demand(
         operation: 1u8,
         access: 2u8,
         is_structural_value: is_structural_value,
-        scalar_tag: |identity_codec|::WIRE_SCALAR_INTEGER,
+        scalar_tag: |identity_codec|::ScalarKind::Integer,
         scalar_int: fixed_signed(64u16),
         scalar_float_fmt: 0u8,
         scalar_callable_contract: 0u64,

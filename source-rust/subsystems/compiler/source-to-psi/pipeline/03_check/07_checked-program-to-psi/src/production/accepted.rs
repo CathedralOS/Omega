@@ -1387,7 +1387,7 @@ impl AcceptedTerminalSummary {
     }
 
     /// Constructs a Build-stage summary from a cryptographically verified
-    /// shipped stdlib Format 330 Build artifact without fabricating a
+    /// shipped stdlib Format 332 Build artifact without fabricating a
     /// [`CheckedProgram`].
     pub fn from_verified_stdlib_build(
         module: Arc<terminal_psi::TerminalModule>,

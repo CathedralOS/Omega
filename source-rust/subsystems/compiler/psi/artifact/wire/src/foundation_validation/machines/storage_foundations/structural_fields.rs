@@ -560,16 +560,11 @@ pub(crate) fn validate_scalar_structural_field(
     canonical_ids: bool,
 ) -> Result<(), CodecError> {
     let types = analyses.types();
-    let (OperationKind::ScalarStructuralField {
+    let OperationKind::ScalarStructuralField {
         source,
         path,
         field,
-    }
-    | OperationKind::BooleanStructuralField {
-        source,
-        path,
-        field,
-    }) = &operation.kind
+    } = &operation.kind
     else {
         unreachable!("dispatched validate_scalar_structural_field")
     };
@@ -577,14 +572,8 @@ pub(crate) fn validate_scalar_structural_field(
         return malformed("scalar structural field has no scalar result");
     };
     if !matches!(
-        (&operation.kind, result.scalar_type),
-        (
-            OperationKind::ScalarStructuralField { .. },
-            ScalarType::Integer(_) | ScalarType::IeeeFloat(_)
-        ) | (
-            OperationKind::BooleanStructuralField { .. },
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-        )
+        result.scalar_type,
+        ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::BooleanBits(_)
     ) {
         return malformed("scalar structural field has an invalid result type");
     }

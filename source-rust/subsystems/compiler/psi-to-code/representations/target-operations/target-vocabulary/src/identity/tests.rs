@@ -1,6 +1,18 @@
 // Tests verifying canonical integer-width identity bytes, width-parameter scoping, and numeric work-settlement wire encoding.
 
 #[test]
+fn boolean_identities_always_include_the_storage_width() {
+    for bits in [1u16, 8, 9, 256, 4096] {
+        let mut bytes = Vec::new();
+        let scalar =
+            semantic_vocabulary::ScalarType::boolean_storage_type(u64::from(bits)).unwrap();
+        super::encode_scalar_type(&mut bytes, scalar);
+        let [low, high] = bits.to_le_bytes();
+        assert_eq!(bytes, [4, low, high]);
+    }
+}
+
+#[test]
 fn raw_width_identity_keeps_fixed_bytes_and_scopes_parameters() {
     use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
     let encode = |integer| {

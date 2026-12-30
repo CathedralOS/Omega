@@ -2,10 +2,6 @@
 // and dependency provider default reach/custody admission rules.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/package/{providers/provider_identity,providers/provider_defaults,identity/native_output_identity}.rs`.
 
-public const CHOICE_ENCODING_DECLARATIONS: u8 = 0u8;
-public const CHOICE_ENCODING_OPERATOR_FAMILIES: u8 = 1u8;
-public const CHOICE_ENCODING_RECORD_CONSTANTS: u8 = 2u8;
-
 public const DEPENDENCY_SCOPE_PRODUCT: u8 = 0u8;
 public const DEPENDENCY_SCOPE_BUILD: u8 = 1u8;
 
@@ -45,11 +41,6 @@ public const INTERN_STATUS_INSERTED: u8 = 1u8;
 public const INTERN_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
 public const INTERN_STATUS_INVALID_OWNER: u8 = 3u8;
 
-public data SelectionRowShape [copy] {
-    is_operator_family: bool8;
-    record_constant_count: u64;
-}
-
 public data SourceIdentityEntry [copy] {
     source_identifier: u64;
     path_digest: u64;
@@ -81,50 +72,6 @@ public data DefaultSeedDecision [copy] {
     defaults_status: u8;
     reached: bool8;
     requires_subject_filter: bool8;
-}
-
-// Single-pass choice encoding selection matching `ChoiceEncoding::for_rows`.
-// Record constants force v5; operator families force v4; otherwise v3 declarations.
-public machine select_choice_encoding(
-    rows: @[SelectionRowShape],
-    row_count: u64
-) -> u8
-    requires row_count <= rows.length
-{
-    scan_rows(rows, row_count, 0u64, false)
-
-    machine scan_rows(
-        rows: @[SelectionRowShape],
-        row_count: u64,
-        row_index: u64,
-        has_operator_family: bool8
-    ) -> u8
-        requires row_count <= rows.length
-        requires row_index <= row_count
-        terminates by row_count - row_index
-    {
-        let outcome: u8 = match row_index < row_count {
-            false -> {
-                match has_operator_family {
-                    true -> CHOICE_ENCODING_OPERATOR_FAMILIES,
-                    false -> CHOICE_ENCODING_DECLARATIONS
-                }
-            },
-            true -> {
-                let row: SelectionRowShape = rows[row_index];
-                match row.record_constant_count > 0u64 {
-                    true -> {
-                        CHOICE_ENCODING_RECORD_CONSTANTS
-                    },
-                    false -> {
-                        let next_family: bool8 = has_operator_family || row.is_operator_family;
-                        scan_rows(rows, row_count, row_index + 1u64, next_family)
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Validates and frames `source_owner` metadata matching `provider_identity::source_owner`.

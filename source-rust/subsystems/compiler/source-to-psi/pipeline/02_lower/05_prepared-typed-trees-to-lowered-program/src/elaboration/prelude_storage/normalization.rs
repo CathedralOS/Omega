@@ -542,7 +542,6 @@ impl NormalizedBoundaryMachine {
             crash_routes: s_cr,
             structural_parameters: s_stp,
             result: s_res,
-            result_reference_regions: s_rrr,
             result_lifetimes: s_rl,
             requires: s_req,
             normal_qualifications: s_nq,
@@ -576,7 +575,6 @@ impl NormalizedBoundaryMachine {
             crash_routes: l_cr,
             structural_parameters: l_stp,
             result: l_res,
-            result_reference_regions: l_rrr,
             result_lifetimes: l_rl,
             requires: l_req,
             normal_qualifications: l_nq,
@@ -607,7 +605,6 @@ impl NormalizedBoundaryMachine {
             || s_cr != l_cr
             || s_stp != l_stp
             || s_res != l_res
-            || s_rrr != l_rrr
             || s_rl != l_rl
             || s_req != l_req
             || s_nq != l_nq

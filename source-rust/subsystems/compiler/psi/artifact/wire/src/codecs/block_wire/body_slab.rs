@@ -91,10 +91,16 @@ impl crate::EncodedPsiTables<'_> {
 #[cfg(test)]
 #[test]
 fn all_body_rows_match_publication_columns() {
+    for width in [1, 8, 13, 4096] {
+        let scalar = semantic_vocabulary::ScalarType::boolean_storage_type(width).unwrap();
+        check_body_columns(scalar);
+    }
+}
+
+#[cfg(test)]
+fn check_body_columns(scalar: semantic_vocabulary::ScalarType) {
     use crate::EncodedPsiTables;
-    let blocks = super::fixtures::blocks_with_type(semantic_vocabulary::ScalarType::BooleanBits(
-        semantic_vocabulary::BooleanWidth::BYTE,
-    ));
+    let blocks = super::fixtures::blocks_with_type(scalar);
     let mut reference: Tables<Writer> = Default::default();
     for block in &blocks {
         super::write_block_row(&mut reference, block).unwrap();

@@ -219,7 +219,8 @@ machine publish_multifunc_program(
         pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
             id: 3u64,
             result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             callee: 2u64,
             argument_start: 0u64,
             argument_count: 2u64,
@@ -867,7 +868,7 @@ machine publish_tail_folded_and_inlined_program(
         let step_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::loop_step");
         let add_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::checked_add");
         let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
+        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_storage_type(8u64);
 
         // Machine 1 (`root::main`):
         //   v1 = 20, v2 = 22, v3 = call checked_add(v1, v2), v4 = 3, v5 = call loop_entry(v4, v3), return v5
@@ -890,7 +891,8 @@ machine publish_tail_folded_and_inlined_program(
         pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
             id: 3u64,
             result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             callee: 4u64,
             argument_start: 0u64,
             argument_count: 2u64,
@@ -908,7 +910,8 @@ machine publish_tail_folded_and_inlined_program(
         pub_bufs.publish_input.ops[4u64] = |scalar|::ScalarOperation {
             id: 5u64,
             result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             callee: 2u64,
             argument_start: 2u64,
             argument_count: 2u64,
@@ -947,7 +950,8 @@ machine publish_tail_folded_and_inlined_program(
         pub_bufs.publish_input.ops[7u64] = |scalar|::ScalarOperation {
             id: 12u64,
             result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             callee: 3u64,
             argument_start: 4u64,
             argument_count: 2u64,
@@ -1000,7 +1004,8 @@ machine publish_tail_folded_and_inlined_program(
         pub_bufs.publish_input.ops[11u64] = |scalar|::ScalarOperation {
             id: 23u64,
             result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             callee: 2u64,
             argument_start: 6u64,
             argument_count: 2u64,
@@ -3429,7 +3434,7 @@ machine publish_peephole_obligation_program(
         let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
         let check_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::check");
         let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
+        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
 
         // machine 1: main() -> check(100, 7)
         pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
@@ -3451,7 +3456,8 @@ machine publish_peephole_obligation_program(
         pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
             id: 3u64,
             result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             callee: 2u64,
             argument_start: 0u64,
             argument_count: 2u64,

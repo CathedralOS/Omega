@@ -155,10 +155,10 @@ machine validate_structural_places_slice(
             let kind_ok: bool8 = match {
                 key.tag == |places|::PLACE_PARAMETER -> (key.ordinal_or_pos as u64) < (spec.structural_param_count as u64),
                 key.tag == |places|::PLACE_RESULT -> spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL,
-                key.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL -> key.id_a != 0u64,
+                key.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL -> key.id_a != 0u64 && (!key.has_construction || key.id_b != 0u64),
                 key.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> key.id_a != 0 && (key.ordinal_or_pos as u64) == literal_ordinal,
                 key.tag == |places|::PLACE_PROVIDER_ATTACHMENT -> key.id_a != 0u64 && key.id_b != 0u64 && key.id_c != 0u64,
-                key.tag == |places|::PLACE_OPERATION_RESULT || key.tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> key.id_a != 0u64 && key.id_b != 0u64,
+                key.tag == |places|::PLACE_OPERATION_RESULT -> key.id_a != 0u64 && key.id_b != 0u64,
                 key.tag == |places|::PLACE_BLOCK_PARAMETER ->
                     key.id_a != 0u64 && |machine_graph|::find_machine_block_by_id_top(input, spec.first_block, spec.block_count, key.id_a, 0u64) < spec.block_count,
                 _ -> false

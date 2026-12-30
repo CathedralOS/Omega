@@ -5,6 +5,8 @@
 // per-parameter entry scalar storage codecs, closed scalar types, and execution
 // entry membership, then commits all contract metadata into fixed-size digests.
 
+use {backend_runtime_abi}/storage/scalar_reference.omg;
+
 public const CONTRACT_OK: u8 = 0u8;
 public const CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI: u8 = 1u8;
 public const CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH: u8 = 2u8;
@@ -65,13 +67,7 @@ data AbiValidationResult [copy] {
 public machine is_valid_scalar_storage_codec_word(
     word: u64
 ) -> bool8 {
-    let is_unsigned_integer: bool8 = word >= 1u64 && word <= 8u64;
-    let is_signed_integer: bool8 = word >= 257u64 && word <= 264u64;
-    let is_bool: bool8 = word == 1025u64;
-    let is_address: bool8 = word == 2052u64 || word == 2056u64;
-    let is_float: bool8 = word == 516u64 || word == 520u64;
-    let is_callable: bool8 = (word & 4095u64) == 3080u64 && (word >> 12u64) != 0u64;
-    is_unsigned_integer || is_signed_integer || is_bool || is_address || is_float || is_callable
+    |scalar_reference|::scalar_storage_codec_decode(word).some
 }
 
 // SplitMix64-style domain mixing step for fixed-size contract commitments.

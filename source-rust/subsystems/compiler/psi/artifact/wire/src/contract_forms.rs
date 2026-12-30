@@ -524,10 +524,11 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
                 path,
                 scalar_type,
             },
-            semantic_vocabulary::ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            semantic_vocabulary::ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             semantic_vocabulary::ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
                 version,

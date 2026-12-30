@@ -96,7 +96,11 @@ machine write_scalar_type(
     scalar: |places|::ScalarTypeWire
 ) {
     match scalar.tag {
-        |places|::SCALAR_BOOLEAN -> |format_primitives|::write_slice(cursor, output_bytes, "Boolean"),
+        |places|::SCALAR_BOOLEAN_BITS -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "BooleanBits(BooleanWidth(");
+            |format_primitives|::write_u64(cursor, output_bytes, scalar.width_bits as u64);
+            |format_primitives|::write_slice(cursor, output_bytes, "))");
+        },
         |places|::SCALAR_INTEGER -> {
             |format_primitives|::write_slice(cursor, output_bytes, "Integer(");
             write_integer_type(cursor, output_bytes, scalar);
@@ -193,7 +197,7 @@ machine write_structural_shape(
                     write_structural_access(cursor, output_bytes, row.target_access);
                     |format_primitives|::write_slice(cursor, output_bytes, ")");
                 },
-                tag == |types|::TAG_PRIMITIVE_SCALAR || tag == |types|::TAG_PRIMITIVE_RESTRICTED -> {
+                tag == |types|::TAG_PRIMITIVE_SCALAR -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
                     let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
                     match scalar.status == |codec|::CODEC_OK && reader.offset <= row.payload_end {
@@ -220,7 +224,7 @@ machine write_structural_shape(
                     |format_primitives|::write_u64(cursor, output_bytes, row.target_type);
                     |format_primitives|::write_slice(cursor, output_bytes, ")");
                 },
-                tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES -> {
+                tag == |types|::TAG_SUM -> {
                     |format_primitives|::write_slice(cursor, output_bytes, "sum(cases=");
                     |format_primitives|::write_u64(cursor, output_bytes, row.case_count);
                     |format_primitives|::write_slice(cursor, output_bytes, ")");
@@ -245,7 +249,7 @@ machine write_structural_shape(
                 },
                 // `TargetSum` starts with a `u32` layout application ID followed by
                 // the top-level `u32` field count.
-                tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> {
+                tag == |types|::TAG_TARGET_SUM -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
                     let layout_id: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
                     let top_fields: |wire|::ReadU32Result = match layout_id.status == |codec|::CODEC_OK {
@@ -291,12 +295,8 @@ machine write_atomic_cell_shape(
             match resident {
                 |fields|::FieldType::Atomic { value } ->
                     match value.tag {
-                        |places|::SCALAR_BOOLEAN -> |format_primitives|::write_slice(cursor, output_bytes, "Boolean"),
-                        |places|::SCALAR_INTEGER -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "Integer(");
-                            write_integer_type(cursor, output_bytes, value);
-                            |format_primitives|::write_slice(cursor, output_bytes, ")");
-                        },
+                        |places|::SCALAR_BOOLEAN_BITS -> write_scalar_type(cursor, output_bytes, value),
+                        |places|::SCALAR_INTEGER -> write_scalar_type(cursor, output_bytes, value),
                         _ -> {
                             cursor.ok = false;
                         }

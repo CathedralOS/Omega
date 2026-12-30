@@ -676,7 +676,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
     mutable scalar_home: |calling_and_foreign_identity|::WireScalarHomeReq = |calling_and_foreign_identity|::WireScalarHomeReq {
         defining_operation: 7u64,
         source_value: 1u64,
-        scalar_tag: |identity_codec|::WIRE_SCALAR_INTEGER,
+        scalar_tag: |identity_codec|::ScalarKind::Integer,
         scalar_int: make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 64u16),
         scalar_float_fmt: 0u8,
         scalar_callable_contract: 0u64,

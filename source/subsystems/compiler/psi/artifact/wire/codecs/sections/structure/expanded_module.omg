@@ -18,7 +18,7 @@ public data Storage {
     bytes: [u8; CAPACITY];
 }
 
-// Expands Format 330 semantic columns directly into caller-owned `output_bytes`
+// Expands Format 332 semantic columns directly into caller-owned `output_bytes`
 // using caller-supplied `arena` and `page` scratch with zero stack allocation
 // and no fixed 128 MiB `CAPACITY` ceiling. Runs zero-copy table-span inspection
 // upfront so oversized inputs fail closed before touching arena pages.
@@ -82,7 +82,7 @@ public machine open_into_slices(
     outcome
 }
 
-// Expands Format 330 semantic columns into caller-owned `Storage` using
+// Expands Format 332 semantic columns into caller-owned `Storage` using
 // caller-supplied `arena` and `page` scratch (zero 6.3 MiB stack allocation).
 public machine open_with_page(
     input: @[u8],
@@ -95,7 +95,7 @@ public machine open_with_page(
     open_into_slices(input, @mutable output.bytes[..], @mutable output.layout, arena, names, work, page)
 }
 
-// Expands Format 330 semantic columns directly into caller-owned `output`
+// Expands Format 332 semantic columns directly into caller-owned `output`
 // using caller-supplied `arena` scratch (zero 128 MiB stack allocation).
 // Prefer `open_with_page` or `open_into_slices` to avoid stack `PageScratch`.
 public machine open(

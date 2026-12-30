@@ -546,7 +546,6 @@ mod tests {
             scalar_parameters: vec![ScalarType::Integer(integer)],
             structural_parameters: vec![],
             result: BoundaryMachineResult::Unit,
-            result_reference_regions: vec![],
             result_lifetimes: None,
             normal_qualifications: vec![],
         }
@@ -745,7 +744,6 @@ mod tests {
                 ],
                 structural_parameters: Vec::new(),
                 result: result.clone(),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 normal_qualifications: Vec::new(),
             },

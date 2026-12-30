@@ -100,7 +100,7 @@ fn published_target_entry_emits_linux_image() {
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     assert_eq!(
         artifact.manifest().identity().to_string(),
-        "524468cdc2c45243429abf50dae926b977b30ed7db36ff8bc87cad3c933fd60b"
+        "66e5fac4aa391a774cfea0c68b6ff8b1316aa0a3e784855c5a1a830be1eaaa18"
     );
     let entry = artifact
         .semantic_module()
@@ -224,7 +224,7 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
         terminal_codec::CanonicalTerminalArtifactError::Publication(_)
     ));
 
-    // Format 330 packs the evidence rows. Damage a seal before packing
+    // The evidence rows are packed. Damage a seal before packing
     // to exercise fingerprint validation independently of page framing.
     let mut damaged_seal = evidence.clone();
     damaged_seal.seals[0].fingerprint[0] ^= 1;

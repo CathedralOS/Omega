@@ -594,63 +594,6 @@ machine skip_path_qualification_entries(
     outcome
 }
 
-public machine skip_reference_regions(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let region_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    transition region_count.status != |codec|::CODEC_OK {
-        true -> region_count.status,
-        false -> skip_reference_region_entries(reader, bytes, region_count.value)
-    }
-}
-
-machine skip_reference_region_entries(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_regions: u64
-) -> u8
-    terminates by remaining_regions
-{
-    let outcome: u8 = match remaining_regions == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let path_status: u8 = |ac_wire|::skip_structural_path(reader, bytes, |cat_root|::PathKindMode { mode: |cat_root|::PATH_MODE_OPERAND });
-            let origin_status: u8 = match path_status == |codec|::CODEC_OK {
-                true -> skip_reference_origin(reader, bytes),
-                false -> path_status
-            };
-            let source_path_status: u8 = match origin_status == |codec|::CODEC_OK {
-                true -> |ac_wire|::skip_structural_path(reader, bytes, |cat_root|::PathKindMode { mode: |cat_root|::PATH_MODE_OPERAND }),
-                false -> origin_status
-            };
-            let access_status: u8 = match source_path_status == |codec|::CODEC_OK {
-                true -> |ac_wire|::read_structural_access(reader, bytes).status,
-                false -> source_path_status
-            };
-            match access_status != |codec|::CODEC_OK {
-                true -> access_status,
-                false -> skip_reference_region_entries(reader, bytes, remaining_regions - 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine skip_reference_origin(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let origin_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let outcome: u8 = match {
-        origin_tag.status != |codec|::CODEC_OK -> origin_tag.status,
-        origin_tag.value == |tags|::REF_ORIGIN_PARAMETER -> |wire|::read_u32(reader, bytes).status,
-        origin_tag.value == |tags|::REF_ORIGIN_INVOCATION -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    outcome
-}
-
 public machine read_result_lifetimes_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],

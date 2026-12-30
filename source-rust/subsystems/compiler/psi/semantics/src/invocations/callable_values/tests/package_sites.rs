@@ -1712,7 +1712,11 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
         handle.identity = names.intern("provider");
         handle.declaration_identity = provider;
         row.requires.push(semantic_vocabulary::Proposition::Equal(
-            semantic_vocabulary::ScalarTerm::boolean_field(place(1), handle.id),
+            semantic_vocabulary::ScalarTerm::boolean_field(
+                place(1),
+                handle.id,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             semantic_vocabulary::ScalarTerm::Boolean(true),
         ));
         row.shape = StructuralTypeShape::Record {
@@ -1846,7 +1850,11 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
     let mut wrong_field = program.clone();
     wrong_field.types.structural_types[concrete].requires[0] =
         semantic_vocabulary::Proposition::Equal(
-            semantic_vocabulary::ScalarTerm::boolean_field(place(1), field(18)),
+            semantic_vocabulary::ScalarTerm::boolean_field(
+                place(1),
+                field(18),
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             semantic_vocabulary::ScalarTerm::Boolean(true),
         );
     assert!(!admitted(&wrong_field));

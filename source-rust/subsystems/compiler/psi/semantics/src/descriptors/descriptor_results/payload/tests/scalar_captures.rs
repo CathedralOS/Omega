@@ -2830,7 +2830,6 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: terminal_psi::BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: Some(Vec::new()),
                 requires: Vec::new(),
                 membership_requires: Vec::new(),

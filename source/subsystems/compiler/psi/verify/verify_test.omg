@@ -423,7 +423,7 @@ machine publish_diamond_cfg_module(
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::diamond");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     buffers.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
         value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: bool_type },
@@ -486,7 +486,8 @@ machine publish_direct_call_module(
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         constant: 0u64,
         callee: 2u64,
         argument_count: 1u64,
@@ -538,7 +539,17 @@ machine verify_module_refusal(
     policy: @|verify|::PsiVerifyPolicy,
     workspace: @mutable |verify|::VerificationState
 ) -> u8 {
-    outcome_refusal_code(|verify|::verify_psiart_v4_module(artifact_bytes, policy, workspace))
+    mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
+    outcome_refusal_code(|verify|::verify_psiart_v4_module_with_slots(
+        artifact_bytes,
+        policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
+        workspace
+    ))
 }
 
 machine verify_module_with_machine_scratch(
@@ -914,12 +925,18 @@ public machine test_positive_psiart_v4_modules(
     satisfies PsiVerifyTests::run
     crashes? Trap
 {
+    mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
     // 1. Arithmetic scalar return module: verify under Host and Contained modes with pinned manifest.
     let arithmetic_published: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19u64, 23u64, true);
     let arithmetic_length: u64 = require_published_length(arithmetic_published, 16384u64);
-    let arithmetic_manifest: |loading|::TerminalArtifactManifest = require_inspected_manifest(|verify|::inspect_artifact_manifest(
+    let arithmetic_manifest: |loading|::TerminalArtifactManifest = require_inspected_manifest(|verify|::inspect_artifact_manifest_with_slots(
         @buffers.artifact_bytes[0u64..arithmetic_length],
         |closed_module|::default_load_limits(),
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
         @mutable buffers.workspace
     ));
 
@@ -969,7 +986,14 @@ public machine test_positive_psiart_v4_modules(
     require_true(verify_module_refusal(@buffers.artifact_bytes[..arithmetic_length], @host_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_MANIFEST_CUSTODY);
 
     host_policy.manifest = |verify|::ManifestRequirement::Identity { digest: arithmetic_manifest.identity };
-    require_true(|verify|::verify_psiart_v4_module(@buffers.artifact_bytes[..arithmetic_length], @host_policy, @mutable buffers.workspace) in |refusals|::ArtifactVerifyOutcome::Verified);
+    require_true(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[..arithmetic_length],
+        @host_policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
+        @mutable buffers.workspace
+    ) in |refusals|::ArtifactVerifyOutcome::Verified);
 
     // A matching manifest permits normal admission but cannot replace missing certificates.
     host_policy.require_proof_certificates = true;
@@ -985,9 +1009,12 @@ public machine test_positive_psiart_v4_modules(
     mutable contained_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
     require_true(contained_policy.bodies in |verify|::BodyInspection::ScalarClosure);
     contained_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arithmetic_manifest };
-    let contained_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module(
+    let contained_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
         @buffers.artifact_bytes[0u64..arithmetic_length],
         @contained_policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
         @mutable buffers.workspace
     ));
     require_true(contained_summary.admitted_contained && contained_summary.portable_scope && contained_summary.machine_count == 1u64);
@@ -995,9 +1022,12 @@ public machine test_positive_psiart_v4_modules(
     // 2. Multi-block diamond CFG with block parameters.
     let diamond_length: u64 = require_published_length(publish_diamond_cfg_module(buffers), 16384u64);
     let plain_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    let diamond_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module(
+    let diamond_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
         @buffers.artifact_bytes[0u64..diamond_length],
         @plain_policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
         @mutable buffers.workspace
     ));
     require_true(diamond_summary.machine_count == 1u64 && diamond_summary.entry_machine_id == 1u64 && diamond_summary.verified_block_count == 4u64
@@ -1005,9 +1035,12 @@ public machine test_positive_psiart_v4_modules(
 
     // 3. Multi-machine direct call module (`caller` -> `helper`).
     let direct_call_length: u64 = require_published_length(publish_direct_call_module(buffers), 16384u64);
-    let direct_call_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module(
+    let direct_call_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
         @buffers.artifact_bytes[0u64..direct_call_length],
         @plain_policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
         @mutable buffers.workspace
     ));
     require_true(direct_call_summary.machine_count == 2u64 && direct_call_summary.entry_machine_id == 1u64 && direct_call_summary.verified_block_count == 2u64
@@ -1034,10 +1067,16 @@ public machine test_negative_psiart_v4_refusals(
     satisfies PsiVerifyTests::run
     crashes? Trap
 {
+    mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
     let artifact_length: u64 = require_published_length(publish_arithmetic_module(buffers, 7u64, 35u64, true), 16379u64);
-    let valid_manifest: |loading|::TerminalArtifactManifest = require_inspected_manifest(|verify|::inspect_artifact_manifest(
+    let valid_manifest: |loading|::TerminalArtifactManifest = require_inspected_manifest(|verify|::inspect_artifact_manifest_with_slots(
         @buffers.artifact_bytes[0u64..artifact_length],
         |closed_module|::default_load_limits(),
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
         @mutable buffers.workspace
     ));
     let base_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
@@ -1735,6 +1774,9 @@ public machine test_minimal_graph_and_missing_verification_inputs(
     satisfies PsiVerifyTests::run
     crashes? Trap
 {
+    mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
     require_true(|refusals|::refusal_code(|refusals|::VerifyRefusal::PublicationSectionRequired) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
     require_true(|refusals|::refusal_code(|refusals|::VerifyRefusal::PortableScopeRequired) == |refusals|::REFUSAL_PORTABLE_SCOPE);
 
@@ -1758,7 +1800,14 @@ public machine test_minimal_graph_and_missing_verification_inputs(
 
     let host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     let empty_artifact: [u8; 0] = [];
-    let empty_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
+    let empty_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+        @empty_artifact[..],
+        @host_policy,
+        @mutable verification_ids[..],
+        @mutable verification_scratch[..],
+        @mutable verification_goals[..],
+        @mutable buffers.workspace
+    );
     require_true(empty_result in |refusals|::ArtifactVerifyOutcome::Refused);
 
     // Empty proof evidence cannot support a declaration.

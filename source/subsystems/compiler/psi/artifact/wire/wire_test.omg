@@ -578,7 +578,9 @@ public machine test_observation_profile_header_ordering_and_validation()
     require_true(|observation_profile|::obs_decode_header(@buffer[..]).status == |observation_profile|::OBS_ERR_UNSUPPORTED_VERSION);
 
     // Scalar schema and zero-alloc port-write argument check.
-    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_BOOL, 0u16) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_BOOL, 8u16) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_BOOL, 0u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_BOOL, 4097u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
     require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_UNSIGNED, 16u16) == |observation_profile|::OBS_OK);
     require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_SIGNED, 4096u16) == |observation_profile|::OBS_OK);
     require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_SIGNED, 4097u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
@@ -774,6 +776,16 @@ public machine test_semantic_prefix()
         329
     ));
     output[8] = 74;
+    require_true(prefix_matches_unsupported_format_marker(
+        |semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page),
+        330
+    ));
+    output[8] = 75;
+    require_true(prefix_matches_unsupported_format_marker(
+        |semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page),
+        331
+    ));
+    output[8] = 76;
     require_true(|semantic_prefix|::open_header(@output[..11], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |semantic_prefix|::PrefixResult::InvalidHeader);
     output[10] = 0;
     require_true(|semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |semantic_prefix|::PrefixResult::InvalidHeader);
@@ -1241,18 +1253,24 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
+    let boolean: [u8; 47] = "\x2B\0\0\0named(name(compiler-type\\(atom\\(bool8\\)\\)))";
     mutable retained: [|scalar_values|::ScalarType; 1];
-    let names: [|semantic_prefix|::IdentitySlot; 1] = [make_identity_slot(4, 46)];
+    let names: [|semantic_prefix|::IdentitySlot; 1] = [make_identity_slot(4, 47)];
     require_true(|scalar_scope|::scalar_types(@boolean[..], @names[..], @mutable retained[..]));
     require_true(|scalar_values|::is_boolean(retained[0]));
     mutable sparse: [|semantic_prefix|::IdentitySlot; 4097];
     sparse[4096] = names[0];
     require_true(|scalar_scope|::signature_matches(@boolean[..], @sparse[..], 4096, retained[0]));
     require_true(!|scalar_scope|::signature_matches(@boolean[..], @sparse[..4096], 4096, retained[0]));
-    require_true(!|scalar_scope|::signature_matches(@boolean[..45], @sparse[..], 4096, retained[0]));
+    require_true(!|scalar_scope|::signature_matches(@boolean[..46], @sparse[..], 4096, retained[0]));
     require_true(!|scalar_values|::same_type(retained[0], |scalar_values|::unsigned_type(1)));
-    require_true(!|scalar_scope|::scalar_types(@boolean[0..45], @names[..], @mutable retained[..]));
+    require_true(!|scalar_scope|::scalar_types(@boolean[0..46], @names[..], @mutable retained[..]));
+    let sized: [|semantic_prefix|::IdentitySlot; 1] = [make_identity_slot(0, 8)];
+    let width: |scalar_values|::ScalarType = |scalar_values|::boolean_storage_type(4096);
+    require_true(|scalar_scope|::signature_matches("bool4096", @sized[..], 0, width));
+    require_true(!|scalar_scope|::signature_matches("bool4097", @sized[..], 0, width));
+    let bare: [|semantic_prefix|::IdentitySlot; 1] = [make_identity_slot(0, 4)];
+    require_true(!|scalar_scope|::signature_matches("bool", @bare[..], 0, |scalar_values|::boolean_storage_type(8)));
     // Two identities, empty sentinel, then canonical u32.
     mutable encoded: [u8; 53] = "\x02\0\0\0\0\0\0\0\x29\0\0\0named(name(compiler-type\\(atom\\(u32\\)\\)))";
     mutable widths: [u16; 2];

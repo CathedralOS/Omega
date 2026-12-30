@@ -34,7 +34,7 @@ use super::wire_fields::{
     Access, ContentAlgebra, ContentExpression, ContentProjection, CrashRoutes, Digest, Field, Flag,
     Id, Ids, Index, List, MachineDeclaration, Multiplicity, Nominal, Optional, OptionalId, Path,
     ProjectionIdentity, Proposition, QualificationPath, ReachArgument, Scalar, Text, U32, U64,
-    delegated_fields, wire_enum, wire_record,
+    wire_enum, wire_record,
 };
 
 pub(crate) mod reference_outputs;
@@ -58,7 +58,6 @@ wire_record! {
         crash_routes: CrashRoutes,
         structural_parameters: List<StructuralParameter>,
         result: CallResult,
-        result_reference_regions: ReferenceRegions,
         result_lifetimes: Optional<List<crate::module_wire::closed_conformance_wire::ResultLifetime>>,
         requires: List<DomainRequirement>,
         normal_qualifications: List<DomainRequirement>,
@@ -338,12 +337,6 @@ impl Field<BoundaryCompletion> for Completion {
             tag => Err(CodecError::InvalidTag("BoundaryCompletion", tag)),
         }
     }
-}
-
-delegated_fields! {
-    ReferenceRegions: Vec<terminal_psi::TerminalDynamicReferenceRegion>
-        => super::module_wire::dynamic_dispatch_wire::encode_reference_regions,
-           super::module_wire::dynamic_dispatch_wire::decode_reference_regions;
 }
 
 pub(crate) fn decode_optional_structural_access(

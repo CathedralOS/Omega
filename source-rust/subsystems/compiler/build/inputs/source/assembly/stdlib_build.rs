@@ -1,5 +1,5 @@
 //! Reconstructs `AssembledSyntax`, `DeferredProductSources`, and
-//! `AnonymousSourceCapture` from a verified shipped Format 330 stdlib Build
+//! `AnonymousSourceCapture` from a verified shipped Format 332 stdlib Build
 //! `.psi` artifact without lexing or parsing Build-scope source files.
 
 use super::{
@@ -249,7 +249,7 @@ pub fn try_load_verified_stdlib_build(
 }
 
 /// Metadata collected alongside a cold bundled Build assembly for explicit
-/// shipped Format 330 Build `.psi` emission (`emit_stdlib_psi`).
+/// shipped Format 332 Build `.psi` emission (`emit_stdlib_psi`).
 pub struct AssembledStdlibBuildForEmission {
     pub assembled: AssembledSyntax,
     pub checkpoint_file_count: usize,
@@ -262,7 +262,7 @@ pub struct AssembledStdlibBuildForEmission {
 }
 
 /// Assembles a bundled package's `build.omg` completely from source and returns
-/// the exact metadata needed to emit a Format 330 Build `.psi` artifact.
+/// the exact metadata needed to emit a Format 332 Build `.psi` artifact.
 pub fn assemble_stdlib_build_for_emission(
     package_name: &str,
     entry_path: &Path,

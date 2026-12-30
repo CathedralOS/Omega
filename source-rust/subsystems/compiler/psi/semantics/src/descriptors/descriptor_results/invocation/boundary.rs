@@ -158,7 +158,7 @@ pub(crate) fn boundary_call_preserves_descriptor_storage_indexed(
 /// Mirrors Stage 06's write log (`log.rs`):
 /// - `CheckedBoundaryExecution::AccessView` (`view_from_profile`,
 ///   `view_mut_from_profile`, `view_resident_mut`) never mutates its
-///   `toolchain::Extent` descriptor argument.
+///   `toolchain::BackedRange` descriptor argument.
 /// - Generated `AccessView` read accessors and general read-only boundaries
 ///   without native write reach mutate no caller storage.
 /// - Generated `AccessView` write accessors mutate only external/resident
@@ -484,10 +484,7 @@ pub(crate) fn boundary_call_write_effect_for_row_indexed_with_providers(
                             })
                             .is_some_and(|tip| {
                                 let ident = module.identities.text(tip.declaration_identity);
-                                matches!(
-                                    ident,
-                                    Some("toolchain::Extent" | "toolchain::BackedRange")
-                                )
+                                matches!(ident, Some("toolchain::BackedRange"))
                             })
                     }
                     StructuralAccess::Owned => place_type(argument.place)

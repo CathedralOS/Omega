@@ -8,78 +8,22 @@ use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
 use codecs/sections/contracts/proof_and_crash/wire_helpers.omg as pc_wire;
 use codecs/sections/contracts/proof_and_crash_catalog.omg as cat_root;
 
-// Returns the updated `next_transitional_source_id` in `value`.
 public machine decode_float_meaning_source(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    next_transitional_source_id: u32
-) -> |wire|::ReadU32Result {
+    bytes: @[u8]
+) -> u8 {
     let source_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let outcome: |wire|::ReadU32Result = match {
-        source_tag.status != |codec|::CODEC_OK -> |wire|::ReadU32Result {
-                status: source_tag.status,
-                value: next_transitional_source_id
-            },
-        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_TRANSITIONAL_INPUT -> {
-            let input_id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            let format_result: |wire|::ReadU8Result = match input_id.status != |codec|::CODEC_OK {
-                true -> |wire|::ReadU8Result { status: input_id.status, value: 0u8 },
-                false -> |fields|::decode_ieee_float_format(reader, bytes)
-            };
-            match {
-                format_result.status != |codec|::CODEC_OK -> |wire|::ReadU32Result {
-                        status: format_result.status,
-                        value: next_transitional_source_id
-                    },
-                input_id.value < next_transitional_source_id -> |wire|::ReadU32Result {
-                        status: |codec|::CODEC_OK,
-                        value: next_transitional_source_id
-                    },
-                input_id.value != next_transitional_source_id || next_transitional_source_id == |cat_root|::U32_MAX_VALUE ->
-                    |wire|::ReadU32Result {
-                        status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        value: next_transitional_source_id
-                    },
-                _ -> |wire|::ReadU32Result {
-                        status: |codec|::CODEC_OK,
-                        value: next_transitional_source_id + 1u32
-                    }
-            }
-        },
-        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_EXACT_BINARY32 ->
-            |wire|::ReadU32Result {
-                status: |wire|::read_u32(reader, bytes).status,
-                value: next_transitional_source_id
-            },
-        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_EXACT_BINARY64 ->
-            |wire|::ReadU32Result {
-                status: |wire|::read_u64(reader, bytes).status,
-                value: next_transitional_source_id
-            },
+    let outcome: u8 = match {
+        source_tag.status != |codec|::CODEC_OK -> source_tag.status,
+        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_EXACT_BINARY32 -> |wire|::read_u32(reader, bytes).status,
+        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_EXACT_BINARY64 -> |wire|::read_u64(reader, bytes).status,
         source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_MACHINE_PARAM || source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_MACHINE_RESULT ->
-            |wire|::ReadU32Result {
-                status: decode_two_ids_and_float_format(reader, bytes),
-                value: next_transitional_source_id
-            },
+            decode_two_ids_and_float_format(reader, bytes),
         source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_OPERATION_RESULT || source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_BLOCK_PARAM || source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_CALL_RESULT ->
-            |wire|::ReadU32Result {
-                status: decode_three_ids_and_float_format(reader, bytes),
-                value: next_transitional_source_id
-            },
-        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_STRUCTURAL_LEAF ->
-            |wire|::ReadU32Result {
-                status: decode_direct_structural_float_leaf(reader, bytes),
-                value: next_transitional_source_id
-            },
-        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_SEMANTIC_APPLICATION ->
-            |wire|::ReadU32Result {
-                status: decode_float_semantic_application(reader, bytes),
-                value: next_transitional_source_id
-            },
-        _ -> |wire|::ReadU32Result {
-                status: |codec|::CODEC_ERR_INVALID_TAG,
-                value: next_transitional_source_id
-            }
+            decode_three_ids_and_float_format(reader, bytes),
+        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_DIRECT_STRUCTURAL_LEAF -> decode_direct_structural_float_leaf(reader, bytes),
+        source_tag.value == |cat_root|::TAG_FLOAT_SOURCE_SEMANTIC_APPLICATION -> decode_float_semantic_application(reader, bytes),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     outcome
 }

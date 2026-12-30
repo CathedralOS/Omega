@@ -197,7 +197,6 @@ mod tests {
                 result: result.clone(),
                 completion: BoundaryCompletion::NormalReturn,
                 normal_qualifications: Vec::new(),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
             },
             boundary,

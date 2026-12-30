@@ -473,8 +473,7 @@ where
                 |place| self.graph.place_types.get(&place).copied(),
             ) {
                 kernel::insert_invocation(&mut self.graph.calls, position, invocation)?;
-            } else if (!declaration.reference_outputs.is_empty()
-                || !declaration.result_reference_regions.is_empty())
+            } else if !declaration.reference_outputs.is_empty()
                 && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
                 && !is_resident_slice
                 && !(self.slot_kind == kernel::DescriptorSlotKind::References

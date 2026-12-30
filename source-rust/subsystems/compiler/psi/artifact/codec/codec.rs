@@ -745,7 +745,7 @@ impl CanonicalTerminalArtifact {
         Some(std::sync::Arc::new(ledger))
     }
 
-    /// Opens a verified lazy proof ledger over any memory-mapped Format 330/331
+    /// Opens a verified lazy proof ledger over any memory-mapped Format 332
     /// Product `.psi` artifact (user-package Mode A or shipped stdlib Mode B)
     /// without unpacking semantic tables or eagerly materializing unused machine
     /// seals. Fails closed on any BLAKE3, compiler identity, or Build-companion
@@ -817,14 +817,14 @@ impl CanonicalTerminalArtifact {
     }
 
     /// Opens a zero-copy verified shipped stdlib Product proof ledger over a
-    /// memory-mapped Format 330 artifact without unpacking semantic tables or
+    /// memory-mapped Format 332 artifact without unpacking semantic tables or
     /// eagerly decoding unused machine seals. Fails closed on any BLAKE3,
     /// compiler binary identity, live source digest, or Build-companion mismatch.
     pub fn open_verified_stdlib_ledger(
         mapped: std::sync::Arc<crate::MappedPsiFile>,
         expected_compiler: [u8; 32],
         expected_source_digest: [u8; 32],
-    ) -> Option<std::sync::Arc<crate::proof_ledger::MappedStdlibLedger>> {
+    ) -> Option<std::sync::Arc<crate::proof_ledger::MappedProofLedger>> {
         if expected_source_digest == [0; 32] {
             return None;
         }
@@ -840,7 +840,7 @@ impl CanonicalTerminalArtifact {
                 terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
             (prefix, identity)
         };
-        let ledger = crate::proof_ledger::MappedStdlibLedger::open_verified(
+        let ledger = crate::proof_ledger::MappedProofLedger::open_verified(
             mapped,
             prefix,
             identity,
@@ -856,7 +856,7 @@ impl CanonicalTerminalArtifact {
         bytes: &[u8],
         expected_compiler: [u8; 32],
         expected_source_digest: [u8; 32],
-    ) -> Option<std::sync::Arc<crate::proof_ledger::MappedStdlibLedger>> {
+    ) -> Option<std::sync::Arc<crate::proof_ledger::MappedProofLedger>> {
         if expected_source_digest == [0; 32] {
             return None;
         }
@@ -868,7 +868,7 @@ impl CanonicalTerminalArtifact {
         let prefix = bytes.len() - remaining;
         let identity =
             terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-        let ledger = crate::proof_ledger::MappedStdlibLedger::from_owned_verified(
+        let ledger = crate::proof_ledger::MappedProofLedger::from_owned_verified(
             std::sync::Arc::from(bytes),
             prefix,
             identity,
@@ -878,7 +878,7 @@ impl CanonicalTerminalArtifact {
         Some(std::sync::Arc::new(ledger))
     }
 
-    /// Decodes a verified shipped stdlib Build Format 330 artifact from a
+    /// Decodes a verified shipped stdlib Build Format 332 artifact from a
     /// memory-mapped byte slice after verifying whole-file BLAKE3, compiler
     /// binary identity, live source digest, and presence of the Build companion.
     pub fn decode_verified_stdlib_build(
@@ -1902,11 +1902,11 @@ mod tests {
         assert!(closed.semantic_bytes() == received.semantic_bytes());
         assert_eq!(
             hex(&content_identity(closed.semantic_bytes())),
-            "2697d120410cd44a3e54ec3d3baf98c9d814e0d8361ca599948d43cd9317c718"
+            "a7ebd7f571142f14f6ad4f5b8f671447a06146867d7a43c4efc584b60038b637"
         );
         assert_eq!(
             closed.identity().program_fingerprint.to_string(),
-            "2b80cbbf0fe30f59fca26c4202cd0df80c919e7252fafad2bf09806da029cf93"
+            "77cf94b12e5c2cb5977749d80f4c9abf6fee9156bb226ca599c50a0e643b6e25"
         );
         let debug = received
             .debug_bytes()
@@ -1932,12 +1932,12 @@ mod tests {
         }
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "524468cdc2c45243429abf50dae926b977b30ed7db36ff8bc87cad3c933fd60b"
+            "66e5fac4aa391a774cfea0c68b6ff8b1316aa0a3e784855c5a1a830be1eaaa18"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "e59e1ff2f6cf64f521d617f881f8e6ab8ff4d859cad93d5c53a2ec2d7e0b9a6d"
+            "4cd916766ac33ff41643eee8bbcc174a5352e51228ccf610be609d4db90feabd"
         );
         assert!(encoded.as_slice() == bytes);
     }

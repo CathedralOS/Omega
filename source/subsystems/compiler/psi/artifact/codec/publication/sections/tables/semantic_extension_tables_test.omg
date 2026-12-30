@@ -194,7 +194,7 @@ public machine test_opaque_and_tail_sections_roundtrip_and_fail_closed()
     let ok_tail: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_declaration_tail(
         @mutable buf[..],
         0u64,
-        |semantic_extension_tables|::zero_unsupported_counts(),
+        |semantic_extension_tables|::SemanticUnsupportedCounts { .. },
         @schemas[..],
         @witnesses[..]
     );
@@ -206,16 +206,16 @@ public machine test_opaque_and_tail_sections_roundtrip_and_fail_closed()
     );
     require_true(proof_tail.code == |semantic_extension_tables|::EXT_OK && proof_tail.next_pos == 20);
 
-    mutable bad_counts: |semantic_extension_tables|::SemanticUnsupportedCounts = |semantic_extension_tables|::zero_unsupported_counts();
+    mutable bad_counts: |semantic_extension_tables|::SemanticUnsupportedCounts = |semantic_extension_tables|::SemanticUnsupportedCounts { .. };
     bad_counts.callback_applications = 1u64;
     require_true(|semantic_extension_tables|::write_declaration_tail(@mutable buf[..], 0u64, bad_counts, @schemas[..], @witnesses[..]).code == |semantic_extension_tables|::EXT_ERR_UNSUPPORTED_NONEMPTY);
-    mutable bad_export: |semantic_extension_tables|::SemanticUnsupportedCounts = |semantic_extension_tables|::zero_unsupported_counts();
+    mutable bad_export: |semantic_extension_tables|::SemanticUnsupportedCounts = |semantic_extension_tables|::SemanticUnsupportedCounts { .. };
     bad_export.provider_exports = 1u64;
     require_true(|semantic_extension_tables|::write_exports_and_opaque(@mutable buf[..], 0u64, bad_export, @rows[..], @pool[..]).code == |semantic_extension_tables|::EXT_ERR_UNSUPPORTED_NONEMPTY);
     let ok_exp: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_exports_and_opaque(
         @mutable buf[..],
         0u64,
-        |semantic_extension_tables|::zero_unsupported_counts(),
+        |semantic_extension_tables|::SemanticUnsupportedCounts { .. },
         @rows[..],
         @pool[..]
     );

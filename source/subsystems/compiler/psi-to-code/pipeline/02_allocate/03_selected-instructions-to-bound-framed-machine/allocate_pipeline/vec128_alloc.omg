@@ -227,8 +227,11 @@ public machine validate_selected_instruction_shape(
                     },
                 _ -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
             },
-        inst.source_third_vreg != 0u16 -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
-        _ -> |bound_ir|::ALLOC_OK
+        _ ->
+            match inst.source_third_vreg == 0u16 {
+                true -> |bound_ir|::ALLOC_OK,
+                false -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+            }
     };
     outcome
 }

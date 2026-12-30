@@ -30,11 +30,11 @@ pub(crate) fn emit(
     let (_, mut right_register, _, right_type) = state
         .resolve(right)
         .ok_or_else(|| SelectedInstructionError::custody())?;
-    if result.scalar_type
-        != semantic_vocabulary::ClosedScalarType::BooleanBits(
-            semantic_vocabulary::BooleanWidth::BYTE,
-        )
-        || left_type != semantic_vocabulary::ClosedScalarType::IeeeFloat(format)
+    let semantic_vocabulary::ClosedScalarType::BooleanBits(comparison_width) = result.scalar_type
+    else {
+        return Err(SelectedInstructionError::custody());
+    };
+    if left_type != semantic_vocabulary::ClosedScalarType::IeeeFloat(format)
         || right_type != left_type
     {
         return Err(SelectedInstructionError::custody());
@@ -48,6 +48,7 @@ pub(crate) fn emit(
     };
     let mut emitter = super::super::ValueSequence {
         state,
+        comparison_width,
         value: result.value,
         site: result.definition_site,
         provenance: operation_provenance(operation, [left, right, result.value]),
@@ -152,9 +153,7 @@ impl super::super::ValueSequence<'_, '_> {
         let output = self.state.register(
             self.value,
             self.site,
-            semantic_vocabulary::ClosedScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            ),
+            semantic_vocabulary::ClosedScalarType::BooleanBits(self.comparison_width),
         )?;
         let provenance = self.provenance();
         self.state.emit(

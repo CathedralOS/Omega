@@ -125,7 +125,7 @@ machine producers(
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        operations[remaining - 1].kind != |scalar|::SCALAR_CALL && |policies|::issued(rows, operations[remaining - 1].result.scalar_type.qualifications).id != 0 ->
+        !(operations[remaining - 1].kind == |scalar|::DIRECT_CALL && operations[remaining - 1].call_kind != |scalar|::CALL_UNIT) && |policies|::issued(rows, operations[remaining - 1].result.scalar_type.qualifications).id != 0 ->
             false,
         _ -> producers(rows, operations, remaining - 1)
     };

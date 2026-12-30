@@ -12,7 +12,6 @@ psi/execution/static_reach_and_activation.omg:
 */
 
 public const ORIGIN_PARAMETER: u8 = 0u8;
-public const ORIGIN_INVOCATION: u8 = 1u8;
 
 public const ACCESS_SHARED: u8 = 0u8;
 public const ACCESS_MUTABLE: u8 = 1u8;
@@ -67,9 +66,7 @@ public machine execution_declarations_consistent(
 
 // ---- dynamic_dispatch.rs ----
 public data TerminalDynamicReferenceOrigin [copy] {
-    kind: u8;
     argument_index: u32;
-    carrier_type: u64;
 }
 
 public data TerminalDynamicReferenceRegion [copy] {
@@ -138,16 +135,7 @@ public machine dynamic_origin_cmp(
 ) -> i8
     reaches none
 {
-    let kc: i8 = cmp_u8(left.kind, right.kind);
-    let outcome: i8 = match kc != 0i8 {
-        true -> kc,
-        _ ->
-            match left.kind {
-                0u8 -> cmp_u32(left.argument_index, right.argument_index),
-                _ -> cmp_u64(left.carrier_type, right.carrier_type)
-            }
-    };
-    outcome
+    cmp_u32(left.argument_index, right.argument_index)
 }
 
 // ---- static_reach.rs ----

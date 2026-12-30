@@ -42,47 +42,36 @@ public machine tick_bytes(
     |support|::write_chunk(
         output,
         63,
-        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
     );
     // IntegerConstant operation.
     |support|::write_chunk(
         output,
-        138,
+        139,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     // WrappingIntegerAdd operation.
-    |support|::write_chunk(output, 188, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0");
+    |support|::write_chunk(output, 189, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0");
     // Return and assembly exit.
-    |support|::write_chunk(output, 237, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
+    |support|::write_chunk(output, 238, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
     // MachineContract through its embedded checked declaration.
     |support|::write_chunk(
         output,
-        259,
+        260,
         "\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\x69\xa9\xe7\x26\x51\x87\x01\xfe\x73\xe1\x6d\x5f\x4a\x7e\x97\xc5\xea\xbe\x9d\x26\xb6\x04\x08\x4b\x0d\x7a\xe5\x2e\x2a\xd3\xa9\x46\0\0\0"
     );
     // Scalar runtime signature.
     |support|::write_chunk(
         output,
-        331,
+        332,
         "\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0"
     );
     // Contract promises and postcondition lists.
     |support|::write_chunk(
         output,
-        386,
+        387,
         "\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-}
-
-public machine insert_verbatim_flag(
-    raw: @[u8],
-    body_start: u64,
-    verbatim_byte: u8,
-    output: @mutable [u8]
-) -> u64
-    ensures result <= output.length
-{
-    |support|::insert_verbatim_flag(raw, body_start, verbatim_byte, output)
 }
 
 machine read_tick(
@@ -176,30 +165,30 @@ public machine test_rust_machine_selection_and_runtime_calls()
 
     // Reuse the signature and block of tick(u32) -> u32. Select into
     // value 3 and call it on the incoming value 1, returning value 4.
-    mutable tick: [u8; 466];
+    mutable tick: [u8; 467];
     tick_bytes(@mutable tick[..]);
-    mutable wire: [u8; 512];
-    |support|::write_chunk(@mutable wire[..], 0, @tick[..86]);
-    wire[82] = 1;
-    |support|::write_chunk(@mutable wire[..], 86, "\0\x03\0\0\0\0\0\0\0\0\0\0\x01\0");
-    |support|::write_chunk(@mutable wire[..], 100, @tick[86..138]);
-    |support|::write_chunk(@mutable wire[..], 152, selected);
-    wire[163] = 3;
-    |support|::write_chunk(@mutable wire[..], 198, invoked);
-    wire[209] = 4;
-    wire[218] = 2; // Return the unsigned carrier declared by tick.
-    wire[230] = 3;
-    wire[250] = 1;
-    |support|::write_chunk(@mutable wire[..], 283, @tick[237..]);
+    mutable wire: [u8; 513];
+    |support|::write_chunk(@mutable wire[..], 0, @tick[..87]);
+    wire[83] = 1;
+    |support|::write_chunk(@mutable wire[..], 87, "\0\x03\0\0\0\0\0\0\0\0\0\0\x01\0");
+    |support|::write_chunk(@mutable wire[..], 101, @tick[87..139]);
+    |support|::write_chunk(@mutable wire[..], 153, selected);
+    wire[164] = 3;
+    |support|::write_chunk(@mutable wire[..], 199, invoked);
+    wire[210] = 4;
+    wire[219] = 2; // Return the unsigned carrier declared by tick.
+    wire[231] = 3;
+    wire[251] = 1;
+    |support|::write_chunk(@mutable wire[..], 284, @tick[238..]);
     require_true(read_runtime(@wire[..]));
     require_true(!decode(@wire[..]).ok);
-    wire[87] = 1; // Formation refers to the selection.
+    wire[88] = 1; // Formation refers to the selection.
     require_true(!read_runtime(@wire[..]));
-    wire[87] = 3;
-    wire[238] = 2; // A different contract.
+    wire[88] = 3;
+    wire[239] = 2; // A different contract.
     require_true(!read_runtime(@wire[..]));
-    wire[238] = 1;
-    wire[230] = 1; // An ordinary scalar cannot be invoked.
+    wire[239] = 1;
+    wire[231] = 1; // An ordinary scalar cannot be invoked.
     require_true(!read_runtime(@wire[..]));
 
     machine read_runtime(
@@ -268,23 +257,23 @@ public machine test_unit_result_matches_the_terminator()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable scalar_bytes: [u8; 466];
+    mutable scalar_bytes: [u8; 467];
     tick_bytes(@mutable scalar_bytes[..]);
-    mutable unit_bytes: [u8; 438];
-    |support|::write_chunk(@mutable unit_bytes[..], 0, @scalar_bytes[0..237]);
+    mutable unit_bytes: [u8; 439];
+    |support|::write_chunk(@mutable unit_bytes[..], 0, @scalar_bytes[0..238]);
     // Replace the return and contract result while retaining the machine's scalar operations.
-    |support|::write_chunk(@mutable unit_bytes[..], 237, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0");
-    |support|::write_chunk(@mutable unit_bytes[..], 251, @scalar_bytes[259..365]);
-    unit_bytes[357] = 0;
-    |support|::write_chunk(@mutable unit_bytes[..], 358, @scalar_bytes[386..466]);
+    |support|::write_chunk(@mutable unit_bytes[..], 238, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0");
+    |support|::write_chunk(@mutable unit_bytes[..], 252, @scalar_bytes[260..366]);
+    unit_bytes[358] = 0;
+    |support|::write_chunk(@mutable unit_bytes[..], 359, @scalar_bytes[387..467]);
     let row: |body|::ScalarBodyResult = decode(@unit_bytes[..]);
     require_true(row.ok && row.next_offset == unit_bytes.length && row.operation_count == 2 && row.block_count == 1 && row.result.id == 0);
     require_true(|body|::same_type(row.result.scalar_type, |body|::unit_result_type()));
     // A unit return cannot satisfy a scalar contract or carry an unvalidated cleanup.
-    unit_bytes[357] = 1;
+    unit_bytes[358] = 1;
     require_true(!decode(@unit_bytes[..]).ok);
-    unit_bytes[357] = 0;
-    unit_bytes[246] = 1;
+    unit_bytes[358] = 0;
+    unit_bytes[247] = 1;
     require_true(!decode(@unit_bytes[..]).ok);
 }
 
@@ -295,28 +284,28 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable wire: [u8; 376];
+    mutable wire: [u8; 377];
     |support|::write_chunk(
         @mutable wire[..],
         0,
         "\xb6\0\0\0\xb7\0\0\0\xb5\0\0\0\0\0\0\0\xb8\0\0\0\xb9\0\0\0\xca\xc0\xb5\x59\xde\x0a\x26\xb3\x13\x68\x6e\xb9\xdd\x79\x1c\xdd\x30\xbc\xf8\x2e\xda\x52\x5b\x4f\xf7\xfa\x23\x0e\xf5\0\x67\x70\0\0\0"
     );
-    |support|::write_chunk(@mutable wire[..], 59, "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0");
-    |support|::write_chunk(@mutable wire[..], 102, "\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    |support|::write_chunk(@mutable wire[..], 59, "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0");
+    |support|::write_chunk(@mutable wire[..], 103, "\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     |support|::write_chunk(
         @mutable wire[..],
-        148,
+        149,
         "\x13\x01\0\0\0\0\0\0\0\0\0\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01"
     );
     |support|::write_chunk(
         @mutable wire[..],
-        270,
+        271,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\0\x01\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0"
     );
-    |support|::write_chunk(@mutable wire[..], 328, "\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    |support|::write_chunk(@mutable wire[..], 329, "\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     mutable decl: [u8; 59];
     |support|::write_chunk(@mutable decl[..], 0, @wire[..59]);
-    |support|::write_chunk(@mutable wire[..], 211, @decl[..]);
+    |support|::write_chunk(@mutable wire[..], 212, @decl[..]);
     mutable sites: [|body|::CallSite; 1];
     sites[0] = |body|::CallSite {
         block: 1,
@@ -328,7 +317,8 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     mutable operations: [|body|::ScalarOperation; 1];
     let caller: |body|::ScalarBodyResult = read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true);
     require_true(caller.ok && caller.next_offset == wire.length && caller.operation_count == 1 && caller.site_count == 1 && caller.tail_count == 0);
-    require_true(operations[0].invoke_no_normal && operations[0].kind == |body|::UNIT_CALL && operations[0].callee == 32 && operations[0].id == 0);
+    require_true(operations[0].invoke_no_normal && (operations[0].kind == |body|::DIRECT_CALL && operations[0].call_kind == |body|::CALL_UNIT)
+        && operations[0].callee == 32 && operations[0].id == 0);
     require_true(
         match store.rows[0].exit {
             |body|::ScalarExit::Crash { edge, cause } -> edge == 1 && cause == 1,
@@ -367,19 +357,19 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     // The exact edge must acknowledge a possibly blocking callee.
     sites[0].may_block = true;
     require_true(!read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true).ok);
-    wire[93] = |formation|::TAG_MODALITY_MAY;
+    wire[94] = |formation|::TAG_MODALITY_MAY;
     require_true(read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true).ok);
-    wire[93] = |formation|::TAG_MODALITY_MUST;
+    wire[94] = |formation|::TAG_MODALITY_MUST;
     require_true(!read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true).ok);
     sites[0].may_block = false;
-    wire[93] = |formation|::TAG_MODALITY_NEVER;
-    wire[83] = 2; // Formation names another edge.
+    wire[94] = |formation|::TAG_MODALITY_NEVER;
+    wire[84] = 2; // Formation names another edge.
     require_true(!read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true).ok);
-    wire[83] = 1;
-    wire[149] = 2; // Terminator names another edge.
+    wire[84] = 1;
+    wire[150] = 2; // Terminator names another edge.
     require_true(!read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true).ok);
-    wire[149] = 1;
-    wire[159] = 31; // The proof site still names die.
+    wire[150] = 1;
+    wire[160] = 31; // The proof site still names die.
     require_true(!read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true).ok);
 
     machine read(
@@ -419,7 +409,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 468];
+    mutable encoded: [u8; 469];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -428,32 +418,32 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     |support|::write_chunk(
         @mutable encoded[..],
         59,
-        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        134,
+        135,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        184,
+        185,
         "\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        234,
+        235,
         "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x5b\x07\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
-    |support|::write_chunk(@mutable encoded[..], 284, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01");
+    |support|::write_chunk(@mutable encoded[..], 285, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01");
     |support|::write_chunk(
         @mutable encoded[..],
-        307,
+        308,
         "\x8f\x01\0\0\x90\x01\0\0\x8e\x01\0\0\0\0\0\0\x91\x01\0\0\x92\x01\0\0\xef\x85\x8b\x65\x5d\xae\xd8\xfe\x2e\x44\xc3\xbb\x52\x4d\xe3\x15\x94\xe5\x88\x49\x4b\xbd\xab\xda\xd8\xf0\xb3\x2d\x1a\x79\x22\x76\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        366,
+        367,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     mutable operations: [|body|::ScalarOperation; 3];
@@ -481,61 +471,61 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     require_true(!|body|::write_block(@parameters[..], @operations[..], @arguments[..], @mutable output[..], 0, store.rows[0], |body|::BooleanGuard { .. }).ok);
 
     // A declared empty write frame still cannot authorize the trapping site.
-    mutable explicit: [u8; 472];
-    |support|::write_chunk(@mutable explicit[..], 0, @encoded[0..416]);
-    |support|::write_chunk(@mutable explicit[..], 416, "\x01\0\0\0\0");
-    |support|::write_chunk(@mutable explicit[..], 421, @encoded[417..]);
+    mutable explicit: [u8; 473];
+    |support|::write_chunk(@mutable explicit[..], 0, @encoded[0..417]);
+    |support|::write_chunk(@mutable explicit[..], 417, "\x01\0\0\0\0");
+    |support|::write_chunk(@mutable explicit[..], 422, @encoded[418..]);
     let framed: |body|::ScalarBodyResult = read(@explicit[..], @mutable operations[..], @mutable store);
     require_true(framed.ok && framed.has_empty_write_frame && !|body|::supports_scalar_output(@framed));
-    explicit[417] = 1;
+    explicit[418] = 1;
     require_true(!read(@explicit[..], @mutable operations[..], @mutable store).ok);
-    encoded[416] = 2;
+    encoded[417] = 2;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
-    encoded[416] = 0;
+    encoded[417] = 0;
 
     // Left shifts use the same operand order. The count has its own width.
-    encoded[266] = 6;
-    encoded[205] = 8;
+    encoded[267] = 6;
+    encoded[206] = 8;
     require_true(read(@encoded[..], @mutable operations[..], @mutable store).ok && operations[2].constant == 6);
     // The result must still have the shifted value's carrier.
-    encoded[255] = 8;
+    encoded[256] = 8;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
-    encoded[255] = 64;
-    encoded[267] = 0;
+    encoded[256] = 64;
+    encoded[268] = 0;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
-    encoded[267] = 1;
-    encoded[275] = 3;
+    encoded[268] = 1;
+    encoded[276] = 3;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
-    encoded[275] = 2;
-    require_true(!read(@encoded[0..282], @mutable operations[..], @mutable store).ok);
-    encoded[266] = 5;
+    encoded[276] = 2;
+    require_true(!read(@encoded[0..283], @mutable operations[..], @mutable store).ok);
+    encoded[267] = 5;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
     // Remainder requires a matching second operand, unlike shifts.
-    encoded[205] = 64;
+    encoded[206] = 64;
     require_true(read(@encoded[..], @mutable operations[..], @mutable store).ok && operations[2].constant == 5);
-    encoded[266] = 1;
+    encoded[267] = 1;
     require_true(read(@encoded[..], @mutable operations[..], @mutable store).ok && operations[2].constant == 1);
-    encoded[266] = 0;
+    encoded[267] = 0;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
-    encoded[266] = 8;
+    encoded[267] = 8;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable store).ok);
 
     // Convert has one source. Remove exactly the second id and give
     // the input a narrower carrier than the result.
-    mutable unary: [u8; 460];
-    |support|::write_chunk(@mutable unary[..], 0, @encoded[..275]);
-    |support|::write_chunk(@mutable unary[..], 275, @encoded[283..]);
-    unary[155] = 8;
+    mutable unary: [u8; 461];
+    |support|::write_chunk(@mutable unary[..], 0, @encoded[..276]);
+    |support|::write_chunk(@mutable unary[..], 276, @encoded[284..]);
+    unary[156] = 8;
     let converted: |body|::ScalarBodyResult = read(@unary[..], @mutable operations[..], @mutable store);
     require_true(converted.ok && converted.next_offset == unary.length && |body|::supports_native_output(@converted, false));
     require_true(|body|::is_trapping_conversion(@operations[2]) && operations[2].left == 1 && operations[2].right == 0);
     require_true(|body|::normal_return_kind(@operations[2]) == |structural|::OP_INTEGER_EXACT_CAST);
-    unary[267] = 0;
+    unary[268] = 0;
     require_true(!read(@unary[..], @mutable operations[..], @mutable store).ok);
-    unary[267] = 3;
+    unary[268] = 3;
     require_true(!read(@unary[..], @mutable operations[..], @mutable store).ok);
-    unary[267] = 1;
-    unary[266] = 9;
+    unary[268] = 1;
+    unary[267] = 9;
     require_true(!read(@unary[..], @mutable operations[..], @mutable store).ok);
 
     machine read(
@@ -574,7 +564,7 @@ public machine test_integer_constant_wire_bounds()
     require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
     operation.result.scalar_type = |body|::unsigned_type(129);
     require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
-    operation.result.scalar_type = |body|::boolean_type();
+    operation.result.scalar_type = |body|::boolean_storage_type(8);
     require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
 }
 
@@ -618,7 +608,7 @@ public machine test_integer_operations_keep_their_safety_obligations()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 1086];
+    mutable encoded: [u8; 1087];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -627,87 +617,87 @@ public machine test_integer_operations_keep_their_safety_obligations()
     |support|::write_chunk(
         @mutable encoded[..],
         59,
-        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        134,
+        135,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        184,
+        185,
         "\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x17\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        234,
+        235,
         "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x15\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        283,
+        284,
         "\x04\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x16\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        340,
+        341,
         "\x05\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x17\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        397,
+        398,
         "\x06\0\0\0\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x18\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        454,
+        455,
         "\x07\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x19\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        511,
+        512,
         "\x08\0\0\0\0\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1a\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        568,
+        569,
         "\x09\0\0\0\0\0\0\0\0\0\x01\x09\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1b\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        625,
+        626,
         "\x0a\0\0\0\0\0\0\0\0\0\x01\x0a\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1c\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        682,
+        683,
         "\x0b\0\0\0\0\0\0\0\0\0\x01\x0b\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1d\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x09\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        739,
+        740,
         "\x0c\0\0\0\0\0\0\0\0\0\x01\x0c\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1e\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0a\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        796,
+        797,
         "\x0d\0\0\0\0\0\0\0\0\0\x01\x0d\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1f\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0b\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        853,
+        854,
         "\x0e\0\0\0\0\0\0\0\0\0\x01\x0e\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x20\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0c\0\0\0\0\0\0\0\0"
     );
-    |support|::write_chunk(@mutable encoded[..], 910, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01");
+    |support|::write_chunk(@mutable encoded[..], 911, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01");
     |support|::write_chunk(
         @mutable encoded[..],
-        933,
+        934,
         "\x8f\x01\0\0\x90\x01\0\0\x8e\x01\0\0\0\0\0\0\x91\x01\0\0\x92\x01\0\0\xf5\xda\x7d\x56\xb6\x76\x8d\xc3\xd6\x1c\x40\x25\x12\xc9\x4c\x6c\xbb\x33\x70\x5f\xb7\x1a\x49\xc3\xb5\x06\x6e\x79\x16\x67\xa5\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        992,
+        993,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     mutable operations: [|body|::ScalarOperation; 14];
@@ -720,18 +710,18 @@ public machine test_integer_operations_keep_their_safety_obligations()
 
     // Neither a missing proof identity nor a malformed value reference
     // can be interpreted as the next operation or terminator.
-    encoded[274] = 0;
+    encoded[275] = 0;
     require_true(!read(@encoded[..], @mutable operations[..]).ok);
-    encoded[274] = 1;
-    encoded[616] = 0;
+    encoded[275] = 1;
+    encoded[617] = 0;
     require_true(!read(@encoded[..], @mutable operations[..]).ok);
-    encoded[616] = 7;
-    require_true(!read(@encoded[..623], @mutable operations[..]).ok);
-    encoded[608] = 3;
+    encoded[617] = 7;
+    require_true(!read(@encoded[..624], @mutable operations[..]).ok);
+    encoded[609] = 3;
     require_true(!read(@encoded[..], @mutable operations[..]).ok);
-    encoded[608] = 9;
+    encoded[609] = 9;
     require_true(!read(@encoded[..], @mutable operations[..]).ok);
-    encoded[608] = 0;
+    encoded[609] = 0;
     require_true(!read(@encoded[..], @mutable operations[..]).ok);
 
     machine read(
@@ -773,7 +763,7 @@ public machine test_scalar_operand_types()
 {
     let word: |body|::ScalarType = |body|::unsigned_type(13);
     let signed: |body|::ScalarType = |body|::signed_type(64);
-    let flag: |body|::ScalarType = |body|::boolean_type();
+    let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
     mutable operation: |body|::ScalarOperation = |support|::binary_operation(1, 3, word, |body|::WRAPPING_INTEGER_SHIFT_RIGHT, 1, 2);
     require_true(|body|::valid_leaf(@operation, word, signed));
     require_true(!|body|::valid_leaf(@operation, word, flag));
@@ -800,7 +790,7 @@ public machine test_ieee_float_constant_and_compare_twins()
 {
     let float32_type: |body|::ScalarType = |body|::float_type(32u16);
     let float64_type: |body|::ScalarType = |body|::float_type(64u16);
-    let boolean_type: |body|::ScalarType = |body|::boolean_type();
+    let boolean_type: |body|::ScalarType = |body|::boolean_storage_type(8);
     let unknown_type: |body|::ScalarType = |body|::unknown_type();
     mutable decode_store: |support|::OperandDecodeStore;
     mutable locals: |homes|::Locals;
@@ -903,21 +893,21 @@ public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 466];
+    mutable encoded: [u8; 467];
     tick_bytes(@mutable encoded[..]);
     mutable store: |support|::ScalarBlockStore;
     mutable types: [u32; 1];
     mutable parameters: [|body|::ScalarValue; 1];
     mutable operations: [|body|::ScalarOperation; 2];
     let row: |body|::ScalarBodyResult = read_tick(@encoded[..], 1, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable store);
-    require_true(row.ok && row.next_offset == 466 && row.parameter_count == 1 && row.operation_count == 2);
+    require_true(row.ok && row.next_offset == 467 && row.parameter_count == 1 && row.operation_count == 2);
     require_true(row.entry_block == 1 && row.block_count == 1 && row.result.id == 2 && row.result.scalar_type.width == 32);
     require_true(row.has_empty_write_frame && !row.has_trapping_integer && |body|::supports_scalar_output(@row));
     // Removing the explicit empty frame from an ordinary body preserves
     // the conservative ceiling and keeps that body out of scalar output.
-    mutable no_frame: [u8; 462];
-    |support|::write_chunk(@mutable no_frame[..], 0, @encoded[0..416]);
-    |support|::write_chunk(@mutable no_frame[..], 416, @encoded[420..466]);
+    mutable no_frame: [u8; 463];
+    |support|::write_chunk(@mutable no_frame[..], 0, @encoded[0..417]);
+    |support|::write_chunk(@mutable no_frame[..], 417, @encoded[421..467]);
     let opaque: |body|::ScalarBodyResult = decode(@no_frame[..]);
     require_true(opaque.ok && !opaque.has_trapping_integer && !opaque.has_empty_write_frame && !|body|::supports_scalar_output(@opaque));
     require_true(
@@ -932,23 +922,23 @@ public machine test_checked_rust_machine()
         && operations[1].right == 3);
     require_true(!read_tick(@encoded[..], 2, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable store).ok);
     require_true(!read_tick(@encoded[..], 1, @mutable types[..], @mutable parameters[..], @mutable operations[0..1], @mutable store).ok);
-    require_true(!decode(@encoded[0..465]).ok);
+    require_true(!decode(@encoded[0..466]).ok);
     // Duplicate operation ID, duplicate value definition, forward operand,
     // mismatched add width, unsupported operation, wrong result shape,
     // signed constant, undefined return value, unexpected contract promise,
     // unassigned termination tag, nonempty postcondition list, and commitment mismatch.
-    reject_byte(@mutable encoded[..], 188, 1);
-    reject_byte(@mutable encoded[..], 199, 3);
-    reject_byte(@mutable encoded[..], 220, 4);
-    reject_byte(@mutable encoded[..], 209, 16);
-    reject_byte(@mutable encoded[..], 169, 66);
-    reject_byte(@mutable encoded[..], 148, 0);
-    reject_byte(@mutable encoded[..], 170, 1);
-    reject_byte(@mutable encoded[..], 246, 2);
-    reject_byte(@mutable encoded[..], 402, 1);
-    reject_byte(@mutable encoded[..], 421, 2);
-    reject_byte(@mutable encoded[..], 422, 1);
-    reject_byte(@mutable encoded[..], 296, 104);
+    reject_byte(@mutable encoded[..], 189, 1);
+    reject_byte(@mutable encoded[..], 200, 3);
+    reject_byte(@mutable encoded[..], 221, 4);
+    reject_byte(@mutable encoded[..], 210, 16);
+    reject_byte(@mutable encoded[..], 170, 66);
+    reject_byte(@mutable encoded[..], 149, 0);
+    reject_byte(@mutable encoded[..], 171, 1);
+    reject_byte(@mutable encoded[..], 247, 2);
+    reject_byte(@mutable encoded[..], 403, 1);
+    reject_byte(@mutable encoded[..], 422, 2);
+    reject_byte(@mutable encoded[..], 423, 1);
+    reject_byte(@mutable encoded[..], 297, 104);
 
     machine reject_byte(
         wire: @mutable [u8],
@@ -969,12 +959,10 @@ public machine test_assembly_target_and_verbatim_header_round_trip()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable legacy: [u8; 466];
-    tick_bytes(@mutable legacy[..]);
-    mutable format331: [u8; 467];
-    let length: u64 = insert_verbatim_flag(@legacy[..], 63u64, 1u8, @mutable format331[..]);
-    require_true(length == 467u64);
-    format331[71u64] = 1u8; // assembly_target = X86_64
+    mutable encoded: [u8; 467];
+    tick_bytes(@mutable encoded[..]);
+    encoded[71u64] = 1u8; // assembly_target = X86_64
+    encoded[72u64] = 1u8; // assembly_verbatim = true
     mutable store: |support|::ScalarBlockStore;
     mutable types: [u32; 1];
     mutable parameters: [|body|::ScalarValue; 1];
@@ -982,8 +970,8 @@ public machine test_assembly_target_and_verbatim_header_round_trip()
     mutable sites: [|body|::CallSite; 1];
     mutable arguments: [u64; 1];
 
-    let verbatim_row: |body|::ScalarBodyResult = |support|::read_body_raw(
-        @format331[..],
+    let verbatim_row: |body|::ScalarBodyResult = |support|::read_body(
+        @encoded[..],
         63u64,
         1u64,
         0u64,
@@ -999,9 +987,9 @@ public machine test_assembly_target_and_verbatim_header_round_trip()
     require_true(verbatim_row.ok && verbatim_row.assembly_target == 1u8 && verbatim_row.assembly_verbatim && verbatim_row.next_offset == 467u64);
 
     // Invalid assembly_verbatim byte (2) must fail closed.
-    format331[72u64] = 2u8;
-    let invalid_verbatim: |body|::ScalarBodyResult = |support|::read_body_raw(
-        @format331[..],
+    encoded[72u64] = 2u8;
+    let invalid_verbatim: |body|::ScalarBodyResult = |support|::read_body(
+        @encoded[..],
         63u64,
         1u64,
         0u64,

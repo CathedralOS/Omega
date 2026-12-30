@@ -5,7 +5,7 @@ use metadata_fixture_test.omg as fixture;
 // Unit & parity tests for `source/subsystems/compiler/psi/artifact/publication/`.
 // Covers machine provenance root attribution (with cycles & boundary providers),
 // checked program-entry receipt roundtrip, published entry declaration/relocation
-// validation, and canonical record-storage empty/extension wire compatibility.
+// validation, and canonical export counts in record storage.
 
 use {omega_arena}/direct_probe.omg;
 use {omega_record_storage}/limits.omg as rlim;
@@ -306,10 +306,10 @@ public machine test_package_custody_record(
     satisfies PublicationTests::run
     crashes? Trap
 {
-    require_checked(buffers.wire_b.length >= 46u64);
+    require_checked(buffers.wire_b.length >= 48u64);
     require_checked(buffers.pub_b.entry_custody.length >= 1u64);
-    // Rust codegen_heavy entry owner with empty provenance and calling lists.
-    let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
+    // Rust codegen_heavy entry owner with empty provenance, calling and export lists.
+    let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0\0\0";
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
@@ -345,12 +345,12 @@ public machine test_package_custody_record(
         @mutable buffers.writer,
         @mutable buffers.wire_b[..]
     ).code == |rlim|::REC_OK);
-    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(bytes, @buffers.wire_b[..46]));
+    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(bytes, @buffers.wire_b[..48]));
     buffers.wire_b[10] = 31;
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
         @mutable buffers.reader,
-        @buffers.wire_b[..46],
+        @buffers.wire_b[..48],
         @mutable buffers.pub_a.header,
         @mutable buffers.pub_a.provenance.machines[..],
         @mutable buffers.pub_a.provenance.callers[..],
@@ -700,7 +700,7 @@ public machine test_published_entry_wire_and_validation(
     entry_digest[31] = 1;
     require_true(|pe|::digest_is_nonzero(@entry_digest));
 
-    // Empty metadata roundtrips cleanly without an extension tag.
+    // Empty metadata still contains both export counts.
     |writer|::rw_init(@mutable buffers.writer, limit);
     let record_status: |rlim|::RecordStatus = |pe|::pub_write_slices(
         @buffers.pub_a.header,
@@ -741,8 +741,8 @@ public machine test_published_entry_wire_and_validation(
     require_true(record_status_2.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..empty_length]).code == |rlim|::REC_OK);
     require_true(buffers.pub_b.header.exported_data_count == 0u64 && buffers.pub_b.header.exported_machine_count == 0u64);
 
-    // Reject unknown extension tags.
-    buffers.wire_a[empty_length] = 9u8;
+    // Trailing bytes are rejected when the reader checks the exact end.
+    buffers.wire_a[empty_length] = 1u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length + 1u64, limit).code == |rlim|::REC_OK);
     let trailing_read: |rlim|::RecordStatus = |pe|::pub_read_slices(
         @mutable buffers.reader,
@@ -759,9 +759,9 @@ public machine test_published_entry_wire_and_validation(
         @mutable buffers.pub_b.relocs[..],
         @mutable buffers.pub_b.pool[..]
     );
-    require_true(trailing_read.code == |rlim|::REC_ERR_INVALID_TAG);
+    require_true(trailing_read.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..empty_length + 1u64]).code != |rlim|::REC_OK);
 
-    // Truncating the final declaration count must fail pub_read.
+    // Truncating the mandatory exported machine count must fail decoding.
     require_checked(empty_length > 1u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length - 1u64, limit).code == |rlim|::REC_OK);
     let truncated_read: |rlim|::RecordStatus = |pe|::pub_read_slices(
@@ -781,7 +781,7 @@ public machine test_published_entry_wire_and_validation(
     );
     require_true(truncated_read.code != |rlim|::REC_OK);
 
-    // Populated exported data uses the data extension tag.
+    // Populated exported data roundtrips with an empty machine list.
     let tgt_s: [u8; 12] = "linux_x86_64";
     let dp_s: [u8; 10] = "CLAP_ENTRY";
     let payload: [u8; 16] = [
@@ -841,8 +841,6 @@ public machine test_published_entry_wire_and_validation(
         _ -> 0u64
     };
 
-    require_true(bytes_eq_slice(@buffers.wire_b[0u64..empty_length], @buffers.wire_a[0u64..empty_length]));
-    require_true(buffers.wire_b[empty_length] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
     require_true(|reader|::rr_init(@mutable buffers.reader, pop_length, limit).code == |rlim|::REC_OK);
     let record_status_4: |rlim|::RecordStatus = |pe|::pub_read_slices(
         @mutable buffers.reader,
@@ -1070,7 +1068,7 @@ public machine test_published_entry_wire_and_validation(
     buffers.pub_b.header.reloc_count = saved_reloc_count;
 }
 
-public machine test_exported_machine_extension_wire_and_validation(
+public machine test_exported_machine_wire_and_validation(
     buffers: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
@@ -1117,26 +1115,6 @@ public machine test_exported_machine_extension_wire_and_validation(
         _ -> 0u64
     };
 
-    // Non-canonical empty tag 2 extension (tag 2 + length 0) must be rejected.
-    buffers.wire_a[empty_length] = |pe|::EXPORTED_MACHINE_EXTENSION_TAG;
-    buffers.wire_a[empty_length + 1u64] = 0u8;
-    require_true(|reader|::rr_init(@mutable buffers.reader, empty_length + 2u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read_slices(
-        @mutable buffers.reader,
-        @buffers.wire_a[0u64..empty_length + 2u64],
-        @mutable buffers.pub_b.header,
-        @mutable buffers.pub_b.provenance.machines[..],
-        @mutable buffers.pub_b.provenance.callers[..],
-        @mutable buffers.pub_b.provenance.strings[..],
-        @mutable buffers.pub_b.entry_custody[..],
-        @mutable buffers.pub_b.calling_custody[..],
-        @mutable buffers.pub_b.calling_locations[..],
-        @mutable buffers.pub_b.exported_data[..],
-        @mutable buffers.pub_b.exported_machines[..],
-        @mutable buffers.pub_b.relocs[..],
-        @mutable buffers.pub_b.pool[..]
-    ).code == |rlim|::REC_ERR_INVALID_TAG);
-
     // 1. Exported machines alone (empty exported_data): roundtrip, exact lookup, replay, and validation.
     let linux_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], target_linux);
     let add_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], path_add);
@@ -1182,8 +1160,6 @@ public machine test_exported_machine_extension_wire_and_validation(
         _ -> 0u64
     };
 
-    require_true(bytes_eq_slice(@buffers.wire_b[0u64..empty_length], @buffers.wire_a[0u64..empty_length]));
-    require_true(buffers.wire_b[empty_length] == |pe|::EXPORTED_MACHINE_EXTENSION_TAG);
     require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length, limit).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
         @mutable buffers.reader,
@@ -1296,7 +1272,7 @@ public machine test_exported_machine_extension_wire_and_validation(
     ));
 
     // Trailing byte after exported_machines must leave unread bytes rejected by rr_finish.
-    buffers.wire_b[machines_only_length] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
+    buffers.wire_b[machines_only_length] = 1u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length + 1u64, limit).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
         @mutable buffers.reader,
@@ -1406,7 +1382,7 @@ public machine test_exported_machine_extension_wire_and_validation(
         true -> buffers.writer.pos,
         _ -> 0u64
     };
-    require_true(both_length > empty_length && buffers.wire_b[empty_length] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
+    require_true(both_length > empty_length);
 
     require_true(|reader|::rr_init(@mutable buffers.reader, both_length, limit).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
@@ -1462,7 +1438,7 @@ public machine test_exported_machine_extension_wire_and_validation(
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..both_length]).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos == both_length && bytes_eq_slice(@buffers.wire_a[0u64..both_length], @buffers.wire_b[0u64..both_length]));
 
-    // 3. Reject repeated, unknown and empty extensions after exported data.
+    // 3. With data alone, reject a trailing byte or a missing machine count.
     buffers.pub_a.header.exported_machine_count = 0u64;
     |writer|::rw_init(@mutable buffers.writer, limit);
     require_true(|pe|::pub_write_slices(
@@ -1484,23 +1460,6 @@ public machine test_exported_machine_extension_wire_and_validation(
         true -> buffers.writer.pos,
         _ -> 0u64
     };
-    buffers.wire_a[data_only_length] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
-    require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length + 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read_slices(
-        @mutable buffers.reader,
-        @buffers.wire_a[0u64..data_only_length + 1u64],
-        @mutable buffers.pub_b.header,
-        @mutable buffers.pub_b.provenance.machines[..],
-        @mutable buffers.pub_b.provenance.callers[..],
-        @mutable buffers.pub_b.provenance.strings[..],
-        @mutable buffers.pub_b.entry_custody[..],
-        @mutable buffers.pub_b.calling_custody[..],
-        @mutable buffers.pub_b.calling_locations[..],
-        @mutable buffers.pub_b.exported_data[..],
-        @mutable buffers.pub_b.exported_machines[..],
-        @mutable buffers.pub_b.relocs[..],
-        @mutable buffers.pub_b.pool[..]
-    ).code == |rlim|::REC_ERR_INVALID_TAG);
     buffers.wire_a[data_only_length] = 3u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length + 1u64, limit).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
@@ -1517,13 +1476,13 @@ public machine test_exported_machine_extension_wire_and_validation(
         @mutable buffers.pub_b.exported_machines[..],
         @mutable buffers.pub_b.relocs[..],
         @mutable buffers.pub_b.pool[..]
-    ).code == |rlim|::REC_ERR_INVALID_TAG);
-    buffers.wire_a[data_only_length] = |pe|::EXPORTED_MACHINE_EXTENSION_TAG;
-    buffers.wire_a[data_only_length + 1u64] = 0u8;
-    require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length + 2u64, limit).code == |rlim|::REC_OK);
+    ).code == |rlim|::REC_OK);
+    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..data_only_length + 1u64]).code != |rlim|::REC_OK);
+    require_checked(data_only_length > 1u64);
+    require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length - 1u64, limit).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
         @mutable buffers.reader,
-        @buffers.wire_a[0u64..data_only_length + 2u64],
+        @buffers.wire_a[0u64..data_only_length - 1u64],
         @mutable buffers.pub_b.header,
         @mutable buffers.pub_b.provenance.machines[..],
         @mutable buffers.pub_b.provenance.callers[..],
@@ -1535,7 +1494,7 @@ public machine test_exported_machine_extension_wire_and_validation(
         @mutable buffers.pub_b.exported_machines[..],
         @mutable buffers.pub_b.relocs[..],
         @mutable buffers.pub_b.pool[..]
-    ).code == |rlim|::REC_ERR_INVALID_TAG);
+    ).code != |rlim|::REC_OK);
 
     // 4. Malformed tables rejected on BOTH pub_read and pub_validate_declarations:
     // (a) duplicate exported_machines
@@ -1936,12 +1895,12 @@ public machine test_rust_named_machine_declaration(
     satisfies PublicationTests::run
     crashes? Trap
 {
-    require_checked(buffers.wire_b.length >= 21u64);
+    require_checked(buffers.wire_b.length >= 23u64);
     require_checked(buffers.pub_b.provenance.machines.length >= 1u64);
-    // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
+    // Format 332 includes both empty export counts after the declaration from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
-    let bytes: [u8; 21] = [
-        1, 1, 0, 0, 0, 0, 0, 0, 0, 4, 116, 105, 99, 107, 0, 0, 0, 0, 0, 0, 0
+    let bytes: [u8; 23] = [
+        1, 1, 0, 0, 0, 0, 0, 0, 0, 4, 116, 105, 99, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
@@ -1978,23 +1937,35 @@ public machine test_rust_named_machine_declaration(
         @mutable buffers.writer,
         @mutable buffers.wire_b[..]
     ).code == |rlim|::REC_OK);
-    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(@bytes[..], @buffers.wire_b[0..21]));
-    require_true(|reader|::rr_init(@mutable buffers.reader, 20, limits).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read_slices(
-        @mutable buffers.reader,
-        @bytes[0..20],
-        @mutable buffers.pub_b.header,
-        @mutable buffers.pub_b.provenance.machines[..],
-        @mutable buffers.pub_b.provenance.callers[..],
-        @mutable buffers.pub_b.provenance.strings[..],
-        @mutable buffers.pub_b.entry_custody[..],
-        @mutable buffers.pub_b.calling_custody[..],
-        @mutable buffers.pub_b.calling_locations[..],
-        @mutable buffers.pub_b.exported_data[..],
-        @mutable buffers.pub_b.exported_machines[..],
-        @mutable buffers.pub_b.relocs[..],
-        @mutable buffers.pub_b.pool[..]
-    ).code != |rlim|::REC_OK);
+    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(@bytes[..], @buffers.wire_b[0..23]));
+    reject_truncated(buffers, @bytes[0..22], limits);
+    reject_truncated(buffers, @bytes[0..21], limits);
+    reject_truncated(buffers, @bytes[0..20], limits);
+
+    machine reject_truncated(
+        buffers: @mutable PublicationTestBufs,
+        prefix: @[u8],
+        limits: |rlim|::RecordLimits
+    )
+        crashes? Trap
+    {
+        require_true(|reader|::rr_init(@mutable buffers.reader, prefix.length, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            prefix,
+            @mutable buffers.pub_b.header,
+            @mutable buffers.pub_b.provenance.machines[..],
+            @mutable buffers.pub_b.provenance.callers[..],
+            @mutable buffers.pub_b.provenance.strings[..],
+            @mutable buffers.pub_b.entry_custody[..],
+            @mutable buffers.pub_b.calling_custody[..],
+            @mutable buffers.pub_b.calling_locations[..],
+            @mutable buffers.pub_b.exported_data[..],
+            @mutable buffers.pub_b.exported_machines[..],
+            @mutable buffers.pub_b.relocs[..],
+            @mutable buffers.pub_b.pool[..]
+        ).code != |rlim|::REC_OK);
+    }
 }
 
 public machine test_machine_provenance_dense_and_tail_append_fast_paths(

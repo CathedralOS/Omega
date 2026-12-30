@@ -468,6 +468,7 @@ fn returned_scalar_root(
         version,
         root,
         path,
+        ..
     }
     | ScalarTerm::IntegerField {
         version,

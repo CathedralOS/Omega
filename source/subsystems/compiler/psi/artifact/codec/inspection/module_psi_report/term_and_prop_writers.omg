@@ -1152,22 +1152,59 @@ machine write_scalar_term_row(
             write_table_handles_debug(cursor, output_bytes, stack, reader, bytes, 1u64, true);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        tag_result.value == 34u8 || tag_result.value == 42u8 -> {
-            let name: @[u8] = match tag_result.value == 34u8 {
-                true -> "BooleanField(",
-                false -> "EntryBooleanField("
+        tag_result.value == 34u8 -> {
+            let version_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match version_result.status == |codec|::CODEC_OK && (version_result.value == 1u8 || version_result.value == 2u8) {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    let name: @[u8] = match version_result.value == 2u8 {
+                        true -> "BooleanField(",
+                        false -> "EntryBooleanField("
+                    };
+                    |format_primitives|::write_slice(cursor, output_bytes, name);
+                    write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
+                    let width_result: |wire|::ReadU16Result = match cursor.ok {
+                        true -> |wire|::read_u16(reader, bytes),
+                        false -> |wire|::ReadU16Result {
+                                status: |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                value: 0u16
+                            }
+                    };
+                    match width_result.status == |codec|::CODEC_OK && width_result.value != 0u16 && width_result.value <= 4096u16 {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |format_primitives|::write_slice(cursor, output_bytes, ", ");
+                            |format_primitives|::write_u64(cursor, output_bytes, width_result.value as u64);
+                            |format_primitives|::write_slice(cursor, output_bytes, ")");
+                        }
+                    };
+                }
             };
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
-            |format_primitives|::write_slice(cursor, output_bytes, ")");
         },
-        tag_result.value == 35u8 || tag_result.value == 36u8 || tag_result.value == 43u8 -> {
-            let name: @[u8] = match tag_result.value {
-                35u8 -> "IntegerField { field: ",
-                36u8 -> "ViewExtent { field: ",
-                _ -> "EntryIntegerField { field: "
+        tag_result.value == 35u8 -> {
+            let version_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match version_result.status == |codec|::CODEC_OK && (version_result.value == 1u8 || version_result.value == 2u8) {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    let name: @[u8] = match version_result.value == 2u8 {
+                        true -> "IntegerField { field: ",
+                        false -> "EntryIntegerField { field: "
+                    };
+                    |format_primitives|::write_slice(cursor, output_bytes, name);
+                    write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
+                    write_integer_type_field(cursor, output_bytes, reader, bytes, ", scalar_type: ");
+                    |format_primitives|::write_slice(cursor, output_bytes, " }");
+                }
             };
-            |format_primitives|::write_slice(cursor, output_bytes, name);
+        },
+        tag_result.value == 36u8 -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "ViewExtent { field: ");
             write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
             write_integer_type_field(cursor, output_bytes, reader, bytes, ", scalar_type: ");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
@@ -1177,27 +1214,35 @@ machine write_scalar_term_row(
             write_ieee_float_value_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, ")");
         },
-        tag_result.value == 38u8 || tag_result.value == 44u8 -> {
-            let name: @[u8] = match tag_result.value == 38u8 {
-                true -> "IeeeFloatField { field: ",
-                false -> "EntryIeeeFloatField { field: "
-            };
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
-            let format_result: |wire|::ReadU8Result = match cursor.ok {
-                true -> |wire|::read_u8(reader, bytes),
-                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_PROPOSITION, value: 0u8 }
-            };
-            match format_result.status == |codec|::CODEC_OK {
+        tag_result.value == 38u8 -> {
+            let version_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match version_result.status == |codec|::CODEC_OK && (version_result.value == 1u8 || version_result.value == 2u8) {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", format: ");
-                    write_ieee_float_format_debug(cursor, output_bytes, format_result.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
+                    let name: @[u8] = match version_result.value == 2u8 {
+                        true -> "IeeeFloatField { field: ",
+                        false -> "EntryIeeeFloatField { field: "
+                    };
+                    |format_primitives|::write_slice(cursor, output_bytes, name);
+                    write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
+                    let format_result: |wire|::ReadU8Result = match cursor.ok {
+                        true -> |wire|::read_u8(reader, bytes),
+                        false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_PROPOSITION, value: 0u8 }
+                    };
+                    match format_result.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |format_primitives|::write_slice(cursor, output_bytes, ", format: ");
+                            write_ieee_float_format_debug(cursor, output_bytes, format_result.value);
+                            |format_primitives|::write_slice(cursor, output_bytes, " }");
+                        }
+                    };
                 }
-            }
+            };
         },
         tag_result.value == 39u8 -> {
             let pred_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -1891,7 +1936,8 @@ machine write_content_transformations_debug(
                                     id_a: 0u64,
                                     id_b: 0u64,
                                     id_c: 0u64,
-                                    index: 0u64
+                                    index: 0u64,
+                                    has_construction: false
                                 }
                             }
                     };
@@ -1917,7 +1963,20 @@ machine write_content_transformations_debug(
                                     |format_primitives|::write_u64(cursor, destination, place.ordinal_or_pos as u64);
                                     |format_primitives|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
                                     |format_primitives|::write_u64(cursor, destination, place.id_a);
-                                    |format_primitives|::write_slice(cursor, destination, "), construction: None }");
+                                    match place.has_construction {
+                                        false -> |format_primitives|::write_slice(cursor, destination, "), construction: None }"),
+                                        true -> {
+                                            |format_primitives|::write_slice(
+                                                cursor,
+                                                destination,
+                                                "), construction: Some(AffineConstructionElement { root_structural_type: StructuralTypeId("
+                                            );
+                                            |format_primitives|::write_u64(cursor, destination, place.id_b);
+                                            |format_primitives|::write_slice(cursor, destination, "), index: ");
+                                            |format_primitives|::write_u64(cursor, destination, place.index);
+                                            |format_primitives|::write_slice(cursor, destination, " }) }");
+                                        }
+                                    };
                                 },
                                 |places|::PLACE_BYTE_SEQUENCE_LITERAL -> {
                                     |format_primitives|::write_slice(cursor, destination, "ByteSequenceLiteral { declaration_ordinal: ");
@@ -1941,21 +2000,6 @@ machine write_content_transformations_debug(
                                     |format_primitives|::write_slice(cursor, destination, "), structural_type: StructuralTypeId(");
                                     |format_primitives|::write_u64(cursor, destination, place.id_b);
                                     |format_primitives|::write_slice(cursor, destination, ") }");
-                                },
-                                |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> {
-                                    |format_primitives|::write_slice(cursor, destination, "TrivialAffineLocal { declaration_ordinal: ");
-                                    |format_primitives|::write_u64(cursor, destination, place.ordinal_or_pos as u64);
-                                    |format_primitives|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
-                                    |format_primitives|::write_u64(cursor, destination, place.id_a);
-                                    |format_primitives|::write_slice(
-                                        cursor,
-                                        destination,
-                                        "), construction: Some(AffineConstructionElement { root_structural_type: StructuralTypeId("
-                                    );
-                                    |format_primitives|::write_u64(cursor, destination, place.id_b);
-                                    |format_primitives|::write_slice(cursor, destination, "), index: ");
-                                    |format_primitives|::write_u64(cursor, destination, place.index);
-                                    |format_primitives|::write_slice(cursor, destination, " }) }");
                                 },
                                 _ -> {
                                     cursor.ok = false;

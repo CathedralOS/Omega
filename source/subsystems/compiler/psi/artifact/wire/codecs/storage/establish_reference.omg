@@ -83,18 +83,18 @@ public machine encode_establish_reference(
     let outcome: u8 = match valid == |codec|::CODEC_OK {
         false -> valid,
         true -> {
-            let opcode: u8 = match operation.has_storage {
-                false -> |storage|::OP_ESTABLISH_REFERENCE,
-                true -> |storage|::OP_ESTABLISH_REFERENCE_WITH_STORAGE
-            };
-            let tag: u8 = |wire|::write_u8(writer, bytes, opcode);
+            let tag: u8 = |wire|::write_u8(writer, bytes, |storage|::OP_ESTABLISH_REFERENCE);
             let source: u8 = match tag == |codec|::CODEC_OK {
                 true -> |operands|::encode_structural_argument(writer, bytes, @operation.source),
                 false -> tag
             };
-            match source == |codec|::CODEC_OK && operation.has_storage {
-                true -> encode_view(writer, bytes, @operation.storage_view),
+            let present: u8 = match source == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, operation.has_storage),
                 false -> source
+            };
+            match present == |codec|::CODEC_OK && operation.has_storage {
+                true -> encode_view(writer, bytes, @operation.storage_view),
+                false -> present
             }
         }
     };
@@ -151,14 +151,18 @@ public machine decode_establish_reference(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
     let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
-        tag.value != |storage|::OP_ESTABLISH_REFERENCE && tag.value != |storage|::OP_ESTABLISH_REFERENCE_WITH_STORAGE -> |codec|::CODEC_ERR_INVALID_TAG,
+        tag.value != |storage|::OP_ESTABLISH_REFERENCE -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             mutable decoded: EstablishReference;
-            decoded.has_storage = tag.value == |storage|::OP_ESTABLISH_REFERENCE_WITH_STORAGE;
             let source: u8 = |operands|::decode_structural_argument(@mutable cursor, bytes, @mutable decoded.source);
-            let status: u8 = match source == |codec|::CODEC_OK && decoded.has_storage {
+            let has_storage: |wire|::ReadBoolResult = match source == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable cursor, bytes),
+                false -> |wire|::ReadBoolResult { status: source, value: false }
+            };
+            decoded.has_storage = has_storage.value;
+            let status: u8 = match has_storage.status == |codec|::CODEC_OK && decoded.has_storage {
                 true -> decode_view(@mutable cursor, bytes, @mutable decoded.storage_view),
-                false -> source
+                false -> has_storage.status
             };
             match status == |codec|::CODEC_OK {
                 false -> status,

@@ -459,9 +459,8 @@ public machine test_slice_a2_negative_twins_and_opaque_write_frames(
         ..
     };
 
-    require_write_frame_emptiness(buffers, machine_spec, |atomic_wire|::OP_ATOMIC_ACCESS, 0u8, false);
     require_write_frame_emptiness(buffers, machine_spec, |extended_operation_encoding|::OP_ATOMIC_FENCE, 0u8, false);
-    require_write_frame_emptiness(buffers, machine_spec, |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED, 0u8, false);
+    require_write_frame_emptiness(buffers, machine_spec, |atomic_wire|::OP_ATOMIC_ACCESS, 0u8, false);
     require_write_frame_emptiness(buffers, machine_spec, |packed_descriptor|::OP_GLOBAL_DESCRIPTOR_TABLE, |packed_descriptor|::GDT_OP_STORE, false);
     require_write_frame_emptiness(buffers, machine_spec, |packed_descriptor|::OP_ACTIVATE_TASK_REGISTER, 0u8, false);
     require_write_frame_emptiness(buffers, machine_spec, |packed_descriptor|::OP_RELOAD_SEGMENT_DESCRIPTORS, 0u8, false);

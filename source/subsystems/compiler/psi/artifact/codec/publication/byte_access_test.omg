@@ -222,21 +222,25 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 0u8,
         first_a: 0,
         count_a: 1,
         ..
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         first_a: 0,
         count_a: 1,
         ..
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
+        streaming: true,
         first_a: 0,
         count_a: 1,
         ..
@@ -253,7 +257,8 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     };
     require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         first_a: 0,
         count_a: 1,
         ..
@@ -267,7 +272,8 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     };
     require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         first_a: 0,
         count_a: 0,
         ..
@@ -315,7 +321,8 @@ public machine test_has_block_obligations_reference_formations_and_indexed_edge_
     buffers.input.struct_ops[0u64] = |canon|::PublishedStructOp { op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE, .. };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1u64));
     buffers.input.struct_ops[0u64] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
+        has_storage: true,
         ..
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1u64));
@@ -414,7 +421,8 @@ public machine test_parameter_multiplicity_write_only_and_call_formation_suspend
     // op 0: direct call to suspending machine 2
     buffers.input.ops[0u64] = |scalar|::ScalarOperation {
         id: 10u64,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 2u64,
         suspension_position: true,
         ..
@@ -422,7 +430,8 @@ public machine test_parameter_multiplicity_write_only_and_call_formation_suspend
     // op 1: direct call to blocking-only machine 3 (negative twin for suspend_modality)
     buffers.input.ops[1u64] = |scalar|::ScalarOperation {
         id: 11u64,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 3u64,
         suspension_position: false,
         ..
@@ -546,11 +555,11 @@ public machine test_establish_plain_storage_view_twins(
     };
     buffers.input.structural_place_count = 1u64;
 
-    // Builder positive twin: emits OP_ESTABLISH_REFERENCE_WITH_STORAGE with id_a = 8, id_b = 0 (STORAGE_VIEW_PLAIN).
+    // Builder positive twin: emits OP_ESTABLISH_REFERENCE with id_a = 8, id_b = 0 (STORAGE_VIEW_PLAIN).
     let view_place: u64 = |canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 2u64, valid_arg, 8u64);
     require_ok(view_place == 2u64 && buffers.input.struct_op_count == 1u64 && buffers.input.struct_arg_count == 1u64 && buffers.input.op_count == 2u64);
     let view_row: |canon|::PublishedStructOp = buffers.input.struct_ops[0u64];
-    require_ok(view_row.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE && view_row.id_a == 8u64 && view_row.id_b == 0u64);
+    require_ok(view_row.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && view_row.id_a == 8u64 && view_row.id_b == 0u64);
 
     // Check positive twin: `valid_storage_view` accepts plain storage view with preceding u64 zero constant.
     let owner: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {
@@ -708,7 +717,7 @@ public machine test_wave2_bool8_ensures_twins(
     buffers.input.ops[0] = |scalar|::ScalarOperation {
         id: 1u64,
         kind: |scalar|::BOOLEAN_CONSTANT,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::boolean_storage_type(8) },
         constant: 1u64,
         ..
     };
@@ -727,7 +736,7 @@ public machine test_wave2_bool8_ensures_twins(
             relation_tag: |evidence|::SCALAR_PROP_EQUAL,
             left_value_id: 1u64,
             right_literal: 1i128,
-            carrier: |scalar|::boolean_type(),
+            carrier: |scalar|::boolean_storage_type(8),
             ..
         }
     ));
@@ -739,7 +748,7 @@ public machine test_wave2_bool8_ensures_twins(
         name_len: 12u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_storage_type(8) },
         first_contract_ensure: 0u32,
         contract_ensure_count: 1u32,
         ..
@@ -775,7 +784,7 @@ public machine test_wave2_disjunction_raw_requires_twins(
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
         kind: |scalar|::INTEGER_LESS_OR_EQUAL,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_storage_type(8) },
         left: 1u64,
         right: 4u64,
         ..
@@ -884,7 +893,8 @@ public machine test_wave2_guarded_crash_route_twins(
     buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64) }, 7u64, 0u64);
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(64) },
         callee: 2u64,
         argument_start: 0u64,
@@ -966,7 +976,7 @@ public machine test_wave2_invoke_no_normal_and_terminating_ensures_twins(
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
         kind: |scalar|::INTEGER_LESS_OR_EQUAL,
-        result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_storage_type(8) },
         left: 3u64,
         right: 1u64,
         ..
@@ -1084,7 +1094,7 @@ public machine test_wave2_terminating_inductive_ensures_twins(
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
         kind: |scalar|::INTEGER_EQUAL,
-        result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_storage_type(8) },
         left: 1u64,
         right: 3u64,
         ..
@@ -1092,7 +1102,8 @@ public machine test_wave2_terminating_inductive_ensures_twins(
     buffers.input.ops[2] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::unsigned_type(64) }, 100u64, 0u64);
     buffers.input.ops[3] = |scalar|::ScalarOperation {
         id: 4u64,
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         result: |scalar|::ScalarValue { id: 6u64, scalar_type: |scalar|::unsigned_type(64) },
         callee: 1u64,
         argument_start: 0u64,
@@ -1505,7 +1516,8 @@ public machine test_wave2_local_record_field_invariant_ensures_twins(
         ..
     };
     buffers.input.struct_ops[1] = |canon|::PublishedStructOp {
-        op_tag: |tags|::OP_CALL_STRUCTURAL,
+        op_tag: |tags|::OP_DIRECT_CALL,
+        call_kind: |scalar|::CALL_STRUCTURAL,
         result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
         result_idx: 1u32,
         id_a: 1u64,
@@ -1719,7 +1731,8 @@ public machine test_wave2_nested_record_raw_field_bound_ensures_twins(
         ..
     };
     buffers.input.struct_ops[1] = |canon|::PublishedStructOp {
-        op_tag: |tags|::OP_CALL_STRUCTURAL_SCALAR,
+        op_tag: |tags|::OP_DIRECT_CALL,
+        call_kind: |scalar|::CALL_STRUCTURAL_SCALAR,
         result_kind: |block|::TAG_OP_RESULT_SCALAR,
         id_a: 1u64,
         first_a: 0u32,
@@ -1960,7 +1973,8 @@ public machine test_raw_require_entry_requires_and_stage10_native_inspection_twi
     buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty }, 7u64, 0u64);
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
         callee: 2u64,
         argument_start: 0u64,
@@ -2339,7 +2353,7 @@ public machine test_observation_operations_fx_state_and_privileged_unsupported_t
 // structural store and nested `data ... requires` obligation ownership):
 // 1. Unit twins covering `@mutable` parameter scalar field store, zeroed outer wrapper
 //    around nested `data ... requires`, scalar field store on outer wrapper, and
-//    `OP_STORE_STRUCTURAL_FIELD_REPLACE` crossing an enclosing `requires` ancestor vs.
+//    `OP_STORE_STRUCTURAL_FIELD` crossing an enclosing `requires` ancestor vs.
 //    plain records, outer constructors of nested `requires`, sibling replaces, and references.
 // 2. Full `publish_canonical_psiart_v4` -> Stage 10 `inspect_published_program_native`
 //    positive (`main.j = 1u64`, `<= 4u64`) and fail-closed negative (`main.j = 5u64`) twins.
@@ -2567,7 +2581,8 @@ public machine test_structural_store_and_nested_data_requirement_obligation_owne
 
     // Positive 4: field replace on Outer crossing enclosing `data ... requires` ancestor Inner (`[inner, limit]`).
     buffers.input.struct_ops[0u64] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         id_a: 2u64,
         first_a: 0u32,
         count_a: 2u32,
@@ -2595,7 +2610,8 @@ public machine test_structural_store_and_nested_data_requirement_obligation_owne
 
     // Negative 3: field replace on Outer's sibling Plain field (`[plain, deep]`, not crossing Inner) -> false.
     buffers.input.struct_ops[0u64] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         id_a: 2u64,
         first_a: 2u32,
         count_a: 2u32,
@@ -2737,7 +2753,8 @@ public machine test_structural_store_and_nested_data_requirement_obligation_owne
             ..
         };
         test_bufs.input.struct_ops[1u64] = |canon|::PublishedStructOp {
-            op_tag: |tags|::OP_CALL_UNIT,
+            op_tag: |tags|::OP_DIRECT_CALL,
+            call_kind: |scalar|::CALL_UNIT,
             result_kind: |block|::TAG_OP_RESULT_UNIT,
             id_a: 2u64,
             first_a: 0u32,

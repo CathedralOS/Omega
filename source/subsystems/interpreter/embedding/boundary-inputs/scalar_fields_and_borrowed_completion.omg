@@ -1128,7 +1128,6 @@ public const SCALAR_PATH_SEG_FIXED_INDEX: u8 = 1u8;
 public const SCALAR_FIELD_OK: u8 = 0u8;
 public const SCALAR_FIELD_ERR_MALFORMED: u8 = 1u8;
 public const SCALAR_FIELD_ERR_ARGUMENT_INVALID: u8 = 2u8;
-public const SCALAR_FIELD_ERR_BOOLEAN_MISSING: u8 = 3u8;
 
 public data ScalarReqFieldDecl [copy] {
     field_id: u64;
@@ -2501,37 +2500,6 @@ public machine validate_bind_scalar_field_argument(
                     match path_resolved && direct_field_type_matches && integer_admitted && !already_bound {
                         true -> SCALAR_FIELD_OK,
                         false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID
-                    }
-            }
-    };
-    outcome
-}
-
-// Mirrors `scalar_fields::bind` BooleanStructuralField op check (`scalar_fields.rs:421-451`).
-public machine validate_boolean_structural_field_op(
-    source_is_structural_param: bool8,
-    root_exists: bool8,
-    is_case_payload_carrier: bool8,
-    record_carrier_resolved: bool8,
-    value_present: bool8
-) -> u8 {
-    let outcome: u8 = match source_is_structural_param {
-        false -> SCALAR_FIELD_OK,
-        true ->
-            match root_exists {
-                false -> SCALAR_FIELD_ERR_MALFORMED,
-                true ->
-                    match is_case_payload_carrier {
-                        true -> SCALAR_FIELD_OK,
-                        false ->
-                            match record_carrier_resolved {
-                                false -> SCALAR_FIELD_ERR_MALFORMED,
-                                true ->
-                                    match value_present {
-                                        true -> SCALAR_FIELD_OK,
-                                        false -> SCALAR_FIELD_ERR_BOOLEAN_MISSING
-                                    }
-                            }
                     }
             }
     };

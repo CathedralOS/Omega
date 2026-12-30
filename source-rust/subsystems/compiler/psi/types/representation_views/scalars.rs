@@ -346,23 +346,34 @@ mod tests {
     fn sized_boolean_identity_views_and_malformed_view_pairs_behave_soundly() {
         for bits in [1u64, 8, 16, 32, 64] {
             let width = semantic_vocabulary::BooleanWidth::new(bits).unwrap();
-            let bool_type = ScalarType::BooleanBits(width);
+            let bool_type = ScalarType::boolean_storage_type(bits).unwrap();
             assert!(scalar_reference_view_is_total(bool_type, bool_type));
-            for truth in [true, false] {
-                let value = ScalarViewValue::BooleanBits(truth, width);
-                assert_eq!(
-                    scalar_reference_view_value(bool_type, bool_type, value),
-                    Some(value)
-                );
-            }
-            if width != semantic_vocabulary::BooleanWidth::BYTE {
-                let byte =
-                    ScalarViewValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE);
-                assert_eq!(
-                    scalar_reference_view_value(bool_type, bool_type, byte),
-                    None
-                );
-            }
+            assert_eq!(
+                scalar_reference_view_value(
+                    bool_type,
+                    bool_type,
+                    ScalarViewValue::BooleanBits(true, width)
+                ),
+                Some(ScalarViewValue::BooleanBits(true, width))
+            );
+            assert_eq!(
+                scalar_reference_view_value(
+                    bool_type,
+                    bool_type,
+                    ScalarViewValue::BooleanBits(false, width)
+                ),
+                Some(ScalarViewValue::BooleanBits(false, width))
+            );
+            let mismatched_width =
+                semantic_vocabulary::BooleanWidth::new(if bits == 8 { 16 } else { 8 }).unwrap();
+            assert_eq!(
+                scalar_reference_view_value(
+                    bool_type,
+                    bool_type,
+                    ScalarViewValue::BooleanBits(true, mismatched_width)
+                ),
+                None
+            );
         }
 
         let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();

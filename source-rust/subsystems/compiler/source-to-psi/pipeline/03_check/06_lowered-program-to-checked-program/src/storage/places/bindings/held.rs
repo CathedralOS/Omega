@@ -705,10 +705,11 @@ impl crate::Bindings for Named<'_> {
                 path: path.to_vec(),
                 scalar_type,
             }),
-            ScalarType::BooleanBits(_) => Ok(ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => Ok(ScalarTerm::BooleanField {
                 version,
                 root,
                 path: path.to_vec(),
+                width,
             }),
             ScalarType::IeeeFloat(format) => Ok(ScalarTerm::IeeeFloatField {
                 version,

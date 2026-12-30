@@ -61,6 +61,7 @@ fn entry_bytes_must_establish_the_selected_records_own_requirements() {
         version: ContentPlaceVersion::Current,
         root: PlaceId::new(1).unwrap(),
         path: vec![CanonicalStructuralPathSegment::Field(field)],
+        width: semantic_vocabulary::BooleanWidth::BYTE,
     };
     let mut module = record(
         &[
@@ -233,6 +234,7 @@ fn an_entry_loan_preserves_every_field_its_record_requirement_reads() {
         version: ContentPlaceVersion::Current,
         root: PlaceId::new(1).unwrap(),
         path: vec![CanonicalStructuralPathSegment::Field(id(number))],
+        width: semantic_vocabulary::BooleanWidth::BYTE,
     };
     let module = record(
         &[flag.clone(), flag.clone(), flag],

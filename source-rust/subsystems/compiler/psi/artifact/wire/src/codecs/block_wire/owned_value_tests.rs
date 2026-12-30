@@ -73,6 +73,7 @@ fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
         path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(5))].into(),
         access: StructuralAccess::SharedBorrow,
     };
+    let mut encoded_borrow_forms = Vec::new();
     for (tag, operation) in [
         (
             145,
@@ -82,7 +83,7 @@ fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
             },
         ),
         (
-            158,
+            145,
             OperationKind::BorrowAt {
                 address,
                 element_count: Some(semantic_vocabulary::ValueId::new(4).unwrap()),
@@ -90,8 +91,13 @@ fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
         ),
         (146, OperationKind::UpgradeMutability { source: descriptor }),
     ] {
-        round_trip_kind(tag, operation);
+        encoded_borrow_forms.push(round_trip_kind(tag, operation));
     }
+    assert_ne!(encoded_borrow_forms[0], encoded_borrow_forms[1]);
+    assert_eq!(
+        super::decode_operation_kind(&mut Reader::new(&[158])),
+        Err(super::CodecError::InvalidTag("OperationKind", 158))
+    );
 }
 
 #[test]

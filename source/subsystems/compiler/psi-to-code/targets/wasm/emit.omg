@@ -253,13 +253,13 @@ machine classify_scalar_type_for_wasm32(
                 wasm_value_kind: |lower_ops|::WASM_VALUE_I32
             },
         scalar_type == |abstract_operation_program|::SCALAR_TYPE_BOOL -> {
-            let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(layout_config, |memory_layout|::SCALAR_KIND_BOOL, 1u32);
-            let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_BOOL, 1u16, false);
+            let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(layout_config, |memory_layout|::SCALAR_KIND_BOOL, 8u32);
+            let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_BOOL, 8u16, false);
             ScalarValTypeMapping {
                 ok: size_align.byte_size == 1u64,
                 val_type: val_type,
                 scalar_kind: |memory_layout|::SCALAR_KIND_BOOL,
-                bit_width: 1u16,
+                bit_width: 8u16,
                 is_signed: false,
                 is_unit: false,
                 wasm_value_kind: |lower_ops|::WASM_VALUE_I32

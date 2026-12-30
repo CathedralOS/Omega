@@ -148,7 +148,7 @@ public machine atomic_storage_integer_type_closed(
         _ -> {
             match scalar_kind == SCALAR_BOOL {
                 true ->
-                    match event_kind != ATOMIC_RMW {
+                    match event_kind != ATOMIC_RMW && integer.bits == 8u16 {
                         true ->
                             AtomicStorageResult {
                                 valid: true,

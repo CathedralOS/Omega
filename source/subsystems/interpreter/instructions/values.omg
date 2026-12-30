@@ -64,7 +64,7 @@ public machine with_qualifications(
 public machine bool_val(
     flag: bool8
 ) -> ScalarVal {
-    bool_val_from_type(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN,.. }, flag)
+    bool_val_from_type(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8,.. }, flag)
 }
 
 public machine bool_val_from_type(
@@ -218,7 +218,7 @@ public machine is_supported_scalar_type(
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
-        ty.tag == |places|::SCALAR_BOOLEAN || ty.tag == |places|::SCALAR_BOOLEAN_BITS -> |places|::boolean_width(ty) != 0u16,
+        ty.tag == |places|::SCALAR_BOOLEAN_BITS -> |places|::boolean_width(ty) != 0u16,
         ty.tag == |places|::SCALAR_INTEGER -> is_supported_int_carrier(ty.sub_tag, ty.width_bits) || is_wide_only_int_carrier(ty.sub_tag, ty.width_bits),
         ty.tag == |places|::SCALAR_IEEE_FLOAT -> ty.sub_tag == 1u8 || ty.sub_tag == 2u8,
         ty.tag == |places|::SCALAR_CALLABLE -> ty.contract_id != 0u64,
@@ -245,7 +245,7 @@ public machine scalar_matches_type(
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
-        ty.tag == |places|::SCALAR_BOOLEAN || ty.tag == |places|::SCALAR_BOOLEAN_BITS -> {
+        ty.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             let bit_width: u16 = |places|::boolean_width(ty);
             value.tag == VAL_BOOL && bit_width != 0u16 && value.width_bits == bit_width
         },
@@ -1503,7 +1503,10 @@ public machine scalar_rep_view(
         true -> ArithResult { status: ARITH_ERR, val: zero_val() },
         false ->
             match res_ty.tag {
-                1u8 -> ArithResult { status: ARITH_OK, val: bool_val((value.lo & 1u64) != 0u64) },
+                |places|::SCALAR_BOOLEAN_BITS -> ArithResult {
+                        status: ARITH_OK,
+                        val: bool_val_from_type(res_ty, (value.lo & 1u64) != 0u64)
+                    },
                 2u8 ->
                     match is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
                         false -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
@@ -1669,8 +1672,11 @@ public machine scalar_from_numeric_result(
             let produced: |numeric_imports|::NumericScalar = import_result.scalar;
             match produced.kind {
                 0u8 ->
-                    match target_type.tag == 1u8 {
-                        true -> ArithResult { status: ARITH_OK, val: bool_val(produced.bool_val) },
+                    match |places|::boolean_width(target_type) > 0 {
+                        true -> ArithResult {
+                                status: ARITH_OK,
+                                val: bool_val_from_type(target_type, produced.bool_val)
+                            },
                         false -> ArithResult { status: ARITH_ERR, val: zero_val() }
                     },
                 1u8 ->

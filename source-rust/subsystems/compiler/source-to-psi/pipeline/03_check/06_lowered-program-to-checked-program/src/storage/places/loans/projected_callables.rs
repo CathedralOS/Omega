@@ -658,7 +658,6 @@ fn compute_module_callable_summaries(
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -1050,7 +1049,6 @@ fn summarize_callable_machine(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }
                 | OperationKind::IntegerEqual { .. }
@@ -1349,7 +1347,6 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
         | OperationKind::IeeeFloatCompare { .. }
         | OperationKind::ScalarRepresentationView { .. }
         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::BooleanNot { .. }
         | OperationKind::BooleanEqual { .. }
         | OperationKind::IntegerEqual { .. }
@@ -1873,7 +1870,6 @@ impl<'a> super::super::Storage<'a> {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
                     | OperationKind::IntegerEqual { .. }

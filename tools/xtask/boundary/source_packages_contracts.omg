@@ -637,6 +637,8 @@ machine permits_native_contracts(
             ),
         |byte_buffer|::bytes_equal(input, hosted_abi) ->
             match {
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/representations/selected-instructions/program") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/contracts/program_contracts.omg|", "|storage/scalar_reference.omg|"),
                 |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline") ->
                     reads_one(has_imported, imported, "hosted_imports.omg"),
                 |byte_buffer|::bytes_equal(consumer, "psi-to-code/representations/machine-forms") ->

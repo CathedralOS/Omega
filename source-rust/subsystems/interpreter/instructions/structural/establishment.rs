@@ -165,8 +165,7 @@ impl TerminalExecution<'_> {
         access: StructuralAccess,
         supply: &crate::boundary::effects::results::TerminalReferenceResult,
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
-        if let crate::boundary::effects::results::TerminalReferencePayload::Aggregate(aggregate)
-        | crate::boundary::effects::results::TerminalReferencePayload::Resident {
+        if let crate::boundary::effects::results::TerminalReferencePayload::Resident {
             aggregate,
             ..
         } = &supply.referent
@@ -260,19 +259,6 @@ impl TerminalExecution<'_> {
             path: Vec::new(),
         };
         match &supply.referent {
-            crate::boundary::effects::results::TerminalReferencePayload::Aggregate(aggregate) => {
-                let mut storage = ConstructorStorage::new(self.account.as_ref());
-                let mut cursor = self.local_structural_identities.cursor();
-                self.stage_structural_result_contents(
-                    source,
-                    &view,
-                    &aggregate.canonical_contents(),
-                    &mut storage,
-                    &mut cursor,
-                )?;
-                storage.publish(self)?;
-                self.local_structural_identities.commit_cursor(cursor);
-            }
             crate::boundary::effects::results::TerminalReferencePayload::Resident {
                 aggregate,
                 scalars,

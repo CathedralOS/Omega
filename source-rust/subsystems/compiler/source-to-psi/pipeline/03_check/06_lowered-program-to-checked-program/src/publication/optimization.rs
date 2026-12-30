@@ -831,7 +831,6 @@ fn call_has_contract_hooks(kind: &OperationKind) -> bool {
         | OperationKind::IeeeFloatCompare { .. }
         | OperationKind::ScalarRepresentationView { .. }
         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::BooleanNot { .. }
         | OperationKind::BooleanEqual { .. }
@@ -2970,7 +2969,6 @@ impl<'a> BeforeSsaVerifier<'a> {
                 ..
             }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::IntegerEqual { .. }

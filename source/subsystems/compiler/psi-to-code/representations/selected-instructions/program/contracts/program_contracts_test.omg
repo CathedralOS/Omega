@@ -112,7 +112,10 @@ public machine test_scalar_storage_codec_word_validation(
     require_true(|program_contracts|::is_valid_scalar_storage_codec_word(8u64));
     require_true(|program_contracts|::is_valid_scalar_storage_codec_word(257u64));
     require_true(|program_contracts|::is_valid_scalar_storage_codec_word(264u64));
-    require_true(|program_contracts|::is_valid_scalar_storage_codec_word(1025u64));
+    require_true(|program_contracts|::is_valid_scalar_storage_codec_word((8u64 << 12u64) | 1025u64));
+    require_true(|program_contracts|::is_valid_scalar_storage_codec_word((9u64 << 12u64) | 1026u64));
+    require_true(!|program_contracts|::is_valid_scalar_storage_codec_word(1025u64));
+    require_true(!|program_contracts|::is_valid_scalar_storage_codec_word((9u64 << 12u64) | 1025u64));
     require_true(|program_contracts|::is_valid_scalar_storage_codec_word(2052u64));
     require_true(|program_contracts|::is_valid_scalar_storage_codec_word(2056u64));
     require_true(|program_contracts|::is_valid_scalar_storage_codec_word(516u64));

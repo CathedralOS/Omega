@@ -44,7 +44,7 @@ public machine atomic_cell_scalar_type(
                 kind: |scalars|::SCALAR_TYPE_BOOLEAN,
                 int_carrier: 0u8,
                 int_sign: 0u8,
-                int_bits: 0u16,
+                int_bits: 8u16,
                 float_format: 0u8,
                 callable_contract_id: 0u64
             },
@@ -107,7 +107,7 @@ public machine atomic_cell_from_scalar(
     scalar: |scalars|::ScalarTypeDesc
 ) -> OptAtomicCellType {
     let outcome: OptAtomicCellType = match scalar.kind {
-        1u8 -> OptAtomicCellType { some: true, cell: atomic_cell_boolean() },
+        1u8 -> OptAtomicCellType { some: scalar.int_bits == 8u16, cell: atomic_cell_boolean() },
         2u8 -> {
             let candidate: AtomicCellType = AtomicCellType {
                 kind: ATOMIC_CELL_INTEGER,

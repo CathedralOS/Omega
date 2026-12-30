@@ -320,10 +320,6 @@ machine scalar_layout_for_wire(
     output: @mutable LayoutResult
 ) -> bool8 {
     let outcome: bool8 = match {
-        scalar_type.tag == |places|::SCALAR_BOOLEAN -> {
-            set_layout(output, 1u64, 1u64);
-            true
-        },
         scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             match scalar_type.width_bits == 0u16 || scalar_type.width_bits > SCALAR_WIDTH_UPPER_BOUND {
                 true -> {
@@ -419,7 +415,7 @@ machine eval_type_frame(
             let end: u64 = row.payload_end;
             match {
                 end > semantic.length || row.header.shape.offset > end -> set_failed(state),
-                tag == |structural_type_wire|::TAG_PRIMITIVE_SCALAR || tag == |structural_type_wire|::TAG_PRIMITIVE_RESTRICTED || tag == |structural_type_wire|::TAG_ATOMIC_CELL -> {
+                tag == |structural_type_wire|::TAG_PRIMITIVE_SCALAR || tag == |structural_type_wire|::TAG_ATOMIC_CELL -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
                     let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
                     mutable layout_result: LayoutResult;
@@ -437,10 +433,10 @@ machine eval_type_frame(
                         false -> set_continue_value(state, sp, row.byte_size, row.byte_alignment)
                     }
                 },
-                tag == |structural_type_wire|::TAG_RECORD_PACKED || tag == |structural_type_wire|::TAG_RECORD_WITH_REQUIRES || tag == |structural_type_wire|::TAG_FINITE_FAMILY ->
+                tag == |structural_type_wire|::TAG_RECORD_PACKED || tag == |structural_type_wire|::TAG_FINITE_FAMILY ->
                     push_record_frame(semantic, frames, sp, @row, state),
                 tag == |structural_type_wire|::TAG_FIXED_ARRAY -> push_fixed_array_frame(semantic, frames, sp, @row, state),
-                tag == |structural_type_wire|::TAG_SUM || tag == |structural_type_wire|::TAG_SUM_WITH_REQUIRES || tag == |structural_type_wire|::TAG_MIXED || tag == |structural_type_wire|::TAG_TARGET_SUM || tag == |structural_type_wire|::TAG_TARGET_SUM_WITH_REQUIRES ->
+                tag == |structural_type_wire|::TAG_SUM || tag == |structural_type_wire|::TAG_MIXED || tag == |structural_type_wire|::TAG_TARGET_SUM ->
                     push_sum_frame(semantic, frames, sp, @row, state),
                 _ -> set_failed(state)
             }
@@ -457,11 +453,9 @@ machine push_record_frame(
 )
     requires sp <= frames.length
 {
-    let tag: u8 = row.header.shape.shape_tag;
     let end: u64 = row.payload_end;
     let next_sp: u64 = sp +| 1u64;
     match {
-        tag == |structural_type_wire|::TAG_RECORD_WITH_REQUIRES && row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
         end > semantic.length -> set_failed(state),
         sp >= frames.length || next_sp > frames.length -> set_needs_spill(state),
         _ -> {

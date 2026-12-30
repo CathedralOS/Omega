@@ -4,9 +4,8 @@ Psi/artifact/declaration-encoding/results_dispatch.omg:
 and `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/dispatch.rs`.
 
 Encodes and decodes `CallResult`, `StructuralResult`, `PathQualification`,
-`QualifiedScalar`, `FamilyScalar`, `ReferenceOrigin`, `ClaimPath`, and
-`ReferenceRegion` over caller-owned unbounded slices with identical wire tags
-and zero fixed qualification or region caps.
+`QualifiedScalar`, `FamilyScalar`, and `ClaimPath` over caller-owned unbounded
+slices with identical wire tags and zero fixed qualification caps.
 */
 
 use error.omg as err;
@@ -48,27 +47,9 @@ public data ReadFamilyScalarResult [copy] {
     value: FamilyScalarWire;
 }
 
-public data ReferenceOriginWire [copy] {
-    tag: u8;
-    argument_index: u32;
-    carrier_type: u64;
-}
-
-public data ReadReferenceOriginResult [copy] {
-    status: u8;
-    value: ReferenceOriginWire;
-}
-
 public data ClaimPathWire [copy] {
     root: u32;
     path: |places|::StructuralPathList;
-}
-
-public data ReferenceRegionWire [copy] {
-    path: |places|::StructuralPathList;
-    origin: ReferenceOriginWire;
-    source_path: |places|::StructuralPathList;
-    access: u8;
 }
 
 public machine encode_family_scalar(
@@ -160,81 +141,6 @@ public machine decode_family_scalar(
     outcome
 }
 
-public machine encode_reference_origin(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    origin: ReferenceOriginWire
-) -> u8
-    reaches none
-{
-    let outcome: u8 = match origin.tag {
-        |tags|::REF_ORIGIN_PARAMETER -> {
-            let s1: u8 = |wire|::write_u8(writer, buffer, |tags|::REF_ORIGIN_PARAMETER);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
-                false -> |wire|::write_u32(writer, buffer, origin.argument_index)
-            }
-        },
-        |tags|::REF_ORIGIN_INVOCATION -> {
-            let s1: u8 = |wire|::write_u8(writer, buffer, |tags|::REF_ORIGIN_INVOCATION);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
-                false -> |wire|::write_id(writer, buffer, origin.carrier_type)
-            }
-        },
-        _ -> |err|::CODEC_ERR_INVALID_TAG
-    };
-    outcome
-}
-
-public machine decode_reference_origin(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> ReadReferenceOriginResult
-    reaches none
-{
-    let zero: ReferenceOriginWire = ReferenceOriginWire { tag: 0u8, argument_index: 0u32, carrier_type: 0u64 };
-    let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let outcome: ReadReferenceOriginResult = match rtag.status != |err|::CODEC_OK {
-        true -> ReadReferenceOriginResult { status: rtag.status, value: zero },
-        false ->
-            match rtag.value {
-                |tags|::REF_ORIGIN_PARAMETER -> {
-                    let rarg: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    match rarg.status != |err|::CODEC_OK {
-                        true -> ReadReferenceOriginResult { status: rarg.status, value: zero },
-                        false ->
-                            ReadReferenceOriginResult {
-                                status: |err|::CODEC_OK,
-                                value: ReferenceOriginWire {
-                                    tag: |tags|::REF_ORIGIN_PARAMETER,
-                                    argument_index: rarg.value,
-                                    carrier_type: 0u64
-                                }
-                            }
-                    }
-                },
-                |tags|::REF_ORIGIN_INVOCATION -> {
-                    let rcar: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    match rcar.status != |err|::CODEC_OK {
-                        true -> ReadReferenceOriginResult { status: rcar.status, value: zero },
-                        false ->
-                            ReadReferenceOriginResult {
-                                status: |err|::CODEC_OK,
-                                value: ReferenceOriginWire {
-                                    tag: |tags|::REF_ORIGIN_INVOCATION,
-                                    argument_index: 0u32,
-                                    carrier_type: rcar.value
-                                }
-                            }
-                    }
-                },
-                _ -> ReadReferenceOriginResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
-            }
-    };
-    outcome
-}
-
 public machine encode_claim_path(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
@@ -263,176 +169,6 @@ public machine decode_claim_path(
             output.root = rroot.value;
             |places|::decode_structural_path(reader, bytes, @mutable output.path)
         }
-    };
-    outcome
-}
-
-public machine encode_reference_region(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    region: @ReferenceRegionWire
-) -> u8
-    reaches none
-{
-    let access_tag_read: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(region.access);
-    let outcome: u8 = match access_tag_read.status != |err|::CODEC_OK {
-        true -> access_tag_read.status,
-        false -> {
-            let path_write_status: u8 = |places|::encode_structural_path(writer, buffer, @region.path);
-            match path_write_status != |err|::CODEC_OK {
-                true -> path_write_status,
-                false -> {
-                    let origin_write_status: u8 = encode_reference_origin(writer, buffer, region.origin);
-                    match origin_write_status != |err|::CODEC_OK {
-                        true -> origin_write_status,
-                        false -> {
-                            let source_path_write_status: u8 = |places|::encode_structural_path(writer, buffer, @region.source_path);
-                            match source_path_write_status != |err|::CODEC_OK {
-                                true -> source_path_write_status,
-                                false -> |wire|::write_u8(writer, buffer, region.access)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-public machine decode_reference_region(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    output: @mutable ReferenceRegionWire
-) -> u8
-    reaches none
-{
-    let decode_structural_path_status: u8 = |places|::decode_structural_path(reader, bytes, @mutable output.path);
-    let outcome: u8 = match decode_structural_path_status != |err|::CODEC_OK {
-        true -> decode_structural_path_status,
-        false -> {
-            let ro: ReadReferenceOriginResult = decode_reference_origin(reader, bytes);
-            match ro.status != |err|::CODEC_OK {
-                true -> ro.status,
-                false -> {
-                    output.origin = ro.value;
-                    let decode_structural_path_status_2: u8 = |places|::decode_structural_path(reader, bytes, @mutable output.source_path);
-                    match decode_structural_path_status_2 != |err|::CODEC_OK {
-                        true -> decode_structural_path_status_2,
-                        false -> {
-                            let ra: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                            match ra.status != |err|::CODEC_OK {
-                                true -> ra.status,
-                                false -> {
-                                    let chk: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(ra.value);
-                                    match chk.status != |err|::CODEC_OK {
-                                        true -> chk.status,
-                                        false -> {
-                                            output.access = chk.value;
-                                            |err|::CODEC_OK
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine rd_encode_regions_loop(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    items: @[ReferenceRegionWire],
-    index: u64,
-    length: u64
-) -> u8
-    requires index <= length && length <= items.length
-    reaches none
-    terminates by length - index
-{
-    let outcome: u8 = match index < length {
-        true -> {
-            let items_write_status: u8 = encode_reference_region(writer, buffer, @items[index]);
-            match items_write_status != |err|::CODEC_OK {
-                true -> items_write_status,
-                false -> rd_encode_regions_loop(writer, buffer, items, index + 1u64, length)
-            }
-        },
-        false -> |err|::CODEC_OK
-    };
-    outcome
-}
-
-machine rd_decode_regions_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    index: u64,
-    count: u64,
-    output: @mutable [ReferenceRegionWire]
-) -> u8
-    requires index <= count && count <= output.length
-    reaches none
-    terminates by count - index
-{
-    let outcome: u8 = match index < count {
-        true -> {
-            let decode_reference_region_status: u8 = decode_reference_region(reader, bytes, @mutable output[index]);
-            match decode_reference_region_status != |err|::CODEC_OK {
-                true -> decode_reference_region_status,
-                false -> rd_decode_regions_loop(reader, bytes, index + 1u64, count, output)
-            }
-        },
-        false -> |err|::CODEC_OK
-    };
-    outcome
-}
-
-public machine encode_reference_regions(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    items: @[ReferenceRegionWire]
-) -> u8
-    reaches none
-{
-    let length: u64 = items.length;
-    let length_write_status: u8 = |wire|::write_len(writer, buffer, length);
-    let outcome: u8 = match length_write_status != |err|::CODEC_OK {
-        true -> length_write_status,
-        false -> rd_encode_regions_loop(writer, buffer, items, 0u64, length)
-    };
-    outcome
-}
-
-public machine decode_reference_regions(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    output: @mutable [ReferenceRegionWire],
-    out_len: @mutable u64
-) -> u8
-    reaches none
-{
-    $out_len = 0u64;
-    let rcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    let outcome: u8 = match rcnt.status != |err|::CODEC_OK {
-        true -> rcnt.status,
-        false ->
-            match rcnt.value <= output.length {
-                false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                true -> {
-                    let rd_decode_regions_loop_status: u8 = rd_decode_regions_loop(reader, bytes, 0u64, rcnt.value, output);
-                    match rd_decode_regions_loop_status != |err|::CODEC_OK {
-                        true -> rd_decode_regions_loop_status,
-                        false -> {
-                            $out_len = rcnt.value;
-                            |err|::CODEC_OK
-                        }
-                    }
-                }
-            }
     };
     outcome
 }

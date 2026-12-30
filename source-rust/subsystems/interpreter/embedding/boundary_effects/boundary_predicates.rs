@@ -494,11 +494,9 @@ impl ArgumentObservations<'_, '_, '_> {
                 path,
                 scalar_type,
             } => self.read_extent(*root, path, *scalar_type)?,
-            ScalarTerm::BooleanField { root, path, .. } => self.read(
-                *root,
-                path,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            )?,
+            ScalarTerm::BooleanField {
+                root, path, width, ..
+            } => self.read(*root, path, ScalarType::BooleanBits(*width))?,
             ScalarTerm::IntegerField {
                 version: _,
                 root,
@@ -1098,7 +1096,6 @@ pub(crate) mod tests {
             scalar_ensures: Vec::new(),
             program_local_root_introductions: Vec::new(),
             content_guarantees: Vec::new(),
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             reference_outputs: Vec::new(),
             fixed_service_reach: Vec::new(),

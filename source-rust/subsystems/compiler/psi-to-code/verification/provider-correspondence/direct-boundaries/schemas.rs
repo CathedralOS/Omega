@@ -36,7 +36,6 @@ pub fn hosted_requirement_schema(
     // claim, or progress-profile parameter. Do not invent empty rows for an
     // interface whose declaration actually carries one of those obligations.
     if !boundary.structural_parameters.is_empty()
-        || !boundary.result_reference_regions.is_empty()
         || boundary
             .result_lifetimes
             .as_ref()

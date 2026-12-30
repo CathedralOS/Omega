@@ -2,7 +2,7 @@
 //! (Section 6 `PSIALN\0\0` revision 4: unified compact Oracle-PCC columnar
 //! layout for ordinary modular `.psi` artifacts and aligned per-machine
 //! `PSIOEVD\0` format-3 Oracle-PCC spans for zero-copy `mmap` shipped stdlib
-//! Format 330 artifacts). No decoded value here represents a successful judgment.
+//! Format 332 artifacts). No decoded value here represents a successful judgment.
 
 use std::sync::Arc;
 
@@ -49,7 +49,7 @@ pub struct ProofIndex {
     pub compiler_binary_identity: Digest,
     pub declarations_digest: Digest,
     /// Zero for ordinary modular proof reuse; domain-separated live source
-    /// digest for explicit shipped stdlib Format 330 artifacts.
+    /// digest for explicit shipped stdlib Format 332 artifacts.
     pub source_digest: Digest,
     /// Slot zero is MachineId 1. Both graphs map callee to caller slots.
     pub machines: Vec<MachineKey>,
@@ -1053,9 +1053,6 @@ pub struct MappedProofLedger {
     machines: Box<[MappedMachineSealSpan]>,
 }
 
-/// Backwards-compatible alias for shipped Format 330/331 stdlib proof ledgers.
-pub type MappedStdlibLedger = MappedProofLedger;
-
 impl MappedProofLedger {
     /// Opens a verified zero-copy `mmap` handle over a shipped Mode B stdlib
     /// `.psi` artifact after checking whole-file BLAKE3, compiler identity,
@@ -1094,7 +1091,7 @@ impl MappedProofLedger {
         )
     }
 
-    /// Opens a verified lazy handle over any Format 330/331 Product `.psi`
+    /// Opens a verified lazy handle over any Format 332 Product `.psi`
     /// artifact (Mode A user-package modular ledger or Mode B stdlib ledger)
     /// after checking whole-file BLAKE3, compiler identity, module identity,
     /// and absence of a Build companion.
@@ -1920,7 +1917,7 @@ impl ProofLedger {
         Self::decode_storage(MappedLedgerStorage::Owned(bytes), prefix, module)
     }
 
-    /// Zero-copy lazy decode over a memory-mapped Format 330 `.psi` file.
+    /// Zero-copy lazy decode over a memory-mapped Format 332 `.psi` file.
     pub fn decode_mapped(
         mapped: Arc<MappedPsiFile>,
         prefix: usize,
@@ -2473,7 +2470,7 @@ mod tests {
         );
 
         let open = |compiler, digest| {
-            MappedStdlibLedger::from_owned_verified(
+            MappedProofLedger::from_owned_verified(
                 Arc::from(file.clone()),
                 prefix.len(),
                 module(),

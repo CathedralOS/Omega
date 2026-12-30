@@ -1,4 +1,4 @@
-//! Explicit emission of shipped Format 330 bundled `omega::` stdlib `.psi`
+//! Explicit emission of shipped Format 332 bundled `omega::` stdlib `.psi`
 //! artifacts (`<out>/build/<pkg>.psi` and `<out>/product/<target>/<pkg>.psi`).
 //!
 //! Run the `emit_stdlib_psi` example to emit per-package Build and Product
@@ -49,7 +49,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-/// Emits verified Format 330 Build and Product stdlib `.psi` bundles for all
+/// Emits verified Format 332 Build and Product stdlib `.psi` bundles for all
 /// packages listed in `source/library/packages.tsv` into `output_dir`.
 pub fn emit_stdlib_bundle(
     output_dir: &Path,

@@ -3323,10 +3323,6 @@ machine hot_exec_field_and_place_op(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    let bit_width: u16 = match fast.aux_c == |places|::SCALAR_BOOLEAN {
-                        true -> 8u16,
-                        false -> fast.aux_u16
-                    };
                     cursor.work_left = cursor.work_left -| 1u64;
                     hot_set_scalar(
                         mutable_scalars,
@@ -3336,7 +3332,7 @@ machine hot_exec_field_and_place_op(
                         |scalar_values|::ScalarVal {
                             tag: |scalar_values|::VAL_BOOL,
                             sign: 0u8,
-                            width_bits: bit_width,
+                            width_bits: fast.aux_u16,
                             lo: inv,
                             hi: 0u64,
                             qualifications: 0u64
@@ -5176,7 +5172,7 @@ machine hot_loop(
                                                 mutable_directory,
                                                 cursor,
                                                 destination_id,
-                                                fast.aux_b as u16,
+                                                fast.aux_u16,
                                                 hot_eval_u64_cmp(tag, lo0, lo1),
                                                 1u64,
                                                 1u8
@@ -5763,7 +5759,7 @@ machine hot_loop(
                                                 mutable_directory,
                                                 cursor,
                                                 destination_id,
-                                                fast.aux_b as u16,
+                                                fast.aux_u16,
                                                 hot_eval_u64_cmp(tag, lo0, lo1),
                                                 2u64,
                                                 2u8

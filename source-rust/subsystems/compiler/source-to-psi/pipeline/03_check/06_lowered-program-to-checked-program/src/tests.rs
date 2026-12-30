@@ -508,3 +508,82 @@ fn judge_publication_accepts_valid_side_table_compilation_and_rejects_unproved()
         "unproved arithmetic overflow must fail publication"
     );
 }
+
+#[test]
+fn element_view_read_demands_entry_content_alongside_leaf_copy() {
+    let source = r#"
+public data Body [copy] {
+    operation_count: u64;
+    tail_count: u64;
+}
+public data Summary [copy] {
+    first_operation: u64;
+    body: Body;
+}
+machine entry(
+    machines: @[Summary],
+    limit: u64,
+    index: u64
+) -> u64 {
+    let outcome: u64 = match index >= machines.length {
+        true -> 0u64,
+        false -> {
+            let row_body: Summary = machines[index];
+            let c: u64 = row_body.body.operation_count;
+            let first: u64 = machines[index].first_operation;
+            match first <= limit && c <= limit - first {
+                true -> first + c,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+"#;
+    let compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
+        RootPurpose::Execution,
+        lower_entry_with_core(source),
+    ));
+    assert!(
+        judge_publication(compilation, Default::default()).is_ok(),
+        "guarded sum of element-view scalar read and copied-element field must discharge"
+    );
+
+    let bad_source = r#"
+public data Body [copy] {
+    operation_count: u64;
+    tail_count: u64;
+}
+public data Summary [copy] {
+    first_operation: u64;
+    body: Body;
+}
+machine entry(
+    machines: @[Summary],
+    limit: u64,
+    index: u64
+) -> u64 {
+    let outcome: u64 = match index >= machines.length {
+        true -> 0u64,
+        false -> {
+            let row_body: Summary = machines[index];
+            let c: u64 = row_body.body.operation_count;
+            let first: u64 = machines[index].first_operation;
+            match first <= limit {
+                true -> first + c,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+"#;
+    let bad_compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
+        RootPurpose::Execution,
+        lower_entry_with_core(bad_source),
+    ));
+    assert!(
+        judge_publication(bad_compilation, Default::default()).is_err(),
+        "unguarded sum of element-view scalar read and copied-element field must fail closed"
+    );
+}

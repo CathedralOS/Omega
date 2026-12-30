@@ -15,7 +15,6 @@ public const SEG_REPRESENTATION_VIEW: u8 = 8u8;
 
 public const TARGET_KIND_MACHINE: u8 = 1u8;
 public const TARGET_KIND_BOUNDARY: u8 = 2u8;
-public const TARGET_KIND_DYNAMIC: u8 = 5u8;
 public const TARGET_KIND_CALLABLE: u8 = 6u8;
 
 public const PLACE_SCALAR: u8 = 1u8;

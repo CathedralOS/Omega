@@ -26,7 +26,7 @@ public machine test_declared_field_payloads()
     crashes? Trap
 {
     // Two Rust field declarations with inline carriers and distinct type families.
-    let bytes: @[u8] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\xba\0\0\0\x01\x01\x2d\0\0\0\0\0\0\0\x01\x02\x03\x40\0\x6f\0\0\0\0\0\0\0\xae\0\0\0\x7f\x01\0\0\x01\x01\x2a\0\0\0\0\0\0\0\x07\x01\x02\x01";
+    let bytes: @[u8] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\xba\0\0\0\x01\x01\x2d\0\0\0\0\0\0\0\x01\x02\x03\x40\0\x6f\0\0\0\0\0\0\0\xae\0\0\0\x7f\x01\0\0\x01\x01\x2a\0\0\0\0\0\0\0\x05\x01\x02\x01";
     mutable row: |structural_field_wire|::FieldDeclaration;
     assert_true(|structural_field_wire|::decode_field(bytes, 0, @mutable row) == |codec|::CODEC_OK);
     assert_true(row.end == 31 && row.header.field_id == 1 && row.header.identity == 1 && row.header.declaration_identity == 186);
@@ -54,7 +54,7 @@ public machine test_field_type_variants()
     satisfies StructuralFieldWireTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "\x02\x15\0\0\0\0\0\0\0\x03\0\0\0\0\x04\x02\x05\x02\0\x01\0\0\0\0\0\0\x08\x01\x0b\x32\0\0\0\x02\x01\x18\0";
+    let bytes: @[u8] = "\x02\x15\0\0\0\0\0\0\0\x03\0\0\0\0\0\x04\x02\x05\x02\0\x01\0\0\0\0\0\0\0\x08\x05\x08\0\x03\x32\0\0\0\x01\x02\x01\x18\0";
     mutable reader: |wire|::WireReader = |wire|::reader_new();
     mutable payload: |structural_field_wire|::FieldType;
     assert_true(|structural_field_wire|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
@@ -88,7 +88,7 @@ public machine test_field_type_variants()
     };
     assert_true(|structural_field_wire|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
     match payload {
-        |structural_field_wire|::FieldType::Atomic { value } -> assert_true(value.tag == 1),
+        |structural_field_wire|::FieldType::Atomic { value } -> assert_true(value.tag == |places|::SCALAR_BOOLEAN_BITS && value.width_bits == 8u16),
         _ -> {
             crash Trap;
         }
@@ -211,9 +211,11 @@ public machine test_declared_field_refusals()
     reject("\x02\0\0\0\0\0\0\0\0", |codec|::CODEC_ERR_ZERO_IDENTITY);
     reject("\x04\x03", |codec|::CODEC_ERR_INVALID_TAG);
     reject("\x05\x01\x05", |codec|::CODEC_ERR_INVALID_TAG);
-    reject("\x07\x01\x02\0", |codec|::CODEC_ERR_INVALID_TAG);
-    reject("\x07\x01\x02", |codec|::CODEC_ERR_UNEXPECTED_END);
-    reject("\x0b\0\0\0\0", |codec|::CODEC_ERR_UNEXPECTED_END);
+    reject("\x05\x01\x02", |codec|::CODEC_ERR_UNEXPECTED_END);
+    reject("\x05\x01\x02\x10", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x07", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x0b", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x03\0\0\0\0", |codec|::CODEC_ERR_UNEXPECTED_END);
     reject("\x06", |codec|::CODEC_ERR_UNEXPECTED_END);
     reject("\x09", |codec|::CODEC_ERR_INVALID_TAG);
     reject("\x0a", |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -273,8 +275,10 @@ public machine test_field_headers_and_type_tag_range()
     mutable buffer: [u8; 64];
 
     assert_true(|structural_field_wire|::is_valid_field_type_tag(|structural_field_wire|::TAG_FIELD_SCALAR));
-    assert_true(|structural_field_wire|::is_valid_field_type_tag(|structural_field_wire|::TAG_FIELD_ERASED_SCALAR));
+    assert_true(|structural_field_wire|::is_valid_field_type_tag(|structural_field_wire|::TAG_FIELD_ATOMIC_BOUNDED_INTEGER));
     assert_true(!|structural_field_wire|::is_valid_field_type_tag(0u8));
+    assert_true(!|structural_field_wire|::is_valid_field_type_tag(7u8));
+    assert_true(!|structural_field_wire|::is_valid_field_type_tag(11u8));
     assert_true(!|structural_field_wire|::is_valid_field_type_tag(12u8));
 
     let structural_field_header: |structural_field_wire|::StructuralFieldHeader = |structural_field_wire|::StructuralFieldHeader {

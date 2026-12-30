@@ -57,7 +57,8 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     read.constant = 0;
     |support|::require_true(|support|::result_interval("", @caller, @store, @arguments[..], @parameters[..], @operations[..2], read).lo == 0);
     read.constant = 2;
-    operations[2] = |support|::kind_operation(3, |body|::UNIT_CALL);
+    operations[2] = |support|::kind_operation(3, |body|::DIRECT_CALL);
+    operations[2].call_kind = |body|::CALL_UNIT;
     |support|::require_true(|support|::result_interval("", @caller, @store, @arguments[..], @parameters[..], @operations[..], read).lo == 0);
     operations[2] = |support|::field_store_operation(3, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 1, 2, 1);
     store.rows[1].first_op = 2;
@@ -81,7 +82,8 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     };
     read.id = 4;
     read.result.id = 3;
-    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    read.projected = true;
     read.constant = 1;
     |support|::require_true(|support|::result_interval("", @caller, @store, @elements[..], @parameters[..], @operations[..], read).lo == 7);
     read.constant = 0;
@@ -91,7 +93,8 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     observed[0] = operations[2];
     observed[1] = read;
     |support|::require_true(|conditions|::value_id(|support|::field_source(@store, @caller, @elements[..], @observed[..], 1, 1, 0)) == 2);
-    observed[1].kind = |body|::UNIT_CALL;
+    observed[1].kind = |body|::DIRECT_CALL;
+    observed[1].call_kind = |body|::CALL_UNIT;
     |support|::require_true(|support|::field_source(@store, @caller, @elements[..], @observed[..], 1, 1, 0) in |conditions|::Term::Invalid);
     store.blocks.runtime_indices.count = 1;
     store.runtime_indices[0].value = 1;
@@ -116,7 +119,12 @@ public machine test_linked_record_facts_follow_the_copy()
     mutable operations: [|body|::ScalarOperation; 3];
     store.blocks.record_results.count = 1;
     store.record_results[0] = |inputs|::RecordResult { place: 2, count: 2, storage: 1, .. };
-    operations[0] = |body|::ScalarOperation { kind: |body|::SCALAR_CALL, record_result_slot: 1u16, .. };
+    operations[0] = |body|::ScalarOperation {
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_SCALAR,
+        record_result_slot: 1u16,
+        ..
+    };
     operations[1] = |body|::ScalarOperation {
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
         left: 3,
@@ -142,7 +150,7 @@ public machine test_linked_record_facts_follow_the_copy()
     |support|::require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
     |support|::require_true(!|conditions|::same(field, field));
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..0], @operations[..2], 3, 2, 0) in |conditions|::Term::Invalid);
-    operations[2] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, .. };
+    operations[2] = |body|::ScalarOperation { kind: |body|::DIRECT_CALL, call_kind: |body|::CALL_UNIT, .. };
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..0], @operations[..], 3, 1, 0) in |conditions|::Term::Invalid);
     |support|::reset_block_store(@mutable store);
     |support|::require_true(!|body|::term_range(
@@ -164,9 +172,9 @@ public machine test_field_terms_follow_the_parameter_declaration()
     satisfies ScalarFieldSourcesTests::run
     crashes? Trap
 {
-    mutable wire: [u8; 77] = [
-        1, 0, 0, 0, 6, 1, 0, 0, 0, 3, 2, 64, 0, 2, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 35, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 3, 0,
-        0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 64, 0
+    mutable wire: [u8; 78] = [
+        1, 0, 0, 0, 6, 1, 0, 0, 0, 3, 2, 64, 0, 2, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 35, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 3,
+        0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 64, 0
     ];
     mutable locals: |homes|::Locals;
     locals.count = 1;
@@ -200,12 +208,12 @@ public machine test_field_terms_follow_the_parameter_declaration()
     |support|::require_true(|conditions|::same(goal.right, |conditions|::Term::Field { place: 1, slot: 0 }));
     |support|::require_true(!|conditions|::same(goal.right, |conditions|::Term::Value { id: 1 }));
     |support|::require_true(!|conditions|::same(goal.right, |conditions|::Term::Field { place: 2, slot: 0 }));
-    wire[57] = 1;
+    wire[58] = 1;
     |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
-    wire[57] = 2;
-    wire[35] = 2;
+    wire[58] = 2;
+    wire[36] = 2;
     |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
-    wire[35] = 1;
+    wire[36] = 1;
     locals.scalars[0] = |body|::scalar_type_to_wire(|body|::signed_type(64));
     |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
     locals.scalars[0] = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
@@ -303,7 +311,8 @@ public machine test_field_sources_follow_nested_inputs_at_copy_time()
     store.records[0].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..3], 4, 0, 0) in |conditions|::Term::Invalid);
     store.records[0].access = |tags|::ACCESS_MUTABLE_BORROW;
-    operations[1].kind = |body|::UNIT_CALL;
+    operations[1].kind = |body|::DIRECT_CALL;
+    operations[1].call_kind = |body|::CALL_UNIT;
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..3], 4, 0, 0) in |conditions|::Term::Invalid);
 }
 
@@ -313,8 +322,9 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     satisfies ScalarFieldSourcesTests::run
     crashes? Trap
 {
-    mutable wire: [u8; 50] = [
-        1, 0, 0, 0, 4, 1, 0, 0, 0, 3, 2, 64, 0, 2, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 35, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 64, 0
+    mutable wire: [u8; 51] = [
+        1, 0, 0, 0, 4, 1, 0, 0, 0, 3, 2, 64, 0, 2, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 35, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 64,
+        0
     ];
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     mutable locals: |homes|::Locals;
@@ -332,6 +342,13 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     wire[34] = 43;
     |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
     wire[34] = 35;
+    wire[35] = 1;
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
+    wire[35] = 0;
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
+    wire[35] = 3;
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
+    wire[35] = 2;
     locals.slots[0].primitive = false;
     |support|::require_true(|support|::read_comparison(@wire[..], @locals, 1).relation == 0);
 
@@ -353,7 +370,7 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     mutable operations: [|body|::ScalarOperation; 6];
     operations[0] = |support|::typed_operation(1, 2, word, |body|::INTEGER_CONSTANT);
     operations[1] = |support|::constant_operation(2, 3, word, |body|::INTEGER_CONSTANT, 9);
-    operations[2] = |support|::typed_operation(3, 4, |body|::boolean_type(), |body|::BOOLEAN_CONSTANT);
+    operations[2] = |support|::typed_operation(3, 4, |body|::boolean_storage_type(8), |body|::BOOLEAN_CONSTANT);
     operations[3] = |body|::ScalarOperation {
         id: 4,
         kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
@@ -448,7 +465,8 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
         @operations[..]
     ));
     table_rows[2].exit = |body|::ScalarExit::Return { edge: 4, value: 2 };
-    operations[4].kind = |body|::UNIT_CALL;
+    operations[4].kind = |body|::DIRECT_CALL;
+    operations[4].call_kind = |body|::CALL_UNIT;
     |support|::require_true(!proves(
         @row,
         @table,
@@ -494,11 +512,11 @@ public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_valu
     crashes? Trap
 {
     // One clause, self.field2 == self.field3.
-    mutable equal: [u8; 67];
+    mutable equal: [u8; 69];
     |support|::write_chunk(
         @mutable equal[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x01\x20\0"
+        "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x01\x20\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable caller: |body|::ScalarBodyResult;
@@ -516,7 +534,8 @@ public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_valu
     store.blocks.intervals.rows[0] = |ranges|::full_range(word);
     store.blocks.intervals.rows[1] = |ranges|::full_range(word);
     prior[0] = |body|::ScalarOperation {
-        kind: |body|::SCALAR_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_SCALAR,
         result: |body|::ScalarValue { id: 7, scalar_type: word },
         ..
     };
@@ -587,7 +606,8 @@ public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_valu
         ..
     };
     last = |body|::ScalarOperation {
-        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 1,
         right: 2,
         constant: 2,
@@ -605,11 +625,11 @@ public machine test_nested_requirement_selects_the_complete_field_path()
     crashes? Trap
 {
     // Owner.left.value and Owner.right.value have the same leaf ID.
-    mutable bound: [u8; 72];
+    mutable bound: [u8; 73];
     |support|::write_chunk(
         @mutable bound[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable fields: [|predicates|::Field; 2];
@@ -661,7 +681,8 @@ public machine test_store_window_crosses_only_disjoint_shared_reads()
     |obligations|::join_stores(@locals, @mutable domains, @mutable domain_rows[..], @mutable operations[..], 0, 2, @mutable last);
     |support|::require_true(|obligations|::get_domain(@domains, @domain_rows[..], last.domain_slot).preceding_ops == 0);
     operations[1].left = 2;
-    operations[1].kind = |body|::UNIT_CALL;
+    operations[1].kind = |body|::DIRECT_CALL;
+    operations[1].call_kind = |body|::CALL_UNIT;
     |obligations|::join_stores(@locals, @mutable domains, @mutable domain_rows[..], @mutable operations[..], 0, 2, @mutable last);
     |support|::require_true(|obligations|::get_domain(@domains, @domain_rows[..], last.domain_slot).preceding_ops == 0 && |obligations|::get_domain(
         @domains,
@@ -682,11 +703,11 @@ public machine test_record_bound_selects_one_fixed_element()
     crashes? Trap
 {
     // Field 2, element 1 must be at most 60. Wire indices start at zero.
-    mutable bound: [u8; 72];
+    mutable bound: [u8; 73];
     |support|::write_chunk(
         @mutable bound[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable fields: [|predicates|::Field; 2];
@@ -703,16 +724,16 @@ public machine test_record_bound_selects_one_fixed_element()
     fields[1].value = |body|::literal_range(60, word);
     fields[1].key.element = 0;
     |support|::require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
-    bound[36] = 0;
+    bound[37] = 0;
     |support|::require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
     |support|::require_true(!|record_rules|::proves(@bound[..], 0, @fields[1..]));
 
     // Receiver field 9, record 2, field 2, byte 1.
-    mutable nested: [u8; 90];
+    mutable nested: [u8; 91];
     |support|::write_chunk(
         @mutable nested[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x04\0\0\0\x01\x09\0\0\0\0\0\0\0\x02\x02\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\x01\x09\0\0\0\0\0\0\0\x02\x02\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     fields[0].key.ids[0] = 9;
     fields[0].key.ids[1] = 2;
@@ -729,7 +750,7 @@ public machine test_record_bound_selects_one_fixed_element()
     fields[0].key.element = 2;
     |support|::require_true(|record_rules|::relative_key(@mutable fields[0].key, 1, 0));
     |support|::require_true(!|record_rules|::proves(@bound[..], 0, @fields[..1]));
-    bound[36] = 1;
+    bound[37] = 1;
     |support|::require_true(|record_rules|::proves(@bound[..], 0, @fields[..1]));
 }
 
@@ -786,7 +807,7 @@ public machine test_loop_forwards_a_guarded_argument_through_two_jumps()
         kind: |body|::INTEGER_LESS_THAN,
         left: 1,
         right: 2,
-        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_storage_type(8) },
         ..
     };
     mutable arguments: [u64; 2] = [1, 4];
@@ -820,7 +841,7 @@ public machine test_loop_forwards_a_guarded_argument_through_two_jumps()
     // is visible, while the intervals of later operations are not.
     arguments[0] = 1;
     mutable reordered: [|body|::ScalarOperation; 3];
-    reordered[0] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, .. };
+    reordered[0] = |body|::ScalarOperation { kind: |body|::DIRECT_CALL, call_kind: |body|::CALL_UNIT, .. };
     reordered[1] = operations[0];
     reordered[2] = operations[1];
     blocks[0].first_op = 1;
@@ -976,7 +997,7 @@ public machine test_dominating_increment_requires_its_seal_on_both_paths()
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let parameters: [|body|::ScalarValue; 2] = [
         |body|::ScalarValue { id: 1, scalar_type: word },
-        |body|::ScalarValue { id: 2, scalar_type: |body|::boolean_type() }
+        |body|::ScalarValue { id: 2, scalar_type: |body|::boolean_storage_type(8) }
     ];
     let formals: [|body|::ScalarValue; 0] = [];
     let arguments: [u64; 0] = [];
@@ -1066,10 +1087,10 @@ public machine test_dominating_increment_requires_its_seal_on_both_paths()
         kind: |body|::INTEGER_LESS_THAN,
         left: 4,
         right: 5,
-        result: |body|::ScalarValue { id: 6, scalar_type: |body|::boolean_type() },
+        result: |body|::ScalarValue { id: 6, scalar_type: |body|::boolean_storage_type(8) },
         ..
     };
-    operations[4] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, .. };
+    operations[4] = |body|::ScalarOperation { kind: |body|::DIRECT_CALL, call_kind: |body|::CALL_UNIT, .. };
     let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
     let guarded: |ranges|::ScalarInterval = |evidence|::at_use(
         @table,
@@ -1126,11 +1147,11 @@ public machine test_implication_requires_an_impossible_premise_or_a_proved_concl
     crashes? Trap
 {
     // field 2 <= 60 implies false.
-    mutable bound: [u8; 73];
+    mutable bound: [u8; 74];
     |support|::write_chunk(
         @mutable bound[..],
         0,
-        "\x01\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x08\0\0\0\0\x01\0\0\0"
+        "\x01\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x08\0\0\0\0\x01\0\0\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable fields: [|predicates|::Field; 1];
@@ -1142,7 +1163,7 @@ public machine test_implication_requires_an_impossible_premise_or_a_proved_concl
     fields[0].value.hi = 60;
     |support|::require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
     |support|::require_true(!|record_rules|::proves(@bound[..], 0, @fields[..0]));
-    bound[63] = |proposition|::TRUTH;
+    bound[64] = |proposition|::TRUTH;
     |support|::require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
 }
 
@@ -1155,7 +1176,8 @@ public machine test_store_preserves_only_a_complete_unchanged_clause()
     mutable results: |body|::RecordResultPool;
     let outputs: [|inputs|::RecordResult; 0] = [];
     mutable replacement: |body|::ScalarOperation = |body|::ScalarOperation {
-        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 1,
         right: 2,
         constant_high: 1,
@@ -1179,7 +1201,7 @@ public machine test_store_preserves_only_a_complete_unchanged_clause()
     |support|::require_true(!|sources|::preserves_field(@records, @inputs[..], @results, @outputs[..], @replacement, 1, 3));
     // (field 1 <= 60) or (field 2 <= 60). Neither arm holds
     // independently for the entire carrier.
-    let bound: [u8; 131] = "\x01\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0";
+    let bound: [u8; 133] = "\x01\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0";
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable caller: |body|::ScalarBodyResult;
     caller.layout.fields[0] = word;
@@ -1204,11 +1226,11 @@ public machine test_nested_declaration_checks_only_its_own_fields()
     satisfies ScalarFieldSourcesTests::run
     crashes? Trap
 {
-    mutable bound: [u8; 63];
+    mutable bound: [u8; 64];
     |support|::write_chunk(
         @mutable bound[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable caller: |body|::ScalarBodyResult;
@@ -1302,7 +1324,8 @@ public machine test_nested_declaration_checks_only_its_own_fields()
     caller.layout.fields[4] = word;
     caller.layout.field_keys[4].element = 0;
     mutable replacement: |body|::ScalarOperation = |body|::ScalarOperation {
-        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 1,
         right: 2,
         constant_high: 1,
@@ -1398,7 +1421,8 @@ public machine test_nested_declaration_checks_only_its_own_fields()
     mutable calls: [|body|::ScalarOperation; 2];
     calls[0] = prior[0];
     calls[1] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         record_arguments: caller.layout.parameters.span,
         requirements: |conditions|::Obligations { first: 1, count: 1 },
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
@@ -1665,11 +1689,11 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     crashes? Trap
 {
     // Field 2, element 1 must be at most 60. Wire indices start at zero.
-    mutable bound: [u8; 72];
+    mutable bound: [u8; 73];
     |support|::write_chunk(
         @mutable bound[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable caller: |body|::ScalarBodyResult;
@@ -1693,7 +1717,8 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     store.blocks.runtime_indices.count = 1;
     store.runtime_indices[0] = |body|::RuntimeIndex { value: 4, field: 2, extent: 1, .. };
     mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 1,
         result: |body|::ScalarValue { id: 9, scalar_type: word },
         runtime_index_slot: 1u16,
@@ -1724,7 +1749,7 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
     // Rust encodes cells[idx] <= 80 with a postfix index, cells[2]
     // with a static projection. The array starts after another scalar.
     mutable runtime: [u8; 78];
-    mutable fixed: [u8; 68];
+    mutable fixed: [u8; 69];
     |support|::write_chunk(
         @mutable runtime[..],
         0,
@@ -1733,7 +1758,7 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
     |support|::write_chunk(
         @mutable fixed[..],
         0,
-        "\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x50\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x50\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     mutable locals: |homes|::Locals;
     locals.count = 1;
@@ -1747,7 +1772,7 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
     |support|::require_true(goal.relation == 6 && |conditions|::same(goal.left, indexed));
     |support|::require_true(|conditions|::formal_id(goal.left) == 1 && |conditions|::value_id(goal.left) == 0);
     |support|::require_true(|conditions|::same(|support|::read_comparison(@fixed[..], @locals, 1).left, |conditions|::Term::Field { place: 1, slot: 3 }));
-    fixed[32] = 4;
+    fixed[33] = 4;
     |support|::require_true(|support|::read_comparison(@fixed[..], @locals, 1).relation == 0);
     locals.writable_parameters = |sets|::single(1);
     |support|::require_true(|conditions|::same(|support|::read_comparison(@runtime[..], @locals, 1).left, indexed));
@@ -1815,7 +1840,8 @@ public machine test_zero_initializers_supply_only_their_live_scalar_slots()
         ..
     };
     |support|::require_true(|conditions|::value_id(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 1, 0)) == 7);
-    operations[2].kind = |body|::UNIT_CALL;
+    operations[2].kind = |body|::DIRECT_CALL;
+    operations[2].call_kind = |body|::CALL_UNIT;
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 1, 0) in |conditions|::Term::Invalid);
 }
 
@@ -1853,13 +1879,14 @@ public machine test_field_join_skips_only_a_proved_dead_call()
         constant: 1,
         ..
     };
-    let flag: |body|::ScalarType = |body|::boolean_type();
+    let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
     operations[1] = |body|::ScalarOperation {
         kind: |body|::BOOLEAN_CONSTANT,
         result: |body|::ScalarValue { id: 1, scalar_type: flag },
         ..
     };
-    operations[2].kind = |body|::UNIT_CALL;
+    operations[2].kind = |body|::DIRECT_CALL;
+    operations[2].call_kind = |body|::CALL_UNIT;
     |support|::require_true(|body|::unique_predecessor(@store.blocks, @store.rows[..], @caller, 3) == |body|::NO_BLOCK_SLOT);
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 0, 2) in |conditions|::Term::Invalid);
     store.blocks.intervals.rows[1] = |ranges|::ScalarInterval { valid: true, ty: flag, lo: 0, hi: 0, .. };
@@ -1894,7 +1921,8 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
         right: 2,
         ..
     };
-    operations[1].kind = |body|::UNIT_CALL;
+    operations[1].kind = |body|::DIRECT_CALL;
+    operations[1].call_kind = |body|::CALL_UNIT;
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 1, 0) in |conditions|::Term::Invalid);
     operations[1].callee = 2;
     |support|::require_unchanged_in_place(true, @store, @operations[..], 1, 2, 1, 0);
@@ -1902,7 +1930,8 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     |support|::require_unchanged_in_place(false, @store, @operations[..], 1, 2, 1, 0);
     operations[1].has_binding = false;
     operations[1].callee = 0;
-    operations[1].kind = |body|::SCALAR_CALL;
+    operations[1].kind = |body|::DIRECT_CALL;
+    operations[1].call_kind = |body|::CALL_SCALAR;
     operations[1].argument_count = 2;
     operations[1].external = |body|::ExternalCall::NumericFloat { sub_op: 19 };
     |support|::require_unchanged_in_place(true, @store, @operations[..], 1, 2, 1, 0);
@@ -1922,7 +1951,7 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
         ..
     };
     |support|::require_unchanged_in_place(true, @store, @operations[..], 1, 2, 1, 0);
-    operations[1].kind = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT;
+    operations[1].kind = |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
     |support|::require_unchanged_in_place(false, @store, @operations[..], 1, 2, 1, 0);
     operations[1].right = 2;
     |support|::require_unchanged_in_place(true, @store, @operations[..], 1, 2, 1, 0);
@@ -1932,7 +1961,7 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     ));
     operations[1].left = 1;
     |support|::require_unchanged_in_place(false, @store, @operations[..], 1, 2, 1, 0);
-    operations[1] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, .. };
+    operations[1] = |body|::ScalarOperation { kind: |body|::DIRECT_CALL, call_kind: |body|::CALL_UNIT, .. };
     operations[1].preserves_inputs = true;
     |support|::require_true(|conditions|::same(
         |support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 1, 0),
@@ -1944,7 +1973,8 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 1, 0) in |conditions|::Term::Invalid);
     |support|::require_unchanged_in_place(false, @store, @operations[..], 1, 2, 1, 0);
     operations[1].preserves_inputs = false;
-    operations[1].kind = |body|::SCALAR_CALL;
+    operations[1].kind = |body|::DIRECT_CALL;
+    operations[1].call_kind = |body|::CALL_SCALAR;
     operations[1].record_arguments = |inputs|::Span { count: 1, fields: 1, .. };
     store.blocks.records.count = 1;
     store.records[0] = |inputs|::Input {
@@ -1995,10 +2025,10 @@ public machine test_case_membership_and_boolean_field_reads_preserve_field_sourc
         right: 3,
         ..
     };
-    // Positive twin: read-only case membership and boolean field reads preserve the prior field source.
+    // Positive twin: read-only case membership and scalar/boolean field reads preserve the prior field source.
     operations[1].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
     operations[1].left = 1;
-    operations[2].kind = |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
+    operations[2].kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
     operations[2].left = 1;
     |support|::require_true(|conditions|::same(
         |support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 2, 0),

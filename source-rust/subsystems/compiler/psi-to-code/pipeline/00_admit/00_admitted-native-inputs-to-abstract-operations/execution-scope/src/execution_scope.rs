@@ -598,7 +598,6 @@ impl TargetReach {
                         | OperationKind::IeeeFloatCompare { .. }
                         | OperationKind::ScalarRepresentationView { .. }
                         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | OperationKind::BooleanStructuralField { .. }
                         | OperationKind::ScalarStructuralField { .. }
                         | OperationKind::BooleanNot { .. }
                         | OperationKind::BooleanEqual { .. }

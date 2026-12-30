@@ -548,11 +548,6 @@ pub enum OperationKind {
         right: ValueId,
         addend: ValueId,
     },
-    BooleanStructuralField {
-        source: PlaceId,
-        path: Vec<CanonicalStructuralPathSegment>,
-        field: StructuralFieldId,
-    },
     ScalarStructuralField {
         source: PlaceId,
         path: Vec<CanonicalStructuralPathSegment>,

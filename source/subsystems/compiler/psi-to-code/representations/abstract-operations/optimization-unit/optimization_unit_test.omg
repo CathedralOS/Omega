@@ -763,6 +763,24 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     let unsigned_64: |proposition_identity|::WireIntType = |test_support|::fixed_int_type(false, 64u16);
     let signed_64: |proposition_identity|::WireIntType = |test_support|::fixed_int_type(true, 64u16);
     let scalar_u64: |proposition_identity|::WireScalarType = |test_support|::scalar_int_type(unsigned_64);
+    let boolean: |proposition_identity|::WireScalarType = |proposition_identity|::WireScalarType {
+        kind: |proposition_identity|::SCALAR_BOOL,
+        int_type: |proposition_identity|::WireIntType {
+            carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+            is_signed: false,
+            bits: 8u16
+        },
+        float_fmt: 0u8,
+        callable_contract: 0u64
+    };
+    |digest_encoder|::dde_init(@mutable buffers.enc, @domain[..]);
+    |test_support|::require_true(|proposition_identity|::encode_scalar_type(@mutable buffers.enc, boolean));
+    let boolean_digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    |digest_encoder|::dde_init(@mutable buffers.enc, @domain[..]);
+    let boolean_bytes: [u8; 3] = [5u8, 8u8, 0u8];
+    |digest_encoder|::dde_raw(@mutable buffers.enc, @boolean_bytes[..]);
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(boolean_digest, |digest_encoder|::dde_finish(@buffers.enc)));
+
     let clause_decl: |proposition_identity|::WireClauseDecl = |proposition_identity|::WireClauseDecl {
         kind: |proposition_identity|::CLAUSE_DECL_SOURCE_NONE,
         member_0: 1u32,

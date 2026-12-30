@@ -115,8 +115,8 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     |test_storage|::require_test_scratch(@buffers.scratch);
     |fixture|::unit_program(buffers);
     let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
-    let text: @[u8] = "Entry::zuluEntry::alphau8bool";
-    let parameters: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { start: 25, len: 4 }];
+    let text: @[u8] = "Entry::zuluEntry::alphau8bool8";
+    let parameters: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { start: 25, len: 5 }];
     mutable parameter_ids: [u32; 1];
     mutable methods: [|services|::Method; 2];
     methods[0] = |services|::Method {
@@ -202,11 +202,11 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     mutable decl_indices: [u32; 8];
     mutable encoded: [u8; 2048];
     |services|::reset(@mutable declaration);
-    check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
+    check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool8"));
     check(|services|::begin_method(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], "Entry", "zulu", |services|::Method { .. }, "u8"));
     check(|services|::begin_method(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], "Entry", "alpha", |services|::Method { .. }, ""));
     check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], ""));
-    check(|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
+    check(|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool8"));
     check(!|services|::publish_fused(
         @mutable buffers.input,
         @mutable surf_scratch,

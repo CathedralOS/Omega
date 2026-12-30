@@ -1134,7 +1134,6 @@ mod tests {
                 scalar_parameters: vec![ScalarType::Integer(i32_type)],
                 structural_parameters: Vec::new(),
                 result: BoundaryMachineResult::Scalar(ScalarType::Integer(i64_type).into()),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 normal_qualifications: Vec::new(),
             },

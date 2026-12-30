@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {compiler_facade}/publication/installed_publication.omg as publication_api;
 // Compile real source text through published Psi to executable images.
@@ -985,6 +986,9 @@ machine publish_without_entry_contract(
 ) -> |application|::SharedPsi
     crashes? Trap
 {
+    mutable verification_ids: [|prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -995,7 +999,14 @@ machine publish_without_entry_contract(
     require_ok(published.ok);
     let bytes: @[u8] = checked_prefix(output, published.written);
     let ws_st: @mutable [|application|::WorkspaceStorage] = |vm_pages|::as_mut_slice::<|application|::WorkspaceStorage>(@mutable workspace.storage);
-    let expected: [u8; 32] = match |verify|::inspect_artifact_manifest(bytes, |closed|::default_load_limits(), @mutable ws_st[0].verification) {
+    let expected: [u8; 32] = match |verify|::inspect_artifact_manifest_with_slots(
+            bytes,
+            |closed|::default_load_limits(),
+            @mutable verification_ids[..],
+            @mutable verification_scratch[..],
+            @mutable verification_goals[..],
+            @mutable ws_st[0].verification
+        ) {
         |verify|::ManifestInspection::Inspected { value } -> value.identity,
         |verify|::ManifestInspection::Failed { reason as _ } -> {
             crash Trap;
@@ -1084,6 +1095,9 @@ public machine test_local_case_requires_named_host_policy(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    mutable verification_ids: [|prefix|::IdentitySlot; 1024];
+    mutable verification_scratch: [u8; 4096];
+    mutable verification_goals: [|evidence|::GoalLink; 64];
     let entry: u64 = prepare_saved_targets(front_workspace, projection_buf, buffers, local_case_source());
     require_ok(run_add_installed_calling(@mutable buffers.application_workspace.publication.publication));
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(front_workspace, projection_buf, buffers, entry);
@@ -1096,10 +1110,24 @@ public machine test_local_case_requires_named_host_policy(
             let bytes: @[u8] = @buffers.artifact_buf[..length];
             let ws_st: @mutable [|application|::WorkspaceStorage] = |vm_pages|::as_mut_slice::<|application|::WorkspaceStorage>(@mutable buffers.application_workspace.storage);
             let generic: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-            require_ok(|verify|::verify_psiart_v4_module(bytes, @generic, @mutable ws_st[0].verification) in |refusals|::ArtifactVerifyOutcome::Refused);
+            require_ok(|verify|::verify_psiart_v4_module_with_slots(
+                bytes,
+                @generic,
+                @mutable verification_ids[..],
+                @mutable verification_scratch[..],
+                @mutable verification_goals[..],
+                @mutable ws_st[0].verification
+            ) in |refusals|::ArtifactVerifyOutcome::Refused);
             mutable contained: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
             contained.entry = |verify|::target_entry("linux_x86_64");
-            require_ok(|verify|::verify_psiart_v4_module(bytes, @contained, @mutable ws_st[0].verification) in |refusals|::ArtifactVerifyOutcome::Refused);
+            require_ok(|verify|::verify_psiart_v4_module_with_slots(
+                bytes,
+                @contained,
+                @mutable verification_ids[..],
+                @mutable verification_scratch[..],
+                @mutable verification_goals[..],
+                @mutable ws_st[0].verification
+            ) in |refusals|::ArtifactVerifyOutcome::Refused);
         }
     };
 }

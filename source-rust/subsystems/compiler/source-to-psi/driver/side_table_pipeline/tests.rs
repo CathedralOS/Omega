@@ -204,7 +204,7 @@ fn assert_artifact_returns_true(artifact: &CanonicalTerminalArtifact) {
                 terminal_interpreter::TerminalExecutionResult::Scalar(
                     terminal_interpreter::TerminalScalarValue::BooleanBits(
                         true,
-                        semantic_vocabulary::BooleanWidth::BYTE
+                        semantic_vocabulary::BooleanWidth::BYTE,
                     )
                 )
             )

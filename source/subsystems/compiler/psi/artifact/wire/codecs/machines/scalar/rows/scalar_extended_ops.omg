@@ -36,7 +36,7 @@ public machine valid_register_access_types(
     left: |scalar|::ScalarType,
     right: |scalar|::ScalarType
 ) -> bool8 {
-    let requires_service: bool8 = operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE;
+    let requires_service: bool8 = operation.has_service;
     let outcome: bool8 = match {
         operation.obligation != 0 || operation.store_obligation != 0 || operation.constant > 0xffffu64 -> false,
         requires_service && operation.constant_high == 0 -> false,
@@ -151,12 +151,12 @@ public machine read_register_access(
     unit: bool8,
     storage: bool8
 ) -> bool8 {
-    let requires_service: bool8 = operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE;
-    let decoded: |register_ops|::DecodedRegisterAccess = |register_ops|::decode_register_access(bytes, cursor_position.offset, requires_service);
+    let decoded: |register_ops|::DecodedRegisterAccess = |register_ops|::decode_register_access(bytes, cursor_position.offset);
     let outcome: bool8 = match {
-        storage || decoded.code != |register_ops|::OK -> false,
+        storage || operation.kind != |register_ops|::OP_REGISTER_ACCESS_SERVICE || decoded.code != |register_ops|::OK -> false,
         _ -> {
             let row: |register_ops|::RegisterAccessRow = decoded.row;
+            operation.has_service = row.has_service;
             let result_bits: u16 = register_result_bits(row.catalog_tag);
             let shape_ok: bool8 = match result_bits == 0u16 {
                 true -> unit,
@@ -298,11 +298,6 @@ public machine read_atomic_access(
     unit: bool8,
     storage: bool8
 ) -> bool8 {
-    let restricted: bool8 = operation.kind == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED;
-    let resident_obl: |cursor|::ReadU64Result = match restricted {
-        true -> |cursor|::cursor_u64(bytes, cursor_position),
-        false -> |cursor|::ReadU64Result { ok: true, value: 0u64 }
-    };
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let place_id: u64 = |local_records|::local_id(locals, place.value);
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
@@ -312,8 +307,15 @@ public machine read_atomic_access(
         true -> |atomic_ops|::decode_atomic_event(bytes, reader.offset),
         false -> |atomic_ops|::DecodeAtomicEvent { code: |atomic_ops|::ERR_INVALID_TAG, .. }
     };
+    mutable tail: |cursor|::Cursor = |cursor|::Cursor { offset: event_res.offset, .. };
+    let present: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, @mutable tail);
+    let restricted: bool8 = present.value == 1u8;
+    let resident_obl: |cursor|::ReadU64Result = match restricted {
+        true -> |cursor|::cursor_u64(bytes, @mutable tail),
+        false -> |cursor|::ReadU64Result { ok: true, value: 0u64 }
+    };
     let outcome: bool8 = match {
-        !resident_obl.ok || (restricted && resident_obl.value == 0u64) -> false,
+        !present.ok || present.value > 1u8 || !resident_obl.ok || (restricted && resident_obl.value == 0u64) -> false,
         !place.ok || place_id == 0u64 || place_id > locals.slots.length || !locals.slots[place_id - 1u64].live -> false,
         path_status != |err|::CODEC_OK || event_res.code != |atomic_ops|::OK -> false,
         _ -> {
@@ -332,7 +334,7 @@ public machine read_atomic_access(
             mutable rt: |scalar|::RuntimeIndex;
             let path_obls_ok: bool8 = accumulate_path_runtime_obligations(@path, @mutable rt, 0u64);
             let obl_distinct: bool8 = !restricted || (resident_obl.value != rt.obligation && resident_obl.value != rt.outer_obligation);
-            cursor_position.offset = event_res.offset;
+            cursor_position.offset = tail.offset;
             operation.obligation = resident_obl.value;
             operation.left = place_id;
             operation.right = ev.value_a;
@@ -466,8 +468,10 @@ public machine read_borrow_at(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult
 ) -> bool8 {
-    let is_slice: bool8 = operation.kind == |scalar|::OP_BORROW_AT_BOUNDED_SLICE;
     let address: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+    let present: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let is_slice: bool8 = present.value == 1u8;
+    operation.has_element_count = is_slice;
     let element_count: |cursor|::ReadU64Result = match is_slice {
         true -> |cursor|::cursor_u64(bytes, cursor_position),
         false -> |cursor|::ReadU64Result { ok: true, value: 0u64 }
@@ -481,7 +485,8 @@ public machine read_borrow_at(
         true -> home.byte_view,
         false -> !home.byte_view && home.referent != 0u64
     };
-    address.ok && address.value != 0u64 && element_count.ok && (!is_slice || element_count.value != 0u64) && result_shape_ok
+    address.ok && address.value != 0u64 && present.ok && present.value <= 1u8 && element_count.ok && (!is_slice || element_count.value != 0u64)
+        && result_shape_ok
 }
 
 public machine read_move_structural_field(

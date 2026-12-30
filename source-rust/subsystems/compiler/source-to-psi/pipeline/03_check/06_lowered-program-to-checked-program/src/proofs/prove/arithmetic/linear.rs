@@ -943,10 +943,7 @@ fn proposition_unaffected_by_value_equalities(
     match proposition {
         Proposition::LessOrEqual(..) | Proposition::LessThan(..) => {}
         Proposition::Equal(left, right) => {
-            if left.scalar_type()
-                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                || left > right
-            {
+            if matches!(left.scalar_type(), ScalarType::BooleanBits(_)) || left > right {
                 return false;
             }
         }

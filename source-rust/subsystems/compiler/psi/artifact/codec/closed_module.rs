@@ -171,7 +171,7 @@ impl PartialEq for DeferredEvidence {
 impl Eq for DeferredEvidence {}
 
 /// Lightweight module header facts retained when a portable
-/// `ClosedTerminalModule` streams into compact Format 330 wire bytes so Stage
+/// `ClosedTerminalModule` streams into compact Format 332 wire bytes so Stage
 /// 07 entry custody and metadata validation never rehydrate `TerminalModule`.
 #[derive(Debug)]
 pub struct CompactPublicationFacts {
@@ -300,7 +300,7 @@ impl ClosedTerminalModule {
     }
 
     /// Constructs a portable `ClosedTerminalModule` directly from streamed
-    /// Format 330 wire bytes, closed type catalog, synchronization summary, and
+    /// Format 332 wire bytes, closed type catalog, synchronization summary, and
     /// compact machine declarations without retaining an unpacked `TerminalModule`.
     pub(crate) fn from_streamed_wire(
         bytes: Vec<u8>,
@@ -361,7 +361,7 @@ impl ClosedTerminalModule {
     }
 
     /// Portable publication consumes `module` immediately, streaming its
-    /// machines wave-by-wave into canonical Format 330 wire bytes and releasing
+    /// machines wave-by-wave into canonical Format 332 wire bytes and releasing
     /// unpacked `TerminalModule` bodies so published artifacts retain only the
     /// compact wire image (`~8.8 MiB` on `tools/xtask`) plus small headers.
     pub fn for_publication(module: TerminalModule) -> Result<Self, CodecError> {
@@ -378,7 +378,7 @@ impl ClosedTerminalModule {
         ))
     }
 
-    /// Completes portable publication from pre-encoded Format 330 wire bytes
+    /// Completes portable publication from pre-encoded Format 332 wire bytes
     /// without re-encoding. An immediate deployment needs the checked rows for
     /// native bindings. Keep those rows until the image archive compacts them.
     pub fn for_pre_encoded_publication(
@@ -642,7 +642,7 @@ impl ClosedTerminalModule {
             .and_then(Arc::into_inner)
     }
 
-    /// Compact this closed module to its canonical Format 330 wire bytes,
+    /// Compact this closed module to its canonical Format 332 wire bytes,
     /// releasing the unpacked in-memory `TerminalModule` while keeping lazy
     /// rehydration and symbol-map declaration coordinates available.
     pub fn compact_to_wire(&self) -> Result<Self, CodecError> {
@@ -842,7 +842,6 @@ mod tests {
                 proof_result: TerminalMachineResult::Unit,
                 entry_claim_paths: Vec::new(),
                 result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
                 proof: MachineContract::empty(ContractId::new(1).unwrap()),
                 evidence_contract: Vec::new(),
                 envelope: TerminalCallableEnvelope {

@@ -316,15 +316,18 @@ public machine test_float_simd_bit_and_cpu_ops()
     push_u64_le(@mutable b, @mutable buf[..], 7u64);
     check_ext_op_rejected(99u8, @buf[0u64..b.length]);
 
-    // 101, 102: ScalarRepresentationView
+    // 101: ScalarRepresentationView (102 retired)
     b = WireBuilder { length: 0u64 };
     push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    push_u8(@mutable b, @mutable buf[..], 0u8);
     check_ext_op_exact(101u8, @buf[0u64..b.length], "ScalarRepresentationView { operand: ValueId(9), landing_obligation: None }");
 
     b = WireBuilder { length: 0u64 };
     push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
     push_u64_le(@mutable b, @mutable buf[..], 12u64);
-    check_ext_op_exact(102u8, @buf[0u64..b.length], "ScalarRepresentationView { operand: ValueId(9), landing_obligation: Some(ObligationId(12)) }");
+    check_ext_op_exact(101u8, @buf[0u64..b.length], "ScalarRepresentationView { operand: ValueId(9), landing_obligation: Some(ObligationId(12)) }");
+    check_ext_op_rejected(102u8, @buf[0u64..b.length]);
 
     // 155: IntegerBitOp
     b = WireBuilder { length: 0u64 };
@@ -369,15 +372,18 @@ public machine test_float_simd_bit_and_cpu_ops()
     push_whole_arg(@mutable b, @mutable buf[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
     check_ext_op_rejected(142u8, @buf[0u64..b.length]);
 
-    // 145, 158: BorrowAt
+    // 145: BorrowAt (158 retired)
     b = WireBuilder { length: 0u64 };
     push_u64_le(@mutable b, @mutable buf[..], 42u64);
+    push_u8(@mutable b, @mutable buf[..], 0u8);
     check_ext_op_exact(145u8, @buf[0u64..b.length], "BorrowAt { address: ValueId(42), element_count: None }");
 
     b = WireBuilder { length: 0u64 };
     push_u64_le(@mutable b, @mutable buf[..], 42u64);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
     push_u64_le(@mutable b, @mutable buf[..], 8u64);
-    check_ext_op_exact(158u8, @buf[0u64..b.length], "BorrowAt { address: ValueId(42), element_count: Some(ValueId(8)) }");
+    check_ext_op_exact(145u8, @buf[0u64..b.length], "BorrowAt { address: ValueId(42), element_count: Some(ValueId(8)) }");
+    check_ext_op_rejected(158u8, @buf[0u64..b.length]);
 
     // 122, 123, 140, 141, 146, 150, 138, 37, 132
     b = WireBuilder { length: 0u64 };
@@ -407,13 +413,15 @@ public machine test_atomics_registers_descriptors_and_calls()
     mutable buf: [u8; 512];
     mutable b: WireBuilder;
 
-    // 93: AtomicAccess Load
+    // 93: AtomicAccess Load (131 retired)
     b = WireBuilder { length: 0u64 };
     push_u64_le(@mutable b, @mutable buf[..], 1u64);
     push_empty_list(@mutable b, @mutable buf[..]);
     push_u8(@mutable b, @mutable buf[..], |atomic_wire|::TAG_EVENT_LOAD);
     push_u8(@mutable b, @mutable buf[..], |atomic_wire|::TAG_ORD_RECEIVE);
+    push_u8(@mutable b, @mutable buf[..], 0u8);
     check_ext_op_exact(93u8, @buf[0u64..b.length], "AtomicAccess { place: PlaceId(1), path: [], event: Load { ordering: Receive }, resident_obligation: None }");
+    check_ext_op_rejected(131u8, @buf[0u64..b.length]);
 
     // 119: AtomicFence
     b = WireBuilder { length: 0u64 };
@@ -422,31 +430,37 @@ public machine test_atomics_registers_descriptors_and_calls()
 
     // 121: RegisterAccess with service (PortRead 0x200)
     b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 1u8);
     push_u64_le(@mutable b, @mutable buf[..], 4u64);
     push_u16_le(@mutable b, @mutable buf[..], 0x200u16);
     push_u64_le(@mutable b, @mutable buf[..], 9u64);
     check_ext_op_exact(121u8, @buf[0u64..b.length], "RegisterAccess { service: Some(ServiceId(4)), event: PortRead { port: ValueId(9) } }");
 
-    // 126: RegisterAccess without service (CpuPause 0x506, PrefetchRead 0x508)
+    // 121: RegisterAccess without service (CpuPause 0x506, PrefetchRead 0x508; 126 retired)
     b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 0u8);
     push_u16_le(@mutable b, @mutable buf[..], 0x506u16);
-    check_ext_op_exact(126u8, @buf[0u64..b.length], "RegisterAccess { service: None, event: CpuPause }");
+    check_ext_op_exact(121u8, @buf[0u64..b.length], "RegisterAccess { service: None, event: CpuPause }");
+    check_ext_op_rejected(126u8, @buf[0u64..b.length]);
 
     b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 0u8);
     push_u16_le(@mutable b, @mutable buf[..], 0x508u16);
     push_u64_le(@mutable b, @mutable buf[..], 6u64);
-    check_ext_op_exact(126u8, @buf[0u64..b.length], "RegisterAccess { service: None, event: PrefetchRead { source: PlaceId(6), streaming: true } }");
+    check_ext_op_exact(121u8, @buf[0u64..b.length], "RegisterAccess { service: None, event: PrefetchRead { source: PlaceId(6), streaming: true } }");
 
-    // Negative: service authority mismatch on 121 (0x506) and 126 (0x200)
+    // Negative: service authority mismatch on 121 (Some + 0x506, None + 0x200)
     b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 1u8);
     push_u64_le(@mutable b, @mutable buf[..], 4u64);
     push_u16_le(@mutable b, @mutable buf[..], 0x506u16);
     check_ext_op_rejected(121u8, @buf[0u64..b.length]);
 
     b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 0u8);
     push_u16_le(@mutable b, @mutable buf[..], 0x200u16);
     push_u64_le(@mutable b, @mutable buf[..], 9u64);
-    check_ext_op_rejected(126u8, @buf[0u64..b.length]);
+    check_ext_op_rejected(121u8, @buf[0u64..b.length]);
 
     // 133, 135, 137, 154: GDT, ReadTaskRegister, ReadSegmentSelector, FxState
     b = WireBuilder { length: 0u64 };
@@ -500,19 +514,24 @@ public machine test_atomics_registers_descriptors_and_calls()
         "CallMachine { callee: ValueId(10), contract: CallableContractId(20), arguments: [ValueId(1)], erased_arguments: [Boolean(true)], erased_proof_arguments: [Formal { position: 2 }], structural_arguments: [], claim_transfers: [], requirement_obligations: [], crash_continuations: [CrashRouteBucket { cause: Trap, guards: [Proposition(Truth)] }] }"
     );
 
-    // 81: ElementViewRead canonical projected rejection when access != SharedBorrow
+    // ElementViewRead carries two independent counted paths.
     b = WireBuilder { length: 0u64 };
-    push_u64_le(@mutable b, @mutable buf[..], 0u64);
-    push_u32_le(@mutable b, @mutable buf[..], 1u32);
     push_u64_le(@mutable b, @mutable buf[..], 5u64);
-    push_u8(@mutable b, @mutable buf[..], |tags|::ACCESS_OWNED);
-    push_u32_le(@mutable b, @mutable buf[..], 1u32);
-    push_u8(@mutable b, @mutable buf[..], 1u8);
-    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    push_u8(@mutable b, @mutable buf[..], |tags|::ACCESS_SHARED_BORROW);
+    push_empty_list(@mutable b, @mutable buf[..]);
     push_u64_le(@mutable b, @mutable buf[..], 1u64);
     push_u64_le(@mutable b, @mutable buf[..], 2u64);
     push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    check_ext_op_exact(
+        160u8,
+        @buf[0u64..b.length],
+        "ElementViewRead { source: StructuralArgument { place: PlaceId(5), path: [], access: SharedBorrow }, index: ValueId(1), length: ValueId(2), obligation: ObligationId(3), path: [] }"
+    );
+    buf[8] = |tags|::ACCESS_OWNED;
+    check_ext_op_rejected(160u8, @buf[0u64..b.length]);
     check_ext_op_rejected(81u8, @buf[0u64..b.length]);
+    check_ext_op_rejected(92u8, @buf[0u64..b.length]);
 
     // Retired (55, 61, 80, 82) and unknown (200) op tags fail closed
     b = WireBuilder { length: 0u64 };

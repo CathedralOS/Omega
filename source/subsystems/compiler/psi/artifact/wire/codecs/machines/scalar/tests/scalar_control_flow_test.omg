@@ -44,7 +44,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     satisfies ScalarControlFlowTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 939];
+    mutable encoded: [u8; 952];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -53,53 +53,53 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     |support|::write_chunk(
         @mutable encoded[..],
         59,
-        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        134,
+        135,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        234,
+        235,
         "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x5b\x07\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        334,
-        "\x05\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0b\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x0f\x05\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0"
+        335,
+        "\x05\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x0b\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x0f\x05\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        435,
+        438,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0d\x03\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x06\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        536,
-        "\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x02\0\0\x07\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0a\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0e\x04\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x07\0"
+        539,
+        "\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x02\0\0\x07\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x0a\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0e\x04\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x07\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        632,
-        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        639,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     // Crash edge 5, Trap, [value 5 == false, value 7 == true], no frontier or cleanup.
     |support|::write_chunk(
         @mutable encoded[..],
-        700,
-        "\x04\x05\0\0\0\0\0\0\0\x01\x02\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x05\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\0\x01\0\0\0\x04\x01\0\0\0\x01\x07\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\0\0\0\0\0"
+        709,
+        "\x04\x05\0\0\0\0\0\0\0\x01\x02\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x05\0\0\0\0\0\0\0\x05\x08\0\x01\0\0\0\x02\0\x01\0\0\0\x04\x01\0\0\0\x01\x07\0\0\0\0\0\0\0\x05\x08\0\x01\0\0\0\x02\x01\0\0\0\0\0"
     );
-    |support|::write_chunk(@mutable encoded[..], 769, "\x03\0\0\0\0\0\0\0\x01");
+    |support|::write_chunk(@mutable encoded[..], 782, "\x03\0\0\0\0\0\0\0\x01");
     |support|::write_chunk(
         @mutable encoded[..],
-        778,
+        791,
         "\x8f\x01\0\0\x90\x01\0\0\x8e\x01\0\0\0\0\0\0\x91\x01\0\0\x92\x01\0\0\xbe\xe3\x58\x4a\xa7\xa1\xc4\xc0\xc7\xab\x89\x32\xa8\x56\x60\x6f\x5e\0\x55\xff\x38\xf4\xc4\x57\x83\x4a\x04\x8f\xa9\xdf\x29\x4f\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        837,
+        850,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
 
@@ -122,58 +122,58 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         }
     );
     // The declared and published routes cover Trap only.
-    encoded[709] = 2;
+    encoded[718] = 2;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[709] = 1;
+    encoded[718] = 1;
     // Reject integer and missing SSA operands even with a Boolean wire tag.
-    encoded[724] = 3;
+    encoded[733] = 3;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[724] = 5;
-    encoded[749] = 99;
+    encoded[733] = 5;
+    encoded[760] = 99;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[749] = 7;
+    encoded[760] = 7;
     // Both assertions must follow from the independent branch decision.
-    encoded[738] = 1;
+    encoded[749] = 1;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[738] = 0;
-    encoded[763] = 0;
+    encoded[749] = 0;
+    encoded[776] = 0;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[763] = 1;
+    encoded[776] = 1;
     // Swapping the two valid edge targets invalidates the original guard.
-    encoded[397] = 3;
-    encoded[433] = 2;
+    encoded[400] = 3;
+    encoded[436] = 2;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[397] = 2;
-    encoded[433] = 3;
+    encoded[400] = 2;
+    encoded[436] = 3;
     // Malformed literal, unsupported proposition and nonempty frontier.
-    encoded[763] = 2;
+    encoded[776] = 2;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[763] = 1;
-    encoded[718] = 5;
+    encoded[776] = 1;
+    encoded[727] = 5;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[718] = 4;
-    encoded[764] = 1;
+    encoded[727] = 4;
+    encoded[777] = 1;
     |support|::require_true(!read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
-    encoded[764] = 0;
-    |support|::require_true(!read(@encoded[0..757], @mutable table, @mutable table_rows[..], true).ok);
+    encoded[777] = 0;
+    |support|::require_true(!read(@encoded[0..770], @mutable table, @mutable table_rows[..], true).ok);
     |support|::require_true(read(@encoded[..], @mutable table, @mutable table_rows[..], true).ok);
 
     // Reuse the Rust wire rows to branch on (v1 == v2) == false.
     // The second guard then tests that branch result against false again.
-    mutable nested: [u8; 916];
-    |support|::write_chunk(@mutable nested[..], 0, @encoded[..234]);
-    |support|::write_chunk(@mutable nested[..], 234, @encoded[334..380]);
-    nested[234] = 3;
-    nested[245] = 3;
-    nested[263] = 1;
-    nested[271] = 2;
-    |support|::write_chunk(@mutable nested[..], 280, @encoded[532..563]);
-    nested[280] = 4;
-    nested[291] = 4;
-    |support|::write_chunk(@mutable nested[..], 311, @encoded[334..]);
-    nested[339] = |body|::BOOLEAN_EQUAL;
+    mutable nested: [u8; 933];
+    |support|::write_chunk(@mutable nested[..], 0, @encoded[..235]);
+    |support|::write_chunk(@mutable nested[..], 235, @encoded[335..383]);
+    nested[235] = 3;
+    nested[246] = 3;
+    nested[266] = 1;
+    nested[274] = 2;
+    |support|::write_chunk(@mutable nested[..], 283, @encoded[535..568]);
+    nested[283] = 4;
+    nested[294] = 4;
+    |support|::write_chunk(@mutable nested[..], 316, @encoded[335..]);
+    nested[346] = |body|::BOOLEAN_EQUAL;
     |support|::require_true(read(@nested[..], @mutable table, @mutable table_rows[..], true).ok);
-    nested[740] = 0; // Invert only the second guard.
+    nested[757] = 0; // Invert only the second guard.
     |support|::require_true(!read(@nested[..], @mutable table, @mutable table_rows[..], true).ok);
 
     // Keep the Rust declaration and contract. Replace its four blocks
@@ -193,12 +193,12 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         table: @mutable |body|::ScalarBlocks,
         table_rows: @mutable [|body|::ScalarBlock]
     )
-        requires template.length == 939
+        requires template.length == 952
         crashes? Trap
     {
         mutable output: [u8; 1200];
-        |support|::write_chunk(@mutable output[..], 0, @template[..106]);
-        let flag: |body|::ScalarType = |body|::boolean_type();
+        |support|::write_chunk(@mutable output[..], 0, @template[..107]);
+        let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
         mutable ops: [|body|::ScalarOperation; 5];
         ops[0] = |support|::constant_operation(1, 1, flag, |body|::BOOLEAN_CONSTANT, 1);
         ops[1] = |support|::typed_operation(2, 2, flag, |body|::BOOLEAN_CONSTANT);
@@ -213,33 +213,33 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         let trap: |body|::ScalarBlock = |support|::crash_block(3, 0, 0, 5, 1);
         let finish: |body|::ScalarBlock = |support|::return_unit_block(4, 0, 0, 6);
         let guard: |body|::BooleanGuard = |body|::BooleanGuard { value: 1, expected: true };
-        let left_value: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], 106, first, no_guard);
+        let left_value: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], 107, first, no_guard);
         let buffer: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], left_value.next_pos, second, no_guard);
         let third: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], buffer.next_pos, trap, guard);
-        |support|::require_true(left_value.ok && buffer.ok && third.ok && third.next_pos >= 34 && third.next_pos <= output.length - 75);
+        |support|::require_true(left_value.ok && buffer.ok && third.ok && third.next_pos >= 36 && third.next_pos <= output.length - 81);
         // Append three Equal predicates before the empty frontier and cleanup.
         let start: u64 = third.next_pos - 5;
-        output[start - 29] = 4;
-        |support|::write_chunk(@mutable output[..], start, @template[714..739]);
-        |support|::write_chunk(@mutable output[..], start + 25, @template[714..739]);
-        |support|::write_chunk(@mutable output[..], start + 50, @template[739..764]);
+        output[start - 31] = 4;
+        |support|::write_chunk(@mutable output[..], start, @template[723..750]);
+        |support|::write_chunk(@mutable output[..], start + 27, @template[723..750]);
+        |support|::write_chunk(@mutable output[..], start + 54, @template[750..777]);
         output[start + 10] = 4;
-        output[start + 35] = 2;
-        output[start + 60] = 5;
-        let depth: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], start + 80, finish, no_guard);
-        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable output[..], depth.next_pos, @template[769..]);
+        output[start + 37] = 2;
+        output[start + 64] = 5;
+        let depth: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], start + 86, finish, no_guard);
+        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable output[..], depth.next_pos, @template[782..]);
         let end: u64 = suffix.next_pos;
         |support|::require_true(depth.ok && suffix.ok && end <= output.length);
         |support|::require_true(read(@output[..end], table, table_rows, true).ok && table_rows.length > 2 && table_rows[2].guards.count == 4);
         output[start - 1] = 0;
         |support|::require_true(!read(@output[..end], table, table_rows, true).ok);
         output[start - 1] = 1;
-        output[start + 49] = 1;
+        output[start + 53] = 1;
         |support|::require_true(!read(@output[..end], table, table_rows, true).ok);
-        output[start + 49] = 0;
-        output[start + 60] = 99;
+        output[start + 53] = 0;
+        output[start + 64] = 99;
         |support|::require_true(!read(@output[..end], table, table_rows, true).ok);
-        output[start + 60] = 5;
+        output[start + 64] = 5;
         |support|::require_true(read(@output[..end], table, table_rows, true).ok);
     }
 
@@ -251,12 +251,12 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         expected: bool8,
         reverse: bool8
     ) -> bool8
-        requires template.length == 939
+        requires template.length == 952
         crashes? Trap
     {
-        mutable output: [u8; 939];
-        |support|::write_chunk(@mutable output[..], 0, @template[..106]);
-        let flag: |body|::ScalarType = |body|::boolean_type();
+        mutable output: [u8; 952];
+        |support|::write_chunk(@mutable output[..], 0, @template[..107]);
+        let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
         mutable ops: [|body|::ScalarOperation; 2];
         ops[0] = |support|::constant_operation(1, 1, flag, |body|::BOOLEAN_CONSTANT, 1);
         ops[1] = |support|::typed_operation(2, 2, flag, |body|::BOOLEAN_CONSTANT);
@@ -300,12 +300,12 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         };
         let guard: |body|::BooleanGuard = |body|::BooleanGuard { value: 3, expected: expected };
         let finish: |body|::ScalarBlock = |support|::return_unit_block(4, 0, 0, 5);
-        let left: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], 106, first, no_guard);
+        let left: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], 107, first, no_guard);
         let buffer: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], left.next_pos, second, no_guard);
         let count: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], buffer.next_pos, trap, guard);
         let depth: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable output[..], count.next_pos, finish, no_guard);
         |support|::require_true(left.ok && buffer.ok && count.ok && depth.ok);
-        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable output[..], depth.next_pos, @template[769..]);
+        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable output[..], depth.next_pos, @template[782..]);
         let end: u64 = suffix.next_pos;
         |support|::require_true(suffix.ok && end <= output.length);
         let result: |body|::ScalarBodyResult = read(@output[..end], table, table_rows, true);
@@ -331,10 +331,8 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         mutable operations: [|body|::ScalarOperation; 7];
         mutable heads: [u64; 0];
         |body|::reset_blocks(table);
-        mutable upgraded: [u8; 1024];
-        let upgraded_length: u64 = |support|::insert_verbatim_flag(raw, 59u64, 0u8, @mutable upgraded[..]);
-        mutable outcome: |body|::ScalarBodyResult = |body|::read_for_target(
-            @upgraded[0u64..upgraded_length],
+        |body|::read_for_target(
+            raw,
             59,
             1,
             0,
@@ -354,14 +352,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
             @mutable table_rr_rows[..],
             @mutable heads[..],
             native_admission
-        );
-        match outcome.ok {
-            true -> {
-                outcome.next_offset = outcome.next_offset -| 1u64;
-            },
-            false -> {}
-        };
-        outcome
+        )
     }
 }
 
@@ -516,14 +507,14 @@ public machine test_dispatch_arrival()
     satisfies ScalarControlFlowTests::run
     crashes? Trap
 {
-    mutable proof: [u8; 65];
+    mutable proof: [u8; 67];
     |support|::write_chunk(
         @mutable proof[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x07\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x07\0\0\0\0\0\0\0\x05\x08\0\x01\0\0\0\x02\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     );
     mutable spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
-    let flag: |body|::ScalarType = |body|::boolean_type();
+    let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
     mutable store: |support|::ScalarBlockStore;
     store.blocks.count = 4;
     store.blocks.param_count = 1;
@@ -587,14 +578,14 @@ public machine test_dispatch_arrival()
         when_false: |body|::ScalarSuccessor { edge: 6, target: 1, argument_start: 1, argument_count: 1 }
     };
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @joined, @operations[..], @transfers[..]);
-    proof[57] = 3;
+    proof[59] = 3;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @joined, @operations[..], @transfers[..]);
-    proof[57] = 2;
+    proof[59] = 2;
     |support|::require_dispatch_arrival(true, @proof[..], @spans[..], 1, @store, @joined, @operations[..], @transfers[..]);
     proof[30] = 4;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @joined, @operations[..], @transfers[..]);
     proof[30] = 7;
-    proof[57] = 1;
+    proof[59] = 1;
     store.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 3 };
     store.rows[0].param_count = 0;
     store.rows[0].first_param = 0;
@@ -607,21 +598,21 @@ public machine test_dispatch_arrival()
     mixed.call_obligation_count = 1;
     mixed.crash_exit_count = 1;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @mixed, @operations[..], @arguments[..]);
-    proof[57] = 2;
+    proof[59] = 2;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @mixed, @operations[..], @arguments[..]);
-    proof[57] = 3;
+    proof[59] = 3;
     |support|::require_dispatch_arrival(true, @proof[..], @spans[..], 1, @store, @mixed, @operations[..], @arguments[..]);
     // A separately established reference adds one loan before the
     // arrival. Reusing the arrival ID for that loan is invalid.
     mixed.reference_obligation_count = 1;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @mixed, @operations[..], @arguments[..]);
-    proof[57] = 4;
+    proof[59] = 4;
     |support|::require_dispatch_arrival(true, @proof[..], @spans[..], 1, @store, @mixed, @operations[..], @arguments[..]);
     mixed.reference_obligation_count = 0;
-    proof[57] = 3;
+    proof[59] = 3;
     mixed.last_call_obligation = 3;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @mixed, @operations[..], @arguments[..]);
-    proof[57] = 1;
+    proof[59] = 1;
     // A direct Boolean selector produces a second literal at dispatch.
     // Keep the branch and arrival distinct and vary just the copied value.
     mutable repeated: [|body|::ScalarOperation; 4];
@@ -678,19 +669,19 @@ public machine test_dispatch_arrival()
     proof[30] = 6;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
     proof[30] = 7;
-    proof[44] = 0;
+    proof[46] = 0;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
-    proof[44] = 1;
-    proof[45] = 2;
+    proof[46] = 1;
+    proof[47] = 2;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
-    proof[45] = 1;
-    proof[49] = 3;
+    proof[47] = 1;
+    proof[51] = 3;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
-    proof[49] = 4;
-    proof[57] = 2;
+    proof[51] = 4;
+    proof[59] = 2;
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
-    proof[57] = 1;
-    |support|::require_dispatch_arrival(false, @proof[..64], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
+    proof[59] = 1;
+    |support|::require_dispatch_arrival(false, @proof[..66], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
     |support|::require_dispatch_arrival(true, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
     spans[0] = |proof_crash|::InvariantSpan { .. };
     |support|::require_dispatch_arrival(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
@@ -703,7 +694,7 @@ public machine test_scalar_crash_checks_the_exit_before_using_false()
     satisfies ScalarControlFlowTests::run
     crashes? Trap
 {
-    mutable wire: [u8; 360];
+    mutable wire: [u8; 361];
     |support|::write_chunk(
         @mutable wire[..],
         0,
@@ -712,34 +703,34 @@ public machine test_scalar_crash_checks_the_exit_before_using_false()
     |support|::write_chunk(
         @mutable wire[..],
         59,
-        "\x23\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x23\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-    |support|::write_chunk(@mutable wire[..], 120, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\x23\0\0\0\0\0\0\0\x01");
+    |support|::write_chunk(@mutable wire[..], 121, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\x23\0\0\0\0\0\0\0\x01");
     |support|::write_chunk(
         @mutable wire[..],
-        221,
+        222,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\0\x01\0\x01\0\0\0\x01"
     );
     |support|::write_chunk(
         @mutable wire[..],
-        280,
+        281,
         "\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-    |support|::write_chunk(@mutable wire[..], 339, "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0");
+    |support|::write_chunk(@mutable wire[..], 340, "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0");
 
     mutable decl: [u8; 59];
     |support|::write_chunk(@mutable decl[..], 0, @wire[..59]);
-    |support|::write_chunk(@mutable wire[..], 162, @decl[..]);
+    |support|::write_chunk(@mutable wire[..], 163, @decl[..]);
     let checked: |body|::ScalarBodyResult = read(@wire[..]);
     |support|::require_true(checked.ok && checked.next_offset == wire.length && checked.declared_must_crash);
     |support|::require_true(checked.result.id == 1 && checked.result_bound.present && checked.result_bound.count == 1);
-    wire[343] = 2;
+    wire[344] = 2;
     |support|::require_true(!read(@wire[..]).ok);
-    wire[343] = 1;
-    wire[143] = 2;
+    wire[344] = 1;
+    wire[144] = 2;
     |support|::require_true(!read(@wire[..]).ok);
-    wire[143] = 1;
-    wire[279] = 0;
+    wire[144] = 1;
+    wire[280] = 0;
     |support|::require_true(!read(@wire[..]).ok);
 
     machine read(
@@ -988,7 +979,8 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     mutable r_slot1: u16 = 0u16;
     |support|::require_true(|crash_routes|::alloc_route(@mutable store.blocks.routes, @mutable route_rows[..], @mutable r_slot1, callee.routes));
     operations[1] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_count: 1,
         constant: 1,
         route_slot: r_slot1,
@@ -1129,12 +1121,17 @@ public machine test_guarded_call_needs_the_matching_branch()
     };
     operations[1] = |body|::ScalarOperation {
         kind: |body|::INTEGER_EQUAL,
-        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_storage_type(8) },
         left: 1,
         right: 2,
         ..
     };
-    operations[2] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, constant: 1, .. };
+    operations[2] = |body|::ScalarOperation {
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
+        constant: 1,
+        ..
+    };
     operations[2].result.scalar_type = |body|::unit_result_type();
     |support|::require_call_at(true, @bytes[..], @caller, @callee, @store, @parameters[..], @operations[..], @parameters[..0], @arguments[..], 2, false);
     operations[0].constant = 1;
@@ -1211,7 +1208,8 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     mutable r_slot0: u16 = 0u16;
     |support|::require_true(|crash_routes|::alloc_route(@mutable store.blocks.routes, @mutable route_rows[..], @mutable r_slot0, callee.routes));
     operations[0] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_count: 1,
         constant: 1,
         route_slot: r_slot0,
@@ -1322,7 +1320,7 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
     store.rows[3] = |support|::return_unit_block(4, 2, 0, 5);
     mutable operations: [|body|::ScalarOperation; 2];
     operations[0] = |support|::constant_operation(1, 10, scalar_type_2, |body|::INTEGER_CONSTANT, 4);
-    operations[1] = |support|::binary_operation(2, 11, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 10);
+    operations[1] = |support|::binary_operation(2, 11, |body|::boolean_storage_type(8), |body|::INTEGER_LESS_THAN, 1, 10);
     mutable arguments: [u64; 1] = [1];
     mutable checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         ok: true,
@@ -1345,7 +1343,7 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
     guarded[0] = operations[0];
     guarded[1] = operations[1];
     guarded[2] = |support|::constant_operation(3, 12, scalar_type_2, |body|::INTEGER_CONSTANT, 5);
-    guarded[3] = |support|::binary_operation(4, 13, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 12);
+    guarded[3] = |support|::binary_operation(4, 13, |body|::boolean_storage_type(8), |body|::INTEGER_LESS_THAN, 1, 12);
     let original: |body|::ScalarBlock = store.rows[1];
     store.rows[1].op_count = 2;
     store.rows[1].exit = |body|::ScalarExit::Conditional {
@@ -1642,11 +1640,11 @@ public machine test_record_field_arrival()
     satisfies ScalarControlFlowTests::run
     crashes? Trap
 {
-    mutable proof: [u8; 99];
+    mutable proof: [u8; 100];
     |support|::write_chunk(
         @mutable proof[..],
         4,
-        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     );
     let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
     let carrier: |body|::ScalarType = |body|::signed_type(32);
@@ -1687,7 +1685,7 @@ public machine test_record_field_arrival()
     mutable operations: [|body|::ScalarOperation; 4];
     operations[0] = |support|::field_read_operation(1, 1, carrier, |structural|::OP_SCALAR_STRUCTURAL_FIELD, 1, 1);
     operations[1] = |support|::constant_operation(2, 2, carrier, |body|::INTEGER_CONSTANT, 2);
-    operations[2] = |support|::binary_operation(3, 3, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 2);
+    operations[2] = |support|::binary_operation(3, 3, |body|::boolean_storage_type(8), |body|::INTEGER_LESS_THAN, 1, 2);
     operations[3] = |support|::constant_operation(4, 4, carrier, |body|::INTEGER_CONSTANT, 1);
     let empty_parameters: [|body|::ScalarValue; 0] = [];
     let arguments: [u64; 0] = [];
@@ -1701,11 +1699,11 @@ public machine test_record_field_arrival()
     |support|::require_dispatch_arrival_with_records(true, @proof[..], @spans[..], 1, @store, @locals, @checked, @operations[..], @arguments[..]);
     // Both sides are unknown at entry. The selected arm establishes
     // field 2 < value 2, then passes the record and scalar separately.
-    mutable related: [u8; 91];
+    mutable related: [u8; 92];
     |support|::write_chunk(
         @mutable related[..],
         4,
-        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     );
     let relational_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: related.length }];
     let base_row_0: |body|::ScalarBlock = store.rows[0];
@@ -1743,7 +1741,7 @@ public machine test_record_field_arrival()
     store.rows[3] = base_row_3;
     store.rows[4] = |body|::ScalarBlock { .. };
     mutable routed_ops: [|body|::ScalarOperation; 4] = operations;
-    routed_ops[3] = |support|::binary_operation(4, 4, |body|::boolean_type(), |body|::INTEGER_EQUAL, 2, 2);
+    routed_ops[3] = |support|::binary_operation(4, 4, |body|::boolean_storage_type(8), |body|::INTEGER_EQUAL, 2, 2);
     store.rows[0].op_count = 4;
     store.rows[0].exit = |body|::ScalarExit::Conditional {
         condition: 4,
@@ -1758,19 +1756,19 @@ public machine test_record_field_arrival()
         when_true: |body|::ScalarSuccessor { edge: 3, target: 3, .. },
         when_false: |body|::ScalarSuccessor { edge: 6, target: 4, .. }
     };
-    store.parameters[0] = |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() };
+    store.parameters[0] = |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_storage_type(8) };
     mutable values: [u64; 2] = [3, 4];
     mutable route_body: |body|::ScalarBodyResult = checked;
     route_body.argument_end = 2;
     // The two Boolean transfers consume obligations before edge 3.
-    proof[91] = 3;
+    proof[92] = 3;
     store.blocks.param_count = 1;
     |support|::require_dispatch_arrival_with_records(true, @proof[..], @spans[..], 1, @store, @locals, @route_body, @routed_ops[..], @values[..]);
     // Passing the branch condition on both arms loses the field bound.
     values[0] = 4;
     |support|::require_dispatch_arrival_with_records(false, @proof[..], @spans[..], 1, @store, @locals, @route_body, @routed_ops[..], @values[..]);
     store.blocks.param_count = 0;
-    proof[91] = 1;
+    proof[92] = 1;
     // A sibling field can change along one path from a common guard.
     // A write to the observed field on that path loses the guard.
     mutable joined_body: |body|::ScalarBodyResult = checked;
@@ -1815,11 +1813,11 @@ public machine test_record_field_arrival()
     store.records[0].place = 1;
     // A second edge returns the same record to the header. It may
     // rely on the receiver's invariant only until that field is written.
-    mutable loop_proof: [u8; 115];
+    mutable loop_proof: [u8; 116];
     |support|::write_chunk(@mutable loop_proof[..], 0, @proof[..]);
-    loop_proof[79] = 2;
-    loop_proof[99] = 4;
-    loop_proof[107] = 2;
+    loop_proof[80] = 2;
+    loop_proof[100] = 4;
+    loop_proof[108] = 2;
     let loop_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: loop_proof.length }];
     mutable loop_body: |body|::ScalarBodyResult = checked;
     loop_body.cyclic = true;
@@ -1870,31 +1868,31 @@ public machine test_record_field_arrival()
     };
     operations[2].kind = |body|::INTEGER_EQUAL;
     operations[1].constant = 2147483647;
-    proof[63] = 255;
     proof[64] = 255;
     proof[65] = 255;
-    proof[66] = 127;
+    proof[66] = 255;
+    proof[67] = 127;
     |support|::require_dispatch_arrival_with_records(true, @proof[..], @spans[..], 1, @store, @locals, @checked, @operations[..], @arguments[..]);
     operations[1].constant = 2147483646;
     |support|::require_dispatch_arrival_with_records(false, @proof[..], @spans[..], 1, @store, @locals, @checked, @operations[..], @arguments[..]);
     store.rows[0].exit = first_exit;
     operations[2].kind = |body|::INTEGER_LESS_THAN;
     operations[1].constant = 2;
-    proof[63] = 2;
-    proof[64] = 0;
+    proof[64] = 2;
     proof[65] = 0;
     proof[66] = 0;
+    proof[67] = 0;
     operations[0].constant = 0;
     |support|::require_dispatch_arrival_with_records(false, @proof[..], @spans[..], 1, @store, @locals, @checked, @operations[..], @arguments[..]);
     // The comparison now tests a different field. A constraint on
     // parameter 1 can still reach forwarded place 2. Its bytes live in
     // the module outside the span containing the arrival predicate.
-    mutable semantic: [u8; 162];
+    mutable semantic: [u8; 164];
     |support|::write_chunk(@mutable semantic[..], 0, @proof[..]);
-    semantic[99] = 1;
-    |support|::write_chunk(@mutable semantic[..], 103, @proof[20..79]);
-    semantic[113] = 1;
-    store.records[0].requirements = |inputs|::RequirementSpan { start: 99, end: semantic.length };
+    semantic[100] = 1;
+    |support|::write_chunk(@mutable semantic[..], 104, @proof[20..80]);
+    semantic[115] = 1;
+    store.records[0].requirements = |inputs|::RequirementSpan { start: 100, end: semantic.length };
     store.records[0].access = |tags|::ACCESS_MUTABLE_BORROW;
     mutable declared: |body|::ScalarBodyResult = checked;
     declared.layout.parameters.span.count = 1;
@@ -1902,7 +1900,7 @@ public machine test_record_field_arrival()
     declared.layout.field_keys[0] = |homes|::direct_field(1);
     declared.layout.field_keys[1] = |homes|::direct_field(2);
     |support|::require_dispatch_arrival_with_records(true, @semantic[..], @spans[..], 1, @store, @locals, @declared, @operations[..], @arguments[..]);
-    semantic[113] = 2;
+    semantic[115] = 2;
     |support|::require_dispatch_arrival_with_records(false, @semantic[..], @spans[..], 1, @store, @locals, @declared, @operations[..], @arguments[..]);
     store.records[0].requirements = |inputs|::RequirementSpan { .. };
     store.records[0].access = 0;
@@ -1936,9 +1934,9 @@ public machine test_record_field_arrival()
     declared.operation_count = 5;
     store.rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 5, target: 3,.. } };
     store.rows[3].transfers.taken = store.rows[1].transfers.taken;
-    semantic[113] = 1;
-    semantic[146] = 3;
-    store.records[0].requirements = |inputs|::RequirementSpan { start: 99, end: semantic.length };
+    semantic[115] = 1;
+    semantic[148] = 3;
+    store.records[0].requirements = |inputs|::RequirementSpan { start: 100, end: semantic.length };
     store.records[0].access = |tags|::ACCESS_MUTABLE_BORROW;
     let joined: |ranges|::ScalarInterval = |support|::result_interval(
         @semantic[..],
@@ -1980,7 +1978,7 @@ public machine test_record_field_arrival()
     |support|::require_true(after_unknown.valid && after_unknown.hi > 2);
     // A receiving declaration still constrains the field even when
     // neither predecessor supplied an independent upper bound.
-    store.records[1].requirements = |inputs|::RequirementSpan { start: 99, end: semantic.length };
+    store.records[1].requirements = |inputs|::RequirementSpan { start: 100, end: semantic.length };
     declared.layout.first[1] = 2;
     declared.layout.field_count = 4;
     declared.layout.field_keys[3] = |homes|::direct_field(2);
@@ -2092,7 +2090,8 @@ public machine test_record_field_arrival()
     store.rows[3].first_op = 5;
     let indexed: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 4,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 2,
         right: 2,
         runtime_index_slot: 1,
@@ -2326,17 +2325,17 @@ public machine test_shared_array_formula_requires_one_source()
     satisfies ScalarControlFlowTests::run
     crashes? Trap
 {
-    mutable entry: [u8; 132];
+    mutable entry: [u8; 134];
     |support|::write_chunk(
         @mutable entry[..],
         1,
-        "\x01\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x76\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0"
+        "\x01\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x76\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0"
     );
-    mutable proof: [u8; 183];
+    mutable proof: [u8; 185];
     |support|::write_chunk(
         @mutable proof[..],
         4,
-        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x03\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x03\0\0\0\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x76\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0"
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\x06\x01\0\0\0\x23\x02\x03\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x02\x03\0\0\0\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x76\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0"
     );
     mutable locals: |homes|::Locals;
     locals.count = 3;
@@ -2387,10 +2386,10 @@ public machine test_shared_array_formula_requires_one_source()
     records[3].projection.position = 1;
     |support|::require_true(!admits(@proof[..], @clauses[..], @locals, @checked, @records[..]));
     records[3] = records[0];
-    proof[118] = 117;
+    proof[120] = 117;
     |support|::require_true(!admits(@proof[..], @clauses[..], @locals, @checked, @records[..]));
-    proof[118] = 118;
-    proof[134] = |proposition|::CONJUNCTION;
+    proof[120] = 118;
+    proof[136] = |proposition|::CONJUNCTION;
     |support|::require_true(!admits(@proof[..], @clauses[..], @locals, @checked, @records[..]));
 
     // Pass the same entry contract to another machine. Neither a
@@ -2423,7 +2422,8 @@ public machine test_shared_array_formula_requires_one_source()
         table.records.count = records.length;
         mutable operations: [|body|::ScalarOperation; 1];
         operations[0] = |body|::ScalarOperation {
-            kind: |body|::UNIT_CALL,
+            kind: |body|::DIRECT_CALL,
+            call_kind: |body|::CALL_UNIT,
             record_arguments: |inputs|::Span { first: first, count: 2, .. },
             requirements: |conditions|::Obligations { first: 1, count: 1 },
             ..
@@ -2544,7 +2544,8 @@ public machine test_fixed_array_call_uses_the_reaching_element()
         ..
     };
     operations[4] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_start: 2,
         record_arguments: |inputs|::Span { first: 1, count: 1, .. },
         requirements: |conditions|::Obligations { first: 1, count: 1 },
@@ -2658,7 +2659,7 @@ public machine test_literal_loop_arrivals()
     store.rows[4] = |support|::return_unit_block(5, 4, 0, 5);
     mutable operations: [|body|::ScalarOperation; 4];
     operations[0] = |support|::constant_operation(1, 4, carrier, |body|::INTEGER_CONSTANT, 12);
-    operations[1] = |support|::binary_operation(2, 5, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 2, 4);
+    operations[1] = |support|::binary_operation(2, 5, |body|::boolean_storage_type(8), |body|::INTEGER_LESS_THAN, 2, 4);
     operations[2] = |support|::constant_operation(3, 6, carrier, |body|::INTEGER_CONSTANT, 1);
     operations[3] = |support|::checked_binary_operation(4, 7, carrier, |structural|::OP_EXACT_INTEGER_ADD, 3, 6, 1);
     mutable arguments: [u64; 3] = [1, 2, 7];
@@ -3449,7 +3450,8 @@ public machine test_unconditional_arrival_has_an_exact_edge_and_obligation()
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @with_view, @view[..], @arguments[..]);
     store.runtime_indices[0].measurement = 0;
     store.runtime_indices[0].element_fields = 0;
-    view[0].kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    view[0].kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    view[0].projected = true;
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @with_view, @view[..], @arguments[..]);
     store.runtime_indices[0].value = 7;
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @with_view, @view[..], @arguments[..]);
@@ -3529,7 +3531,7 @@ public machine test_strict_index_arrival_requires_the_guarded_descriptor()
     checked.layout.parameters.span.count = 2;
     mutable operations: [|body|::ScalarOperation; 2];
     operations[0] = |support|::unary_operation(1, 3, carrier, |structural|::OP_ELEMENT_VIEW_LENGTH, 1);
-    operations[1] = |support|::binary_operation(2, 4, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 3);
+    operations[1] = |support|::binary_operation(2, 4, |body|::boolean_storage_type(8), |body|::INTEGER_LESS_THAN, 1, 3);
     store.parameters[0] = |body|::ScalarValue { id: 2, scalar_type: carrier };
     let arguments: [u64; 1] = [1];
     |support|::require_dispatch_arrival_with_records(true, @proof[..], @spans[..], 1, @store, @locals, @checked, @operations[..], @arguments[..]);
@@ -3600,7 +3602,7 @@ public machine test_nonempty_view_follows_only_the_transferred_whole_copy()
     mutable operations: [|body|::ScalarOperation; 4];
     operations[0] = |support|::field_read_operation(1, 1, carrier, |structural|::OP_SCALAR_STRUCTURAL_FIELD, 1, 1);
     operations[1] = |support|::constant_operation(2, 2, carrier, |body|::INTEGER_CONSTANT, 0);
-    operations[2] = |support|::binary_operation(3, 3, |body|::boolean_type(), |body|::INTEGER_EQUAL, 1, 2);
+    operations[2] = |support|::binary_operation(3, 3, |body|::boolean_storage_type(8), |body|::INTEGER_EQUAL, 1, 2);
     operations[3] = |support|::field_store_operation(4, |structural|::OP_STRUCTURAL_LEAF_COPY, 4, 2, 1);
     let arguments: [u64; 0] = [];
     let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
@@ -3744,7 +3746,7 @@ public machine test_joint_arrival_substitutes_each_destination_parameter()
     store.rows[2].first_op = 1;
     store.rows[3] = |support|::return_unit_block(4, 3, 0, 5);
     mutable steps: [|body|::ScalarOperation; 3];
-    steps[0] = |support|::binary_operation(1, 5, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 2);
+    steps[0] = |support|::binary_operation(1, 5, |body|::boolean_storage_type(8), |body|::INTEGER_LESS_THAN, 1, 2);
     steps[1] = |support|::constant_operation(2, 6, carrier, |body|::INTEGER_CONSTANT, 1);
     steps[2] = |support|::checked_binary_operation(3, 7, carrier, |structural|::OP_EXACT_INTEGER_ADD, 1, 6, 1);
     frame.has_safety_obligations = true;
@@ -3833,7 +3835,7 @@ public machine test_short_circuit_arrival_checks_the_rejected_argument()
     );
     let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
     let carrier: |body|::ScalarType = |body|::unsigned_type(64);
-    let flag: |body|::ScalarType = |body|::boolean_type();
+    let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
     mutable store: |support|::ScalarBlockStore;
     store.blocks.count = 4;
     store.blocks.param_count = 2;
@@ -4131,7 +4133,7 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     checked.layout.parameters.span = |inputs|::Span { first: 0, count: 1, .. };
     mutable operations: [|body|::ScalarOperation; 3];
     operations[0] = |support|::constant_operation(1, 1, carrier, |body|::INTEGER_CONSTANT, 0);
-    operations[1] = |support|::constant_operation(2, 10, |body|::boolean_type(), |body|::INTEGER_CONSTANT, 0);
+    operations[1] = |support|::constant_operation(2, 10, |body|::boolean_storage_type(8), |body|::INTEGER_CONSTANT, 0);
     operations[2] = |support|::constant_operation(3, 2, carrier, |body|::INTEGER_CONSTANT, 0);
 
     // Baseline without facts returns unknown across the cyclic header.

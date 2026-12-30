@@ -857,13 +857,12 @@ fn bind_value_indices(
                 path,
                 scalar_type,
             },
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
-                ScalarTerm::BooleanField {
-                    version: ContentPlaceVersion::Current,
-                    root: place,
-                    path,
-                }
-            }
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
+                version: ContentPlaceVersion::Current,
+                root: place,
+                path,
+                width,
+            },
             _ => return Err(invalid()),
         };
         clauses.push(crate::canonical::equal(actual, expected, scope.machine_id)?);

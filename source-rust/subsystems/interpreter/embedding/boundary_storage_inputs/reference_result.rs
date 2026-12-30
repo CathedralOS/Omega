@@ -15,12 +15,7 @@ impl BoundaryStorageInputs {
     ) -> Result<(), TerminalInterpretError> {
         for region in regions {
             let terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } =
-                region.origin
-            else {
-                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "host reference result requires captured input storage",
-                ));
-            };
+                region.origin;
             if !region.path.is_empty()
                 || !self.reference_inputs.iter().any(|capture| {
                     capture.argument_index == argument_index as usize

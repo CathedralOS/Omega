@@ -835,7 +835,7 @@ public machine test_disabled_flag_follows_the_executed_store(
         id: 1,
         kind: |scalar|::BOOLEAN_CONSTANT,
         constant: 1,
-        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::boolean_storage_type(8) },
         ..
     };
     buffers.input.ops[1] = |scalar|::ScalarOperation {

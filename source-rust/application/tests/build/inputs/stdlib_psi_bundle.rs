@@ -1,8 +1,8 @@
-//! End-to-end integration tests for Tier 5 zero-copy `mmap` Format 330 shipped
+//! End-to-end integration tests for Tier 5 zero-copy `mmap` Format 332 shipped
 //! bundled `omega::` stdlib `.psi` artifacts (`wiki/spec/build/compiler_storage.md`).
 //!
 //! Verifies:
-//! 1. Explicit emission (`emit_stdlib_bundle`) produces verified Format 330 Build
+//! 1. Explicit emission (`emit_stdlib_bundle`) produces verified Format 332 Build
 //!    and Product `.psi` artifacts that pass zero-copy `MappedPsiFile` decoding.
 //! 2. `omega build` with `OMEGA_STDLIB_PSI_DIR` hits both Path A (skips compiling
 //!    bundled `system/build.omg`) and Path B (kernel-verifies stdlib proof
@@ -206,7 +206,7 @@ fn run_bubble_sort_build(
 }
 
 #[test]
-fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
+fn shipped_format_332_stdlib_psi_verifies_accelerates_and_fails_closed() {
     let target = TargetProfile::host();
     let target_name = target.target_name();
     let root = workspace_root();
@@ -215,7 +215,7 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
     let temp_dir = scratch.path().join("empty-temp");
     fs::create_dir_all(&temp_dir).unwrap();
 
-    // 1. Emit shipped Format 330 Build + Product `.psi` bundle and verify zero-copy mmap.
+    // 1. Emit shipped Format 332 Build + Product `.psi` bundle and verify zero-copy mmap.
     let emitted = omega::stdlib_bundle::emit_stdlib_bundle(&stdlib_dir, &[target])
         .expect("emit_stdlib_bundle succeeds");
     assert!(

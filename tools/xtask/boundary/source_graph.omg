@@ -2177,6 +2177,46 @@ machine literal_wrapper_name(
     )
 }
 
+// Audit declarations on lexer tokens so comments and multiline signatures are harmless.
+machine check_publication_helpers(
+    path: @[u8],
+    source: @[u8],
+    tokens: @[SourceToken],
+    index: u64,
+    violations: @mutable |text_list|::TextList
+)
+    requires index <= tokens.length
+    terminates by tokens.length - index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    match index == tokens.length {
+        true -> {},
+        false -> {
+            match token_equals(source, tokens, index, "machine") && index + 1u64 < tokens.length {
+                true -> {
+                    let name: @[u8] = token_spelling(source, tokens, index + 1u64);
+                    match (!|byte_buffer|::bytes_equal(name, "block_parameter") || |byte_buffer|::bytes_contains(path, "/wire/")) && |support|::pipe_contains(
+                            "|pub_init|pub_push_bytes|pub_push_entry_custody|pub_push_calling_custody|pub_push_calling_location|pub_push_reloc|pub_push_export|pub_push_exported_machine|pub_canonicalize|pub_exported_machine|pub_entry_schema_custody|pub_calling_schema_custody|pub_calling_relationship_location|pub_validate_declarations|pub_validate_declarations_with_retained|pub_write|pub_read|pub_replay_declarations|prov_name|prov_record_caller|prov_exact_name|prov_named_ancestor|prov_source_span|prov_for_root|prov_for_root_in_place|prov_write|prov_read|prov_references_known_machines|prov_init|pub_header_from|pub_header_store|prov_header_from|prov_header_store|encode_operation_evidence_section_with_scratch|encode_packed_with_records|encode_empty_with_records|encode_inline_with_records|encode_packed|block_parameter|select_paired_opcode|select_optional_step_opcode|select_write_only_primitive_store_opcode|",
+                            name
+                        ) {
+                        true -> {
+                            let parts: [@[u8]; 3] = [path, ": retired publication helper ", name];
+                            |support|::push_violation_parts(violations, @parts[..]);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
+    transition index == tokens.length {
+        true -> {},
+        false -> check_publication_helpers(path, source, tokens, index + 1u64, violations)
+    }
+}
+
 machine parse_module_with_scratch(
     graph: @mutable SourceGraph,
     violations: @mutable |text_list|::TextList,
@@ -2215,6 +2255,11 @@ machine parse_module_with_scratch(
                     ];
                     |support|::push_violation_parts(violations, @parts[..]);
                 },
+                false -> {}
+            };
+            match |byte_buffer|::bytes_starts_with(repo_relative_file, "source/subsystems/compiler/psi/artifact/") {
+                true ->
+                    check_publication_helpers(repo_relative_file, source_bytes, |dynamic_buffer|::as_slice::<SourceToken>(@scratch.tokens), 0u64, violations),
                 false -> {}
             };
             let import_start: u64 = |dynamic_buffer|::len::<ImportRecord>(@graph.imports);

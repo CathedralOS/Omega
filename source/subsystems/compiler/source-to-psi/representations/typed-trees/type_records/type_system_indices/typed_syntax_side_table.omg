@@ -5554,7 +5554,6 @@ public machine primitive_geometry(
         },
         wrapped -> PrimitiveGeometry::Unknown,
         kind == TY_KIND_UNIT -> PrimitiveGeometry::Known { size: 0, align: 1 },
-        kind == TY_KIND_BOOL && bits == 0 && type_data_a(pool, carrier) == 0 -> PrimitiveGeometry::Known { size: 1, align: 1 },
         kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 32 -> PrimitiveGeometry::Known { size: 4, align: 4 },
         kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 64 -> PrimitiveGeometry::Known { size: 8, align: 8 },
         _ -> PrimitiveGeometry::Unknown

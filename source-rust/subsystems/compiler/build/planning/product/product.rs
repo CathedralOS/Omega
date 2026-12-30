@@ -525,13 +525,13 @@ impl<'a> ProductStage<'a> {
         source.compile_deployments(stdlib_session.as_ref(), usage, timings)
     }
 
-    /// Loads verified zero-copy `mmap` Format 330 proof ledgers for any bundled
+    /// Loads verified zero-copy `mmap` Format 332 proof ledgers for any bundled
     /// `omega::` packages present in this Product's live source graph.
     /// Returns empty when `--verify`, `--floor-only`, or absent/mismatched.
     pub fn stdlib_proof_ledgers(
         &self,
         target_name: &str,
-    ) -> Vec<Arc<terminal_codec::proof_ledger::MappedStdlibLedger>> {
+    ) -> Vec<Arc<terminal_codec::proof_ledger::MappedProofLedger>> {
         if self.skip_stdlib_proofs
             || self.automatic_discharge == source_compiler::AutomaticDischargeMode::FloorOnly
             || package_compilation::stdlib_bundle::shipped_stdlib_dir().is_none()

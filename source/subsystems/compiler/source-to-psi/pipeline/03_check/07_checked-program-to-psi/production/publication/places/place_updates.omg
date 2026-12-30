@@ -95,7 +95,7 @@ machine emit_replacement(
             };
             match scalar {
                 true -> {
-                    operation.op_tag = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+                    operation.op_tag = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
                     operation.id_b = replacement;
                 },
                 false -> {
@@ -105,7 +105,8 @@ machine emit_replacement(
                         ..
                     };
                     workspace.input.struct_arg_count = argument + 1;
-                    operation.op_tag = |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+                    operation.op_tag = |stores|::OP_STORE_STRUCTURAL_FIELD;
+                    operation.disposition = |stores|::DISPOSITION_REPLACE_DISCARDABLE;
                     operation.first_b = argument as u32;
                     operation.count_b = 1;
                 }
@@ -345,7 +346,8 @@ machine emit_reference_field_write(
                 };
                 workspace.input.struct_arg_count = argument + 1u64;
                 workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
-                    op_tag: |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                    op_tag: |stores|::OP_STORE_STRUCTURAL_FIELD,
+                    disposition: |stores|::DISPOSITION_REPLACE_DISCARDABLE,
                     result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
                     id_a: destination,
                     first_a: first as u32,

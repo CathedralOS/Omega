@@ -1,4 +1,4 @@
-// Scalar arithmetic, literals, IEEE floats, packed float unary, atomics, and numeric boundaries.
+// Scalar arithmetic, literals, IEEE floats, atomics, and numeric boundaries.
 use engine.omg;
 use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
@@ -645,12 +645,17 @@ machine scalar_type_from_val(
         |scalar_values|::VAL_BOOL ->
             match value.width_bits == |places|::BOOLEAN_STORAGE_BITS {
                 true -> |places|::ScalarTypeWire {
-                        tag: |places|::SCALAR_BOOLEAN,
+                        tag: |places|::SCALAR_BOOLEAN_BITS,
                         sub_tag: 0u8,
-                        width_bits: 0u16,
+                        width_bits: value.width_bits,
                         contract_id: 0u64
                     },
-                false -> |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
+                false -> |places|::ScalarTypeWire {
+                        tag: 0u8,
+                        sub_tag: 0u8,
+                        width_bits: value.width_bits,
+                        contract_id: 0u64
+                    }
             },
         |scalar_values|::VAL_INT ->
             |places|::ScalarTypeWire {
@@ -683,7 +688,7 @@ machine atomic_cell_supported(
     is_compare_exchange: bool8
 ) -> bool8 {
     let outcome: bool8 = match cell_type.tag {
-        |places|::SCALAR_BOOLEAN -> cell_type.sub_tag == 0u8 && cell_type.width_bits == 0u16 && cell_type.contract_id == 0u64,
+        |places|::SCALAR_BOOLEAN_BITS -> cell_type.sub_tag == 0u8 && cell_type.width_bits == |places|::BOOLEAN_STORAGE_BITS && cell_type.contract_id == 0u64,
         |places|::SCALAR_INTEGER -> {
             let signed_or_unsigned: bool8 = cell_type.sub_tag == |places|::INT_WIRE_SIGNED || cell_type.sub_tag == |places|::INT_WIRE_UNSIGNED;
             let narrow_width: bool8 = cell_type.width_bits == 8u16 || cell_type.width_bits == 16u16 || cell_type.width_bits == 32u16 || cell_type.width_bits == 64u16;
@@ -700,7 +705,7 @@ machine scalar_matches_cell_type(
     cell_type: |places|::ScalarTypeWire
 ) -> bool8 {
     transition cell_type.tag {
-        |places|::SCALAR_BOOLEAN -> value.tag == |scalar_values|::VAL_BOOL && value.width_bits == |places|::BOOLEAN_STORAGE_BITS,
+        |places|::SCALAR_BOOLEAN_BITS -> value.tag == |scalar_values|::VAL_BOOL && value.width_bits == |places|::BOOLEAN_STORAGE_BITS,
         |places|::SCALAR_INTEGER -> value.tag == |scalar_values|::VAL_INT && value.sign == cell_type.sub_tag && value.width_bits == cell_type.width_bits,
         _ -> false
     }
@@ -710,7 +715,7 @@ machine zero_atomic_cell_value(
     cell_type: |places|::ScalarTypeWire
 ) -> |scalar_values|::ScalarVal {
     transition cell_type.tag {
-        |places|::SCALAR_BOOLEAN -> |scalar_values|::bool_val(false),
+        |places|::SCALAR_BOOLEAN_BITS -> |scalar_values|::bool_val(false),
         |places|::SCALAR_INTEGER -> |scalar_values|::int_val_from_type(cell_type, 0u64, 0u64),
         _ -> |scalar_values|::zero_val()
     }
@@ -722,7 +727,7 @@ machine atomic_values_equal(
     cell_type: |places|::ScalarTypeWire
 ) -> bool8 {
     transition cell_type.tag {
-        |places|::SCALAR_BOOLEAN -> (left.lo != 0u64) == (right.lo != 0u64),
+        |places|::SCALAR_BOOLEAN_BITS -> (left.lo != 0u64) == (right.lo != 0u64),
         |places|::SCALAR_INTEGER -> |scalar_values|::int_eq(left, right),
         _ -> false
     }
@@ -984,7 +989,6 @@ machine exec_atomic_access_op(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     interpreter: @mutable |storage|::InterpreterState,
-    is_restricted: bool8,
     has_scalar_result: bool8,
     scalar_result_id: u64,
     scalar_result_type: |places|::ScalarTypeWire,
@@ -992,14 +996,7 @@ machine exec_atomic_access_op(
     place_result_id: u64,
     place_result_type: u64
 ) -> |engine|::OpOutcome {
-    let obligation_status: u8 = match is_restricted {
-        true -> |wire|::read_id(reader, semantic).status,
-        false -> |codec|::CODEC_OK
-    };
-    let place_id: |wire|::ReadU64Result = match obligation_status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, semantic),
-        false -> |wire|::ReadU64Result { status: obligation_status, value: 0u64 }
-    };
+    let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let place_lookup: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id.value);
     let path_read: |paths|::PathRead = match place_id.status == |codec|::CODEC_OK && place_lookup.found {
         true -> |paths|::eval_structural_path(reader, semantic, structural_types, interpreter, place_lookup.binding.type_id),
@@ -1023,11 +1020,15 @@ machine exec_atomic_access_op(
             match event_tag.value {
                 1u8 -> {
                     let ordering: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+                    let resident_obligation: |wire|::ReadOptIdResult = match ordering.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: ordering.status, present: false, value: 0u64 }
+                    };
                     let cell_ok: bool8 = atomic_cell_supported(scalar_result_type, false) && (!existing_cell.found || scalar_matches_cell_type(
                         existing_cell.val,
                         scalar_result_type
                     ));
-                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_load_ordering_legal(ordering.value) && has_scalar_result
+                    let legal: bool8 = resident_obligation.status == |codec|::CODEC_OK && atomic_load_ordering_legal(ordering.value) && has_scalar_result
                         && !has_place_result && cell_ok;
                     let prior_value: |scalar_values|::ScalarVal = match existing_cell.found {
                         true -> existing_cell.val,
@@ -1058,13 +1059,17 @@ machine exec_atomic_access_op(
                         true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: value_id.status, value: 0u8 }
                     };
+                    let resident_obligation: |wire|::ReadOptIdResult = match ordering.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: ordering.status, present: false, value: 0u64 }
+                    };
                     let value_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id.value);
                     let cell_type: |places|::ScalarTypeWire = scalar_type_from_val(value_lookup.val);
                     let cell_ok: bool8 = value_lookup.found && atomic_cell_supported(cell_type, false) && (!existing_cell.found || scalar_matches_cell_type(
                         existing_cell.val,
                         cell_type
                     ));
-                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_store_ordering_legal(ordering.value) && !has_scalar_result
+                    let legal: bool8 = resident_obligation.status == |codec|::CODEC_OK && atomic_store_ordering_legal(ordering.value) && !has_scalar_result
                         && !has_place_result && cell_ok;
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         access_mode,
@@ -1095,12 +1100,16 @@ machine exec_atomic_access_op(
                         true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: operation_id.status, value: 0u8 }
                     };
+                    let resident_obligation: |wire|::ReadOptIdResult = match ordering.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: ordering.status, present: false, value: 0u64 }
+                    };
                     let operation_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, operation_id.value);
                     let atomic_operation: u64 = atomic_rmw_op_from_wire(rmw_tag.value);
                     let cell_ok: bool8 = scalar_result_type.tag == |places|::SCALAR_INTEGER && atomic_cell_supported(scalar_result_type, false)
                         && operation_lookup.found && scalar_matches_cell_type(operation_lookup.val, scalar_result_type) && (!existing_cell.found
                         || scalar_matches_cell_type(existing_cell.val, scalar_result_type));
-                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && atomic_operation != 0u64
+                    let legal: bool8 = resident_obligation.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && atomic_operation != 0u64
                         && has_scalar_result && !has_place_result && cell_ok;
                     let prior_value: |scalar_values|::ScalarVal = match existing_cell.found {
                         true -> existing_cell.val,
@@ -1143,12 +1152,16 @@ machine exec_atomic_access_op(
                         true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: value_id.status, value: 0u8 }
                     };
+                    let resident_obligation: |wire|::ReadOptIdResult = match ordering.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: ordering.status, present: false, value: 0u64 }
+                    };
                     let value_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id.value);
                     let cell_ok: bool8 = atomic_cell_supported(scalar_result_type, false) && value_lookup.found && scalar_matches_cell_type(
                         value_lookup.val,
                         scalar_result_type
                     ) && (!existing_cell.found || scalar_matches_cell_type(existing_cell.val, scalar_result_type));
-                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && has_scalar_result
+                    let legal: bool8 = resident_obligation.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && has_scalar_result
                         && !has_place_result && cell_ok;
                     let prior_value: |scalar_values|::ScalarVal = match existing_cell.found {
                         true -> existing_cell.val,
@@ -1192,6 +1205,10 @@ machine exec_atomic_access_op(
                         true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: succ_ord.status, value: 0u8 }
                     };
+                    let resident_obligation: |wire|::ReadOptIdResult = match fail_ord.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: fail_ord.status, present: false, value: 0u64 }
+                    };
                     let exp_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, exp_id.value);
                     let rep_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, rep_id.value);
                     let cell_ok: bool8 = atomic_cell_supported(scalar_result_type, true) && exp_lookup.found && rep_lookup.found && scalar_matches_cell_type(
@@ -1201,8 +1218,8 @@ machine exec_atomic_access_op(
                         existing_cell.val,
                         scalar_result_type
                     ));
-                    let legal: bool8 = fail_ord.status == |codec|::CODEC_OK && atomic_cmpxchg_ordering_legal(fail_ord.value, succ_ord.value) && has_scalar_result
-                        && !has_place_result && cell_ok;
+                    let legal: bool8 = resident_obligation.status == |codec|::CODEC_OK && atomic_cmpxchg_ordering_legal(fail_ord.value, succ_ord.value)
+                        && has_scalar_result && !has_place_result && cell_ok;
                     let prior_value: |scalar_values|::ScalarVal = match existing_cell.found {
                         true -> existing_cell.val,
                         false -> zero_atomic_cell_value(scalar_result_type)
@@ -1267,6 +1284,10 @@ machine exec_atomic_access_op(
                         true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: succ_ord.status, value: 0u8 }
                     };
+                    let resident_obligation: |wire|::ReadOptIdResult = match fail_ord.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_optional_id(reader, semantic),
+                        false -> |wire|::ReadOptIdResult { status: fail_ord.status, present: false, value: 0u64 }
+                    };
                     let custody_ok: bool8 = attempt_tag.value == 2u8 && ((observation_tag.value == 1u8 && outcome_tag.value == 2u8) || (observation_tag.value == 2u8
                         && outcome_tag.value == 4u8));
                     let observing: bool8 = observation_tag.value == 1u8;
@@ -1277,8 +1298,10 @@ machine exec_atomic_access_op(
                         rep_lookup.val,
                         cell_type
                     ) && (!existing_cell.found || scalar_matches_cell_type(existing_cell.val, cell_type));
-                    let legal: bool8 = fail_ord.status == |codec|::CODEC_OK && custody_ok && atomic_cmpxchg_ordering_legal(fail_ord.value, succ_ord.value)
-                        && has_place_result && !has_scalar_result && place_result_type != 0u64 && cell_ok;
+                    let legal: bool8 = resident_obligation.status == |codec|::CODEC_OK && custody_ok && atomic_cmpxchg_ordering_legal(
+                        fail_ord.value,
+                        succ_ord.value
+                    ) && has_place_result && !has_scalar_result && place_result_type != 0u64 && cell_ok;
                     let outcome_spec: AtomicOnceOutcomeSpec = match legal {
                         true -> resolve_atomic_once_outcome(semantic, structural_types, place_result_type, observing, cell_type),
                         false ->

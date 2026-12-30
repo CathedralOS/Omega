@@ -245,6 +245,17 @@ public machine test_import_parser_continuations()
         && |x4_tests_helpers|::violations_count_matching_both(@forbidden_violations, "example.omg:2: forbidden import", "omega_interpreter") == 1u64;
     |text_list|::text_list_release(move forbidden_violations);
 
+    mutable legacy: MemoryGraphStep = new_step();
+    add_file(
+        @mutable legacy,
+        "compiler/psi/artifact/wire/example.omg",
+        "// machine pub_init() {}\nmachine pub_write_slices() {}\npublic machine\npub_write() {}\nmachine prov_name() {}\nmachine encode_packed_with_records() {}\nmachine block_parameter() {}\nmachine select_optional_step_opcode() {}"
+    );
+    let retired: |text_list|::TextList = finalize_and_check_subsystems_only(move legacy);
+    let rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@retired, "retired publication helper") == 5u64;
+    |text_list|::text_list_release(move retired);
+    |x4_tests_helpers|::require_true(rejected);
+
     mutable syntax_step: MemoryGraphStep = new_step();
     add_build(@mutable syntax_step, "compiler/facade", "compiler_facade", @empty_dependencies[..]);
     add_file(@mutable syntax_step, "compiler/facade/example.omg", "use {missing}/;");

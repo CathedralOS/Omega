@@ -8,10 +8,9 @@ use psi_declaration_encoding::terms::order::CanonicalOrderScratch;
 use semantic_vocabulary::Proposition;
 use terminal_psi::{
     BoundaryApplication, BoundaryApplicationArgument, BoundaryMachineResult,
-    ContentIdentityReshuffle, CrashRouteBucket, FloatMeaningSource, OperationKind,
-    ProofPropositionId, ProofValueId, StructuralFieldType, StructuralParameterDeclaration,
-    StructuralTypeShape, TerminalAffineCleanupAction, TerminalModule, Terminator,
-    call_structural_pair_pattern,
+    ContentIdentityReshuffle, CrashRouteBucket, OperationKind, ProofPropositionId, ProofValueId,
+    StructuralFieldType, StructuralParameterDeclaration, StructuralTypeShape,
+    TerminalAffineCleanupAction, TerminalModule, Terminator, call_structural_pair_pattern,
 };
 
 use super::CodecError;
@@ -437,24 +436,11 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             "closed provider requirement identities"
         );
     }
-    let mut next_float_source_id: u32 = 0;
     for (index, projection) in scalars.float_meaning_projections.iter().enumerate() {
         if u32::try_from(index).ok().map(ProofValueId) != Some(projection.result.id) {
             return Err(noncanonical!(
-                "float-meaning projections by dense proof value and first-use source IDs"
+                "float-meaning projections by dense proof value IDs"
             ));
-        }
-        if let FloatMeaningSource::TransitionalInput(source) = &projection.source
-            && source.id.0 >= next_float_source_id
-        {
-            if source.id.0 != next_float_source_id {
-                return Err(noncanonical!(
-                    "float-meaning projections by dense proof value and first-use transitional source IDs"
-                ));
-            }
-            next_float_source_id = next_float_source_id.checked_add(1).ok_or(noncanonical!(
-                "float-meaning projections by dense proof value and first-use transitional source IDs"
-            ))?;
         }
     }
     check_order!(

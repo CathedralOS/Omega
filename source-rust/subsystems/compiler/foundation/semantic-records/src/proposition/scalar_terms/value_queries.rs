@@ -22,8 +22,8 @@ impl ScalarTerm {
             Self::IntegerField { scalar_type, .. } | Self::ViewExtent { scalar_type, .. } => {
                 ScalarType::Integer(*scalar_type)
             }
+            Self::BooleanField { width, .. } => ScalarType::BooleanBits(*width),
             Self::Boolean(_)
-            | Self::BooleanField { .. }
             | Self::ByteSequencePredicate { .. }
             | Self::BooleanNot { .. }
             | Self::BooleanEqual { .. }

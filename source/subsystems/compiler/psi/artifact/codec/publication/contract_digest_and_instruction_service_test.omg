@@ -6,7 +6,7 @@
 // - H5(c): guarded crash-route commitments (`CrashRouteGuard::Predicate` vs `Truth`)
 // - H6: `OP_INSTRUCTION_SERVICE (2u8)` unoptimized-behavior counting & 25-byte emission
 //   for all 7 privileged service ops (36, 121, 133, 134, 135, 136, 137), excluding
-//   `OP_REGISTER_ACCESS_UNPRIVILEGED (126u8)` and failing closed on undeclared/zero services.
+//   `OP_REGISTER_ACCESS_SERVICE (126u8)` and failing closed on undeclared/zero services.
 
 use codec_test.omg as fixture;
 use integer_evidence.omg as evidence;
@@ -177,7 +177,7 @@ machine setup_scalar_digest_fixture(
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let mname: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::check");
     let u64_t: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-    let bool_t: |scalar|::ScalarType = |scalar|::boolean_type();
+    let bool_t: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
     buffers.input.params[0] = |canon|::PublishedParameter {
         value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_t },
         is_mutable: false
@@ -233,7 +233,7 @@ public machine test_h5a_merged_requires_order_and_parity(
     |test_storage|::require_test_scratch(@buffers.scratch);
     setup_scalar_digest_fixture(buffers, 0u8);
     let u64_t: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-    let bool_t: |scalar|::ScalarType = |scalar|::boolean_type();
+    let bool_t: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
 
     let prop_eq_7: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
         relation_tag: |evidence|::SCALAR_PROP_EQUAL,
@@ -841,7 +841,7 @@ public machine test_h5c_guarded_crash_route_commitments(
     |test_storage|::require_test_scratch(@buffers.scratch);
     setup_scalar_digest_fixture(buffers, both_crashes);
     let u64_t: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-    let bool_t: |scalar|::ScalarType = |scalar|::boolean_type();
+    let bool_t: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
 
     let d_unguarded: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
     require_ok(!|machine_decl|::is_zero_digest(@d_unguarded));
@@ -933,7 +933,7 @@ public machine test_h5c_guarded_crash_route_commitments(
 
     // Positive twins for relation-tagged inequality guards (`LT`, `LE`, `GT`, `GE`):
     // each produces a distinct non-zero contract commitment AND round-trips through
-    // Format 330 wire `write_guarded_crash_routes` -> `scalar_crash_routes::read`.
+    // Format 332 wire `write_guarded_crash_routes` -> `scalar_crash_routes::read`.
     buffers.input.machines[0].abort_guard = |canon|::PublishedCrashGuard { .. };
     buffers.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
 
@@ -1123,7 +1123,7 @@ machine check_instruction_service_row(
 }
 
 // H6: Count & emit 25-byte `OP_INSTRUCTION_SERVICE (2u8)` unoptimized-behavior rows
-// for all 7 privileged service ops, omit `OP_REGISTER_ACCESS_UNPRIVILEGED (126u8)`,
+// for all 7 privileged service ops, omit `OP_REGISTER_ACCESS_SERVICE (126u8)`,
 // and fail closed on undeclared / zero service IDs.
 public machine test_h6_instruction_service_unoptimized_behavior(
     buffers: @mutable |fixture|::PublishTestBufs
@@ -1197,7 +1197,7 @@ public machine test_h6_instruction_service_unoptimized_behavior(
     };
     // Unprivileged register access (126): MUST NOT emit an instruction-service row!
     buffers.input.struct_ops[7] = |canon|::PublishedStructOp {
-        op_tag: |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+        op_tag: |call_ops|::OP_REGISTER_ACCESS_SERVICE,
         result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
         id_a: 0u64,
         first_a: |call_ops|::TAG_RDTSC as u32,
@@ -1321,11 +1321,11 @@ public machine test_h6_instruction_service_unoptimized_behavior(
     require_ok(!bad_zero.ok);
 
     // Positive 4 (end-to-end): full canonical publish + Stage 10 graph/behavior verification
-    // with OP_PORT_WRITE (service 1), OP_REGISTER_ACCESS_SERVICE (service 2), and OP_REGISTER_ACCESS_UNPRIVILEGED (0 rows).
+    // with OP_PORT_WRITE (service 1), OP_REGISTER_ACCESS_SERVICE (service 2), and OP_REGISTER_ACCESS_SERVICE (0 rows).
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     buffers.input.struct_ops[0].id_a = 1u64;
     buffers.input.struct_ops[2] = |canon|::PublishedStructOp {
-        op_tag: |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+        op_tag: |call_ops|::OP_REGISTER_ACCESS_SERVICE,
         result_kind: |bwire|::TAG_OP_RESULT_UNIT,
         first_a: |call_ops|::TAG_CPU_PAUSE as u32,
         ..

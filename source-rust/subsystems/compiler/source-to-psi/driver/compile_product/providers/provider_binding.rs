@@ -245,8 +245,11 @@ fn resolve_provider_operand_type(
                 return (0, invalid, Vec::new());
             };
             let builtin = match name_entry.text.as_ref() {
-                "bool" => Some(TypeId::BOOL),
-                "byte" | "u8" => Some(TypeId::U8),
+                name if let Some(digits) = name.strip_prefix("bool") => {
+                    numerics::integer_carrier::positive_decimal_width(digits)
+                        .and_then(|width| typed.typed.type_pool.intern_boolean(width.get()))
+                }
+                "u8" => Some(TypeId::U8),
                 "u16" => Some(TypeId::U16),
                 "u32" => Some(TypeId::U32),
                 "u64" => Some(TypeId::U64),

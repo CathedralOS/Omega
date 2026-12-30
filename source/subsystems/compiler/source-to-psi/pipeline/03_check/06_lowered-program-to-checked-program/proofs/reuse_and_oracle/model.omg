@@ -20,9 +20,10 @@ public const CMP_EQUAL: u8 = 1u8;
 public const CMP_GREATER: u8 = 2u8;
 
 // Scalar type descriptors mirroring `ScalarType`, `IntegerType`, `IeeeFloatFormat`.
-public const SCALAR_KIND_BOOLEAN: u8 = 0u8;
+public const SCALAR_KIND_BOOLEAN_BITS: u8 = 0u8;
 public const SCALAR_KIND_INTEGER: u8 = 1u8;
 public const SCALAR_KIND_IEEE_FLOAT: u8 = 2u8;
+public const BOOLEAN_BYTE_WIDTH: u64 = 8u64;
 
 public const INT_SIGN_UNSIGNED: u8 = 0u8;
 public const INT_SIGN_SIGNED: u8 = 1u8;

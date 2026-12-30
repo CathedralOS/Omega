@@ -45,7 +45,6 @@ fn boundary(id: u64) -> BoundaryMachineDeclaration {
         scalar_domain_requirements: Vec::new(),
         scalar_requires: Vec::new(),
         scalar_ensures: Vec::new(),
-        result_reference_regions: Vec::new(),
         result_lifetimes: None,
         reference_outputs: Vec::new(),
         program_local_root_introductions: Vec::new(),

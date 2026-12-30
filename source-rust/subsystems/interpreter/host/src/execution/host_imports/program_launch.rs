@@ -1625,8 +1625,7 @@ impl ProgramLauncherImport {
                 let valid = matches!(
                     signature.scalar_parameters.as_slice(),
                     [
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                            | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                         timeout
                     ] if *timeout == ScalarType::Integer(u64_type)
                 );

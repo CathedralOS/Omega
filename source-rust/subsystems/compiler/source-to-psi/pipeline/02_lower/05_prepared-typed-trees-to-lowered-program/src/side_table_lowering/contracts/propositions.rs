@@ -1913,10 +1913,11 @@ pub(super) fn scalar_field_term(
             path,
             scalar_type: integer,
         },
-        ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+        ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
             version,
             root,
             path,
+            width,
         },
         ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
             version,
@@ -1928,6 +1929,7 @@ pub(super) fn scalar_field_term(
             version,
             root,
             path,
+            width: semantic_vocabulary::BooleanWidth::BYTE,
         },
     }
 }

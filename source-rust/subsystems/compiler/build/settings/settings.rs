@@ -378,7 +378,7 @@ fn decode_scalar_int(contents: TerminalStorageContents) -> Result<i64, String> {
 fn decode_scalar_bool(contents: TerminalStorageContents) -> Result<bool, String> {
     match contents {
         TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::BooleanBits(value, _),
+            value: TerminalScalarValue::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE),
             ..
         } => Ok(value),
         TerminalStorageContents::Scalar { .. }

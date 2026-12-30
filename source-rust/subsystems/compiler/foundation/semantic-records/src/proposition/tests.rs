@@ -127,6 +127,7 @@ fn entry_field_observations_require_an_actual_input_root() {
         version: ContentPlaceVersion::Entry,
         root,
         path: Vec::new(),
+        width: crate::BooleanWidth::BYTE,
     };
     let proposition = Proposition::Equal(term.clone(), term);
     for (kind, input) in [
@@ -2461,6 +2462,7 @@ fn proposition_ord_hash_and_context_validation_handle_deep_trees_and_universal_s
         version: crate::ContentPlaceVersion::Current,
         root: binder,
         path: Vec::new(),
+        width: crate::BooleanWidth::BYTE,
     };
     let scoped = Proposition::Conjunction(vec![
         Proposition::Universal {
@@ -2488,6 +2490,7 @@ fn proposition_ord_hash_and_context_validation_handle_deep_trees_and_universal_s
         version: crate::ContentPlaceVersion::Entry,
         root: binder,
         path: Vec::new(),
+        width: crate::BooleanWidth::BYTE,
     };
     let shadowed = Proposition::Conjunction(vec![
         Proposition::Universal {

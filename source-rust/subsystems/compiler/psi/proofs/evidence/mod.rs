@@ -56,8 +56,7 @@ pub use values::{
     DirectBlockFloatParameter, DirectCallFloatResult, DirectMachineFloatParameter,
     DirectMachineFloatResult, DirectOperationFloatResult, DirectStructuralFloatLeaf,
     FloatMeaningEqualityProposition, FloatMeaningProjection, FloatMeaningProjectionOperation,
-    FloatMeaningSource, FloatProjectionContractIdentity, FloatProjectionInput,
-    FloatProjectionInputId, FloatSemanticApplication, FloatSemanticApplicationOperand,
-    FloatSemanticContractIdentity, ProofOnlyValueType, ProofPropositionId, ProofValueDeclaration,
-    ProofValueId,
+    FloatMeaningSource, FloatProjectionContractIdentity, FloatSemanticApplication,
+    FloatSemanticApplicationOperand, FloatSemanticContractIdentity, ProofOnlyValueType,
+    ProofPropositionId, ProofValueDeclaration, ProofValueId,
 };

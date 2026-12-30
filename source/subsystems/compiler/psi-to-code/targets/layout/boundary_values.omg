@@ -261,7 +261,11 @@ public machine closed_scalar_recipe(
     bit_width: u16
 ) -> ScalarRecipeResult {
     let outcome: ScalarRecipeResult = match {
-        scalar_kind == |vocabulary|::SCALAR_BOOLEAN -> ScalarRecipeResult { error: BV_OK, recipe: recipe_integer(1u16) },
+        scalar_kind == |vocabulary|::SCALAR_BOOLEAN && bit_width >= 1u16 && bit_width <= 4096u16 ->
+            ScalarRecipeResult {
+                error: BV_OK,
+                recipe: recipe_integer((bit_width + 7u16) / 8u16)
+            },
         scalar_kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
             match bit_width > 0u16 && (bit_width % 8u16) == 0u16 {
                 true -> ScalarRecipeResult { error: BV_OK, recipe: recipe_integer(bit_width / 8u16) },

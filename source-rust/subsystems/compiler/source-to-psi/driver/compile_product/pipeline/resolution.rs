@@ -4,7 +4,7 @@ use super::super::{Arc, Diagnostic, stages};
 use artifacts::compile_timings::StageMeta;
 
 /// Builds a per-`SourceId` mask selecting bundled stdlib files already verified
-/// by shipped Format 330 stdlib `.psi` artifacts (`core` + bundled packages
+/// by shipped Format 332 stdlib `.psi` artifacts (`core` + bundled packages
 /// under the same `<library_root>` directory, never the subject package itself).
 fn verified_stdlib_source_mask(
     files: &crate::source_inputs::SourceMap,

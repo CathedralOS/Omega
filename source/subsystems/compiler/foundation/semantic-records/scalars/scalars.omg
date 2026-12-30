@@ -166,7 +166,7 @@ public machine scalar_type_is_valid(
     scalar: ScalarTypeDesc
 ) -> bool8 {
     transition scalar.kind {
-        1u8 -> true,
+        1u8 -> scalar.int_bits >= 1u16 && scalar.int_bits <= 4096u16,
         2u8 ->
             (scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED)
                 && (scalar.int_sign == |integer_carrier|::SIGN_SIGNED || scalar.int_sign == |integer_carrier|::SIGN_UNSIGNED),
@@ -189,7 +189,7 @@ public machine atomic_cell_scalar_supported(
     scalar: ScalarTypeDesc
 ) -> bool8 {
     let outcome: bool8 = match scalar.kind {
-        1u8 -> true, // Boolean
+        1u8 -> scalar.int_bits == 8u16,
         2u8 ->
             atomic_cell_scalar_is_compare_exchange_only(scalar) || (scalar.int_carrier == INT_CARRIER_FIXED && (scalar.int_sign == |integer_carrier|::SIGN_SIGNED
                 || scalar.int_sign == |integer_carrier|::SIGN_UNSIGNED) && (scalar.int_bits == 8u16 || scalar.int_bits == 16u16 || scalar.int_bits == 32u16
@@ -246,13 +246,24 @@ public machine encode_scalar_type_identity(
 ) -> |codec_bytes|::WriteResult
     requires position <= out.length
 {
-    transition scalar.kind {
-        1u8 -> |codec_bytes|::write_byte(out, position, 1u8),
+    let encoded: |codec_bytes|::WriteResult = match scalar.kind {
+        1u8 ->
+            match scalar_type_is_valid(scalar) && out.length - position >= 3u64 {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
+                true -> {
+                    let tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, 5u8);
+                    match tag.ok {
+                        true -> |codec_bytes|::write_u16(out, tag.next_pos, scalar.int_bits),
+                        false -> tag
+                    }
+                }
+            },
         2u8 -> encode_int(scalar, out, position),
         3u8 -> encode_float(scalar.float_format, out, position),
         4u8 -> encode_callable(scalar.callable_contract_id, out, position),
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
-    }
+    };
+    encoded
 
     machine encode_float(
         fmt: u8,

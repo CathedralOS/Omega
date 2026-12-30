@@ -247,7 +247,7 @@ public machine scalar_type_boolean(
         kind: |scalars|::SCALAR_TYPE_BOOLEAN,
         int_carrier: 0u8,
         int_sign: 0u8,
-        int_bits: 0u16,
+        int_bits: 8u16,
         float_format: 0u8,
         callable_contract_id: 0u64
     }
@@ -300,7 +300,7 @@ public machine scalar_type_equals(
         false -> false,
         true ->
             match left_type.kind {
-                1u8 -> true,
+                1u8 -> left_type.int_bits == right_type.int_bits,
                 2u8 -> left_type.int_carrier == right_type.int_carrier && left_type.int_sign == right_type.int_sign && left_type.int_bits == right_type.int_bits,
                 3u8 -> left_type.float_format == right_type.float_format,
                 4u8 -> left_type.callable_contract_id == right_type.callable_contract_id,

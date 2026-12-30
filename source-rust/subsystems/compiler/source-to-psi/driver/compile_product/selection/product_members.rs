@@ -769,9 +769,7 @@ impl MemberFrontier<'_> {
         // Builtin scalar primitive types.
         if matches!(
             raw_text.as_str(),
-            "bool"
-                | "u8"
-                | "u16"
+            "u8" | "u16"
                 | "u32"
                 | "u64"
                 | "u128"
@@ -785,7 +783,11 @@ impl MemberFrontier<'_> {
                 | "address"
                 | "Unit"
                 | "Never"
-        ) {
+        ) || raw_text
+            .strip_prefix("bool")
+            .and_then(numerics::integer_carrier::positive_decimal_width)
+            .is_some()
+        {
             return Ok(format!("scalar({raw_text})"));
         }
 

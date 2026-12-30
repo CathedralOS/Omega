@@ -31,8 +31,6 @@ public const TAG_ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
 // Float meaning wire tags (`declaration-encoding/src/terms/float_meaning.rs`).
 const TAG_PROOF_VALUE_FLOAT_MEANING: u8 = 1u8;
 
-public const TAG_FLOAT_SOURCE_TRANSITIONAL_INPUT: u8 = 1u8;
-
 public const TAG_FLOAT_SOURCE_EXACT_BINARY32: u8 = 2u8;
 
 public const TAG_FLOAT_SOURCE_EXACT_BINARY64: u8 = 3u8;
@@ -155,8 +153,6 @@ public const TAG_REACH_ARG_CONFORMANCE: u8 = 4u8;
 public const TAG_SUSPENSION_TARGET_MACHINE: u8 = 1u8;
 
 public const TAG_SUSPENSION_TARGET_BOUNDARY: u8 = 2u8;
-
-public const TAG_SUSPENSION_TARGET_DYNAMIC: u8 = 5u8;
 
 public const TAG_SUSPENSION_TARGET_CALLABLE: u8 = 6u8;
 
@@ -386,7 +382,7 @@ public machine decode_float_meaning_catalogs(
                 next_offset: offset
             },
         false -> {
-            let projections_status: u8 = decode_float_meaning_projections_loop(@mutable reader, bytes, 0u64, projection_count_result.value, 0u32);
+            let projections_status: u8 = decode_float_meaning_projections_loop(@mutable reader, bytes, 0u64, projection_count_result.value);
             match projections_status != |codec|::CODEC_OK {
                 true -> FloatMeaningCatalogResult {
                         status: projections_status,
@@ -899,8 +895,7 @@ machine decode_float_meaning_projections_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     projection_index: u64,
-    projection_count: u64,
-    next_transitional_source_id: u32
+    projection_count: u64
 ) -> u8
     requires projection_index <= projection_count
     terminates by projection_count - projection_index
@@ -918,13 +913,9 @@ machine decode_float_meaning_projections_loop(
                         value_type.status != |codec|::CODEC_OK -> value_type.status,
                         value_type.value != TAG_PROOF_VALUE_FLOAT_MEANING -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
-                            let source_result: |wire|::ReadU32Result = |float_and_proof_decls|::decode_float_meaning_source(
-                                reader,
-                                bytes,
-                                next_transitional_source_id
-                            );
+                            let source_status: u8 = |float_and_proof_decls|::decode_float_meaning_source(reader, bytes);
                             match {
-                                source_result.status != |codec|::CODEC_OK -> source_result.status,
+                                source_status != |codec|::CODEC_OK -> source_status,
                                 _ -> {
                                     let operation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                                     match {
@@ -935,14 +926,7 @@ machine decode_float_meaning_projections_loop(
                                             let contract_status: u8 = |float_and_proof_decls|::decode_float_projection_contract(reader, bytes);
                                             match contract_status != |codec|::CODEC_OK {
                                                 true -> contract_status,
-                                                false ->
-                                                    decode_float_meaning_projections_loop(
-                                                        reader,
-                                                        bytes,
-                                                        projection_index + 1u64,
-                                                        projection_count,
-                                                        source_result.value
-                                                    )
+                                                false -> decode_float_meaning_projections_loop(reader, bytes, projection_index + 1u64, projection_count)
                                             }
                                         }
                                     }

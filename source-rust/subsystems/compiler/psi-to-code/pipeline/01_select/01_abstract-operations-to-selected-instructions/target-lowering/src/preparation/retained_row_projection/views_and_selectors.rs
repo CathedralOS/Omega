@@ -675,7 +675,6 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
             scalar_type: scalar,
             qualifications: ScalarQualificationSetId::new(1),
         }),
-        result_reference_regions: vec![],
         result_lifetimes: Some(vec![]),
         requires: vec![],
         membership_requires: Vec::new(),

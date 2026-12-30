@@ -246,7 +246,6 @@ machine emit_projection(
                         membership -> |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
                         write && bytes -> |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN,
                         write -> |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
-                        |scalar_body|::is_boolean(scalar) -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
                         _ -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
                     };
                     workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {

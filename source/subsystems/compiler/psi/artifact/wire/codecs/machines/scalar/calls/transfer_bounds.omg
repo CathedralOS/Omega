@@ -248,7 +248,8 @@ public machine bind(
             let required: |ranges|::ScalarInterval = bound(facts, formal.id, full);
             let added: bool8 = match {
                 index >= end || index >= operations.length || index >= intervals.length -> false,
-                actual == 0 || formal.id == 0 || operations[index].kind != |scalar|::SCALAR_CALL || operations[index].transfer_parameter != 0 -> false,
+                actual == 0 || formal.id == 0 || !(operations[index].kind == |scalar|::DIRECT_CALL && operations[index].call_kind != |scalar|::CALL_UNIT) || operations[index].transfer_parameter != 0 ->
+                    false,
                 !|scalar|::same_type(operations[index].result.scalar_type, formal.scalar_type) || !full.valid || !required.valid -> false,
                 required.lo > required.hi || (required.lo == full.lo && required.hi == full.hi) -> false,
                 _ -> {
@@ -332,11 +333,9 @@ public machine discharged(
     let scalar_type_2: |scalar|::ScalarType = operation.result.scalar_type;
     let full: |ranges|::ScalarInterval = |ranges|::full_range(scalar_type_2);
     let required: |ranges|::ScalarInterval = bound(facts, operation.transfer_parameter, full);
-    !recursive && operation.transfer_parameter != 0 && operation.kind == |scalar|::SCALAR_CALL && linked.valid && linked.lo <= linked.hi && |scalar|::same_type(
-        scalar_type_2,
-        linked.ty
-    ) && full.valid && required.valid && (full.lo < required.lo || full.hi > required.hi) && required.divisor == 0 && required.lo <= linked.lo
-        && linked.hi <= required.hi
+    !recursive && operation.transfer_parameter != 0 && (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT)
+        && linked.valid && linked.lo <= linked.hi && |scalar|::same_type(scalar_type_2, linked.ty) && full.valid && required.valid && (full.lo < required.lo
+        || full.hi > required.hi) && required.divisor == 0 && required.lo <= linked.lo && linked.hi <= required.hi
 }
 
 public machine complete(

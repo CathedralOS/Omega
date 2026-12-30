@@ -738,6 +738,25 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
 }
 
 #[test]
+fn boolean_case_exhaustion_preserves_the_declared_width() {
+    for width in [1, 13, 4096] {
+        let scalar =
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::new(width).unwrap());
+        let context = slot_context(&[(0, scalar)]);
+        let subject = ScalarTerm::value(slot_id(0), scalar);
+        let goal = disjunction([
+            prop_eq(subject.clone(), ScalarTerm::Boolean(false)),
+            prop_eq(subject, ScalarTerm::Boolean(true)),
+        ]);
+        let proof = proof_of(goal.clone(), ProofRule::StructuralCaseExhaustion);
+        verify_and_forge(&context, &goal, &[], &[], &proof);
+
+        // The same value ID declared as bool8 cannot justify this evidence.
+        expect_err(&slot_bool_context(&[0]), &goal, &[], &[], &proof);
+    }
+}
+
+#[test]
 fn boolean_cases_cover_a_computed_integer_comparison() {
     let u8_type = unsigned_type(8);
     let context = slot_int_context(&[0, 1], u8_type);

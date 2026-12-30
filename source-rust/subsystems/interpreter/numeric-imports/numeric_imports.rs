@@ -730,7 +730,6 @@ mod tests {
                 structural_parameters: Vec::new(),
                 result: expected_result.clone(),
                 normal_qualifications: Vec::new(),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
             },
             realization: NearestIeeeFloatArithmeticRealization {

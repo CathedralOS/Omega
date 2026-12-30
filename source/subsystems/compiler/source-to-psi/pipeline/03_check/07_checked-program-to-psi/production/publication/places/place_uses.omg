@@ -525,11 +525,11 @@ machine capture_field(
     let outcome: |block_state|::MachineBlockState = match {
         entry_id == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
-            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+            |block_state|::block_state_error(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted)),
         _ -> {
             let place: u64 = |canonical_publish|::push_field_copy(@mutable workspace.input, state.next_op_id, entry_id, source, first, path.count, access);
             match place != 0 {
-                false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                false -> |block_state|::block_state_error(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted)),
                 true -> {
                     |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { id: place, storage: entry_id, access: access,.. });
                     |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)

@@ -374,7 +374,7 @@ public machine test_psi_extract_stage10_ops_obligations_and_fail_closed_twins()
     crashes? Trap
 {
     let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-    let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
+    let bool_ty: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
     let unit_ty: |scalar|::ScalarType = |scalar|::unit_result_type();
 
     mutable program: |scalar_insp|::ScalarProgram;
@@ -441,7 +441,7 @@ public machine test_psi_extract_stage10_ops_obligations_and_fail_closed_twins()
     };
     ops[3u64] = |scalar|::ScalarOperation {
         id: 13u64,
-        kind: |scalar|::OP_ATOMIC_ACCESS_RESTRICTED,
+        kind: |scalar|::OP_ATOMIC_ACCESS,
         result: |scalar|::ScalarValue { id: 12u64, scalar_type: u64_ty },
         obligation: 101u64,
         runtime_index_slot: rt_slot_atomic,
@@ -455,14 +455,15 @@ public machine test_psi_extract_stage10_ops_obligations_and_fail_closed_twins()
     };
     ops[5u64] = |scalar|::ScalarOperation {
         id: 15u64,
-        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        has_range_obligation: true,
         result: |scalar|::ScalarValue { id: 0u64, scalar_type: unit_ty },
         store_obligation: 105u64,
         ..
     };
     ops[6u64] = |scalar|::ScalarOperation {
         id: 16u64,
-        kind: |scalar|::OP_REGISTER_ACCESS_PLAIN,
+        kind: |scalar|::OP_REGISTER_ACCESS_SERVICE,
         constant: 0x0509u64,
         result: |scalar|::ScalarValue { id: 0u64, scalar_type: unit_ty },
         ..
@@ -490,7 +491,8 @@ public machine test_psi_extract_stage10_ops_obligations_and_fail_closed_twins()
     };
     ops[10u64] = |scalar|::ScalarOperation {
         id: 20u64,
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         callee: 42u64,
         result: |scalar|::ScalarValue { id: 15u64, scalar_type: u64_ty },
         ..
@@ -729,7 +731,7 @@ public machine test_psi_extract_full_context_exit_and_stage10_ops_twins()
     // Part C: Stage 10 classification helpers (`op_is_packed_simd`, `op_is_cpu_supports`, `op_is_atomic`).
     let op_packed: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |packed|::OP_PACKED_FLOAT_TERNARY, .. };
     let op_cpu: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_CPU_SUPPORTS, .. };
-    let op_atomic: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_ATOMIC_ACCESS_RESTRICTED, .. };
+    let op_atomic: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_ATOMIC_ACCESS, .. };
     let op_fence: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_ATOMIC_FENCE, .. };
     let op_const: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::INTEGER_CONSTANT, .. };
     require_ok(|psi|::op_is_packed_simd(@op_packed) && !|psi|::op_is_packed_simd(@op_cpu) && !|psi|::op_is_packed_simd(@op_const));

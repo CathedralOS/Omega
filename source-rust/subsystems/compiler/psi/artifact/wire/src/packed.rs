@@ -486,7 +486,7 @@ impl std::ops::Deref for Table<'_> {
     }
 }
 
-/// A borrowed Format 330 table. Inline bytes are already the row stream.
+/// A borrowed Format 332 table. Inline bytes are already the row stream.
 /// Compressed pages point into the original input in dictionary order.
 /// Only the framing has been checked. These slices confer no execution authority.
 pub enum EncodedPsiTable<'input> {

@@ -1975,7 +1975,10 @@ fn decode_native_scalar_codec_covers_canonical_codecs_and_fails_closed() {
     // IEEE floats, booleans, addresses, and callables.
     assert_eq!(decode_native_scalar_codec(516), Some((4, false)));
     assert_eq!(decode_native_scalar_codec(520), Some((8, false)));
-    assert_eq!(decode_native_scalar_codec(1025), Some((1, false)));
+    assert_eq!(
+        decode_native_scalar_codec((8 << 12) | 1025),
+        Some((1, false))
+    );
     assert_eq!(
         decode_native_scalar_codec((1 << 12) | 1025),
         Some((1, false))
@@ -2012,8 +2015,8 @@ fn decode_native_scalar_codec_covers_canonical_codecs_and_fails_closed() {
         512,
         514,
         1024,
+        1025,
         1026,
-        (8 << 12) | 1025,
         (9 << 12) | 1025,
         (24 << 12) | 1027,
         (65 << 12) | 1033,
@@ -2147,14 +2150,14 @@ fn specialize_lowers_constant_bool8_float_address_and_callable_codecs_and_reject
     };
 
     assert_eq!(
-        run_case(1025, false),
+        run_case((8 << 12) | 1025, false),
         SelectedInstructionKind::Store {
             byte_offset: 0,
             byte_size: 1,
         }
     );
     assert_eq!(
-        run_case(1025, true),
+        run_case((8 << 12) | 1025, true),
         SelectedInstructionKind::Load8 { byte_offset: 0 }
     );
     assert_eq!(
@@ -2184,7 +2187,7 @@ fn specialize_lowers_constant_bool8_float_address_and_callable_codecs_and_reject
         SelectedInstructionKind::StoreEncodedScalar
     );
     assert_eq!(
-        run_case((8 << 12) | 1025, true),
+        run_case(1025, true),
         SelectedInstructionKind::LoadEncodedScalar
     );
 }
