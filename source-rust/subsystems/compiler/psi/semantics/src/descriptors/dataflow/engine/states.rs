@@ -199,30 +199,41 @@ impl<'flow> RankTable<'flow> {
     /// Move snapshots out in flow order so the map never needs to sort states.
     fn snapshots_with_count(
         &self,
-        unique_states: &mut [State],
+        unique_states: &mut Vec<State>,
         state_refcounts: &mut [u32],
         state_id_by_rank: &[u32],
         populated: usize,
     ) -> States {
         if populated == 0 {
-            return States::new();
+            return States::default();
+        }
+        // Counts are dead after convergence. Reuse them as the old-to-live ID map.
+        let mut live = 0;
+        for count in state_refcounts.iter_mut() {
+            if *count != 0 {
+                *count = live;
+                live += 1;
+            } else {
+                *count = u32::MAX;
+            }
+        }
+        if live as usize != unique_states.len() {
+            let mut ids = state_refcounts.iter();
+            unique_states.retain(|_| *ids.next().expect("one count per state") != u32::MAX);
         }
         let mut entries = Vec::with_capacity(populated);
         for (row, link) in self.links.iter().enumerate() {
             let state_id = state_id_by_rank[link.rank()];
             if state_id != u32::MAX {
-                let slot = state_id as usize;
-                let state = if state_refcounts[slot] <= 1 {
-                    state_refcounts[slot] = 0;
-                    std::mem::take(&mut unique_states[slot])
-                } else {
-                    state_refcounts[slot] -= 1;
-                    unique_states[slot].clone()
-                };
-                entries.push((self.rows[row].0, state));
+                let id = state_refcounts[state_id as usize];
+                debug_assert!(id < live);
+                entries.push((self.rows[row].0, id));
             }
         }
-        States::from_sorted_unique(entries)
+        States {
+            unique: std::mem::take(unique_states).into_boxed_slice(),
+            entries: entries.into_boxed_slice(),
+        }
     }
 }
 
@@ -682,8 +693,8 @@ impl<'a> DescriptorDataflow<'a> {
         let entry_rank = ranks.get(&machine.entry)?;
         let row_count = validated.order_rows.len();
         state_id_by_rank.resize(row_count, u32::MAX);
-        let mut arrivals = States::new();
-        let mut normal_exits = States::new();
+        let mut arrivals = MutableStates::new();
+        let mut normal_exits = MutableStates::new();
         let entry_state_id =
             push_unique_state(unique_states, state_refcounts, self.initial(machine)?);
         state_id_by_rank[entry_rank] = entry_state_id;
@@ -706,7 +717,8 @@ impl<'a> DescriptorDataflow<'a> {
         let has_contents_transfers = !machine.contents_transfers.is_empty();
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
-        let has_call_input_predicates = !machine.payload_edge_predicates.is_empty()
+        let has_edge_predicates = !machine.payload_edge_predicates.is_empty();
+        let evaluate_predicates = has_edge_predicates
             && self
                 .call_inputs
                 .as_ref()
@@ -774,41 +786,34 @@ impl<'a> DescriptorDataflow<'a> {
             } else {
                 None
             };
-            let edge_predicates = if has_call_input_predicates {
+            let edge_predicates = if has_edge_predicates {
                 machine.payload_edge_predicates.get(&position)
             } else {
                 None
             };
-            // Pure passthrough with a single plain fallthrough successor (most
-            // scalar operations and simple jumps): share the dense state ID
-            // across `state_id_by_rank` with zero `State` clones, zero atomic
-            // refcount traffic, and no `DescriptorReadDepth`.
+            let before_id = state_id_by_rank[rank];
+            if before_id == u32::MAX {
+                return None;
+            }
+            // Validate the entire fan-out before sharing the source ID with any arm.
             if pure_passthrough
                 && !is_normal_exit
                 && case_successors.is_none()
                 && edge_predicates.is_none()
+                && step.successors.iter().all(|edge| {
+                    edge_is_passthrough(edge)
+                        && edge.effects.is_empty()
+                        && edge.borrowed_header_ends.is_empty()
+                        && CleanupCalls::for_edge(calls_at_position, edge.edge).is_none()
+                })
             {
-                let fallthrough_target = match step.flow_successors() {
-                    crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
-                        Some(target)
-                    }
-                    crate::descriptor_lifetimes::FlowSuccessors::Edges([edge])
-                        if edge_is_passthrough(edge)
-                            && CleanupCalls::for_edge(calls_at_position, edge.edge).is_none() =>
-                    {
-                        Some(edge.target)
-                    }
-                    crate::descriptor_lifetimes::FlowSuccessors::Edges(_) => None,
-                };
-                if let Some(target) = fallthrough_target {
+                for ordinal in 0..step.successor_count() {
+                    let target = step.successor_target(ordinal)?;
                     *failure = incomplete(
                         Some(position),
                         "descriptor successor has no actual target flow point",
                     );
                     let target_rank = ranks.get(&target)?;
-                    if state_id_by_rank[rank] == u32::MAX {
-                        return None;
-                    }
                     propagate_rank_state_id(
                         &self.type_index,
                         unique_states,
@@ -819,13 +824,10 @@ impl<'a> DescriptorDataflow<'a> {
                         rank,
                         target_rank,
                     );
-                    continue;
                 }
+                continue;
             }
-            let before_id = state_id_by_rank[rank];
-            if before_id == u32::MAX {
-                return None;
-            }
+            let edge_predicates = edge_predicates.filter(|_| evaluate_predicates);
             let after = if pure_passthrough {
                 unique_states[before_id as usize].clone()
             } else {
@@ -1265,7 +1267,6 @@ impl<'a> DescriptorDataflow<'a> {
             state_id_by_rank,
             states_populated,
         );
-        unique_states.clear();
         state_refcounts.clear();
         state_id_by_rank.clear();
         assigned.clear();
@@ -1314,11 +1315,11 @@ impl<'a> DescriptorDataflow<'a> {
         pruned_edges: PrunedEdgeTable,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
-        arrivals: &mut States,
+        arrivals: &mut MutableStates,
         invocation_states: &mut InvocationStates,
-    ) -> States {
+    ) -> MutableStates {
         if pruned_edges.is_empty() {
-            return States::new();
+            return MutableStates::new();
         }
         let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
         let has_calls = !machine.calls.is_empty();
@@ -1327,7 +1328,7 @@ impl<'a> DescriptorDataflow<'a> {
         let has_contents_transfers = !machine.contents_transfers.is_empty();
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
-        let mut pruned = States::new();
+        let mut pruned = MutableStates::new();
         debug_assert_eq!(pending.active_words, 0);
         for ((position, ordinal), mut selected) in pruned_edges.into_entries() {
             let Some(rank) = ranks.get(&position) else {
@@ -1937,17 +1938,19 @@ mod rank_tests {
             contents_invalidated: true,
             ..State::default()
         };
-        let mut unique = [invalidated, State::default()];
-        let mut refcounts = [1u32, 1u32];
+        let mut unique = vec![State::default(), invalidated, State::default()];
+        let mut refcounts = [0u32, 1, 1];
         let snapshots =
-            ranks.snapshots_with_count(&mut unique, &mut refcounts, &[0, 1, u32::MAX], 2);
+            ranks.snapshots_with_count(&mut unique, &mut refcounts, &[1, 2, u32::MAX], 2);
         assert_eq!(snapshots.len(), 2);
+        assert_eq!(snapshots.unique.len(), 2);
         assert!(!snapshots.get(&first).unwrap().contents_invalidated);
         assert!(snapshots.get(&second).is_none());
         assert!(snapshots.get(&last).unwrap().contents_invalidated);
         assert!(
             ranks
-                .snapshots_with_count(&mut [], &mut [], &[u32::MAX; 3], 0)
+                .snapshots_with_count(&mut Vec::new(), &mut [], &[u32::MAX; 3], 0)
+                .entries
                 .is_empty()
         );
 

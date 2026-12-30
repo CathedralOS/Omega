@@ -600,15 +600,11 @@ impl<'a, 'b> BackingSession<'a, 'b> {
         position: DescriptorPosition,
         cursor: &mut usize,
     ) -> Option<BackingState<'a, 'b>> {
-        let entries = self.prepared.before.as_slice();
-        while *cursor < entries.len() && entries[*cursor].0 < position {
-            *cursor += 1;
-        }
-        let state = if *cursor < entries.len() && entries[*cursor].0 == position {
-            &entries[*cursor].1
-        } else {
-            self.prepared.pruned_before.get(&position)?
-        };
+        let state = self
+            .prepared
+            .before
+            .get_at_cursor(position, cursor)
+            .or_else(|| self.prepared.pruned_before.get(&position))?;
         let depth = DescriptorReadDepth::at(self.machine, state, None);
         Some(BackingState {
             analysis: self.analysis,

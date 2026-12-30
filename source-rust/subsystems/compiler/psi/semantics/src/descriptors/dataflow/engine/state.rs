@@ -418,7 +418,7 @@ impl Slots {
 }
 
 /// Contiguous sorted unique-key map replacing `BTreeMap` for dataflow state
-/// snapshots (`States`, `InvocationStates`, and `State::contents`).
+/// snapshots (`MutableStates`, `InvocationStates`, and `State::contents`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FlatSortedMap<K, V> {
     entries: Vec<(K, V)>, // Strictly sorted by `K` with unique keys; lookups binary search and ascending inserts append in O(1).
@@ -439,6 +439,7 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
     }
 
     #[inline]
+    #[cfg(test)]
     pub(crate) fn from_sorted_unique(entries: Vec<(K, V)>) -> Self {
         debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
         Self { entries }
@@ -447,11 +448,6 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
-    }
-
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
     }
 
     #[inline]
@@ -469,6 +465,7 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
     }
 
     #[inline]
+    #[cfg(test)]
     pub(crate) fn contains_key(&self, key: &K) -> bool {
         self.entries
             .binary_search_by(|(existing, _)| existing.cmp(key))
@@ -585,7 +582,84 @@ impl PartialEq for State {
             && (Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents)
     }
 }
-pub(crate) type States = FlatSortedMap<DescriptorPosition, State>;
+/// Pruned arms, arrivals and exits are updated independently during the fixed point.
+pub(crate) type MutableStates = FlatSortedMap<DescriptorPosition, State>;
+
+/// Reachable positions in source order. Multiple rows may share one immutable state.
+#[derive(Default)]
+pub(crate) struct States {
+    pub(super) unique: Box<[State]>,
+    pub(super) entries: Box<[(DescriptorPosition, u32)]>,
+}
+
+impl States {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<&State> {
+        let row = self
+            .entries
+            .binary_search_by_key(position, |entry| entry.0)
+            .ok()?;
+        Some(&self.unique[self.entries[row].1 as usize])
+    }
+
+    pub(crate) fn contains_key(&self, position: &DescriptorPosition) -> bool {
+        self.get(position).is_some()
+    }
+
+    /// Advance a monotone scan to the first row at or after the requested position.
+    pub(crate) fn get_at_cursor(
+        &self,
+        position: DescriptorPosition,
+        cursor: &mut usize,
+    ) -> Option<&State> {
+        while let Some(&(key, id)) = self.entries.get(*cursor) {
+            if key >= position {
+                return (key == position).then(|| &self.unique[id as usize]);
+            }
+            *cursor += 1;
+        }
+        None
+    }
+
+    pub(crate) fn keys(&self) -> impl ExactSizeIterator<Item = &DescriptorPosition> {
+        self.entries.iter().map(|(position, _)| position)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&DescriptorPosition, &State)> {
+        self.entries
+            .iter()
+            .map(|(position, id)| (position, &self.unique[*id as usize]))
+    }
+}
+
+impl PartialEq for States {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for States {}
+
+#[cfg(test)]
+impl From<[(DescriptorPosition, State); 1]> for States {
+    fn from([(position, state)]: [(DescriptorPosition, State); 1]) -> Self {
+        Self {
+            unique: Box::new([state]),
+            entries: Box::new([(position, 0)]),
+        }
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Index<&DescriptorPosition> for States {
+    type Output = State;
+    fn index(&self, position: &DescriptorPosition) -> &State {
+        self.get(position).expect("missing descriptor position")
+    }
+}
 pub(crate) type InvocationStates =
     FlatSortedMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
 

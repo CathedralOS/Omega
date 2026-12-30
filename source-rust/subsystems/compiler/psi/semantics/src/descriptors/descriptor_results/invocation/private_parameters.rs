@@ -331,18 +331,33 @@ pub(super) fn across_closed_observations(
                 // Transferring the complete value cannot expose its previous home.
                 continue;
             }
-            for (storage, _) in operation.kind.storage_uses() {
-                if let Some(root) = crate::storage::storage_use_root(storage)
-                    && expose(root)
-                {
-                    break 'blocks;
-                }
-            }
-        }
-        for projection in block.terminator.storage_uses() {
-            if expose(projection.root) {
+            let mut exhausted = false;
+            operation.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| {
+                    if let Some(root) = crate::storage::storage_use_root(storage)
+                        && !exhausted
+                        && expose(root)
+                    {
+                        exhausted = true;
+                    }
+                },
+            );
+            if exhausted {
                 break 'blocks;
             }
+        }
+        let mut exhausted = false;
+        block.terminator.visit_storage_uses_with_arguments(
+            |_| true,
+            |projection| {
+                if !exhausted && expose(projection.root) {
+                    exhausted = true;
+                }
+            },
+        );
+        if exhausted {
+            break 'blocks;
         }
     }
     if remaining_private == 0 {

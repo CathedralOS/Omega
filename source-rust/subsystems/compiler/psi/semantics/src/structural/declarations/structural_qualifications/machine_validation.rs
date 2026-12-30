@@ -1290,11 +1290,11 @@ fn validate_provisional_uses(
     let error = "a provisional structural zero must initialize exactly one aggregate field";
     for block in &machine.blocks {
         for operation in &block.operations {
-            for (storage, _) in operation.kind.storage_uses() {
+            check_storage_uses(&operation.kind, |storage, _| {
                 let Some((root, index)) = crate::storage::storage_use_root(storage)
                     .and_then(|root| index(root).map(|index| (root, index)))
                 else {
-                    continue;
+                    return Ok(());
                 };
                 let supplied = match &operation.kind {
                     OperationKind::EstablishRecord { fields }
@@ -1316,14 +1316,17 @@ fn validate_provisional_uses(
                 {
                     return malformed(Some(machine.id), error);
                 }
-            }
+                Ok(())
+            })?;
         }
-        if block
+        let mut provisional_use = false;
+        block
             .terminator
-            .execution_storage_uses()
-            .iter()
-            .any(|usage| index(usage.root).is_some())
-        {
+            .visit_execution_storage_uses_with_arguments(
+                |_| true,
+                |usage| provisional_use |= index(usage.root).is_some(),
+            );
+        if provisional_use {
             return malformed(Some(machine.id), error);
         }
     }

@@ -483,13 +483,18 @@ fn reference_captures(
                 },
             );
         }
-        for projection in block.terminator.execution_storage_uses() {
-            if projection.path.first() != Some(&StructuralPathSegment::Referent)
-                && let Some(home) = homes.get_mut(&projection.root)
-            {
-                *home = Definition::Unknown;
-            }
-        }
+        block
+            .terminator
+            .visit_execution_storage_uses_with_arguments(
+                |_| true,
+                |projection| {
+                    if projection.path.first() != Some(&StructuralPathSegment::Referent)
+                        && let Some(home) = homes.get_mut(&projection.root)
+                    {
+                        *home = Definition::Unknown;
+                    }
+                },
+            );
     }
     ReferenceCaptures {
         homes,

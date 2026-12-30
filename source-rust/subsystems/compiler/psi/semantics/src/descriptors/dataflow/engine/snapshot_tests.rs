@@ -1306,6 +1306,43 @@ fn dataflow_graph_visits_sparse_cycles_in_postorder_and_rejects_incomplete_flow(
 }
 
 #[test]
+fn passthrough_diamond_shares_one_snapshot_and_skips_missing_positions() {
+    let identity = MachineId::new(1).unwrap();
+    let mut machine = bare_machine(identity, Vec::new(), Default::default(), Default::default());
+    let at = |ordinal| (machine.entry.0, ordinal);
+    for (point, targets) in [(0, &[2, 4][..]), (2, &[6][..]), (4, &[6][..]), (6, &[][..])] {
+        let mut step = flow_step(targets.iter().copied().map(at));
+        for (index, edge) in step.successors.iter_mut().enumerate() {
+            edge.edge = Some(
+                semantic_vocabulary::EdgeId::new(u64::from(point) + index as u64 + 1).unwrap(),
+            );
+        }
+        machine.flow.insert(at(point), step);
+    }
+    machine.normal_exits = vec![at(6)];
+    let mut dataflow = DescriptorDataflow::new(&[], std::slice::from_ref(&machine));
+    let states = dataflow.states(identity, 0).unwrap();
+    assert_eq!(states.unique.len(), 1);
+    assert_eq!(states.entries.len(), 4);
+    assert!(states.unique.len() < states.entries.len());
+    let mut cursor = 0;
+    for (index, (&position, state)) in states.iter().enumerate() {
+        assert_eq!(position, at(index as u32 * 2));
+        assert!(std::ptr::eq(state, &states.unique[0]));
+        assert!(std::ptr::eq(state, states.get(&position).unwrap()));
+        assert!(std::ptr::eq(
+            state,
+            states.get_at_cursor(position, &mut cursor).unwrap()
+        ));
+        let missing = at(position.1 + 1);
+        assert!(states.get(&missing).is_none());
+        assert!(states.get_at_cursor(missing, &mut cursor).is_none());
+    }
+    assert!(states.get(&at(u32::MAX)).is_none());
+    assert!(states.get_at_cursor(at(u32::MAX), &mut cursor).is_none());
+}
+
+#[test]
 fn dataflow_joins_diamond_inputs_once_and_keeps_loop_effects() {
     let identity = MachineId::new(1).unwrap();
     let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
@@ -1330,7 +1367,7 @@ fn dataflow_joins_diamond_inputs_once_and_keeps_loop_effects() {
             let mut dataflow = DescriptorDataflow::new(&[], std::slice::from_ref(&machine));
             let states = dataflow.states(identity, 0).expect("complete control flow");
             assert_eq!(states.len(), machine.flow.len());
-            for (&(_, point), state) in &*states {
+            for (&(_, point), state) in states.iter() {
                 assert_eq!(
                     state.contents_invalidated,
                     point >= 3 || (backedge && point == 2)
@@ -2600,6 +2637,22 @@ fn cleanup_actions_apply_in_order_at_their_real_edge_and_normal_exit() {
         result: None,
     };
     machine.insert_call(entry, copy(owner(1, 0), 1, 2)).unwrap();
+    // A single cleanup on the left must prevent sharing across the entire branch.
+    {
+        let mut dataflow = DescriptorDataflow::with_slot_kind(
+            &types,
+            std::slice::from_ref(&machine),
+            DescriptorSlotKind::References,
+        );
+        let states = dataflow.states(identity, 0).unwrap();
+        assert!(states[&left] != states[&right]);
+        assert!(states[&right] == states[&entry]);
+        assert!(!std::ptr::eq(&states[&right], &states[&entry]));
+        assert_eq!(
+            dataflow.read(&machine, &states[&left], &location(1)),
+            Some(OriginSet::from([Origin::Incoming(location(2))]))
+        );
+    }
     machine.insert_call(entry, copy(owner(1, 2), 3, 1)).unwrap();
     machine.insert_call(entry, copy(owner(2, 0), 3, 1)).unwrap();
     machine.insert_call(right, copy(owner(3, 0), 1, 2)).unwrap();

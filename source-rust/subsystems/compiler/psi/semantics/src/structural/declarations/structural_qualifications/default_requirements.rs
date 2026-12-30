@@ -573,38 +573,43 @@ impl<'a> DefaultRequirements<'a> {
             enqueue(ty, &mut seen, &mut pending);
         }
         for operation in self.machine.operations() {
-            for (used, _) in operation.kind.storage_uses() {
-                let segments: &[StructuralPathSegment] = match used {
-                    terminal_psi::StructuralStorageUse::Projection(projection) => projection.path,
-                    terminal_psi::StructuralStorageUse::Element { descriptor, path } => {
-                        for segment in descriptor.path {
-                            if let StructuralPathSegment::RepresentationView {
-                                structural_type,
-                                ..
-                            } = *segment
-                            {
-                                enqueue(structural_type, &mut seen, &mut pending);
-                            }
+            operation.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |used, _| {
+                    let segments: &[StructuralPathSegment] = match used {
+                        terminal_psi::StructuralStorageUse::Projection(projection) => {
+                            projection.path
                         }
-                        path
+                        terminal_psi::StructuralStorageUse::Element { descriptor, path } => {
+                            for segment in descriptor.path {
+                                if let StructuralPathSegment::RepresentationView {
+                                    structural_type,
+                                    ..
+                                } = *segment
+                                {
+                                    enqueue(structural_type, &mut seen, &mut pending);
+                                }
+                            }
+                            path
+                        }
+                        terminal_psi::StructuralStorageUse::Type(target) => {
+                            enqueue(target, &mut seen, &mut pending);
+                            return;
+                        }
+                        terminal_psi::StructuralStorageUse::Place(_)
+                        | terminal_psi::StructuralStorageUse::Canonical { .. }
+                        | terminal_psi::StructuralStorageUse::ObservedField { .. } => return,
+                    };
+                    for segment in segments {
+                        if let StructuralPathSegment::RepresentationView {
+                            structural_type, ..
+                        } = *segment
+                        {
+                            enqueue(structural_type, &mut seen, &mut pending);
+                        }
                     }
-                    terminal_psi::StructuralStorageUse::Type(target) => {
-                        enqueue(target, &mut seen, &mut pending);
-                        continue;
-                    }
-                    terminal_psi::StructuralStorageUse::Place(_)
-                    | terminal_psi::StructuralStorageUse::Canonical { .. }
-                    | terminal_psi::StructuralStorageUse::ObservedField { .. } => continue,
-                };
-                for segment in segments {
-                    if let StructuralPathSegment::RepresentationView {
-                        structural_type, ..
-                    } = *segment
-                    {
-                        enqueue(structural_type, &mut seen, &mut pending);
-                    }
-                }
-            }
+                },
+            );
             for argument in operation.kind.structural_arguments() {
                 for segment in &argument.path {
                     if let StructuralPathSegment::RepresentationView {

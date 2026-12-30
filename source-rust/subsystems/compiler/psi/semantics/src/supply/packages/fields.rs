@@ -441,7 +441,7 @@ pub(super) fn check_field_accesses(
                         .is_some()
             })
     };
-    for (operand, _) in operation.kind.storage_uses() {
+    let check = |operand: Use<'_>| {
         match operand {
             Use::Projection(projection)
                 if enters_package(module, type_index, machine, projection) =>
@@ -476,6 +476,16 @@ pub(super) fn check_field_accesses(
             }
             _ => (),
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    let mut outcome = Ok(());
+    operation.kind.visit_storage_uses_with_arguments(
+        |_| true,
+        |operand, _| {
+            if outcome.is_ok() {
+                outcome = check(operand);
+            }
+        },
+    );
+    outcome
 }
