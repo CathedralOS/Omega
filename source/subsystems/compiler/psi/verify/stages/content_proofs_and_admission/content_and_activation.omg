@@ -1,0 +1,603 @@
+// Content transformations (interval partitions, quotient representations,
+// quotient opacity, forwarding & shape memberships) and hosted program-launcher
+// activation checks for Stage V2-4 (`reaches none`, caller-owned scratch only).
+
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
+use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as shape;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as intervals;
+use {psi_semantics_content_intervals_and_quotients}/quotient_representations.omg as quotients;
+use {content_quotient_opacity}/content_quotient_opacity.omg as opacity;
+use {program_launcher}/program_launcher.omg as launcher;
+use refusals.omg;
+
+public const CONTENT_SUBCODE_SCRATCH_OPACITY_VISITED: u32 = 1u32;
+public const CONTENT_SUBCODE_SCRATCH_OPACITY_WORK: u32 = 2u32;
+public const CONTENT_SUBCODE_INTERVAL_DISJOINT: u32 = 3u32;
+public const CONTENT_SUBCODE_INTERVAL_CONSERVATION: u32 = 4u32;
+public const CONTENT_SUBCODE_QUOTIENT_REP_ROW: u32 = 5u32;
+public const CONTENT_SUBCODE_QUOTIENT_CARRIER_NODE: u32 = 6u32;
+public const CONTENT_SUBCODE_QUOTIENT_PROJECTION_SEGMENT: u32 = 7u32;
+public const CONTENT_SUBCODE_QUOTIENT_WINDOW: u32 = 8u32;
+public const CONTENT_SUBCODE_QUOTIENT_OPERATION: u32 = 9u32;
+public const CONTENT_SUBCODE_QUOTIENT_CASE_TERMINATOR: u32 = 10u32;
+public const CONTENT_SUBCODE_FORWARDING_BODY: u32 = 11u32;
+public const CONTENT_SUBCODE_CALLEE_GUARANTEE: u32 = 12u32;
+public const CONTENT_SUBCODE_CLAIM_TERM: u32 = 13u32;
+public const CONTENT_SUBCODE_DISJOINT_OPERANDS: u32 = 14u32;
+public const CONTENT_SUBCODE_CANONICAL_ROSTER: u32 = 15u32;
+public const CONTENT_SUBCODE_RESULT_MEMBERSHIPS: u32 = 16u32;
+
+public const LAUNCHER_SUBCODE_SCRATCH_FORMAL_PLACES: u32 = 1u32;
+public const LAUNCHER_SUBCODE_UNRECOGNIZED_BOUNDARY: u32 = 2u32;
+public const LAUNCHER_SUBCODE_RUN_RESULT_SHAPE: u32 = 3u32;
+public const LAUNCHER_SUBCODE_CAPTURED_RESULT_SHAPE: u32 = 4u32;
+public const LAUNCHER_SUBCODE_CONSERVATION_PLACES: u32 = 5u32;
+
+public data QuotientCarrierCheck [copy] {
+    owns_linear_claim: bool8;
+    is_unrestricted: bool8;
+    has_nominal_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    no_code_affine_cleanup: bool8;
+    carrier_kind: u64;
+    has_custody_field: bool8;
+}
+
+public data ContentTransformationsInput [copy] {
+    check_intervals: bool8;
+    check_opacity_projection: bool8;
+    opacity_has_source: bool8;
+    opacity_source_id: u64;
+    opacity_segment_kind: u8;
+    opacity_view_target_id: u64;
+    check_opacity_window: bool8;
+    opacity_has_tip: bool8;
+    opacity_tip_id: u64;
+    check_opacity_case_terminator: bool8;
+    opacity_case_has_tip: bool8;
+    opacity_case_tip_is_opaque: bool8;
+    check_forwarding_body: bool8;
+    forwarding_law: |forwarding|::ContentLaw;
+    forwarding_result_place: u64;
+    forwarding_formal_is_owned: bool8;
+    check_callee_guarantee: bool8;
+    callee_result_place: u64;
+    callee_wanted_path_tag: u64;
+    callee_wanted_projection: u64;
+    check_disjoint_operands: bool8;
+    disjoint_source: |shape|::OperandArg;
+    disjoint_result_place: u64;
+    check_canonical_roster: bool8;
+    check_result_memberships: bool8;
+}
+
+public data ProgramLauncherInput [copy] {
+    check_hosted_boundary: bool8;
+    expected_hosted_kind: u64;
+    boundary: |launcher|::BoundaryLauncherRow;
+    check_conservation_places: bool8;
+    has_boundary_result: bool8;
+    boundary_result_place: u64;
+    boundary_result_carrier: u64;
+    has_body_result: bool8;
+    body_result_place: u64;
+    body_result_carrier: u64;
+}
+
+public machine required_scratch_quotient_opacity_nodes(
+    node_count: u64
+) -> u64
+    reaches none
+{
+    node_count
+}
+
+public machine required_scratch_launcher_formal_places(
+    boundary_input_count: u64,
+    has_boundary_result: bool8
+) -> u64
+    reaches none
+{
+    transition has_boundary_result {
+        true -> boundary_input_count +| 1u64,
+        false -> boundary_input_count
+    }
+}
+
+machine check_quotient_rep_rows_loop(
+    rows: @[|quotients|::QuotientRepCheck],
+    row_index: u64
+) -> |refusals|::StageOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches none
+{
+    let outcome: |refusals|::StageOutcome = match row_index == rows.length {
+        true -> |refusals|::admitted(),
+        false ->
+            match |quotients|::validate_quotient_rep_row(rows[row_index]) {
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                        CONTENT_SUBCODE_QUOTIENT_REP_ROW,
+                        row_index
+                    ),
+                true -> check_quotient_rep_rows_loop(rows, row_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine check_quotient_carriers_loop(
+    carriers: @[QuotientCarrierCheck],
+    carrier_index: u64
+) -> |refusals|::StageOutcome
+    requires carrier_index <= carriers.length
+    terminates by carriers.length - carrier_index
+    reaches none
+{
+    let outcome: |refusals|::StageOutcome = match carrier_index == carriers.length {
+        true -> |refusals|::admitted(),
+        false -> {
+            let carrier_ok: bool8 = |quotients|::validate_quotient_carrier_node(
+                carriers[carrier_index].owns_linear_claim,
+                carriers[carrier_index].is_unrestricted,
+                carriers[carrier_index].has_nominal_cleanup,
+                carriers[carrier_index].descriptor_cleanup,
+                carriers[carrier_index].no_code_affine_cleanup,
+                carriers[carrier_index].carrier_kind,
+                carriers[carrier_index].has_custody_field
+            );
+            match carrier_ok {
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                        CONTENT_SUBCODE_QUOTIENT_CARRIER_NODE,
+                        carrier_index
+                    ),
+                true -> check_quotient_carriers_loop(carriers, carrier_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_quotient_operations_loop(
+    operations: @[|opacity|::OpOpacityCheckSpec],
+    operation_index: u64
+) -> |refusals|::StageOutcome
+    requires operation_index <= operations.length
+    terminates by operations.length - operation_index
+    reaches none
+{
+    let outcome: |refusals|::StageOutcome = match operation_index == operations.length {
+        true -> |refusals|::admitted(),
+        false -> {
+            let status: u8 = |opacity|::validate_quotient_operation(operations[operation_index]);
+            match status == |opacity|::ERR_OK {
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                        CONTENT_SUBCODE_QUOTIENT_OPERATION,
+                        operation_index
+                    ),
+                true -> check_quotient_operations_loop(operations, operation_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_content_opacity_substage(
+    input: @ContentTransformationsInput,
+    opacity_nodes: @[|opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_operations: @[|opacity|::OpOpacityCheckSpec],
+    opacity_visited_scratch: @mutable [bool8],
+    opacity_work_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let needed_nodes: u64 = required_scratch_quotient_opacity_nodes(opacity_nodes.length);
+    let outcome: |refusals|::StageOutcome = match input.check_opacity_projection && opacity_visited_scratch.length < needed_nodes {
+        true -> |refusals|::refused_scratch(|refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS, CONTENT_SUBCODE_SCRATCH_OPACITY_VISITED, needed_nodes),
+        false ->
+            match input.check_opacity_projection && opacity_work_scratch.length < needed_nodes {
+                true -> |refusals|::refused_scratch(|refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS, CONTENT_SUBCODE_SCRATCH_OPACITY_WORK, needed_nodes),
+                false -> {
+                    let projection_ok: bool8 = match input.check_opacity_projection {
+                        false -> true,
+                        true ->
+                            |opacity|::quotient_projection_segment_allowed(
+                                opacity_nodes,
+                                opacity_edges,
+                                input.opacity_has_source,
+                                input.opacity_source_id,
+                                input.opacity_segment_kind,
+                                input.opacity_view_target_id,
+                                opacity_visited_scratch,
+                                opacity_work_scratch
+                            )
+                    };
+                    match !projection_ok {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                CONTENT_SUBCODE_QUOTIENT_PROJECTION_SEGMENT,
+                                input.opacity_source_id
+                            ),
+                        false -> {
+                            let window_ok: bool8 = match input.check_opacity_window {
+                                false -> true,
+                                true -> |opacity|::quotient_window_valid(opacity_nodes, input.opacity_has_tip, input.opacity_tip_id)
+                            };
+                            match !window_ok {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                        CONTENT_SUBCODE_QUOTIENT_WINDOW,
+                                        input.opacity_tip_id
+                                    ),
+                                false -> {
+                                    let ops_outcome: |refusals|::StageOutcome = check_quotient_operations_loop(opacity_operations, 0u64);
+                                    match ops_outcome {
+                                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                        |refusals|::StageOutcome::Admitted ->
+                                            match input.check_opacity_case_terminator {
+                                                false -> |refusals|::admitted(),
+                                                true -> {
+                                                    let case_status: u8 = |opacity|::validate_quotient_case_terminator(
+                                                        input.opacity_case_has_tip,
+                                                        input.opacity_case_tip_is_opaque
+                                                    );
+                                                    match case_status == |opacity|::ERR_OK {
+                                                        true -> |refusals|::admitted(),
+                                                        false ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                                                |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                                                CONTENT_SUBCODE_QUOTIENT_CASE_TERMINATOR,
+                                                                case_status as u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine verify_content_forwarding_and_shape_substage(
+    input: @ContentTransformationsInput,
+    forwarding_entry_claims: @[|forwarding|::EntryClaimRow],
+    forwarding_operations: @[|forwarding|::ForwardingOp],
+    forwarding_blocks: @[|forwarding|::ForwardingBlockTerm],
+    callee_guarantees: @[|forwarding|::CalleeGuaranteeRow],
+    claim_bindings: @[|shape|::ClaimBindingRow],
+    disjoint_parents: @[|shape|::OperandArg],
+    canonical_roster_keys: @[u64],
+    inherited_memberships: @[|shape|::PathMembership],
+    derived_memberships: @[|shape|::PathMembership],
+    declared_memberships: @[|shape|::PathMembership]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let forwarding_ok: |refusals|::StageOutcome = match input.check_forwarding_body {
+        false -> |refusals|::admitted(),
+        true -> {
+            let result: |forwarding|::ForwardingOutcome = |forwarding|::check_forwarding_body(
+                input.forwarding_law,
+                input.forwarding_result_place,
+                input.forwarding_formal_is_owned,
+                forwarding_entry_claims,
+                forwarding_operations,
+                forwarding_blocks
+            );
+            match result.ok {
+                true -> |refusals|::admitted(),
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                        CONTENT_SUBCODE_FORWARDING_BODY,
+                        result.code
+                    )
+            }
+        }
+    };
+    let outcome: |refusals|::StageOutcome = match forwarding_ok {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let callee_ok: |refusals|::StageOutcome = match input.check_callee_guarantee {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let selected: |forwarding|::ForwardingOutcome = |forwarding|::select_call_input(
+                        callee_guarantees,
+                        input.callee_result_place,
+                        input.callee_wanted_path_tag,
+                        input.callee_wanted_projection
+                    );
+                    match selected.ok {
+                        true -> |refusals|::admitted(),
+                        false ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                CONTENT_SUBCODE_CALLEE_GUARANTEE,
+                                selected.code
+                            )
+                    }
+                }
+            };
+            match callee_ok {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted ->
+                    match claim_bindings.length > 0u64 && !|shape|::claim_term_is_valid(claim_bindings) {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                CONTENT_SUBCODE_CLAIM_TERM,
+                                claim_bindings.length
+                            ),
+                        false ->
+                            match input.check_disjoint_operands && !|shape|::validate_disjoint_owned_operands(
+                                    input.disjoint_source,
+                                    disjoint_parents,
+                                    input.disjoint_result_place
+                                ) {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                        CONTENT_SUBCODE_DISJOINT_OPERANDS,
+                                        input.disjoint_result_place
+                                    ),
+                                false ->
+                                    match input.check_canonical_roster && !|shape|::roster_is_strictly_canonical(canonical_roster_keys) {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                                |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                                CONTENT_SUBCODE_CANONICAL_ROSTER,
+                                                canonical_roster_keys.length
+                                            ),
+                                        false ->
+                                            match input.check_result_memberships && !|shape|::validate_result_memberships(
+                                                    inherited_memberships,
+                                                    derived_memberships,
+                                                    declared_memberships
+                                                ) {
+                                                true ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                                        CONTENT_SUBCODE_RESULT_MEMBERSHIPS,
+                                                        declared_memberships.length
+                                                    ),
+                                                false -> |refusals|::admitted()
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_content_transformations_with_scratch(
+    input: @ContentTransformationsInput,
+    interval_inputs: @[|intervals|::HalfOpenInterval],
+    interval_outputs: @[|intervals|::HalfOpenInterval],
+    quotient_rep_rows: @[|quotients|::QuotientRepCheck],
+    quotient_carriers: @[QuotientCarrierCheck],
+    opacity_nodes: @[|opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_operations: @[|opacity|::OpOpacityCheckSpec],
+    opacity_visited_scratch: @mutable [bool8],
+    opacity_work_scratch: @mutable [u64],
+    forwarding_entry_claims: @[|forwarding|::EntryClaimRow],
+    forwarding_operations: @[|forwarding|::ForwardingOp],
+    forwarding_blocks: @[|forwarding|::ForwardingBlockTerm],
+    callee_guarantees: @[|forwarding|::CalleeGuaranteeRow],
+    claim_bindings: @[|shape|::ClaimBindingRow],
+    disjoint_parents: @[|shape|::OperandArg],
+    canonical_roster_keys: @[u64],
+    inherited_memberships: @[|shape|::PathMembership],
+    derived_memberships: @[|shape|::PathMembership],
+    declared_memberships: @[|shape|::PathMembership]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let interval_outcome: |refusals|::StageOutcome = match input.check_intervals {
+        false -> |refusals|::admitted(),
+        true ->
+            match !|intervals|::intervals_pairwise_disjoint(interval_inputs) || !|intervals|::intervals_pairwise_disjoint(interval_outputs) {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                        CONTENT_SUBCODE_INTERVAL_DISJOINT,
+                        interval_inputs.length
+                    ),
+                false ->
+                    match |intervals|::interval_partition_conserved(interval_inputs, interval_outputs) {
+                        true -> |refusals|::admitted(),
+                        false ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSTAGE_CONTENT_TRANSFORMATIONS,
+                                CONTENT_SUBCODE_INTERVAL_CONSERVATION,
+                                interval_outputs.length
+                            )
+                    }
+            }
+    };
+    let outcome: |refusals|::StageOutcome = match interval_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let rep_outcome: |refusals|::StageOutcome = check_quotient_rep_rows_loop(quotient_rep_rows, 0u64);
+            match rep_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let carrier_outcome: |refusals|::StageOutcome = check_quotient_carriers_loop(quotient_carriers, 0u64);
+                    match carrier_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let opacity_outcome: |refusals|::StageOutcome = verify_content_opacity_substage(
+                                input,
+                                opacity_nodes,
+                                opacity_edges,
+                                opacity_operations,
+                                opacity_visited_scratch,
+                                opacity_work_scratch
+                            );
+                            match opacity_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted ->
+                                    verify_content_forwarding_and_shape_substage(
+                                        input,
+                                        forwarding_entry_claims,
+                                        forwarding_operations,
+                                        forwarding_blocks,
+                                        callee_guarantees,
+                                        claim_bindings,
+                                        disjoint_parents,
+                                        canonical_roster_keys,
+                                        inherited_memberships,
+                                        derived_memberships,
+                                        declared_memberships
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_program_launcher_with_scratch(
+    input: @ProgramLauncherInput,
+    launcher_types: @[|launcher|::LauncherTypeRow],
+    launcher_cases: @[|launcher|::SumCaseRow],
+    launcher_fields: @[|launcher|::FieldRow],
+    launcher_order: @[u64],
+    launcher_scalars: @[u64],
+    launcher_parameters: @[|launcher|::StructuralParamRow],
+    boundary_inputs: @[|launcher|::ConservationParamRow],
+    body_inputs: @[|launcher|::ConservationParamRow],
+    positional_mappings: @[|launcher|::PositionalMappingRow],
+    out_places_scratch: @mutable [|launcher|::PlaceBindingRow]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let boundary_outcome: |refusals|::StageOutcome = match input.check_hosted_boundary {
+        false -> |refusals|::admitted(),
+        true -> {
+            let detected: |launcher|::HostedLauncherResult = |launcher|::hosted_program_launcher(
+                launcher_types,
+                launcher_cases,
+                launcher_fields,
+                input.boundary,
+                launcher_order,
+                launcher_scalars,
+                launcher_parameters
+            );
+            match detected.kind == |launcher|::HOSTED_NONE || detected.kind != input.expected_hosted_kind {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_PROGRAM_LAUNCHER,
+                        LAUNCHER_SUBCODE_UNRECOGNIZED_BOUNDARY,
+                        detected.kind
+                    ),
+                false ->
+                    match detected.kind == |launcher|::HOSTED_LAUNCH_PROGRAM {
+                        true ->
+                            match detected.run_shape.found {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                        |refusals|::SUBSTAGE_PROGRAM_LAUNCHER,
+                                        LAUNCHER_SUBCODE_RUN_RESULT_SHAPE,
+                                        input.boundary.result_type
+                                    )
+                            },
+                        false ->
+                            match detected.captured_shape.found {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                        |refusals|::SUBSTAGE_PROGRAM_LAUNCHER,
+                                        LAUNCHER_SUBCODE_CAPTURED_RESULT_SHAPE,
+                                        input.boundary.result_type
+                                    )
+                            }
+                    }
+            }
+        }
+    };
+    let outcome: |refusals|::StageOutcome = match boundary_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted ->
+            match input.check_conservation_places {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let needed_places: u64 = required_scratch_launcher_formal_places(boundary_inputs.length, input.has_boundary_result);
+                    match out_places_scratch.length < needed_places {
+                        true -> |refusals|::refused_scratch(|refusals|::SUBSTAGE_PROGRAM_LAUNCHER, LAUNCHER_SUBCODE_SCRATCH_FORMAL_PLACES, needed_places),
+                        false -> {
+                            let places: |launcher|::FormalPlacesResult = |launcher|::build_conservation_formal_places(
+                                boundary_inputs,
+                                body_inputs,
+                                positional_mappings,
+                                input.has_boundary_result,
+                                input.boundary_result_place,
+                                input.boundary_result_carrier,
+                                input.has_body_result,
+                                input.body_result_place,
+                                input.body_result_carrier,
+                                out_places_scratch
+                            );
+                            match places.status == |launcher|::CONS_OK {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    match places.status == |launcher|::CONS_ERR_CAPACITY {
+                                        true ->
+                                            |refusals|::refused_scratch(
+                                                |refusals|::SUBSTAGE_PROGRAM_LAUNCHER,
+                                                LAUNCHER_SUBCODE_SCRATCH_FORMAL_PLACES,
+                                                needed_places
+                                            ),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                                |refusals|::SUBSTAGE_PROGRAM_LAUNCHER,
+                                                LAUNCHER_SUBCODE_CONSERVATION_PLACES,
+                                                places.status
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}

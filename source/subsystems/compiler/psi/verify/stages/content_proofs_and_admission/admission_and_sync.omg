@@ -1,0 +1,1035 @@
+// Structural & scalar qualifications, closed synchronization admission
+// (publication, portable waits, callbacks, static interrupts, non-waiting
+// callbacks, local provider choice acyclicity), and received execution
+// admission (`prepare_received_execution` / `validate_received_execution_contracts`)
+// for Stage V2-4 (`reaches none`, caller-owned scratch only).
+
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_semantics_scalar_qualifications}/scalar_field_requirements.omg as scalar_fields;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as type_reqs;
+use {psi_semantics_supply_contracts}/external_completions.omg;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
+use supply_and_packages.omg;
+use refusals.omg;
+
+public const QUAL_SUBCODE_OPAQUE_EXPOSED: u32 = 1u32;
+public const QUAL_SUBCODE_DOMAINS_UNSORTED: u32 = 2u32;
+public const QUAL_SUBCODE_SETS_NON_CANONICAL: u32 = 3u32;
+public const QUAL_SUBCODE_SCALAR_COERCION: u32 = 4u32;
+public const QUAL_SUBCODE_SCRATCH_BODY_SORT: u32 = 5u32;
+public const QUAL_SUBCODE_SELECTED_BODIES: u32 = 6u32;
+public const QUAL_SUBCODE_BOUNDED_FIELD_ENTAIL: u32 = 7u32;
+public const QUAL_SUBCODE_SCRATCH_STRUCTURAL_REQS: u32 = 8u32;
+public const QUAL_SUBCODE_STRUCTURAL_REQS_UNSAT: u32 = 9u32;
+public const QUAL_SUBCODE_SCRATCH_DOMAIN_CLOSURE: u32 = 10u32;
+public const QUAL_SUBCODE_DOMAIN_CLOSURE_INCOMPLETE: u32 = 11u32;
+
+public const SYNC_SUBCODE_PUBLICATION_ADMISSION: u32 = 1u32;
+public const SYNC_SUBCODE_SCRATCH_COVERED_PLANS: u32 = 2u32;
+public const SYNC_SUBCODE_PORTABLE_OP_CHECKS_LEN: u32 = 3u32;
+public const SYNC_SUBCODE_PORTABLE_PUBLICATION: u32 = 4u32;
+public const SYNC_SUBCODE_BUILD_WAITS: u32 = 5u32;
+public const SYNC_SUBCODE_SCRATCH_CALLBACK_MATCHED: u32 = 6u32;
+public const SYNC_SUBCODE_CALLBACK_REGISTRATIONS: u32 = 7u32;
+public const SYNC_SUBCODE_SCRATCH_INTERRUPT_MATCHED: u32 = 8u32;
+public const SYNC_SUBCODE_STATIC_INTERRUPT_SCOPE: u32 = 9u32;
+public const SYNC_SUBCODE_NON_WAITING_CALLBACK: u32 = 10u32;
+public const SYNC_SUBCODE_SCRATCH_LOCAL_PROVIDER_DFS: u32 = 11u32;
+public const SYNC_SUBCODE_LOCAL_PROVIDER_CYCLE: u32 = 12u32;
+public const SYNC_SUBCODE_INVENTORY_REVIEW: u32 = 13u32;
+public const SYNC_SUBCODE_SCRATCH_POLICY_MACHINES: u32 = 14u32;
+public const SYNC_SUBCODE_PACKAGE_POLICIES: u32 = 15u32;
+
+public data QualificationsInput [copy] {
+    require_opaque_representations_hidden: bool8;
+    exposed_opaque_representation_count: u64;
+    check_scalar_catalog: bool8;
+    check_scalar_coercion: bool8;
+    coercion_source: |scalar_quals|::ValueDeclRow;
+    coercion_destination: |scalar_quals|::ValueDeclRow;
+    coercion_source_start: u64;
+    coercion_source_length: u64;
+    coercion_destination_start: u64;
+    coercion_destination_length: u64;
+    check_selected_bodies: bool8;
+    check_bounded_field_entailment: bool8;
+    established_field: |scalar_fields|::BoundedFieldSpec;
+    required_field: |scalar_fields|::BoundedFieldSpec;
+    check_structural_requirements: bool8;
+    check_domain_closure: bool8;
+    closure_root_index: u64;
+}
+
+public data ClosedSynchronizationInput [copy] {
+    check_publication_admission: bool8;
+    check_portable_publication: bool8;
+    check_build_waits: bool8;
+    check_callback_registrations: bool8;
+    check_static_interrupt_scope: bool8;
+    interrupt_sealing_valid: bool8;
+    check_non_waiting_callback: bool8;
+    callback_contract: |sync|::PureCallbackContractInput;
+    check_local_provider_acyclic: bool8;
+    local_provider_root_index: u64;
+    check_inventory_review: bool8;
+    inventory_options: |sync|::InventoryReviewOptions;
+    check_package_policies: bool8;
+}
+
+public data ExecutionAdmissionInput [copy] {
+    qualifications: QualificationsInput;
+    external_completion: |supply_and_packages|::ExternalCompletionCheckInput;
+    synchronization: ClosedSynchronizationInput;
+}
+
+public machine required_scratch_qualification_bodies(
+    body_count: u64
+) -> u64
+    ensures result == body_count
+    reaches none
+{
+    body_count
+}
+
+public machine required_scratch_qualification_domains(
+    domain_count: u64
+) -> u64
+    ensures result == domain_count
+    reaches none
+{
+    domain_count
+}
+
+public machine required_scratch_qualification_edges(
+    required_pool_count: u64
+) -> u64
+    ensures result == required_pool_count
+    reaches none
+{
+    required_pool_count
+}
+
+public machine required_scratch_sync_covered_plans(
+    plan_count: u64
+) -> u64
+    ensures result == plan_count
+    reaches none
+{
+    plan_count
+}
+
+public machine required_scratch_sync_policy_machines(
+    machine_count: u64
+) -> u64
+    ensures result == machine_count
+    reaches none
+{
+    machine_count
+}
+
+machine all_bools_true_loop(
+    values: @[bool8],
+    count: u64,
+    entry_index: u64
+) -> bool8
+    requires count <= values.length && entry_index <= count
+    terminates by count - entry_index
+    reaches none
+{
+    transition {
+        entry_index == count -> true,
+        !values[entry_index] -> false,
+        _ -> all_bools_true_loop(values, count, entry_index + 1u64)
+    }
+}
+
+public machine verify_qualifications_with_scratch(
+    input: @QualificationsInput,
+    scalar_domains: @[|scalar_quals|::ScalarDomainRow],
+    scalar_sets: @[|scalar_quals|::ScalarSetRow],
+    scalar_domain_pool: @[u64],
+    coercion_source_domains: @[u64],
+    coercion_destination_domains: @[u64],
+    coercion_invariant_domains: @[u64],
+    coercion_completion_domains: @[u64],
+    selected_machine_ids: @[u64],
+    selected_bodies: @[u64],
+    selected_body_sorted_scratch: @mutable [u64],
+    body_coercions: @[|scalar_quals|::CoercionBodyCheck],
+    body_returns: @[|scalar_quals|::ReturnBodyCheck],
+    body_machine_edges: @[|scalar_quals|::MachineEdgeBodyCheck],
+    structural_domains: @[|type_quals|::StructuralDomainDecl],
+    structural_required_pool: @[u64],
+    structural_local_ok: @[bool8],
+    structural_key_index_scratch: @mutable [|type_reqs|::DomainKeyIndex],
+    structural_remaining_scratch: @mutable [u32],
+    structural_dep_head_scratch: @mutable [u32],
+    structural_dep_nodes_scratch: @mutable [|type_reqs|::DependentEdgeNode],
+    structural_pending_scratch: @mutable [u32],
+    structural_answers_scratch: @mutable [bool8],
+    closure_pruned: @[u64],
+    closure_pending_dom_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_active_scratch: @mutable [u64],
+    closure_visited_scratch: @mutable [u64],
+    closure_nodes_out_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let opaque_ok: bool8 = !input.require_opaque_representations_hidden || input.exposed_opaque_representation_count == 0u64;
+    let outcome: |refusals|::StageOutcome = match !opaque_ok {
+        true ->
+            |refusals|::refused(
+                |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                QUAL_SUBCODE_OPAQUE_EXPOSED,
+                input.exposed_opaque_representation_count
+            ),
+        false -> {
+            let catalog_outcome: |refusals|::StageOutcome = match input.check_scalar_catalog {
+                false -> |refusals|::admitted(),
+                true ->
+                    match !|scalar_quals|::domains_sorted_loop(scalar_domains, scalar_domains.length, 0u64) {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                QUAL_SUBCODE_DOMAINS_UNSORTED,
+                                scalar_domains.length
+                            ),
+                        false ->
+                            match |scalar_quals|::sets_canonical_loop(scalar_sets, scalar_sets.length, scalar_domain_pool, 0u64) {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                        |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                        QUAL_SUBCODE_SETS_NON_CANONICAL,
+                                        scalar_sets.length
+                                    )
+                            }
+                    }
+            };
+            match catalog_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let coercion_outcome: |refusals|::StageOutcome = match input.check_scalar_coercion {
+                        false -> |refusals|::admitted(),
+                        true -> {
+                            let status: u8 = |scalar_quals|::validate_scalar_coercion(
+                                scalar_domains,
+                                scalar_domains.length,
+                                input.coercion_source,
+                                input.coercion_destination,
+                                coercion_source_domains,
+                                input.coercion_source_start,
+                                input.coercion_source_length,
+                                coercion_destination_domains,
+                                input.coercion_destination_start,
+                                input.coercion_destination_length,
+                                coercion_invariant_domains,
+                                coercion_invariant_domains.length,
+                                coercion_completion_domains,
+                                coercion_completion_domains.length
+                            );
+                            match status == |scalar_quals|::COERCION_OK {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                        |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                        QUAL_SUBCODE_SCALAR_COERCION,
+                                        status as u64
+                                    )
+                            }
+                        }
+                    };
+                    match coercion_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let bodies_outcome: |refusals|::StageOutcome = match input.check_selected_bodies {
+                                false -> |refusals|::admitted(),
+                                true -> {
+                                    let needed_bodies: u64 = required_scratch_qualification_bodies(selected_bodies.length);
+                                    match selected_body_sorted_scratch.length < needed_bodies {
+                                        true -> |refusals|::refused_scratch(|refusals|::SUBSTAGE_QUALIFICATIONS, QUAL_SUBCODE_SCRATCH_BODY_SORT, needed_bodies),
+                                        false -> {
+                                            let body_status: u8 = |scalar_quals|::validate_bodies_selected(
+                                                selected_machine_ids,
+                                                selected_bodies,
+                                                selected_body_sorted_scratch,
+                                                body_coercions,
+                                                body_returns,
+                                                body_machine_edges
+                                            );
+                                            match body_status == |scalar_quals|::BODY_VALIDATE_OK {
+                                                true -> |refusals|::admitted(),
+                                                false ->
+                                                    match body_status == |scalar_quals|::BODY_ERR_SCRATCH_TOO_SMALL {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                QUAL_SUBCODE_SCRATCH_BODY_SORT,
+                                                                needed_bodies
+                                                            ),
+                                                        false ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                QUAL_SUBCODE_SELECTED_BODIES,
+                                                                body_status as u64
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match bodies_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted ->
+                                    match input.check_bounded_field_entailment && !|scalar_fields|::bounded_field_entails(
+                                            input.established_field,
+                                            input.required_field
+                                        ) {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                QUAL_SUBCODE_BOUNDED_FIELD_ENTAIL,
+                                                input.required_field.kind as u64
+                                            ),
+                                        false -> {
+                                            let req_outcome: |refusals|::StageOutcome = match input.check_structural_requirements {
+                                                false -> |refusals|::admitted(),
+                                                true -> {
+                                                    let domain_count: u64 = structural_domains.length;
+                                                    let edge_need: u64 = required_scratch_qualification_edges(structural_required_pool.length);
+                                                    match structural_local_ok.length < domain_count || structural_key_index_scratch.length < domain_count
+                                                            || structural_remaining_scratch.length < domain_count || structural_dep_head_scratch.length < domain_count
+                                                            || structural_pending_scratch.length < domain_count || structural_answers_scratch.length < domain_count
+                                                            || structural_dep_nodes_scratch.length < edge_need {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                QUAL_SUBCODE_SCRATCH_STRUCTURAL_REQS,
+                                                                domain_count +| edge_need
+                                                            ),
+                                                        false -> {
+                                                            let solved: |type_reqs|::RequirementsSatisfyResult = |type_reqs|::requirements_satisfy_u32(
+                                                                structural_domains,
+                                                                domain_count,
+                                                                structural_required_pool,
+                                                                structural_local_ok,
+                                                                structural_key_index_scratch,
+                                                                structural_remaining_scratch,
+                                                                structural_dep_head_scratch,
+                                                                structural_dep_nodes_scratch,
+                                                                structural_pending_scratch,
+                                                                structural_answers_scratch
+                                                            );
+                                                            match solved.status != |type_reqs|::REQ_SOLVE_OK {
+                                                                true ->
+                                                                    |refusals|::refused_scratch(
+                                                                        |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                        QUAL_SUBCODE_SCRATCH_STRUCTURAL_REQS,
+                                                                        domain_count +| edge_need
+                                                                    ),
+                                                                false ->
+                                                                    match all_bools_true_loop(@structural_answers_scratch[..], domain_count, 0u64) {
+                                                                        true -> |refusals|::admitted(),
+                                                                        false ->
+                                                                            |refusals|::refused(
+                                                                                |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                                QUAL_SUBCODE_STRUCTURAL_REQS_UNSAT,
+                                                                                domain_count
+                                                                            )
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            };
+                                            match req_outcome {
+                                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                                |refusals|::StageOutcome::Admitted ->
+                                                    match input.check_domain_closure {
+                                                        false -> |refusals|::admitted(),
+                                                        true ->
+                                                            match input.closure_root_index >= structural_domains.length {
+                                                                true ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                                                        |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                        QUAL_SUBCODE_DOMAIN_CLOSURE_INCOMPLETE,
+                                                                        input.closure_root_index
+                                                                    ),
+                                                                false -> {
+                                                                    let domain_count: u64 = structural_domains.length;
+                                                                    match closure_pending_dom_scratch.length < domain_count || closure_pending_done_scratch.length < domain_count
+                                                                            || closure_active_scratch.length < domain_count || closure_visited_scratch.length < domain_count
+                                                                            || closure_nodes_out_scratch.length < domain_count {
+                                                                        true ->
+                                                                            |refusals|::refused_scratch(
+                                                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                                QUAL_SUBCODE_SCRATCH_DOMAIN_CLOSURE,
+                                                                                domain_count
+                                                                            ),
+                                                                        false -> {
+                                                                            let closure: |type_reqs|::ClosureResult = |type_reqs|::domain_closure(
+                                                                                structural_domains[input.closure_root_index],
+                                                                                structural_domains,
+                                                                                domain_count,
+                                                                                structural_required_pool,
+                                                                                closure_pruned,
+                                                                                closure_pruned.length,
+                                                                                closure_pending_dom_scratch,
+                                                                                closure_pending_done_scratch,
+                                                                                closure_active_scratch,
+                                                                                closure_visited_scratch,
+                                                                                closure_nodes_out_scratch
+                                                                            );
+                                                                            match !closure.ok {
+                                                                                true ->
+                                                                                    |refusals|::refused_scratch(
+                                                                                        |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                                        QUAL_SUBCODE_SCRATCH_DOMAIN_CLOSURE,
+                                                                                        domain_count *| 2u64
+                                                                                    ),
+                                                                                false ->
+                                                                                    match closure.complete {
+                                                                                        true -> |refusals|::admitted(),
+                                                                                        false ->
+                                                                                            |refusals|::refused(
+                                                                                                |refusals|::STAGE_REFUSAL_QUALIFICATION,
+                                                                                                |refusals|::SUBSTAGE_QUALIFICATIONS,
+                                                                                                QUAL_SUBCODE_DOMAIN_CLOSURE_INCOMPLETE,
+                                                                                                closure.node_count
+                                                                                            )
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_sync_callbacks_and_policies_substage(
+    input: @ClosedSynchronizationInput,
+    summary: @|sync|::SyncModuleSummary,
+    boundaries: @[|sync|::BoundaryDeclRow],
+    machines: @[|sync|::SyncMachineRow],
+    blocks: @[|sync|::SyncBlockRow],
+    sync_operations: @[|sync|::SyncOperationRow],
+    callback_binders: @[|sync|::CallbackBinderSiteRow],
+    callback_apps: @[|sync|::CallbackApplicationRow],
+    callback_inbounds: @[|sync|::CallbackInboundBoundaryRow],
+    callback_bodies: @[|sync|::CallbackBodyDeclRow],
+    callback_candidates: @[|sync|::CallbackProviderCandidateRow],
+    callback_matched_scratch: @mutable [bool8],
+    interrupt_calls: @[|sync|::InterruptHelperCallRow],
+    interrupt_registrations: @[|sync|::InterruptRegistrationRow],
+    interrupt_selections: @[|sync|::InterruptMachineSelectionRow],
+    interrupt_helpers: @[|sync|::InterruptHelperAppRow],
+    interrupt_reg_callbacks: @[|sync|::InterruptRegistrationCallbackRow],
+    interrupt_matched_scratch: @mutable [bool8],
+    callback_envelope_reach: @[u64],
+    callback_published_ceiling: @[u64],
+    callback_published_sync_entries: @[u64],
+    callback_wait_wake_services: @[|sync|::ServiceWaitWakeRow],
+    local_provider_requirements: @[|sync|::SyncRequirementNode],
+    local_provider_edges: @[|sync|::SyncServiceEdge],
+    local_provider_visit_scratch: @mutable [u8],
+    local_provider_node_scratch: @mutable [u64],
+    local_provider_edge_scratch: @mutable [u64],
+    inventory_fence_envelopes_ok: @[bool8],
+    declared_policies: @[|sync|::DeclaredPolicyRow],
+    policy_roots_out_scratch: @mutable [u64],
+    policy_seen_scratch: @mutable [bool8],
+    policy_queue_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let callback_outcome: |refusals|::StageOutcome = match input.check_callback_registrations {
+        false -> |refusals|::admitted(),
+        true ->
+            match callback_matched_scratch.length < callback_apps.length {
+                true -> |refusals|::refused_scratch(|refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION, SYNC_SUBCODE_SCRATCH_CALLBACK_MATCHED, callback_apps.length),
+                false -> {
+                    let cb_status: u8 = |sync|::review_callback_registrations(
+                        callback_binders,
+                        callback_apps,
+                        callback_inbounds,
+                        callback_bodies,
+                        callback_candidates,
+                        callback_matched_scratch
+                    );
+                    match cb_status == |sync|::CALLBACK_REVIEW_OK {
+                        true -> |refusals|::admitted(),
+                        false ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                SYNC_SUBCODE_CALLBACK_REGISTRATIONS,
+                                cb_status as u64
+                            )
+                    }
+                }
+            }
+    };
+    let outcome: |refusals|::StageOutcome = match callback_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let interrupt_outcome: |refusals|::StageOutcome = match input.check_static_interrupt_scope {
+                false -> |refusals|::admitted(),
+                true ->
+                    match interrupt_matched_scratch.length < interrupt_helpers.length {
+                        true ->
+                            |refusals|::refused_scratch(
+                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                SYNC_SUBCODE_SCRATCH_INTERRUPT_MATCHED,
+                                interrupt_helpers.length
+                            ),
+                        false ->
+                            match |sync|::review_static_interrupt_scope(
+                                    input.interrupt_sealing_valid,
+                                    interrupt_calls,
+                                    interrupt_registrations,
+                                    interrupt_selections,
+                                    interrupt_helpers,
+                                    interrupt_reg_callbacks,
+                                    callback_inbounds,
+                                    callback_bodies,
+                                    interrupt_matched_scratch
+                                ) {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                        |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                        SYNC_SUBCODE_STATIC_INTERRUPT_SCOPE,
+                                        interrupt_helpers.length
+                                    )
+                            }
+                    }
+            };
+            match interrupt_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted ->
+                    match input.check_non_waiting_callback && !|sync|::pure_callback_contract_admitted_non_waiting(
+                            input.callback_contract,
+                            callback_envelope_reach,
+                            callback_published_ceiling,
+                            callback_published_sync_entries,
+                            callback_wait_wake_services
+                        ) {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                SYNC_SUBCODE_NON_WAITING_CALLBACK,
+                                callback_envelope_reach.length
+                            ),
+                        false -> {
+                            let provider_outcome: |refusals|::StageOutcome = match input.check_local_provider_acyclic {
+                                false -> |refusals|::admitted(),
+                                true ->
+                                    match local_provider_visit_scratch.length < local_provider_requirements.length || local_provider_node_scratch.length < local_provider_requirements.length
+                                            || local_provider_edge_scratch.length < local_provider_requirements.length {
+                                        true ->
+                                            |refusals|::refused_scratch(
+                                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                SYNC_SUBCODE_SCRATCH_LOCAL_PROVIDER_DFS,
+                                                local_provider_requirements.length
+                                            ),
+                                        false ->
+                                            match |sync|::local_provider_choice_acyclic_closure(
+                                                    local_provider_requirements,
+                                                    local_provider_edges,
+                                                    input.local_provider_root_index,
+                                                    local_provider_visit_scratch,
+                                                    local_provider_node_scratch,
+                                                    local_provider_edge_scratch
+                                                ) {
+                                                true -> |refusals|::admitted(),
+                                                false ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                                        |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                        SYNC_SUBCODE_LOCAL_PROVIDER_CYCLE,
+                                                        input.local_provider_root_index
+                                                    )
+                                            }
+                                    }
+                            };
+                            match provider_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted -> {
+                                    let inv_outcome: |refusals|::StageOutcome = match input.check_inventory_review {
+                                        false -> |refusals|::admitted(),
+                                        true -> {
+                                            let inv_res: |sync|::PolicyReviewResult = |sync|::review_inventory(
+                                                summary,
+                                                boundaries,
+                                                machines,
+                                                blocks,
+                                                sync_operations,
+                                                input.inventory_options,
+                                                inventory_fence_envelopes_ok
+                                            );
+                                            match inv_res.status == |sync|::POLICY_OK {
+                                                true -> |refusals|::admitted(),
+                                                false ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_PUBLICATION_METADATA,
+                                                        |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                        SYNC_SUBCODE_INVENTORY_REVIEW,
+                                                        inv_res.status as u64
+                                                    )
+                                            }
+                                        }
+                                    };
+                                    match inv_outcome {
+                                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                        |refusals|::StageOutcome::Admitted ->
+                                            match input.check_package_policies {
+                                                false -> |refusals|::admitted(),
+                                                true -> {
+                                                    let needed_machines: u64 = required_scratch_sync_policy_machines(machines.length);
+                                                    match policy_seen_scratch.length < needed_machines || policy_queue_scratch.length < needed_machines {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                                SYNC_SUBCODE_SCRATCH_POLICY_MACHINES,
+                                                                needed_machines
+                                                            ),
+                                                        false -> {
+                                                            let pol_res: |sync|::PolicyReviewResult = |sync|::package_policies(
+                                                                summary,
+                                                                boundaries,
+                                                                machines,
+                                                                blocks,
+                                                                sync_operations,
+                                                                declared_policies,
+                                                                policy_roots_out_scratch,
+                                                                policy_seen_scratch,
+                                                                policy_queue_scratch
+                                                            );
+                                                            match pol_res.status == |sync|::POLICY_OK {
+                                                                true -> |refusals|::admitted(),
+                                                                false ->
+                                                                    match pol_res.status == |sync|::POLICY_ERR_SCRATCH_OVERFLOW {
+                                                                        true ->
+                                                                            |refusals|::refused_scratch(
+                                                                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                                                SYNC_SUBCODE_SCRATCH_POLICY_MACHINES,
+                                                                                needed_machines +| declared_policies.length
+                                                                            ),
+                                                                        false ->
+                                                                            |refusals|::refused(
+                                                                                |refusals|::STAGE_REFUSAL_PUBLICATION_METADATA,
+                                                                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                                                SYNC_SUBCODE_PACKAGE_POLICIES,
+                                                                                pol_res.status as u64
+                                                                            )
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_closed_synchronization_with_scratch(
+    input: @ClosedSynchronizationInput,
+    summary: @|sync|::SyncModuleSummary,
+    transfer_tables: @|sync|::TransferModuleTables,
+    boundaries: @[|sync|::BoundaryDeclRow],
+    transfer_boundaries: @[|sync|::TransferBoundaryRow],
+    machines: @[|sync|::SyncMachineRow],
+    blocks: @[|sync|::SyncBlockRow],
+    sync_operations: @[|sync|::SyncOperationRow],
+    transfer_operations: @[|sync|::TransferOperationRow],
+    portable_op_checks: @[|sync|::PortableTransferOpCheck],
+    build_waits: @[|sync|::BuildCallSite],
+    suspension_plans: @[|sync|::SuspensionCallPlanRow],
+    suspension_sites: @[|sync|::SuspensionCallSiteRow],
+    covered_plans_scratch: @mutable [bool8],
+    callback_binders: @[|sync|::CallbackBinderSiteRow],
+    callback_apps: @[|sync|::CallbackApplicationRow],
+    callback_inbounds: @[|sync|::CallbackInboundBoundaryRow],
+    callback_bodies: @[|sync|::CallbackBodyDeclRow],
+    callback_candidates: @[|sync|::CallbackProviderCandidateRow],
+    callback_matched_scratch: @mutable [bool8],
+    interrupt_calls: @[|sync|::InterruptHelperCallRow],
+    interrupt_registrations: @[|sync|::InterruptRegistrationRow],
+    interrupt_selections: @[|sync|::InterruptMachineSelectionRow],
+    interrupt_helpers: @[|sync|::InterruptHelperAppRow],
+    interrupt_reg_callbacks: @[|sync|::InterruptRegistrationCallbackRow],
+    interrupt_matched_scratch: @mutable [bool8],
+    callback_envelope_reach: @[u64],
+    callback_published_ceiling: @[u64],
+    callback_published_sync_entries: @[u64],
+    callback_wait_wake_services: @[|sync|::ServiceWaitWakeRow],
+    local_provider_requirements: @[|sync|::SyncRequirementNode],
+    local_provider_edges: @[|sync|::SyncServiceEdge],
+    local_provider_visit_scratch: @mutable [u8],
+    local_provider_node_scratch: @mutable [u64],
+    local_provider_edge_scratch: @mutable [u64],
+    inventory_fence_envelopes_ok: @[bool8],
+    declared_policies: @[|sync|::DeclaredPolicyRow],
+    policy_roots_out_scratch: @mutable [u64],
+    policy_seen_scratch: @mutable [bool8],
+    policy_queue_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let pub_outcome: |refusals|::StageOutcome = match input.check_publication_admission {
+        false -> |refusals|::admitted(),
+        true -> {
+            let reviewed: |sync|::SyncReviewResult = |sync|::admit_psi_publication(summary, boundaries, machines, blocks, sync_operations);
+            match reviewed.admitted {
+                true -> |refusals|::admitted(),
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                        |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                        SYNC_SUBCODE_PUBLICATION_ADMISSION,
+                        reviewed.tag as u64
+                    )
+            }
+        }
+    };
+    let outcome: |refusals|::StageOutcome = match pub_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let portable_outcome: |refusals|::StageOutcome = match input.check_portable_publication {
+                false -> |refusals|::admitted(),
+                true ->
+                    match transfer_operations.length != portable_op_checks.length {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                SYNC_SUBCODE_PORTABLE_OP_CHECKS_LEN,
+                                transfer_operations.length
+                            ),
+                        false -> {
+                            let needed_plans: u64 = required_scratch_sync_covered_plans(suspension_plans.length);
+                            match covered_plans_scratch.length < needed_plans {
+                                true ->
+                                    |refusals|::refused_scratch(|refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION, SYNC_SUBCODE_SCRATCH_COVERED_PLANS, needed_plans),
+                                false -> {
+                                    let reviewed: |sync|::SyncReviewResult = |sync|::admit_psi_publication_portable(
+                                        summary,
+                                        transfer_tables,
+                                        boundaries,
+                                        transfer_boundaries,
+                                        machines,
+                                        blocks,
+                                        sync_operations,
+                                        transfer_operations,
+                                        portable_op_checks,
+                                        suspension_plans,
+                                        suspension_sites,
+                                        covered_plans_scratch
+                                    );
+                                    match reviewed.admitted {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                SYNC_SUBCODE_PORTABLE_PUBLICATION,
+                                                reviewed.tag as u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            match portable_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let waits_outcome: |refusals|::StageOutcome = match input.check_build_waits {
+                        false -> |refusals|::admitted(),
+                        true -> {
+                            let needed_plans: u64 = required_scratch_sync_covered_plans(suspension_plans.length);
+                            match covered_plans_scratch.length < needed_plans {
+                                true ->
+                                    |refusals|::refused_scratch(|refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION, SYNC_SUBCODE_SCRATCH_COVERED_PLANS, needed_plans),
+                                false -> {
+                                    let reviewed: |sync|::SyncReviewResult = |sync|::review_build_waits(
+                                        summary,
+                                        transfer_tables,
+                                        boundaries,
+                                        transfer_boundaries,
+                                        machines,
+                                        blocks,
+                                        sync_operations,
+                                        transfer_operations,
+                                        build_waits,
+                                        suspension_plans,
+                                        suspension_sites,
+                                        covered_plans_scratch
+                                    );
+                                    match reviewed.admitted {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                                |refusals|::SUBSTAGE_CLOSED_SYNCHRONIZATION,
+                                                SYNC_SUBCODE_BUILD_WAITS,
+                                                reviewed.tag as u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match waits_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted ->
+                            verify_sync_callbacks_and_policies_substage(
+                                input,
+                                summary,
+                                boundaries,
+                                machines,
+                                blocks,
+                                sync_operations,
+                                callback_binders,
+                                callback_apps,
+                                callback_inbounds,
+                                callback_bodies,
+                                callback_candidates,
+                                callback_matched_scratch,
+                                interrupt_calls,
+                                interrupt_registrations,
+                                interrupt_selections,
+                                interrupt_helpers,
+                                interrupt_reg_callbacks,
+                                interrupt_matched_scratch,
+                                callback_envelope_reach,
+                                callback_published_ceiling,
+                                callback_published_sync_entries,
+                                callback_wait_wake_services,
+                                local_provider_requirements,
+                                local_provider_edges,
+                                local_provider_visit_scratch,
+                                local_provider_node_scratch,
+                                local_provider_edge_scratch,
+                                inventory_fence_envelopes_ok,
+                                declared_policies,
+                                policy_roots_out_scratch,
+                                policy_seen_scratch,
+                                policy_queue_scratch
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `semantic_module.rs::prepare_received_execution` +
+// `validate_received_execution_contracts`:
+// 1. Enforces opaque representations are hidden before downstream execution.
+// 2. Validates scalar & structural qualifications contracts.
+// 3. Validates external-completion machine contracts with caller-owned scratch.
+// 4. Enforces closed synchronization execution admission contracts.
+public machine verify_execution_admission_with_scratch(
+    input: @ExecutionAdmissionInput,
+    scalar_domains: @[|scalar_quals|::ScalarDomainRow],
+    scalar_sets: @[|scalar_quals|::ScalarSetRow],
+    scalar_domain_pool: @[u64],
+    coercion_source_domains: @[u64],
+    coercion_destination_domains: @[u64],
+    coercion_invariant_domains: @[u64],
+    coercion_completion_domains: @[u64],
+    selected_machine_ids: @[u64],
+    selected_bodies: @[u64],
+    selected_body_sorted_scratch: @mutable [u64],
+    body_coercions: @[|scalar_quals|::CoercionBodyCheck],
+    body_returns: @[|scalar_quals|::ReturnBodyCheck],
+    body_machine_edges: @[|scalar_quals|::MachineEdgeBodyCheck],
+    structural_domains: @[|type_quals|::StructuralDomainDecl],
+    structural_required_pool: @[u64],
+    structural_local_ok: @[bool8],
+    structural_key_index_scratch: @mutable [|type_reqs|::DomainKeyIndex],
+    structural_remaining_scratch: @mutable [u32],
+    structural_dep_head_scratch: @mutable [u32],
+    structural_dep_nodes_scratch: @mutable [|type_reqs|::DependentEdgeNode],
+    structural_pending_scratch: @mutable [u32],
+    structural_answers_scratch: @mutable [bool8],
+    closure_pruned: @[u64],
+    closure_pending_dom_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_active_scratch: @mutable [u64],
+    closure_visited_scratch: @mutable [u64],
+    closure_nodes_out_scratch: @mutable [u64],
+    ext_formals: @[u32],
+    ext_blocks: @[|external_completions|::ExtBlockRow],
+    ext_block_parameters: @[u32],
+    ext_edge_arguments: @[u32],
+    ext_frames_scratch: @mutable [|external_completions|::TraceFrame],
+    ext_done_scratch: @mutable [|external_completions|::TraceDoneEntry],
+    sync_summary: @|sync|::SyncModuleSummary,
+    sync_transfer_tables: @|sync|::TransferModuleTables,
+    sync_boundaries: @[|sync|::BoundaryDeclRow],
+    sync_transfer_boundaries: @[|sync|::TransferBoundaryRow],
+    sync_machines: @[|sync|::SyncMachineRow],
+    sync_blocks: @[|sync|::SyncBlockRow],
+    sync_operations: @[|sync|::SyncOperationRow],
+    sync_transfer_operations: @[|sync|::TransferOperationRow],
+    sync_portable_op_checks: @[|sync|::PortableTransferOpCheck],
+    sync_build_waits: @[|sync|::BuildCallSite],
+    sync_suspension_plans: @[|sync|::SuspensionCallPlanRow],
+    sync_suspension_sites: @[|sync|::SuspensionCallSiteRow],
+    sync_covered_plans_scratch: @mutable [bool8],
+    sync_callback_binders: @[|sync|::CallbackBinderSiteRow],
+    sync_callback_apps: @[|sync|::CallbackApplicationRow],
+    sync_callback_inbounds: @[|sync|::CallbackInboundBoundaryRow],
+    sync_callback_bodies: @[|sync|::CallbackBodyDeclRow],
+    sync_callback_candidates: @[|sync|::CallbackProviderCandidateRow],
+    sync_callback_matched_scratch: @mutable [bool8],
+    sync_interrupt_calls: @[|sync|::InterruptHelperCallRow],
+    sync_interrupt_registrations: @[|sync|::InterruptRegistrationRow],
+    sync_interrupt_selections: @[|sync|::InterruptMachineSelectionRow],
+    sync_interrupt_helpers: @[|sync|::InterruptHelperAppRow],
+    sync_interrupt_reg_callbacks: @[|sync|::InterruptRegistrationCallbackRow],
+    sync_interrupt_matched_scratch: @mutable [bool8],
+    sync_callback_envelope_reach: @[u64],
+    sync_callback_published_ceiling: @[u64],
+    sync_callback_published_sync_entries: @[u64],
+    sync_callback_wait_wake_services: @[|sync|::ServiceWaitWakeRow],
+    sync_local_provider_requirements: @[|sync|::SyncRequirementNode],
+    sync_local_provider_edges: @[|sync|::SyncServiceEdge],
+    sync_local_provider_visit_scratch: @mutable [u8],
+    sync_local_provider_node_scratch: @mutable [u64],
+    sync_local_provider_edge_scratch: @mutable [u64],
+    sync_inventory_fence_envelopes_ok: @[bool8],
+    sync_declared_policies: @[|sync|::DeclaredPolicyRow],
+    sync_policy_roots_out_scratch: @mutable [u64],
+    sync_policy_seen_scratch: @mutable [bool8],
+    sync_policy_queue_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let quals_outcome: |refusals|::StageOutcome = verify_qualifications_with_scratch(
+        @input.qualifications,
+        scalar_domains,
+        scalar_sets,
+        scalar_domain_pool,
+        coercion_source_domains,
+        coercion_destination_domains,
+        coercion_invariant_domains,
+        coercion_completion_domains,
+        selected_machine_ids,
+        selected_bodies,
+        selected_body_sorted_scratch,
+        body_coercions,
+        body_returns,
+        body_machine_edges,
+        structural_domains,
+        structural_required_pool,
+        structural_local_ok,
+        structural_key_index_scratch,
+        structural_remaining_scratch,
+        structural_dep_head_scratch,
+        structural_dep_nodes_scratch,
+        structural_pending_scratch,
+        structural_answers_scratch,
+        closure_pruned,
+        closure_pending_dom_scratch,
+        closure_pending_done_scratch,
+        closure_active_scratch,
+        closure_visited_scratch,
+        closure_nodes_out_scratch
+    );
+    let outcome: |refusals|::StageOutcome = match quals_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let ext_outcome: |refusals|::StageOutcome = |supply_and_packages|::verify_external_completion_machine_with_scratch(
+                @input.external_completion,
+                ext_formals,
+                ext_blocks,
+                ext_block_parameters,
+                ext_edge_arguments,
+                ext_frames_scratch,
+                ext_done_scratch
+            );
+            match ext_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted ->
+                    verify_closed_synchronization_with_scratch(
+                        @input.synchronization,
+                        sync_summary,
+                        sync_transfer_tables,
+                        sync_boundaries,
+                        sync_transfer_boundaries,
+                        sync_machines,
+                        sync_blocks,
+                        sync_operations,
+                        sync_transfer_operations,
+                        sync_portable_op_checks,
+                        sync_build_waits,
+                        sync_suspension_plans,
+                        sync_suspension_sites,
+                        sync_covered_plans_scratch,
+                        sync_callback_binders,
+                        sync_callback_apps,
+                        sync_callback_inbounds,
+                        sync_callback_bodies,
+                        sync_callback_candidates,
+                        sync_callback_matched_scratch,
+                        sync_interrupt_calls,
+                        sync_interrupt_registrations,
+                        sync_interrupt_selections,
+                        sync_interrupt_helpers,
+                        sync_interrupt_reg_callbacks,
+                        sync_interrupt_matched_scratch,
+                        sync_callback_envelope_reach,
+                        sync_callback_published_ceiling,
+                        sync_callback_published_sync_entries,
+                        sync_callback_wait_wake_services,
+                        sync_local_provider_requirements,
+                        sync_local_provider_edges,
+                        sync_local_provider_visit_scratch,
+                        sync_local_provider_node_scratch,
+                        sync_local_provider_edge_scratch,
+                        sync_inventory_fence_envelopes_ok,
+                        sync_declared_policies,
+                        sync_policy_roots_out_scratch,
+                        sync_policy_seen_scratch,
+                        sync_policy_queue_scratch
+                    )
+            }
+        }
+    };
+    outcome
+}

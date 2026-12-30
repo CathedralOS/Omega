@@ -1,0 +1,1383 @@
+// Positive, fail-closed negative, and undersized-scratch twin tests for Stage
+// V2-4 content transformations, hosted program launcher, supply & logical
+// providers, packages & witnesses, and whole-stage orchestration.
+
+use {omega_bignum}/bignum.omg;
+use {psi_interfaces_provider_contracts}/providers.omg as provider_contracts;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
+use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as shape;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as intervals;
+use {psi_semantics_content_intervals_and_quotients}/quotient_representations.omg as quotients;
+use {content_quotient_opacity}/content_quotient_opacity.omg as opacity;
+use {program_launcher}/program_launcher.omg as launcher;
+use {psi_semantics_supply_contracts}/body_services.omg;
+use {psi_semantics_supply_contracts}/domain_issuance.omg;
+use {psi_semantics_supply_contracts}/external_completions.omg;
+use {psi_semantics_logical_providers}/logical_providers.omg;
+use {psi_semantics_logical_providers}/conservation.omg as provider_conservation;
+use {packages}/packages.omg as package_catalog;
+use {psi_semantics_package_construction}/construction.omg as package_construction;
+use {package_field_paths}/package_field_paths.omg as field_paths;
+use {psi_semantics_package_opening}/versions.omg as package_versions;
+use {psi_semantics_package_restoration}/fields.omg as restoration_fields;
+use {psi_semantics_package_restoration}/restoration.omg as restoration_homes;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as package_owned;
+use {package_witnesses}/package_witnesses.omg as witnesses;
+use {psi_semantics_supply_packages_and_issuance}/domain_issuance_and_conservation.omg as issuance_conservation;
+use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as package_requirements;
+use {psi_wire_identity_formations}/identity_formations.omg;
+use {psi_wire_theorem_citations}/theorem_citations.omg;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg;
+use {closed_conformances}/closed_conformances.omg;
+use {closed_reach}/closed_reach.omg;
+use {complete_claims}/complete_claims.omg;
+use {theorem_data_subjects}/theorem_data_subjects.omg;
+use {theorems}/theorems.omg;
+use {psi_closed_predicates}/closed_predicates.omg;
+use {psi_closed_predicates}/evaluators/budget.omg as pred_budget;
+use {psi_closed_predicates}/evaluators/ieee.omg as pred_ieee;
+use {psi_closed_predicates}/evaluators/integer.omg as pred_int;
+use {psi_proof_admission}/kernel/kernel_decision_rules.omg as bounded_kernel;
+use {psi_proof_admission}/kernel/saturating_cancellation.omg as bounded_sat;
+use {psi_proof_admission}/predicate_denotation/propositional_and_traversal.omg as bounded_traversal;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as cast_chains;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as math_remap;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use {psi_mathematical_kernel}/typing/plain_and_indexed_data.omg as indexed_data;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as type_reqs;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
+
+use refusals.omg;
+use content_and_activation.omg;
+use supply_and_packages.omg;
+use content_proofs_and_admission.omg as stage;
+
+public trait ContentSupplyAndActivationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_content_transformations_twins()
+    satisfies ContentSupplyAndActivationTests::run
+    crashes? Trap
+{
+    let interval_inputs: [|intervals|::HalfOpenInterval; 2] = [
+        |intervals|::HalfOpenInterval { start: 0u64, end: 4u64 },
+        |intervals|::HalfOpenInterval { start: 4u64, end: 10u64 }
+    ];
+    let interval_outputs: [|intervals|::HalfOpenInterval; 1] = [|intervals|::HalfOpenInterval { start: 0u64, end: 10u64 }];
+    let bad_interval_outputs: [|intervals|::HalfOpenInterval; 1] = [|intervals|::HalfOpenInterval { start: 0u64, end: 9u64 }];
+    let rep_rows: [|quotients|::QuotientRepCheck; 1] = [|quotients|::QuotientRepCheck { quotient_id: 10u64, carrier_id: 1u64, quotient_declared_carrier: 1u64, has_formation_decl: true, has_formation_relation: true, same_shape: true, same_scalar_restriction: true, same_descriptor_cleanup: true, same_owns_linear_claim: true, same_no_code_affine_cleanup: true }];
+    let carriers: [|content_and_activation|::QuotientCarrierCheck; 0] = [];
+    let opacity_nodes: [|opacity|::QuotientTypeNode; 2] = [
+        |opacity|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: false,
+            shape_kind: |opacity|::SHAPE_FIXED_ARRAY,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |opacity|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: true,
+            shape_kind: |opacity|::SHAPE_LEAF,
+            child_start: 0u64,
+            child_end: 0u64
+        }
+    ];
+    let opacity_edges: [u64; 0] = [];
+    let opacity_ops: [|opacity|::OpOpacityCheckSpec; 1] = [|opacity|::OpOpacityCheckSpec { op_kind: |opacity|::OP_MOVE_VALUE, has_result: true, result_type_id: 1u64, result_is_opaque: true, has_tip: true, tip_type_id: 1u64, tip_is_opaque: true, has_copy_adaptation: false, projection_tip_is_representation_quotient: false }];
+    mutable opacity_visited: [bool8; 2];
+    mutable opacity_work: [u64; 2];
+    mutable short_visited: [bool8; 1];
+
+    let law: |forwarding|::ContentLaw = |forwarding|::ContentLaw {
+        algebra: 7u64,
+        left: |forwarding|::ContentLawSide {
+            is_projection: true,
+            projection: 3u64,
+            root_place: 1u64,
+            version: 0u64,
+            path_tag: 0u64,
+            has_case_step: false
+        },
+        right: |forwarding|::ContentLawSide {
+            is_projection: true,
+            projection: 3u64,
+            root_place: 2u64,
+            version: 1u64,
+            path_tag: 0u64,
+            has_case_step: false
+        }
+    };
+    let entry_claims: [|forwarding|::EntryClaimRow; 1] = [|forwarding|::EntryClaimRow { claim: 42u64, input_place: 1u64, path_tag: 0u64, projection: 3u64, algebra: 7u64, owned_entry_matches: true }];
+    let forwarding_ops: [|forwarding|::ForwardingOp; 1] = [|forwarding|::ForwardingOp { kind: 0u64, has_structural_result: true, all_structural_args_owned: true }];
+    let forwarding_blocks: [|forwarding|::ForwardingBlockTerm; 1] = [|forwarding|::ForwardingBlockTerm { kind: 1u64, has_invoked_cleanup: false, has_unique_returned_claim_at_path: true, returned_single_root_claim: 42u64 }];
+    let callee_guarantees: [|forwarding|::CalleeGuaranteeRow; 0] = [];
+    let claim_bindings: [|shape|::ClaimBindingRow; 0] = [];
+    let disjoint_parents: [|shape|::OperandArg; 1] = [|shape|::OperandArg { place: 10u64, access_owned: true, path_len: 0u64, seg0: 0u64, seg1: 0u64 }];
+    let roster_keys: [u64; 3] = [1u64, 5u64, 9u64];
+    let inherited: [|shape|::PathMembership; 1] = [|shape|::PathMembership { path_tag: 1u64, domain: 100u64 }];
+    let derived: [|shape|::PathMembership; 0] = [];
+    let declared: [|shape|::PathMembership; 1] = [|shape|::PathMembership { path_tag: 1u64, domain: 100u64 }];
+
+    mutable good_input: |content_and_activation|::ContentTransformationsInput = |content_and_activation|::ContentTransformationsInput {
+        check_intervals: true,
+        check_opacity_projection: true,
+        opacity_has_source: true,
+        opacity_source_id: 0u64,
+        opacity_segment_kind: |opacity|::SEG_ORDINARY,
+        opacity_view_target_id: 0u64,
+        check_opacity_window: true,
+        opacity_has_tip: true,
+        opacity_tip_id: 0u64,
+        check_opacity_case_terminator: true,
+        opacity_case_has_tip: true,
+        opacity_case_tip_is_opaque: false,
+        check_forwarding_body: true,
+        forwarding_law: law,
+        forwarding_result_place: 2u64,
+        forwarding_formal_is_owned: true,
+        check_callee_guarantee: false,
+        check_disjoint_operands: true,
+        disjoint_source: |shape|::OperandArg {
+            place: 11u64,
+            access_owned: true,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64
+        },
+        disjoint_result_place: 12u64,
+        check_canonical_roster: true,
+        check_result_memberships: true,
+        ..
+    };
+
+    // Positive: every content invariant holds.
+    let ok: |refusals|::StageOutcome = |content_and_activation|::verify_content_transformations_with_scratch(
+        @good_input,
+        @interval_inputs[..],
+        @interval_outputs[..],
+        @rep_rows[..],
+        @carriers[..],
+        @opacity_nodes[..],
+        @opacity_edges[..],
+        @opacity_ops[..],
+        @mutable opacity_visited[..],
+        @mutable opacity_work[..],
+        @entry_claims[..],
+        @forwarding_ops[..],
+        @forwarding_blocks[..],
+        @callee_guarantees[..],
+        @claim_bindings[..],
+        @disjoint_parents[..],
+        @roster_keys[..],
+        @inherited[..],
+        @derived[..],
+        @declared[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Negative twin 1: interval partition drops [9, 10).
+    let bad_iv: |refusals|::StageOutcome = |content_and_activation|::verify_content_transformations_with_scratch(
+        @good_input,
+        @interval_inputs[..],
+        @bad_interval_outputs[..],
+        @rep_rows[..],
+        @carriers[..],
+        @opacity_nodes[..],
+        @opacity_edges[..],
+        @opacity_ops[..],
+        @mutable opacity_visited[..],
+        @mutable opacity_work[..],
+        @entry_claims[..],
+        @forwarding_ops[..],
+        @forwarding_blocks[..],
+        @callee_guarantees[..],
+        @claim_bindings[..],
+        @disjoint_parents[..],
+        @roster_keys[..],
+        @inherited[..],
+        @derived[..],
+        @declared[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_iv) == |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT);
+
+    // Negative twin 2: opaque quotient leaked via case terminator.
+    good_input.opacity_case_tip_is_opaque = true;
+    let bad_case: |refusals|::StageOutcome = |content_and_activation|::verify_content_transformations_with_scratch(
+        @good_input,
+        @interval_inputs[..],
+        @interval_outputs[..],
+        @rep_rows[..],
+        @carriers[..],
+        @opacity_nodes[..],
+        @opacity_edges[..],
+        @opacity_ops[..],
+        @mutable opacity_visited[..],
+        @mutable opacity_work[..],
+        @entry_claims[..],
+        @forwarding_ops[..],
+        @forwarding_blocks[..],
+        @callee_guarantees[..],
+        @claim_bindings[..],
+        @disjoint_parents[..],
+        @roster_keys[..],
+        @inherited[..],
+        @derived[..],
+        @declared[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_case) == |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT);
+    good_input.opacity_case_tip_is_opaque = false;
+
+    // Undersized-scratch twin: visited scratch shorter than node count fails closed with RESOURCE_LIMIT.
+    let short_res: |refusals|::StageOutcome = |content_and_activation|::verify_content_transformations_with_scratch(
+        @good_input,
+        @interval_inputs[..],
+        @interval_outputs[..],
+        @rep_rows[..],
+        @carriers[..],
+        @opacity_nodes[..],
+        @opacity_edges[..],
+        @opacity_ops[..],
+        @mutable short_visited[..],
+        @mutable opacity_work[..],
+        @entry_claims[..],
+        @forwarding_ops[..],
+        @forwarding_blocks[..],
+        @callee_guarantees[..],
+        @claim_bindings[..],
+        @disjoint_parents[..],
+        @roster_keys[..],
+        @inherited[..],
+        @derived[..],
+        @declared[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_res) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
+
+public machine test_program_launcher_twins()
+    satisfies ContentSupplyAndActivationTests::run
+    crashes? Trap
+{
+    let empty_types: [|launcher|::LauncherTypeRow; 0] = [];
+    let empty_cases: [|launcher|::SumCaseRow; 0] = [];
+    let empty_fields: [|launcher|::FieldRow; 0] = [];
+    let empty_order: [u64; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_params: [|launcher|::StructuralParamRow; 0] = [];
+    let boundary_inputs: [|launcher|::ConservationParamRow; 2] = [
+        |launcher|::ConservationParamRow { place: 10u64, structural_type: 1u64, position: 0u64 },
+        |launcher|::ConservationParamRow { place: 11u64, structural_type: 2u64, position: 1u64 }
+    ];
+    let body_inputs: [|launcher|::ConservationParamRow; 2] = [
+        |launcher|::ConservationParamRow { place: 20u64, structural_type: 1u64, position: 0u64 },
+        |launcher|::ConservationParamRow { place: 21u64, structural_type: 2u64, position: 1u64 }
+    ];
+    let mappings: [|launcher|::PositionalMappingRow; 2] = [
+        |launcher|::PositionalMappingRow { boundary_index: 0u64, candidate_index: 0u64 },
+        |launcher|::PositionalMappingRow { boundary_index: 1u64, candidate_index: 1u64 }
+    ];
+    mutable places: [|launcher|::PlaceBindingRow; 3];
+    mutable short_places: [|launcher|::PlaceBindingRow; 2];
+
+    mutable input: |content_and_activation|::ProgramLauncherInput = |content_and_activation|::ProgramLauncherInput {
+        check_hosted_boundary: false,
+        check_conservation_places: true,
+        has_boundary_result: true,
+        boundary_result_place: 12u64,
+        boundary_result_carrier: 3u64,
+        has_body_result: true,
+        body_result_place: 22u64,
+        body_result_carrier: 3u64,
+        ..
+    };
+
+    // Positive: 2 params + 1 result fits in 3-slot output buffer.
+    require_true(|content_and_activation|::required_scratch_launcher_formal_places(2u64, true) == 3u64);
+    let ok: |refusals|::StageOutcome = |content_and_activation|::verify_program_launcher_with_scratch(
+        @input,
+        @empty_types[..],
+        @empty_cases[..],
+        @empty_fields[..],
+        @empty_order[..],
+        @empty_scalars[..],
+        @empty_params[..],
+        @boundary_inputs[..],
+        @body_inputs[..],
+        @mappings[..],
+        @mutable places[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Undersized scratch twin: 2 slots when 3 are needed.
+    let short_res: |refusals|::StageOutcome = |content_and_activation|::verify_program_launcher_with_scratch(
+        @input,
+        @empty_types[..],
+        @empty_cases[..],
+        @empty_fields[..],
+        @empty_order[..],
+        @empty_scalars[..],
+        @empty_params[..],
+        @boundary_inputs[..],
+        @body_inputs[..],
+        @mappings[..],
+        @mutable short_places[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_res) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin: mismatched result carrier refuses with CALLABLE_PACKAGE_CONTENT.
+    input.body_result_carrier = 99u64;
+    let bad_carrier: |refusals|::StageOutcome = |content_and_activation|::verify_program_launcher_with_scratch(
+        @input,
+        @empty_types[..],
+        @empty_cases[..],
+        @empty_fields[..],
+        @empty_order[..],
+        @empty_scalars[..],
+        @empty_params[..],
+        @boundary_inputs[..],
+        @body_inputs[..],
+        @mappings[..],
+        @mutable places[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_carrier) == |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT);
+}
+
+public machine test_supply_and_logical_providers_twins()
+    satisfies ContentSupplyAndActivationTests::run
+    crashes? Trap
+{
+    let services: [|body_services|::ServiceDeclRow; 2] = [
+        |body_services|::ServiceDeclRow { service_id: 1u32, parents_mask: 0u64 },
+        |body_services|::ServiceDeclRow { service_id: 2u32, parents_mask: 1u64 }
+    ];
+    let bad_services: [|body_services|::ServiceDeclRow; 2] = [
+        |body_services|::ServiceDeclRow { service_id: 2u32, parents_mask: 0u64 },
+        |body_services|::ServiceDeclRow { service_id: 1u32, parents_mask: 0u64 }
+    ];
+    let call_edges: [|body_services|::CallEdgeRow; 1] = [|body_services|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 }];
+    let initial_rows: [u64; 2] = [1u64, 3u64];
+    mutable reach_rows: [u64; 2];
+    mutable short_reach: [u64; 1];
+
+    let routes: [|domain_issuance|::IssuanceRouteRow; 0] = [];
+    let conformances: [|domain_issuance|::ConformanceRow; 0] = [];
+    let candidates: [|domain_issuance|::ProviderCandidateRow; 0] = [];
+
+    let schema_methods: [u32; 2] = [10u32, 20u32];
+    let lp_rows: [|logical_providers|::CandidateRow; 2] = [
+        |logical_providers|::CandidateRow {
+            provider: 1u32,
+            owner: 2u32,
+            requirement: 10u32,
+            source_callable: 100u32,
+            source_package: 7u32,
+            boundary_id: 50u32,
+            belongs_to_schema: true
+        },
+        |logical_providers|::CandidateRow {
+            provider: 1u32,
+            owner: 2u32,
+            requirement: 20u32,
+            source_callable: 101u32,
+            source_package: 7u32,
+            boundary_id: 51u32,
+            belongs_to_schema: true
+        }
+    ];
+    let reached: [|logical_providers|::ReachedBoundary; 1] = [|logical_providers|::ReachedBoundary { boundary_id: 50u32, requirement_id: 10u32 }];
+    let external_supplies: [|logical_providers|::ExternalSupplyEntry; 0] = [];
+    mutable method_slots: [u32; 4];
+    mutable row_slots: [u32; 4];
+    mutable non_pow2_slots: [u32; 3];
+    let empty_params: [|provider_conservation|::ParamSlot; 0] = [];
+    let empty_pos: [|provider_contracts|::ProviderParameterRefinement; 0] = [];
+    let empty_laws: [|forwarding|::ContentLaw; 0] = [];
+    let empty_claims: [|forwarding|::EntryClaimRow; 0] = [];
+    let empty_ops: [|forwarding|::ForwardingOp; 0] = [];
+    let empty_rets: [|forwarding|::ForwardingBlockTerm; 0] = [];
+    mutable empty_maps: [|provider_conservation|::FormalMapping; 1];
+
+    mutable input: |supply_and_packages|::SupplyAndProvidersInput = |supply_and_packages|::SupplyAndProvidersInput {
+        check_services: true,
+        service_contract_mask: 3u64,
+        check_domain_issuance: false,
+        check_schema_demand: true,
+        schema_provider: 1u32,
+        schema_owner: 2u32,
+        expected_schema_demanded: true,
+        check_method_realization: true,
+        realization_requirement: 10u32,
+        realization_method_reached: true,
+        check_provider_conservation: false,
+        ..
+    };
+
+    // Positive: services + V1-B schema_is_demanded_with_scratch + select_method_realization all admit.
+    require_true(|supply_and_packages|::required_scratch_probe_slots(2u64) == 4u64);
+    let ok: |refusals|::StageOutcome = |supply_and_packages|::verify_supply_and_providers_with_scratch(
+        @input,
+        @services[..],
+        @call_edges[..],
+        @initial_rows[..],
+        @mutable reach_rows[..],
+        @routes[..],
+        @conformances[..],
+        @candidates[..],
+        @schema_methods[..],
+        @lp_rows[..],
+        @reached[..],
+        @external_supplies[..],
+        @mutable method_slots[..],
+        @mutable row_slots[..],
+        @empty_params[..],
+        @empty_pos[..],
+        @empty_laws[..],
+        @empty_claims[..],
+        @empty_ops[..],
+        @empty_rets[..],
+        @mutable empty_maps[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Negative twin 1: non-canonical unsorted service IDs fail closed with SERVICE_DECLARATION.
+    let bad_svc: |refusals|::StageOutcome = |supply_and_packages|::verify_supply_and_providers_with_scratch(
+        @input,
+        @bad_services[..],
+        @call_edges[..],
+        @initial_rows[..],
+        @mutable reach_rows[..],
+        @routes[..],
+        @conformances[..],
+        @candidates[..],
+        @schema_methods[..],
+        @lp_rows[..],
+        @reached[..],
+        @external_supplies[..],
+        @mutable method_slots[..],
+        @mutable row_slots[..],
+        @empty_params[..],
+        @empty_pos[..],
+        @empty_laws[..],
+        @empty_claims[..],
+        @empty_ops[..],
+        @empty_rets[..],
+        @mutable empty_maps[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_svc) == |refusals|::STAGE_REFUSAL_SERVICE_DECLARATION);
+
+    // Undersized scratch twin 1: short service reach buffer.
+    let short_svc: |refusals|::StageOutcome = |supply_and_packages|::verify_supply_and_providers_with_scratch(
+        @input,
+        @services[..],
+        @call_edges[..],
+        @initial_rows[..],
+        @mutable short_reach[..],
+        @routes[..],
+        @conformances[..],
+        @candidates[..],
+        @schema_methods[..],
+        @lp_rows[..],
+        @reached[..],
+        @external_supplies[..],
+        @mutable method_slots[..],
+        @mutable row_slots[..],
+        @empty_params[..],
+        @empty_pos[..],
+        @empty_laws[..],
+        @empty_claims[..],
+        @empty_ops[..],
+        @empty_rets[..],
+        @mutable empty_maps[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_svc) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Undersized/non-pow2 probe scratch twin 2: non-power-of-two method_slots fails closed.
+    let bad_probe: |refusals|::StageOutcome = |supply_and_packages|::verify_supply_and_providers_with_scratch(
+        @input,
+        @services[..],
+        @call_edges[..],
+        @initial_rows[..],
+        @mutable reach_rows[..],
+        @routes[..],
+        @conformances[..],
+        @candidates[..],
+        @schema_methods[..],
+        @lp_rows[..],
+        @reached[..],
+        @external_supplies[..],
+        @mutable non_pow2_slots[..],
+        @mutable row_slots[..],
+        @empty_params[..],
+        @empty_pos[..],
+        @empty_laws[..],
+        @empty_claims[..],
+        @empty_ops[..],
+        @empty_rets[..],
+        @mutable empty_maps[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_probe) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
+
+public machine test_packages_and_v1b_witnesses_twins()
+    satisfies ContentSupplyAndActivationTests::run
+    crashes? Trap
+{
+    let empty_types: [|package_catalog|::TypeMeta; 0] = [];
+    let empty_schemas: [|package_catalog|::PackageSchemaRow; 0] = [];
+    let empty_openings: [|package_catalog|::PackageOpeningRow; 0] = [];
+    let empty_sites: [|package_catalog|::PackageSiteRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_pairs: [|package_catalog|::TypePair; 0] = [];
+    mutable empty_bindings: [|package_catalog|::TypePair; 1];
+    let empty_op_checks: [|package_catalog|::OperationCheckRow; 0] = [];
+    mutable empty_projected: [|package_catalog|::ProjectedOrigin; 1];
+    let empty_bools: [bool8; 0] = [];
+    let empty_cons_openings: [|package_construction|::OpeningWitnessRow; 0] = [];
+    let empty_decl_fields: [|package_construction|::DeclaredFieldRow; 0] = [];
+    let empty_inits: [|package_construction|::SuppliedInitRow; 0] = [];
+    let empty_fp_types: [|field_paths|::TypeDecl; 0] = [];
+    let empty_fp_fields: [|field_paths|::FieldDecl; 0] = [];
+    mutable empty_fp_active: [bool8; 1];
+    mutable empty_fp_work: [|field_paths|::WorkFrame; 1];
+    mutable empty_fp_pairs: [|field_paths|::PathPair; 1];
+    mutable empty_fp_pool: [|field_paths|::PathSeg; 1];
+    let empty_between: [|package_versions|::BetweenOpRow; 0] = [];
+    let empty_uses: [|restoration_fields|::StorageUseRow; 0] = [];
+    let empty_sites_est: [|restoration_homes|::EstablishSiteRow; 0] = [];
+    let empty_call_writes: [|restoration_homes|::CallWriteArgRow; 0] = [];
+    let empty_links: [|package_owned|::ReachLink; 0] = [];
+    mutable empty_owned_seen: [bool8; 1];
+
+    // V1-B `bind_opened_witnesses_with_scratch` inputs + witness binders.
+    let w_schemas: [|witnesses|::SchemaRow; 1] = [|witnesses|::SchemaRow { record: 10u64, witness_start: 0u64, witness_len: 1u64 }];
+    let w_openings: [|witnesses|::OpeningRow; 1] = [|witnesses|::OpeningRow { machine: 1u64, record: 10u64, witness_start: 1u64, witness_len: 1u64 }];
+    let w_pool: [u64; 2] = [500u64, 501u64];
+    mutable w_occ: [|witnesses|::WitnessOccurrence; 4];
+    mutable w_types: [u64; 4];
+    mutable w_states: [|witnesses|::OpeningWitnessState; 2];
+    mutable w_obs: [|witnesses|::AnchorObservation; 2];
+    let w_opened_list: [u64; 1] = [501u64];
+    let w_known: [u64; 1] = [600u64];
+    let w_req_params: [u64; 1] = [501u64];
+    let w_sup_params: [u64; 1] = [600u64];
+    let w_bad_sup_params: [u64; 2] = [600u64, 601u64];
+    mutable w_bindings: [|witnesses|::WitnessBinding; 2];
+    mutable w_opened_slots: [u32; 4];
+    mutable w_known_slots: [u32; 4];
+    mutable w_binding_slots: [u32; 4];
+    mutable short_slots: [u32; 1];
+
+    let empty_formal_rows: [|issuance_conservation|::FormalParamRow; 0] = [];
+    let empty_clauses: [|package_requirements|::FieldClause; 0] = [];
+    mutable empty_req_used: [bool8; 1];
+
+    let store_ok: |witnesses|::StoreCheckInput = |witnesses|::StoreCheckInput {
+        has_selected_field: true,
+        selected_field: 1u64,
+        declared_field: 1u64,
+        declared_identity: 10u64,
+        path_len: 1u64,
+        last_segment_is_field: true,
+        last_segment_identity: 10u64,
+        source_record: 10u64,
+        opened_record: 10u64,
+        same_witnesses: true,
+        same_storage_version: true,
+        uses_any_witness: true,
+        substitution_admits: true
+    };
+    let input: |supply_and_packages|::PackagesAndWitnessesInput = |supply_and_packages|::PackagesAndWitnessesInput {
+        check_witnesses: true,
+        witness_use_opening_index: 0u64,
+        witness_use_operation_id: 7u64,
+        witness_use_copy_observed: true,
+        witness_store_check: store_ok,
+        ..
+    };
+
+    // Positive: V1-B witness binding + store validation admits.
+    let ok: |refusals|::StageOutcome = |supply_and_packages|::verify_packages_and_witnesses_with_scratch(
+        @input,
+        @empty_types[..],
+        @empty_schemas[..],
+        @empty_openings[..],
+        @empty_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_pairs[..],
+        @mutable empty_bindings[..],
+        @empty_op_checks[..],
+        @mutable empty_projected[..],
+        @empty_u64[..],
+        @empty_bools[..],
+        @empty_u64[..],
+        @empty_cons_openings[..],
+        @empty_decl_fields[..],
+        @empty_inits[..],
+        @empty_fp_types[..],
+        @empty_fp_fields[..],
+        @mutable empty_fp_active[..],
+        @mutable empty_fp_work[..],
+        @mutable empty_fp_pairs[..],
+        @mutable empty_fp_pool[..],
+        @empty_between[..],
+        @empty_uses[..],
+        @empty_sites_est[..],
+        @empty_call_writes[..],
+        @empty_links[..],
+        @mutable empty_owned_seen[..],
+        @w_schemas[..],
+        @w_openings[..],
+        @w_pool[..],
+        @mutable w_occ[..],
+        @mutable w_types[..],
+        @mutable w_states[..],
+        @mutable w_obs[..],
+        @w_opened_list[..],
+        @w_known[..],
+        @w_req_params[..],
+        @w_sup_params[..],
+        @mutable w_bindings[..],
+        @mutable w_opened_slots[..],
+        @mutable w_known_slots[..],
+        @mutable w_binding_slots[..],
+        @empty_formal_rows[..],
+        @empty_clauses[..],
+        @empty_clauses[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable empty_req_used[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Negative twin: mismatched required/supplied parameter length fails closed.
+    let bad_bind: |refusals|::StageOutcome = |supply_and_packages|::verify_packages_and_witnesses_with_scratch(
+        @input,
+        @empty_types[..],
+        @empty_schemas[..],
+        @empty_openings[..],
+        @empty_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_pairs[..],
+        @mutable empty_bindings[..],
+        @empty_op_checks[..],
+        @mutable empty_projected[..],
+        @empty_u64[..],
+        @empty_bools[..],
+        @empty_u64[..],
+        @empty_cons_openings[..],
+        @empty_decl_fields[..],
+        @empty_inits[..],
+        @empty_fp_types[..],
+        @empty_fp_fields[..],
+        @mutable empty_fp_active[..],
+        @mutable empty_fp_work[..],
+        @mutable empty_fp_pairs[..],
+        @mutable empty_fp_pool[..],
+        @empty_between[..],
+        @empty_uses[..],
+        @empty_sites_est[..],
+        @empty_call_writes[..],
+        @empty_links[..],
+        @mutable empty_owned_seen[..],
+        @w_schemas[..],
+        @w_openings[..],
+        @w_pool[..],
+        @mutable w_occ[..],
+        @mutable w_types[..],
+        @mutable w_states[..],
+        @mutable w_obs[..],
+        @w_opened_list[..],
+        @w_known[..],
+        @w_req_params[..],
+        @w_bad_sup_params[..],
+        @mutable w_bindings[..],
+        @mutable w_opened_slots[..],
+        @mutable w_known_slots[..],
+        @mutable w_binding_slots[..],
+        @empty_formal_rows[..],
+        @empty_clauses[..],
+        @empty_clauses[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable empty_req_used[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_bind) == |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT);
+
+    // Undersized probe scratch twin: 1-slot opened probe refuses with RESOURCE_LIMIT.
+    let short_probe: |refusals|::StageOutcome = |supply_and_packages|::verify_packages_and_witnesses_with_scratch(
+        @input,
+        @empty_types[..],
+        @empty_schemas[..],
+        @empty_openings[..],
+        @empty_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_pairs[..],
+        @mutable empty_bindings[..],
+        @empty_op_checks[..],
+        @mutable empty_projected[..],
+        @empty_u64[..],
+        @empty_bools[..],
+        @empty_u64[..],
+        @empty_cons_openings[..],
+        @empty_decl_fields[..],
+        @empty_inits[..],
+        @empty_fp_types[..],
+        @empty_fp_fields[..],
+        @mutable empty_fp_active[..],
+        @mutable empty_fp_work[..],
+        @mutable empty_fp_pairs[..],
+        @mutable empty_fp_pool[..],
+        @empty_between[..],
+        @empty_uses[..],
+        @empty_sites_est[..],
+        @empty_call_writes[..],
+        @empty_links[..],
+        @mutable empty_owned_seen[..],
+        @w_schemas[..],
+        @w_openings[..],
+        @w_pool[..],
+        @mutable w_occ[..],
+        @mutable w_types[..],
+        @mutable w_states[..],
+        @mutable w_obs[..],
+        @w_opened_list[..],
+        @w_known[..],
+        @w_req_params[..],
+        @w_sup_params[..],
+        @mutable w_bindings[..],
+        @mutable short_slots[..],
+        @mutable w_known_slots[..],
+        @mutable w_binding_slots[..],
+        @empty_formal_rows[..],
+        @empty_clauses[..],
+        @empty_clauses[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable empty_req_used[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_probe) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
+
+public machine test_stage_sizing_and_orchestrator_twins()
+    satisfies ContentSupplyAndActivationTests::run
+    crashes? Trap
+{
+    let sizing: |stage|::StageV24SizingInputs = |stage|::StageV24SizingInputs {
+        opacity_node_count: 16u64,
+        launcher_boundary_input_count: 4u64,
+        launcher_has_boundary_result: true,
+        service_machine_count: 8u64,
+        schema_method_count: 5u64,
+        schema_chosen_row_count: 9u64,
+        conservation_parameter_count: 3u64,
+        conservation_has_structural_result: true,
+        witness_opened_count: 3u64,
+        witness_known_count: 7u64,
+        witness_binding_capacity: 4u64,
+        ext_block_count: 12u64,
+        ext_block_parameter_count: 19u64,
+        dfa_state_bits: 10u8,
+        indexed_field_count: 17u64,
+        indexed_aux_item_count: 9u64,
+        qualification_body_count: 6u64,
+        qualification_domain_count: 11u64,
+        qualification_required_pool_count: 23u64,
+        sync_suspension_plan_count: 5u64,
+        sync_machine_count: 14u64
+    };
+    let reqs: |stage|::StageV24ScratchRequirements = |stage|::compute_stage_v24_scratch_requirements(@sizing);
+    require_true(reqs.opacity_nodes == 16u64);
+    require_true(reqs.launcher_formal_places == 5u64);
+    require_true(reqs.service_reach_rows == 8u64);
+    require_true(reqs.schema_method_probe_slots == 16u64);
+    require_true(reqs.schema_row_probe_slots == 32u64);
+    require_true(reqs.conservation_mappings == 4u64);
+    require_true(reqs.witness_opened_probe_slots == 8u64);
+    require_true(reqs.witness_known_probe_slots == 16u64);
+    require_true(reqs.witness_binding_probe_slots == 8u64);
+    require_true(reqs.external_completion_frames == 13u64);
+    require_true(reqs.external_completion_done == 20u64);
+    require_true(reqs.additive_dfa_states == 1024u64);
+    require_true(reqs.additive_dfa_seen_words == 16u64);
+    require_true(reqs.indexed_field_probe_slots == 64u64);
+    require_true(reqs.indexed_aux_probe_slots == 32u64);
+    require_true(reqs.ieee_basic_narrow_cases == 128u64);
+    require_true(reqs.qualification_bodies == 6u64);
+    require_true(reqs.qualification_domains == 11u64);
+    require_true(reqs.qualification_edges == 23u64);
+    require_true(reqs.sync_covered_plans == 5u64);
+    require_true(reqs.sync_policy_machines == 14u64);
+
+    mutable stage_input: |stage|::ContentProofsAndAdmissionInput = |stage|::ContentProofsAndAdmissionInput { .. };
+    require_true(|refusals|::outcome_is_admitted(run_orchestrator_smoke(@stage_input)));
+    stage_input.citations.check_proof_system_marker = true;
+    stage_input.citations.proof_system_marker = 9999u16;
+    require_true(|refusals|::outcome_refusal_code(run_orchestrator_smoke(@stage_input)) == |refusals|::STAGE_REFUSAL_PROOF_SYSTEM_MARKER);
+}
+
+machine run_orchestrator_smoke(
+    stage_input: @|stage|::ContentProofsAndAdmissionInput
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let empty_iv: [|intervals|::HalfOpenInterval; 0] = [];
+    let empty_qr: [|quotients|::QuotientRepCheck; 0] = [];
+    let empty_qc: [|content_and_activation|::QuotientCarrierCheck; 0] = [];
+    let empty_on: [|opacity|::QuotientTypeNode; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_oo: [|opacity|::OpOpacityCheckSpec; 0] = [];
+    let empty_ec: [|forwarding|::EntryClaimRow; 0] = [];
+    let empty_fo: [|forwarding|::ForwardingOp; 0] = [];
+    let empty_fb: [|forwarding|::ForwardingBlockTerm; 0] = [];
+    let empty_cg: [|forwarding|::CalleeGuaranteeRow; 0] = [];
+    let empty_cb: [|shape|::ClaimBindingRow; 0] = [];
+    let empty_oa: [|shape|::OperandArg; 0] = [];
+    let empty_pm: [|shape|::PathMembership; 0] = [];
+    let empty_lt: [|launcher|::LauncherTypeRow; 0] = [];
+    let empty_sc: [|launcher|::SumCaseRow; 0] = [];
+    let empty_fr: [|launcher|::FieldRow; 0] = [];
+    let empty_sp: [|launcher|::StructuralParamRow; 0] = [];
+    let empty_cp: [|launcher|::ConservationParamRow; 0] = [];
+    let empty_po: [|launcher|::PositionalMappingRow; 0] = [];
+    mutable scratch_pb: [|launcher|::PlaceBindingRow; 1];
+    let empty_sd: [|body_services|::ServiceDeclRow; 0] = [];
+    let empty_ce: [|body_services|::CallEdgeRow; 0] = [];
+    let empty_ir: [|domain_issuance|::IssuanceRouteRow; 0] = [];
+    let empty_cf: [|domain_issuance|::ConformanceRow; 0] = [];
+    let empty_pc: [|domain_issuance|::ProviderCandidateRow; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_cr: [|logical_providers|::CandidateRow; 0] = [];
+    let empty_rb: [|logical_providers|::ReachedBoundary; 0] = [];
+    let empty_es: [|logical_providers|::ExternalSupplyEntry; 0] = [];
+    let empty_ps: [|provider_conservation|::ParamSlot; 0] = [];
+    let empty_ppr: [|provider_contracts|::ProviderParameterRefinement; 0] = [];
+    let empty_cl: [|forwarding|::ContentLaw; 0] = [];
+    mutable scratch_fm: [|provider_conservation|::FormalMapping; 1];
+    let empty_tm: [|package_catalog|::TypeMeta; 0] = [];
+    let empty_psr: [|package_catalog|::PackageSchemaRow; 0] = [];
+    let empty_por: [|package_catalog|::PackageOpeningRow; 0] = [];
+    let empty_psite: [|package_catalog|::PackageSiteRow; 0] = [];
+    let empty_tp: [|package_catalog|::TypePair; 0] = [];
+    mutable scratch_tp: [|package_catalog|::TypePair; 1];
+    let empty_oc: [|package_catalog|::OperationCheckRow; 0] = [];
+    mutable scratch_po: [|package_catalog|::ProjectedOrigin; 1];
+    let empty_bool: [bool8; 0] = [];
+    let empty_owr: [|package_construction|::OpeningWitnessRow; 0] = [];
+    let empty_dfr: [|package_construction|::DeclaredFieldRow; 0] = [];
+    let empty_sir: [|package_construction|::SuppliedInitRow; 0] = [];
+    let empty_td: [|field_paths|::TypeDecl; 0] = [];
+    let empty_fd: [|field_paths|::FieldDecl; 0] = [];
+    mutable scratch_wf: [|field_paths|::WorkFrame; 1];
+    mutable scratch_pp: [|field_paths|::PathPair; 1];
+    mutable scratch_pseg: [|field_paths|::PathSeg; 1];
+    let empty_bor: [|package_versions|::BetweenOpRow; 0] = [];
+    let empty_sur: [|restoration_fields|::StorageUseRow; 0] = [];
+    let empty_esr: [|restoration_homes|::EstablishSiteRow; 0] = [];
+    let empty_cwr: [|restoration_homes|::CallWriteArgRow; 0] = [];
+    let empty_rl: [|package_owned|::ReachLink; 0] = [];
+    let empty_ws: [|witnesses|::SchemaRow; 0] = [];
+    let empty_wo: [|witnesses|::OpeningRow; 0] = [];
+    mutable scratch_wocc: [|witnesses|::WitnessOccurrence; 1];
+    mutable scratch_wst: [|witnesses|::OpeningWitnessState; 1];
+    mutable scratch_wobs: [|witnesses|::AnchorObservation; 1];
+    mutable scratch_wb: [|witnesses|::WitnessBinding; 1];
+    let empty_fpr: [|issuance_conservation|::FormalParamRow; 0] = [];
+    let empty_fc: [|package_requirements|::FieldClause; 0] = [];
+    let empty_idr: [|identity_formations|::FlatIdentityFormationRow; 0] = [];
+    let empty_iso: [|identity_formations|::SubjectOrigin; 0] = [];
+    let empty_ikd: [|identity_formations|::KernelDeclaration; 0] = [];
+    let empty_itn: [|identity_formations|::TermNode; 0] = [];
+    let empty_cm: [|theorem_citations|::FlatMachineHeader; 0] = [];
+    let empty_epf: [|theorem_citations|::ErasedProofFormal; 0] = [];
+    let empty_mc: [|theorem_citations|::MathematicalCarrier; 0] = [];
+    let empty_tpr: [|theorem_citations|::TheoremParameterRow; 0] = [];
+    let empty_fah: [|theorem_citations|::FlatApplicationHeader; 0] = [];
+    let empty_co: [|theorem_citations|::CallOperation; 0] = [];
+    let empty_tcr: [|theorem_citations|::TheoremCitationRow; 0] = [];
+    let empty_sdecl: [|theorem_citations|::ScalarDeclaration; 0] = [];
+    let empty_aarg: [|theorem_citations|::ApplicationArg; 0] = [];
+    mutable scratch_sdecl: [|theorem_citations|::ScalarDeclaration; 1];
+    let empty_dh: [|theorem_citations|::DerivationHeader; 0] = [];
+    let empty_mes: [|obligation_evidence|::MachineEvidenceSpan; 0] = [];
+    let empty_site: [|obligation_evidence|::ExecutionSite; 0] = [];
+    let empty_goal: [|obligation_evidence|::ExecutionEvidenceGoal; 0] = [];
+    let empty_seal: [|obligation_evidence|::ObligationEvidenceSeal; 0] = [];
+    let empty_u8: [u8; 0] = [];
+    let empty_srs: [|closed_conformances|::SchemaRowSummary; 0] = [];
+    let empty_rt: [|closed_reach|::TelescopeParam; 0] = [];
+    let empty_rs: [|closed_reach|::ServiceDecl; 0] = [];
+    let empty_rcb: [|closed_reach|::CallbackBinding; 0] = [];
+    let empty_ctd: [|complete_claims|::ClaimTypeDecl; 0] = [];
+    mutable scratch_rf: [|complete_claims|::RosterFrame; 1];
+    let empty_tdh: [|theorems|::DerivationHeader; 0] = [];
+    let empty_sfs: [|theorem_data_subjects|::SumFieldSpec; 0] = [];
+    let empty_pnode: [|pred_budget|::PropNode; 0] = [];
+    let empty_snode: [|pred_budget|::ScalarNode; 0] = [];
+    let empty_mnode: [|pred_budget|::MathNode; 0] = [];
+    let empty_cnode: [|pred_budget|::ContentNode; 0] = [];
+    let empty_bi: [|bignum|::BigInt; 0] = [];
+    mutable scratch_bi: [|bignum|::BigInt; 1];
+    let empty_fmr: [|pred_ieee|::FloatMeaningRow; 0] = [];
+    mutable scratch_ef: [|bignum|::ExactFloat; 1];
+    mutable scratch_bwi: [|pred_budget|::BudgetWorkItem; 1];
+    mutable scratch_pf: [|closed_predicates|::PropFrame; 1];
+    mutable scratch_swi: [|pred_int|::SizeWorkItem; 1];
+    mutable scratch_efr: [|pred_int|::EvalFrame; 1];
+    let empty_aop: [|bounded_kernel|::AdditiveOp; 0] = [];
+    let empty_acmp: [|bounded_kernel|::AdditiveCmp; 0] = [];
+    let empty_imt: [|bounded_kernel|::IntMathTermNode; 0] = [];
+    mutable scratch_i64: [i64; 1];
+    let empty_spn: [|bounded_sat|::PropositionNode; 0] = [];
+    let empty_stn: [|bounded_sat|::ScalarTermNode; 0] = [];
+    let empty_imn: [|bounded_sat|::IntegerMathNode; 0] = [];
+    mutable scratch_cf: [|bounded_sat|::ConjunctFrame; 1];
+    mutable scratch_sef: [|bounded_sat|::ScalarEqFrame; 1];
+    let empty_csa: [|cast_chains|::CastStepAxiom; 0] = [];
+    let empty_prec: [|bounded_traversal|::PropRecord; 0] = [];
+    let empty_pstep: [|bounded_traversal|::ProofStep; 0] = [];
+    mutable scratch_memo: [|bounded_traversal|::ProofMemo; 1];
+    mutable scratch_pa: [|bounded_traversal|::PendingAction; 1];
+    mutable scratch_pair: [|bounded_traversal|::PropositionPair; 1];
+    let empty_epd: [|elaboration_driver|::PropDesc; 0] = [];
+    let empty_epnd: [|elaboration_driver|::ProofNodeDesc; 0] = [];
+    mutable scratch_etn: [|elaboration_driver|::TermNode; 1];
+    mutable scratch_epf: [|elaboration_driver|::PendingFrame; 1];
+    mutable scratch_escr: [|elaboration_driver|::ScopedCacheRow; 1];
+    mutable scratch_eacr: [|elaboration_driver|::AmbientCacheRow; 1];
+    let empty_pms: [|indexed_data|::PlainMemberSpan; 0] = [];
+    let empty_pcs: [|indexed_data|::PlainCaseSpan; 0] = [];
+    let empty_pfs: [|indexed_data|::PlainFieldSpec; 0] = [];
+    let empty_ifs: [|indexed_data|::IndexedFieldSpec; 0] = [];
+    let empty_ics: [|indexed_data|::IndexedCaseSpec; 0] = [];
+    mutable int_arena: |math_int|::IntegerProofState;
+    mutable int_terms: [|math_terms|::TermNode; 1];
+    mutable int_memo: [|math_remap|::RemapSlot; 1];
+    mutable int_work: [|math_terms|::RemapFrame; 1];
+    mutable int_decls: [|math_terms|::Declaration; 1];
+    mutable int_theory: |math_int|::IntegerTheory;
+    let empty_sdr: [|scalar_quals|::ScalarDomainRow; 0] = [];
+    let empty_ssr: [|scalar_quals|::ScalarSetRow; 0] = [];
+    let empty_cbc: [|scalar_quals|::CoercionBodyCheck; 0] = [];
+    let empty_rbc: [|scalar_quals|::ReturnBodyCheck; 0] = [];
+    let empty_mbc: [|scalar_quals|::MachineEdgeBodyCheck; 0] = [];
+    let empty_sdd: [|type_quals|::StructuralDomainDecl; 0] = [];
+    mutable scratch_dki: [|type_reqs|::DomainKeyIndex; 1];
+    mutable scratch_den: [|type_reqs|::DependentEdgeNode; 1];
+    let empty_ebr: [|external_completions|::ExtBlockRow; 0] = [];
+    mutable scratch_tf: [|external_completions|::TraceFrame; 1];
+    mutable scratch_td: [|external_completions|::TraceDoneEntry; 1];
+    let sync_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary { .. };
+    let sync_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables { .. };
+    let empty_bdr: [|sync|::BoundaryDeclRow; 0] = [];
+    let empty_tbr: [|sync|::TransferBoundaryRow; 0] = [];
+    let empty_smr: [|sync|::SyncMachineRow; 0] = [];
+    let empty_sbr: [|sync|::SyncBlockRow; 0] = [];
+    let empty_sor: [|sync|::SyncOperationRow; 0] = [];
+    let empty_tor: [|sync|::TransferOperationRow; 0] = [];
+    let empty_ptoc: [|sync|::PortableTransferOpCheck; 0] = [];
+    let empty_bcs: [|sync|::BuildCallSite; 0] = [];
+    let empty_scpr: [|sync|::SuspensionCallPlanRow; 0] = [];
+    let empty_scsr: [|sync|::SuspensionCallSiteRow; 0] = [];
+    let empty_cbsr: [|sync|::CallbackBinderSiteRow; 0] = [];
+    let empty_car: [|sync|::CallbackApplicationRow; 0] = [];
+    let empty_cibr: [|sync|::CallbackInboundBoundaryRow; 0] = [];
+    let empty_cbdr: [|sync|::CallbackBodyDeclRow; 0] = [];
+    let empty_cpcr: [|sync|::CallbackProviderCandidateRow; 0] = [];
+    let empty_ihcr: [|sync|::InterruptHelperCallRow; 0] = [];
+    let empty_irr: [|sync|::InterruptRegistrationRow; 0] = [];
+    let empty_imsr: [|sync|::InterruptMachineSelectionRow; 0] = [];
+    let empty_ihar: [|sync|::InterruptHelperAppRow; 0] = [];
+    let empty_ircr: [|sync|::InterruptRegistrationCallbackRow; 0] = [];
+    let empty_swwr: [|sync|::ServiceWaitWakeRow; 0] = [];
+    let empty_srn: [|sync|::SyncRequirementNode; 0] = [];
+    let empty_sse: [|sync|::SyncServiceEdge; 0] = [];
+    let empty_dpr: [|sync|::DeclaredPolicyRow; 0] = [];
+
+    // Positive: empty no-op whole-stage invocation admits cleanly.
+    mutable scratch_bool_0: [bool8; 2];
+    mutable scratch_bool_1: [bool8; 2];
+    mutable scratch_bool_2: [bool8; 2];
+    mutable scratch_bool_3: [bool8; 2];
+    mutable scratch_bool_4: [bool8; 2];
+    mutable scratch_bool_5: [bool8; 2];
+    mutable scratch_bool_6: [bool8; 2];
+    mutable scratch_bool_7: [bool8; 2];
+    mutable scratch_bool_8: [bool8; 2];
+    mutable scratch_bool_9: [bool8; 2];
+    mutable scratch_bool_10: [bool8; 2];
+    mutable scratch_bool_11: [bool8; 2];
+    mutable scratch_u64_0: [u64; 2];
+    mutable scratch_u64_1: [u64; 2];
+    mutable scratch_u64_2: [u64; 2];
+    mutable scratch_u64_3: [u64; 2];
+    mutable scratch_u64_4: [u64; 2];
+    mutable scratch_u64_5: [u64; 2];
+    mutable scratch_u64_6: [u64; 2];
+    mutable scratch_u64_7: [u64; 2];
+    mutable scratch_u64_8: [u64; 2];
+    mutable scratch_u64_9: [u64; 2];
+    mutable scratch_u64_10: [u64; 2];
+    mutable scratch_u64_11: [u64; 2];
+    mutable scratch_u64_12: [u64; 2];
+    mutable scratch_u64_13: [u64; 2];
+    mutable scratch_u64_14: [u64; 2];
+    mutable scratch_u64_15: [u64; 2];
+    mutable scratch_u64_16: [u64; 2];
+    mutable scratch_u64_17: [u64; 2];
+    mutable scratch_u32_0: [u32; 4];
+    mutable scratch_u32_1: [u32; 4];
+    mutable scratch_u32_2: [u32; 4];
+    mutable scratch_u32_3: [u32; 4];
+    mutable scratch_u32_4: [u32; 4];
+    mutable scratch_u32_5: [u32; 4];
+    mutable scratch_u32_6: [u32; 4];
+    mutable scratch_u32_7: [u32; 4];
+    mutable scratch_u32_8: [u32; 4];
+    mutable scratch_u32_9: [u32; 4];
+    mutable scratch_u32_10: [u32; 4];
+    mutable scratch_u32_11: [u32; 4];
+    mutable scratch_u32_12: [u32; 4];
+    mutable scratch_u32_13: [u32; 4];
+    mutable scratch_u32_14: [u32; 4];
+    mutable scratch_u32_15: [u32; 4];
+    mutable scratch_u32_16: [u32; 4];
+    mutable scratch_u32_17: [u32; 4];
+    mutable scratch_u32_18: [u32; 4];
+    mutable scratch_u16_0: [u16; 2];
+    mutable scratch_u16_1: [u16; 2];
+    mutable scratch_u16_2: [u16; 2];
+    mutable scratch_u16_3: [u16; 2];
+    mutable scratch_u16_4: [u16; 2];
+    mutable scratch_u8_0: [u8; 2];
+    mutable scratch_u8_1: [u8; 2];
+    mutable scratch_u8_2: [u8; 2];
+    mutable scratch_prem_0: [|bounded_traversal|::Premise; 1];
+    mutable scratch_prem_1: [|bounded_traversal|::Premise; 1];
+    |stage|::verify_content_proofs_and_admission_with_scratch(
+        stage_input,
+        @empty_iv[..],
+        @empty_iv[..],
+        @empty_qr[..],
+        @empty_qc[..],
+        @empty_on[..],
+        @empty_u64[..],
+        @empty_oo[..],
+        @mutable scratch_bool_0[..],
+        @mutable scratch_u64_0[..],
+        @empty_ec[..],
+        @empty_fo[..],
+        @empty_fb[..],
+        @empty_cg[..],
+        @empty_cb[..],
+        @empty_oa[..],
+        @empty_u64[..],
+        @empty_pm[..],
+        @empty_pm[..],
+        @empty_pm[..],
+        @empty_lt[..],
+        @empty_sc[..],
+        @empty_fr[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_sp[..],
+        @empty_cp[..],
+        @empty_cp[..],
+        @empty_po[..],
+        @mutable scratch_pb[..],
+        @empty_sd[..],
+        @empty_ce[..],
+        @empty_u64[..],
+        @mutable scratch_u64_1[..],
+        @empty_ir[..],
+        @empty_cf[..],
+        @empty_pc[..],
+        @empty_u32[..],
+        @empty_cr[..],
+        @empty_rb[..],
+        @empty_es[..],
+        @mutable scratch_u32_0[..],
+        @mutable scratch_u32_1[..],
+        @empty_ps[..],
+        @empty_ppr[..],
+        @empty_cl[..],
+        @empty_ec[..],
+        @empty_fo[..],
+        @empty_fb[..],
+        @mutable scratch_fm[..],
+        @empty_tm[..],
+        @empty_psr[..],
+        @empty_por[..],
+        @empty_psite[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_tp[..],
+        @mutable scratch_tp[..],
+        @empty_oc[..],
+        @mutable scratch_po[..],
+        @empty_u64[..],
+        @empty_bool[..],
+        @empty_u64[..],
+        @empty_owr[..],
+        @empty_dfr[..],
+        @empty_sir[..],
+        @empty_td[..],
+        @empty_fd[..],
+        @mutable scratch_bool_1[..],
+        @mutable scratch_wf[..],
+        @mutable scratch_pp[..],
+        @mutable scratch_pseg[..],
+        @empty_bor[..],
+        @empty_sur[..],
+        @empty_esr[..],
+        @empty_cwr[..],
+        @empty_rl[..],
+        @mutable scratch_bool_2[..],
+        @empty_ws[..],
+        @empty_wo[..],
+        @empty_u64[..],
+        @mutable scratch_wocc[..],
+        @mutable scratch_u64_2[..],
+        @mutable scratch_wst[..],
+        @mutable scratch_wobs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch_wb[..],
+        @mutable scratch_u32_2[..],
+        @mutable scratch_u32_3[..],
+        @mutable scratch_u32_4[..],
+        @empty_fpr[..],
+        @empty_fc[..],
+        @empty_fc[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch_bool_3[..],
+        @empty_idr[..],
+        @empty_u64[..],
+        @empty_iso[..],
+        @empty_ikd[..],
+        @empty_itn[..],
+        @empty_cm[..],
+        @empty_epf[..],
+        @empty_mc[..],
+        @empty_tpr[..],
+        @empty_fah[..],
+        @empty_co[..],
+        @empty_tcr[..],
+        @mutable scratch_u64_3[..],
+        @empty_sdecl[..],
+        @empty_bool[..],
+        @empty_aarg[..],
+        @mutable scratch_sdecl[..],
+        @empty_dh[..],
+        @empty_u64[..],
+        @empty_mes[..],
+        @empty_site[..],
+        @empty_goal[..],
+        @empty_seal[..],
+        @mutable scratch_u64_4[..],
+        @mutable scratch_u64_5[..],
+        @empty_u8[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_srs[..],
+        @empty_u8[..],
+        @empty_rt[..],
+        @empty_rs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_rcb[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_ctd[..],
+        @empty_u64[..],
+        @mutable scratch_u8_0[..],
+        @mutable scratch_rf[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch_u64_6[..],
+        @empty_tdh[..],
+        @empty_sfs[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_pnode[..],
+        @empty_u32[..],
+        @empty_snode[..],
+        @empty_mnode[..],
+        @empty_cnode[..],
+        @empty_u32[..],
+        @empty_bi[..],
+        @mutable scratch_bi[..],
+        @empty_fmr[..],
+        @mutable scratch_ef[..],
+        @mutable scratch_bwi[..],
+        @mutable scratch_pf[..],
+        @mutable scratch_swi[..],
+        @mutable scratch_efr[..],
+        @empty_aop[..],
+        @empty_acmp[..],
+        @mutable scratch_bool_4[..],
+        @mutable scratch_u16_0[..],
+        @mutable scratch_u16_1[..],
+        @mutable scratch_u64_7[..],
+        @empty_imt[..],
+        @mutable scratch_u16_2[..],
+        @mutable scratch_u16_3[..],
+        @mutable scratch_u16_4[..],
+        @mutable scratch_u8_1[..],
+        @mutable scratch_i64[..],
+        @empty_spn[..],
+        @empty_u32[..],
+        @empty_stn[..],
+        @empty_imn[..],
+        @mutable scratch_u32_5[..],
+        @mutable scratch_cf[..],
+        @mutable scratch_sef[..],
+        @empty_csa[..],
+        @empty_prec[..],
+        @empty_u32[..],
+        @empty_pstep[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_prem_0[..],
+        @mutable scratch_prem_1[..],
+        @mutable scratch_u32_6[..],
+        @mutable scratch_u32_7[..],
+        @mutable scratch_memo[..],
+        @mutable scratch_bool_5[..],
+        @mutable scratch_pa[..],
+        @mutable scratch_pair[..],
+        @empty_epd[..],
+        @empty_u32[..],
+        @empty_epnd[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_etn[..],
+        @mutable scratch_epf[..],
+        @mutable scratch_u32_8[..],
+        @mutable scratch_u32_9[..],
+        @mutable scratch_escr[..],
+        @mutable scratch_eacr[..],
+        @mutable scratch_u32_10[..],
+        @mutable scratch_u32_11[..],
+        @empty_pms[..],
+        @empty_pcs[..],
+        @empty_pfs[..],
+        @empty_ifs[..],
+        @empty_ifs[..],
+        @empty_u32[..],
+        @empty_ics[..],
+        @empty_ifs[..],
+        @mutable scratch_u32_12[..],
+        @mutable scratch_u32_13[..],
+        @mutable int_arena,
+        @mutable int_terms[..],
+        @mutable int_memo[..],
+        @mutable int_work[..],
+        @mutable int_decls[..],
+        @mutable int_theory,
+        @mutable scratch_u32_14[..],
+        @empty_u32[..],
+        @mutable scratch_u32_15[..],
+        @mutable scratch_u64_8[..],
+        @empty_sdr[..],
+        @empty_ssr[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch_u64_9[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @empty_sdd[..],
+        @empty_u64[..],
+        @empty_bool[..],
+        @mutable scratch_dki[..],
+        @mutable scratch_u32_16[..],
+        @mutable scratch_u32_17[..],
+        @mutable scratch_den[..],
+        @mutable scratch_u32_18[..],
+        @mutable scratch_bool_6[..],
+        @empty_u64[..],
+        @mutable scratch_u64_10[..],
+        @mutable scratch_bool_7[..],
+        @mutable scratch_u64_11[..],
+        @mutable scratch_u64_12[..],
+        @mutable scratch_u64_13[..],
+        @empty_u32[..],
+        @empty_ebr[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_tf[..],
+        @mutable scratch_td[..],
+        @sync_summary,
+        @sync_tables,
+        @empty_bdr[..],
+        @empty_tbr[..],
+        @empty_smr[..],
+        @empty_sbr[..],
+        @empty_sor[..],
+        @empty_tor[..],
+        @empty_ptoc[..],
+        @empty_bcs[..],
+        @empty_scpr[..],
+        @empty_scsr[..],
+        @mutable scratch_bool_8[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable scratch_bool_9[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable scratch_bool_10[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_swwr[..],
+        @empty_srn[..],
+        @empty_sse[..],
+        @mutable scratch_u8_2[..],
+        @mutable scratch_u64_14[..],
+        @mutable scratch_u64_15[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable scratch_u64_16[..],
+        @mutable scratch_bool_11[..],
+        @mutable scratch_u64_17[..]
+    )
+}

@@ -1,0 +1,1064 @@
+// Canonical Stage V2-4 entry point (`content_proofs_and_admission`) wiring
+// whole-module content transformations, hosted program launcher activation,
+// supply & logical providers, packages & witnesses, received proof citations &
+// obligation seals, claims & closed predicates, bounded & mathematical proof
+// kernels, structural/scalar qualifications, closed synchronization admission,
+// and received execution admission (`verify_execution_admission_with_scratch`).
+//
+// Design invariants:
+// - 100% pure `reaches none`: zero `OsPageMemory`, zero `DynamicBuffer`, zero
+//   internal fixed stack caps; every dynamic buffer is caller-owned `@mutable [T]`.
+// - Cycle-free with `psi/verify`: exports `StageOutcome` / `StageRefusal` with
+//   exact numeric `STAGE_REFUSAL_*` codes matching `psi/verify/refusals.omg` so
+//   V3 wires all four stages into `psi/verify/verify.omg` + `verify_arena.omg`.
+// - Fail-closed on every malformed input, denied contract, and undersized or
+//   non-power-of-two scratch slice.
+
+use {omega_bignum}/bignum.omg;
+use {psi_interfaces_provider_contracts}/providers.omg as provider_contracts;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
+use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as shape;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as intervals;
+use {psi_semantics_content_intervals_and_quotients}/quotient_representations.omg as quotients;
+use {content_quotient_opacity}/content_quotient_opacity.omg as opacity;
+use {program_launcher}/program_launcher.omg as launcher;
+use {psi_semantics_supply_contracts}/body_services.omg;
+use {psi_semantics_supply_contracts}/domain_issuance.omg;
+use {psi_semantics_supply_contracts}/external_completions.omg;
+use {psi_semantics_logical_providers}/logical_providers.omg;
+use {psi_semantics_logical_providers}/conservation.omg as provider_conservation;
+use {packages}/packages.omg as package_catalog;
+use {psi_semantics_package_construction}/construction.omg as package_construction;
+use {package_field_paths}/package_field_paths.omg as field_paths;
+use {psi_semantics_package_opening}/versions.omg as package_versions;
+use {psi_semantics_package_restoration}/fields.omg as restoration_fields;
+use {psi_semantics_package_restoration}/restoration.omg as restoration_homes;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as package_owned;
+use {package_witnesses}/package_witnesses.omg as witnesses;
+use {psi_semantics_supply_packages_and_issuance}/domain_issuance_and_conservation.omg as issuance_conservation;
+use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as package_requirements;
+use {psi_wire_identity_formations}/identity_formations.omg;
+use {psi_wire_theorem_citations}/theorem_citations.omg;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg;
+use {closed_conformances}/closed_conformances.omg;
+use {closed_reach}/closed_reach.omg;
+use {complete_claims}/complete_claims.omg;
+use {theorem_data_subjects}/theorem_data_subjects.omg;
+use {theorems}/theorems.omg;
+use {psi_closed_predicates}/closed_predicates.omg;
+use {psi_closed_predicates}/evaluators/budget.omg as pred_budget;
+use {psi_closed_predicates}/evaluators/ieee.omg as pred_ieee;
+use {psi_closed_predicates}/evaluators/integer.omg as pred_int;
+use {psi_proof_admission}/kernel/kernel_decision_rules.omg as bounded_kernel;
+use {psi_proof_admission}/kernel/saturating_cancellation.omg as bounded_sat;
+use {psi_proof_admission}/predicate_denotation/propositional_and_traversal.omg as bounded_traversal;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as cast_chains;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as math_remap;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use {psi_mathematical_kernel}/typing/plain_and_indexed_data.omg as indexed_data;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as type_reqs;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
+
+use refusals.omg;
+use content_and_activation.omg;
+use supply_and_packages.omg;
+use proofs_and_citations.omg;
+use admission_and_sync.omg;
+
+// Exact caller-owned scratch sizing summary consumed by V3 `verify_arena.omg`
+// to size every page-backed `DynamicBuffer<T>` in one upfront pass.
+public data StageV24ScratchRequirements [copy] {
+    opacity_nodes: u64;
+    launcher_formal_places: u64;
+    service_reach_rows: u64;
+    schema_method_probe_slots: u64;
+    schema_row_probe_slots: u64;
+    conservation_mappings: u64;
+    witness_opened_probe_slots: u64;
+    witness_known_probe_slots: u64;
+    witness_binding_probe_slots: u64;
+    external_completion_frames: u64;
+    external_completion_done: u64;
+    additive_dfa_states: u64;
+    additive_dfa_seen_words: u64;
+    indexed_field_probe_slots: u64;
+    indexed_aux_probe_slots: u64;
+    ieee_basic_narrow_cases: u64;
+    qualification_bodies: u64;
+    qualification_domains: u64;
+    qualification_edges: u64;
+    sync_covered_plans: u64;
+    sync_policy_machines: u64;
+}
+
+public data StageV24SizingInputs [copy] {
+    opacity_node_count: u64;
+    launcher_boundary_input_count: u64;
+    launcher_has_boundary_result: bool8;
+    service_machine_count: u64;
+    schema_method_count: u64;
+    schema_chosen_row_count: u64;
+    conservation_parameter_count: u64;
+    conservation_has_structural_result: bool8;
+    witness_opened_count: u64;
+    witness_known_count: u64;
+    witness_binding_capacity: u64;
+    ext_block_count: u64;
+    ext_block_parameter_count: u64;
+    dfa_state_bits: u8;
+    indexed_field_count: u64;
+    indexed_aux_item_count: u64;
+    qualification_body_count: u64;
+    qualification_domain_count: u64;
+    qualification_required_pool_count: u64;
+    sync_suspension_plan_count: u64;
+    sync_machine_count: u64;
+}
+
+public data ContentProofsAndAdmissionInput [copy] {
+    content: |content_and_activation|::ContentTransformationsInput;
+    launcher: |content_and_activation|::ProgramLauncherInput;
+    supply: |supply_and_packages|::SupplyAndProvidersInput;
+    packages: |supply_and_packages|::PackagesAndWitnessesInput;
+    citations: |proofs_and_citations|::ReceivedCitationsInput;
+    claims: |proofs_and_citations|::ClaimsAndPredicatesInput;
+    bounded: |proofs_and_citations|::BoundedProofsInput;
+    mathematical: |proofs_and_citations|::MathematicalProofsInput;
+    execution_admission: |admission_and_sync|::ExecutionAdmissionInput;
+}
+
+public machine compute_stage_v24_scratch_requirements(
+    sizing: @StageV24SizingInputs
+) -> StageV24ScratchRequirements
+    reaches none
+{
+    StageV24ScratchRequirements {
+        opacity_nodes: |content_and_activation|::required_scratch_quotient_opacity_nodes(sizing.opacity_node_count),
+        launcher_formal_places: |content_and_activation|::required_scratch_launcher_formal_places(
+            sizing.launcher_boundary_input_count,
+            sizing.launcher_has_boundary_result
+        ),
+        service_reach_rows: |supply_and_packages|::required_scratch_service_reach_rows(sizing.service_machine_count),
+        schema_method_probe_slots: |supply_and_packages|::required_scratch_probe_slots(sizing.schema_method_count),
+        schema_row_probe_slots: |supply_and_packages|::required_scratch_probe_slots(sizing.schema_chosen_row_count),
+        conservation_mappings: |supply_and_packages|::required_scratch_provider_conservation_mappings(
+            sizing.conservation_parameter_count,
+            sizing.conservation_has_structural_result
+        ),
+        witness_opened_probe_slots: |supply_and_packages|::required_scratch_probe_slots(sizing.witness_opened_count),
+        witness_known_probe_slots: |supply_and_packages|::required_scratch_probe_slots(sizing.witness_known_count),
+        witness_binding_probe_slots: |supply_and_packages|::required_scratch_probe_slots(sizing.witness_binding_capacity),
+        external_completion_frames: |supply_and_packages|::required_scratch_external_completion_frames(sizing.ext_block_count),
+        external_completion_done: |supply_and_packages|::required_scratch_external_completion_done(sizing.ext_block_parameter_count),
+        additive_dfa_states: |proofs_and_citations|::required_scratch_additive_dfa_states(sizing.dfa_state_bits),
+        additive_dfa_seen_words: |proofs_and_citations|::required_scratch_additive_dfa_seen_words(sizing.dfa_state_bits),
+        indexed_field_probe_slots: |proofs_and_citations|::required_scratch_indexed_data_probe_slots(sizing.indexed_field_count),
+        indexed_aux_probe_slots: |proofs_and_citations|::required_scratch_indexed_data_probe_slots(sizing.indexed_aux_item_count),
+        ieee_basic_narrow_cases: |proofs_and_citations|::required_scratch_ieee_basic_narrow_cases(),
+        qualification_bodies: |admission_and_sync|::required_scratch_qualification_bodies(sizing.qualification_body_count),
+        qualification_domains: |admission_and_sync|::required_scratch_qualification_domains(sizing.qualification_domain_count),
+        qualification_edges: |admission_and_sync|::required_scratch_qualification_edges(sizing.qualification_required_pool_count),
+        sync_covered_plans: |admission_and_sync|::required_scratch_sync_covered_plans(sizing.sync_suspension_plan_count),
+        sync_policy_machines: |admission_and_sync|::required_scratch_sync_policy_machines(sizing.sync_machine_count)
+    }
+}
+
+public machine required_scratch_probe_slots(
+    item_count: u64
+) -> u64
+    reaches none
+{
+    |refusals|::required_probe_slots(item_count)
+}
+
+public machine required_scratch_additive_dfa_states(
+    state_bits: u8
+) -> u64
+    reaches none
+{
+    |proofs_and_citations|::required_scratch_additive_dfa_states(state_bits)
+}
+
+public machine required_scratch_additive_dfa_seen_words(
+    state_bits: u8
+) -> u64
+    reaches none
+{
+    |proofs_and_citations|::required_scratch_additive_dfa_seen_words(state_bits)
+}
+
+public machine required_scratch_ieee_basic_narrow_cases(
+) -> u64
+    reaches none
+{
+    |proofs_and_citations|::required_scratch_ieee_basic_narrow_cases()
+}
+
+public machine required_scratch_external_completion_frames(
+    block_count: u64
+) -> u64
+    reaches none
+{
+    |supply_and_packages|::required_scratch_external_completion_frames(block_count)
+}
+
+public machine required_scratch_external_completion_done(
+    block_parameter_count: u64
+) -> u64
+    reaches none
+{
+    |supply_and_packages|::required_scratch_external_completion_done(block_parameter_count)
+}
+
+// Re-export of received execution admission (`prepare_received_execution` /
+// `validate_received_execution_contracts`) for V3 direct invocation.
+public machine verify_execution_admission_with_scratch(
+    input: @|admission_and_sync|::ExecutionAdmissionInput,
+    scalar_domains: @[|scalar_quals|::ScalarDomainRow],
+    scalar_sets: @[|scalar_quals|::ScalarSetRow],
+    scalar_domain_pool: @[u64],
+    coercion_source_domains: @[u64],
+    coercion_destination_domains: @[u64],
+    coercion_invariant_domains: @[u64],
+    coercion_completion_domains: @[u64],
+    selected_machine_ids: @[u64],
+    selected_bodies: @[u64],
+    selected_body_sorted_scratch: @mutable [u64],
+    body_coercions: @[|scalar_quals|::CoercionBodyCheck],
+    body_returns: @[|scalar_quals|::ReturnBodyCheck],
+    body_machine_edges: @[|scalar_quals|::MachineEdgeBodyCheck],
+    structural_domains: @[|type_quals|::StructuralDomainDecl],
+    structural_required_pool: @[u64],
+    structural_local_ok: @[bool8],
+    structural_key_index_scratch: @mutable [|type_reqs|::DomainKeyIndex],
+    structural_remaining_scratch: @mutable [u32],
+    structural_dep_head_scratch: @mutable [u32],
+    structural_dep_nodes_scratch: @mutable [|type_reqs|::DependentEdgeNode],
+    structural_pending_scratch: @mutable [u32],
+    structural_answers_scratch: @mutable [bool8],
+    closure_pruned: @[u64],
+    closure_pending_dom_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_active_scratch: @mutable [u64],
+    closure_visited_scratch: @mutable [u64],
+    closure_nodes_out_scratch: @mutable [u64],
+    ext_formals: @[u32],
+    ext_blocks: @[|external_completions|::ExtBlockRow],
+    ext_block_parameters: @[u32],
+    ext_edge_arguments: @[u32],
+    ext_frames_scratch: @mutable [|external_completions|::TraceFrame],
+    ext_done_scratch: @mutable [|external_completions|::TraceDoneEntry],
+    sync_summary: @|sync|::SyncModuleSummary,
+    sync_transfer_tables: @|sync|::TransferModuleTables,
+    sync_boundaries: @[|sync|::BoundaryDeclRow],
+    sync_transfer_boundaries: @[|sync|::TransferBoundaryRow],
+    sync_machines: @[|sync|::SyncMachineRow],
+    sync_blocks: @[|sync|::SyncBlockRow],
+    sync_operations: @[|sync|::SyncOperationRow],
+    sync_transfer_operations: @[|sync|::TransferOperationRow],
+    sync_portable_op_checks: @[|sync|::PortableTransferOpCheck],
+    sync_build_waits: @[|sync|::BuildCallSite],
+    sync_suspension_plans: @[|sync|::SuspensionCallPlanRow],
+    sync_suspension_sites: @[|sync|::SuspensionCallSiteRow],
+    sync_covered_plans_scratch: @mutable [bool8],
+    sync_callback_binders: @[|sync|::CallbackBinderSiteRow],
+    sync_callback_apps: @[|sync|::CallbackApplicationRow],
+    sync_callback_inbounds: @[|sync|::CallbackInboundBoundaryRow],
+    sync_callback_bodies: @[|sync|::CallbackBodyDeclRow],
+    sync_callback_candidates: @[|sync|::CallbackProviderCandidateRow],
+    sync_callback_matched_scratch: @mutable [bool8],
+    sync_interrupt_calls: @[|sync|::InterruptHelperCallRow],
+    sync_interrupt_registrations: @[|sync|::InterruptRegistrationRow],
+    sync_interrupt_selections: @[|sync|::InterruptMachineSelectionRow],
+    sync_interrupt_helpers: @[|sync|::InterruptHelperAppRow],
+    sync_interrupt_reg_callbacks: @[|sync|::InterruptRegistrationCallbackRow],
+    sync_interrupt_matched_scratch: @mutable [bool8],
+    sync_callback_envelope_reach: @[u64],
+    sync_callback_published_ceiling: @[u64],
+    sync_callback_published_sync_entries: @[u64],
+    sync_callback_wait_wake_services: @[|sync|::ServiceWaitWakeRow],
+    sync_local_provider_requirements: @[|sync|::SyncRequirementNode],
+    sync_local_provider_edges: @[|sync|::SyncServiceEdge],
+    sync_local_provider_visit_scratch: @mutable [u8],
+    sync_local_provider_node_scratch: @mutable [u64],
+    sync_local_provider_edge_scratch: @mutable [u64],
+    sync_inventory_fence_envelopes_ok: @[bool8],
+    sync_declared_policies: @[|sync|::DeclaredPolicyRow],
+    sync_policy_roots_out_scratch: @mutable [u64],
+    sync_policy_seen_scratch: @mutable [bool8],
+    sync_policy_queue_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    |admission_and_sync|::verify_execution_admission_with_scratch(
+        input,
+        scalar_domains,
+        scalar_sets,
+        scalar_domain_pool,
+        coercion_source_domains,
+        coercion_destination_domains,
+        coercion_invariant_domains,
+        coercion_completion_domains,
+        selected_machine_ids,
+        selected_bodies,
+        selected_body_sorted_scratch,
+        body_coercions,
+        body_returns,
+        body_machine_edges,
+        structural_domains,
+        structural_required_pool,
+        structural_local_ok,
+        structural_key_index_scratch,
+        structural_remaining_scratch,
+        structural_dep_head_scratch,
+        structural_dep_nodes_scratch,
+        structural_pending_scratch,
+        structural_answers_scratch,
+        closure_pruned,
+        closure_pending_dom_scratch,
+        closure_pending_done_scratch,
+        closure_active_scratch,
+        closure_visited_scratch,
+        closure_nodes_out_scratch,
+        ext_formals,
+        ext_blocks,
+        ext_block_parameters,
+        ext_edge_arguments,
+        ext_frames_scratch,
+        ext_done_scratch,
+        sync_summary,
+        sync_transfer_tables,
+        sync_boundaries,
+        sync_transfer_boundaries,
+        sync_machines,
+        sync_blocks,
+        sync_operations,
+        sync_transfer_operations,
+        sync_portable_op_checks,
+        sync_build_waits,
+        sync_suspension_plans,
+        sync_suspension_sites,
+        sync_covered_plans_scratch,
+        sync_callback_binders,
+        sync_callback_apps,
+        sync_callback_inbounds,
+        sync_callback_bodies,
+        sync_callback_candidates,
+        sync_callback_matched_scratch,
+        sync_interrupt_calls,
+        sync_interrupt_registrations,
+        sync_interrupt_selections,
+        sync_interrupt_helpers,
+        sync_interrupt_reg_callbacks,
+        sync_interrupt_matched_scratch,
+        sync_callback_envelope_reach,
+        sync_callback_published_ceiling,
+        sync_callback_published_sync_entries,
+        sync_callback_wait_wake_services,
+        sync_local_provider_requirements,
+        sync_local_provider_edges,
+        sync_local_provider_visit_scratch,
+        sync_local_provider_node_scratch,
+        sync_local_provider_edge_scratch,
+        sync_inventory_fence_envelopes_ok,
+        sync_declared_policies,
+        sync_policy_roots_out_scratch,
+        sync_policy_seen_scratch,
+        sync_policy_queue_scratch
+    )
+}
+
+// Whole-stage V2-4 orchestrator chaining all five domains fail-closed in
+// deterministic Rust verification order:
+// 1. Content transformations & hosted program launcher activation
+// 2. Supply contracts, logical providers, packages, & witnesses
+// 3. Received proof citations, seals, claims, & closed predicates
+// 4. Bounded & mathematical proof kernels
+// 5. Structural/scalar qualifications, external completions, & closed sync
+public machine verify_content_proofs_and_admission_with_scratch(
+    input: @ContentProofsAndAdmissionInput,
+    // 1. Content transformations & launcher
+    interval_inputs: @[|intervals|::HalfOpenInterval],
+    interval_outputs: @[|intervals|::HalfOpenInterval],
+    quotient_rep_rows: @[|quotients|::QuotientRepCheck],
+    quotient_carriers: @[|content_and_activation|::QuotientCarrierCheck],
+    opacity_nodes: @[|opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_operations: @[|opacity|::OpOpacityCheckSpec],
+    opacity_visited_scratch: @mutable [bool8],
+    opacity_work_scratch: @mutable [u64],
+    forwarding_entry_claims: @[|forwarding|::EntryClaimRow],
+    forwarding_operations: @[|forwarding|::ForwardingOp],
+    forwarding_blocks: @[|forwarding|::ForwardingBlockTerm],
+    callee_guarantees: @[|forwarding|::CalleeGuaranteeRow],
+    claim_bindings: @[|shape|::ClaimBindingRow],
+    disjoint_parents: @[|shape|::OperandArg],
+    canonical_roster_keys: @[u64],
+    inherited_memberships: @[|shape|::PathMembership],
+    derived_memberships: @[|shape|::PathMembership],
+    declared_memberships: @[|shape|::PathMembership],
+    launcher_types: @[|launcher|::LauncherTypeRow],
+    launcher_cases: @[|launcher|::SumCaseRow],
+    launcher_fields: @[|launcher|::FieldRow],
+    launcher_order: @[u64],
+    launcher_scalars: @[u64],
+    launcher_parameters: @[|launcher|::StructuralParamRow],
+    launcher_boundary_inputs: @[|launcher|::ConservationParamRow],
+    launcher_body_inputs: @[|launcher|::ConservationParamRow],
+    launcher_positional_mappings: @[|launcher|::PositionalMappingRow],
+    launcher_out_places_scratch: @mutable [|launcher|::PlaceBindingRow],
+    // 2. Supply, logical providers, packages, & witnesses
+    supply_services: @[|body_services|::ServiceDeclRow],
+    supply_call_edges: @[|body_services|::CallEdgeRow],
+    supply_machine_initial_rows: @[u64],
+    supply_service_reach_rows_scratch: @mutable [u64],
+    supply_issuance_routes: @[|domain_issuance|::IssuanceRouteRow],
+    supply_conformances: @[|domain_issuance|::ConformanceRow],
+    supply_provider_candidates: @[|domain_issuance|::ProviderCandidateRow],
+    supply_schema_methods: @[u32],
+    supply_candidate_rows: @[|logical_providers|::CandidateRow],
+    supply_reached_boundaries: @[|logical_providers|::ReachedBoundary],
+    supply_external_supplies: @[|logical_providers|::ExternalSupplyEntry],
+    supply_schema_method_slots_scratch: @mutable [u32],
+    supply_schema_row_slots_scratch: @mutable [u32],
+    supply_conservation_parameters: @[|provider_conservation|::ParamSlot],
+    supply_conservation_positions: @[|provider_contracts|::ProviderParameterRefinement],
+    supply_conservation_laws: @[|forwarding|::ContentLaw],
+    supply_conservation_claims: @[|forwarding|::EntryClaimRow],
+    supply_conservation_operations: @[|forwarding|::ForwardingOp],
+    supply_conservation_returns: @[|forwarding|::ForwardingBlockTerm],
+    supply_conservation_mappings_scratch: @mutable [|provider_conservation|::FormalMapping],
+    catalog_types: @[|package_catalog|::TypeMeta],
+    catalog_schemas: @[|package_catalog|::PackageSchemaRow],
+    catalog_openings: @[|package_catalog|::PackageOpeningRow],
+    catalog_sites: @[|package_catalog|::PackageSiteRow],
+    catalog_witness_ids: @[u64],
+    catalog_opened_witnesses: @[u64],
+    catalog_subst_pairs: @[|package_catalog|::TypePair],
+    catalog_bindings_scratch: @mutable [|package_catalog|::TypePair],
+    catalog_op_checks: @[|package_catalog|::OperationCheckRow],
+    catalog_projected_scratch: @mutable [|package_catalog|::ProjectedOrigin],
+    construction_witnesses: @[u64],
+    construction_witness_resolved: @[bool8],
+    construction_abstract_types: @[u64],
+    construction_openings: @[|package_construction|::OpeningWitnessRow],
+    construction_declared_fields: @[|package_construction|::DeclaredFieldRow],
+    construction_supplied_inits: @[|package_construction|::SuppliedInitRow],
+    field_path_types: @[|field_paths|::TypeDecl],
+    field_path_fields: @[|field_paths|::FieldDecl],
+    field_path_active_public_scratch: @mutable [bool8],
+    field_path_work_scratch: @mutable [|field_paths|::WorkFrame],
+    field_path_pairs_scratch: @mutable [|field_paths|::PathPair],
+    field_path_pool_scratch: @mutable [|field_paths|::PathSeg],
+    opening_between_operations: @[|package_versions|::BetweenOpRow],
+    restoration_storage_uses: @[|restoration_fields|::StorageUseRow],
+    restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
+    restoration_call_write_arguments: @[|restoration_homes|::CallWriteArgRow],
+    owned_reach_links: @[|package_owned|::ReachLink],
+    owned_seen_scratch: @mutable [bool8],
+    witness_schemas: @[|witnesses|::SchemaRow],
+    witness_openings: @[|witnesses|::OpeningRow],
+    witness_pool: @[u64],
+    witness_occurrences_scratch: @mutable [|witnesses|::WitnessOccurrence],
+    witness_types_scratch: @mutable [u64],
+    witness_states_scratch: @mutable [|witnesses|::OpeningWitnessState],
+    witness_observations_scratch: @mutable [|witnesses|::AnchorObservation],
+    witness_opened_list: @[u64],
+    witness_known_types: @[u64],
+    witness_required_parameters: @[u64],
+    witness_supplied_parameters: @[u64],
+    witness_bindings_scratch: @mutable [|witnesses|::WitnessBinding],
+    witness_opened_slots_scratch: @mutable [u32],
+    witness_known_slots_scratch: @mutable [u32],
+    witness_binding_slots_scratch: @mutable [u32],
+    formal_param_rows: @[|issuance_conservation|::FormalParamRow],
+    public_field_clauses: @[|package_requirements|::FieldClause],
+    actual_field_clauses: @[|package_requirements|::FieldClause],
+    public_fields: @[u64],
+    supplied_fields: @[u64],
+    requirements_used_scratch: @mutable [bool8],
+    // 3. Citations, seals, claims, & closed predicates
+    identity_rows: @[|identity_formations|::FlatIdentityFormationRow],
+    identity_subject_carriers: @[u64],
+    identity_subject_origins: @[|identity_formations|::SubjectOrigin],
+    identity_signature: @[|identity_formations|::KernelDeclaration],
+    identity_terms: @[|identity_formations|::TermNode],
+    citation_machines: @[|theorem_citations|::FlatMachineHeader],
+    citation_formals: @[|theorem_citations|::ErasedProofFormal],
+    citation_carriers: @[|theorem_citations|::MathematicalCarrier],
+    citation_parameters: @[|theorem_citations|::TheoremParameterRow],
+    citation_applications: @[|theorem_citations|::FlatApplicationHeader],
+    citation_operations: @[|theorem_citations|::CallOperation],
+    citation_rows: @[|theorem_citations|::TheoremCitationRow],
+    citation_logical_callees_scratch: @mutable [u64],
+    citation_scalar_declarations: @[|theorem_citations|::ScalarDeclaration],
+    citation_dom_matrix: @[bool8],
+    citation_app_arguments: @[|theorem_citations|::ApplicationArg],
+    citation_sorted_declarations_scratch: @mutable [|theorem_citations|::ScalarDeclaration],
+    citation_derivations: @[|theorem_citations|::DerivationHeader],
+    citation_expected_goals: @[u64],
+    seal_machines: @[|obligation_evidence|::MachineEvidenceSpan],
+    seal_sites: @[|obligation_evidence|::ExecutionSite],
+    seal_goals: @[|obligation_evidence|::ExecutionEvidenceGoal],
+    seals: @[|obligation_evidence|::ObligationEvidenceSeal],
+    seal_order_scratch: @mutable [u64],
+    machine_order_scratch: @mutable [u64],
+    conformance_parameter_kinds: @[u8],
+    conformance_finite_tuple_lens: @[u64],
+    conformance_finite_tuple_keys: @[u64],
+    conformance_rows: @[|closed_conformances|::SchemaRowSummary],
+    reach_telescope_kinds: @[u8],
+    reach_telescope_parameters: @[|closed_reach|::TelescopeParam],
+    reach_services: @[|closed_reach|::ServiceDecl],
+    reach_parent_ids: @[u64],
+    reach_service_row: @[u64],
+    reach_callback_bindings: @[|closed_reach|::CallbackBinding],
+    reach_dependencies: @[u64],
+    reach_occurrences: @[u64],
+    claim_declarations: @[|complete_claims|::ClaimTypeDecl],
+    claim_child_ids: @[u64],
+    claim_states_scratch: @mutable [u8],
+    claim_roster_stack_scratch: @mutable [|complete_claims|::RosterFrame],
+    sorted_held_claim_keys: @[u64],
+    expected_frontier_leaf_keys: @[u64],
+    matched_frontier_scratch: @mutable [u64],
+    theorem_derivations: @[|theorems|::DerivationHeader],
+    sum_shape_fields: @[|theorem_data_subjects|::SumFieldSpec],
+    segment_kinds: @[u32],
+    segment_starts: @[u64],
+    segment_ends: @[u64],
+    predicate_props: @[|pred_budget|::PropNode],
+    predicate_prop_children: @[u32],
+    predicate_scalars: @[|pred_budget|::ScalarNode],
+    predicate_maths: @[|pred_budget|::MathNode],
+    predicate_contents: @[|pred_budget|::ContentNode],
+    predicate_content_children: @[u32],
+    predicate_wide_pool: @[|bignum|::BigInt],
+    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_float_rows: @[|pred_ieee|::FloatMeaningRow],
+    predicate_float_scratch: @mutable [|bignum|::ExactFloat],
+    predicate_budget_work_scratch: @mutable [|pred_budget|::BudgetWorkItem],
+    predicate_prop_frames_scratch: @mutable [|closed_predicates|::PropFrame],
+    predicate_size_stack_scratch: @mutable [|pred_int|::SizeWorkItem],
+    predicate_eval_frames_scratch: @mutable [|pred_int|::EvalFrame],
+    // 4. Bounded & mathematical proofs
+    dfa_terms: @[|bounded_kernel|::AdditiveOp],
+    dfa_cmps: @[|bounded_kernel|::AdditiveCmp],
+    dfa_vals_scratch: @mutable [bool8],
+    dfa_cur_states_scratch: @mutable [u16],
+    dfa_next_states_scratch: @mutable [u16],
+    dfa_seen_bits_scratch: @mutable [u64],
+    quot_nodes: @[|bounded_kernel|::IntMathTermNode],
+    quot_stack_a_scratch: @mutable [u16],
+    quot_stack_b_scratch: @mutable [u16],
+    quot_frame_node_scratch: @mutable [u16],
+    quot_frame_stage_scratch: @mutable [u8],
+    quot_frame_lhs_scratch: @mutable [i64],
+    sat_prop_nodes: @[|bounded_sat|::PropositionNode],
+    sat_prop_children: @[u32],
+    sat_scalar_nodes: @[|bounded_sat|::ScalarTermNode],
+    sat_math_nodes: @[|bounded_sat|::IntegerMathNode],
+    sat_conjunct_scratch: @mutable [u32],
+    sat_conjunct_frames_scratch: @mutable [|bounded_sat|::ConjunctFrame],
+    sat_eq_frames_scratch: @mutable [|bounded_sat|::ScalarEqFrame],
+    cast_steps: @[|cast_chains|::CastStepAxiom],
+    traversal_props: @[|bounded_traversal|::PropRecord],
+    traversal_prop_children: @[u32],
+    traversal_steps: @[|bounded_traversal|::ProofStep],
+    traversal_proof_children: @[u32],
+    traversal_ambient: @[u32],
+    traversal_axioms: @[u32],
+    traversal_ambient_roster_scratch: @mutable [|bounded_traversal|::Premise],
+    traversal_axiom_roster_scratch: @mutable [|bounded_traversal|::Premise],
+    traversal_local_assumptions_scratch: @mutable [u32],
+    traversal_scope_stack_scratch: @mutable [u32],
+    traversal_memo_scratch: @mutable [|bounded_traversal|::ProofMemo],
+    traversal_uses_local_scratch: @mutable [bool8],
+    traversal_pending_scratch: @mutable [|bounded_traversal|::PendingAction],
+    traversal_pairs_scratch: @mutable [|bounded_traversal|::PropositionPair],
+    elab_props: @[|elaboration_driver|::PropDesc],
+    elab_prop_lists: @[u32],
+    elab_nodes: @[|elaboration_driver|::ProofNodeDesc],
+    elab_child_lists: @[u32],
+    elab_ambient_assumptions: @[u32],
+    elab_axioms: @[u32],
+    elab_terms_scratch: @mutable [|elaboration_driver|::TermNode],
+    elab_pending_scratch: @mutable [|elaboration_driver|::PendingFrame],
+    elab_local_roster_scratch: @mutable [u32],
+    elab_local_positions_scratch: @mutable [u32],
+    elab_scoped_cache_scratch: @mutable [|elaboration_driver|::ScopedCacheRow],
+    elab_ambient_cache_scratch: @mutable [|elaboration_driver|::AmbientCacheRow],
+    elab_eq_stack_a_scratch: @mutable [u32],
+    elab_eq_stack_b_scratch: @mutable [u32],
+    plain_members: @[|indexed_data|::PlainMemberSpan],
+    plain_cases: @[|indexed_data|::PlainCaseSpan],
+    plain_fields: @[|indexed_data|::PlainFieldSpec],
+    indexed_parameters: @[|indexed_data|::IndexedFieldSpec],
+    indexed_fields: @[|indexed_data|::IndexedFieldSpec],
+    indexed_indices: @[u32],
+    indexed_cases: @[|indexed_data|::IndexedCaseSpec],
+    indexed_payloads: @[|indexed_data|::IndexedFieldSpec],
+    indexed_field_slots_scratch: @mutable [u32],
+    indexed_aux_slots_scratch: @mutable [u32],
+    int_arena: @mutable |math_int|::IntegerProofState,
+    int_terms: @mutable [|math_terms|::TermNode],
+    int_memo_scratch: @mutable [|math_remap|::RemapSlot],
+    int_work_scratch: @mutable [|math_terms|::RemapFrame],
+    int_declarations: @mutable [|math_terms|::Declaration],
+    int_theory: @mutable |math_int|::IntegerTheory,
+    ieee_narrow_cases_scratch: @mutable [u32],
+    sig_context: @[u32],
+    sig_pending_scratch: @mutable [u32],
+    sig_visited_scratch: @mutable [u64],
+    // 5. Qualifications, external completions, & closed synchronization
+    scalar_domains: @[|scalar_quals|::ScalarDomainRow],
+    scalar_sets: @[|scalar_quals|::ScalarSetRow],
+    scalar_domain_pool: @[u64],
+    coercion_source_domains: @[u64],
+    coercion_destination_domains: @[u64],
+    coercion_invariant_domains: @[u64],
+    coercion_completion_domains: @[u64],
+    selected_machine_ids: @[u64],
+    selected_bodies: @[u64],
+    selected_body_sorted_scratch: @mutable [u64],
+    body_coercions: @[|scalar_quals|::CoercionBodyCheck],
+    body_returns: @[|scalar_quals|::ReturnBodyCheck],
+    body_machine_edges: @[|scalar_quals|::MachineEdgeBodyCheck],
+    structural_domains: @[|type_quals|::StructuralDomainDecl],
+    structural_required_pool: @[u64],
+    structural_local_ok: @[bool8],
+    structural_key_index_scratch: @mutable [|type_reqs|::DomainKeyIndex],
+    structural_remaining_scratch: @mutable [u32],
+    structural_dep_head_scratch: @mutable [u32],
+    structural_dep_nodes_scratch: @mutable [|type_reqs|::DependentEdgeNode],
+    structural_pending_scratch: @mutable [u32],
+    structural_answers_scratch: @mutable [bool8],
+    closure_pruned: @[u64],
+    closure_pending_dom_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_active_scratch: @mutable [u64],
+    closure_visited_scratch: @mutable [u64],
+    closure_nodes_out_scratch: @mutable [u64],
+    ext_formals: @[u32],
+    ext_blocks: @[|external_completions|::ExtBlockRow],
+    ext_block_parameters: @[u32],
+    ext_edge_arguments: @[u32],
+    ext_frames_scratch: @mutable [|external_completions|::TraceFrame],
+    ext_done_scratch: @mutable [|external_completions|::TraceDoneEntry],
+    sync_summary: @|sync|::SyncModuleSummary,
+    sync_transfer_tables: @|sync|::TransferModuleTables,
+    sync_boundaries: @[|sync|::BoundaryDeclRow],
+    sync_transfer_boundaries: @[|sync|::TransferBoundaryRow],
+    sync_machines: @[|sync|::SyncMachineRow],
+    sync_blocks: @[|sync|::SyncBlockRow],
+    sync_operations: @[|sync|::SyncOperationRow],
+    sync_transfer_operations: @[|sync|::TransferOperationRow],
+    sync_portable_op_checks: @[|sync|::PortableTransferOpCheck],
+    sync_build_waits: @[|sync|::BuildCallSite],
+    sync_suspension_plans: @[|sync|::SuspensionCallPlanRow],
+    sync_suspension_sites: @[|sync|::SuspensionCallSiteRow],
+    sync_covered_plans_scratch: @mutable [bool8],
+    sync_callback_binders: @[|sync|::CallbackBinderSiteRow],
+    sync_callback_apps: @[|sync|::CallbackApplicationRow],
+    sync_callback_inbounds: @[|sync|::CallbackInboundBoundaryRow],
+    sync_callback_bodies: @[|sync|::CallbackBodyDeclRow],
+    sync_callback_candidates: @[|sync|::CallbackProviderCandidateRow],
+    sync_callback_matched_scratch: @mutable [bool8],
+    sync_interrupt_calls: @[|sync|::InterruptHelperCallRow],
+    sync_interrupt_registrations: @[|sync|::InterruptRegistrationRow],
+    sync_interrupt_selections: @[|sync|::InterruptMachineSelectionRow],
+    sync_interrupt_helpers: @[|sync|::InterruptHelperAppRow],
+    sync_interrupt_reg_callbacks: @[|sync|::InterruptRegistrationCallbackRow],
+    sync_interrupt_matched_scratch: @mutable [bool8],
+    sync_callback_envelope_reach: @[u64],
+    sync_callback_published_ceiling: @[u64],
+    sync_callback_published_sync_entries: @[u64],
+    sync_callback_wait_wake_services: @[|sync|::ServiceWaitWakeRow],
+    sync_local_provider_requirements: @[|sync|::SyncRequirementNode],
+    sync_local_provider_edges: @[|sync|::SyncServiceEdge],
+    sync_local_provider_visit_scratch: @mutable [u8],
+    sync_local_provider_node_scratch: @mutable [u64],
+    sync_local_provider_edge_scratch: @mutable [u64],
+    sync_inventory_fence_envelopes_ok: @[bool8],
+    sync_declared_policies: @[|sync|::DeclaredPolicyRow],
+    sync_policy_roots_out_scratch: @mutable [u64],
+    sync_policy_seen_scratch: @mutable [bool8],
+    sync_policy_queue_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let step1: |refusals|::StageOutcome = |content_and_activation|::verify_content_transformations_with_scratch(
+        @input.content,
+        interval_inputs,
+        interval_outputs,
+        quotient_rep_rows,
+        quotient_carriers,
+        opacity_nodes,
+        opacity_edges,
+        opacity_operations,
+        opacity_visited_scratch,
+        opacity_work_scratch,
+        forwarding_entry_claims,
+        forwarding_operations,
+        forwarding_blocks,
+        callee_guarantees,
+        claim_bindings,
+        disjoint_parents,
+        canonical_roster_keys,
+        inherited_memberships,
+        derived_memberships,
+        declared_memberships
+    );
+    let outcome: |refusals|::StageOutcome = match step1 {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let step2: |refusals|::StageOutcome = |content_and_activation|::verify_program_launcher_with_scratch(
+                @input.launcher,
+                launcher_types,
+                launcher_cases,
+                launcher_fields,
+                launcher_order,
+                launcher_scalars,
+                launcher_parameters,
+                launcher_boundary_inputs,
+                launcher_body_inputs,
+                launcher_positional_mappings,
+                launcher_out_places_scratch
+            );
+            match step2 {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let step3: |refusals|::StageOutcome = |supply_and_packages|::verify_supply_and_providers_with_scratch(
+                        @input.supply,
+                        supply_services,
+                        supply_call_edges,
+                        supply_machine_initial_rows,
+                        supply_service_reach_rows_scratch,
+                        supply_issuance_routes,
+                        supply_conformances,
+                        supply_provider_candidates,
+                        supply_schema_methods,
+                        supply_candidate_rows,
+                        supply_reached_boundaries,
+                        supply_external_supplies,
+                        supply_schema_method_slots_scratch,
+                        supply_schema_row_slots_scratch,
+                        supply_conservation_parameters,
+                        supply_conservation_positions,
+                        supply_conservation_laws,
+                        supply_conservation_claims,
+                        supply_conservation_operations,
+                        supply_conservation_returns,
+                        supply_conservation_mappings_scratch
+                    );
+                    match step3 {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let step4: |refusals|::StageOutcome = |supply_and_packages|::verify_packages_and_witnesses_with_scratch(
+                                @input.packages,
+                                catalog_types,
+                                catalog_schemas,
+                                catalog_openings,
+                                catalog_sites,
+                                catalog_witness_ids,
+                                catalog_opened_witnesses,
+                                catalog_subst_pairs,
+                                catalog_bindings_scratch,
+                                catalog_op_checks,
+                                catalog_projected_scratch,
+                                construction_witnesses,
+                                construction_witness_resolved,
+                                construction_abstract_types,
+                                construction_openings,
+                                construction_declared_fields,
+                                construction_supplied_inits,
+                                field_path_types,
+                                field_path_fields,
+                                field_path_active_public_scratch,
+                                field_path_work_scratch,
+                                field_path_pairs_scratch,
+                                field_path_pool_scratch,
+                                opening_between_operations,
+                                restoration_storage_uses,
+                                restoration_establish_sites,
+                                restoration_call_write_arguments,
+                                owned_reach_links,
+                                owned_seen_scratch,
+                                witness_schemas,
+                                witness_openings,
+                                witness_pool,
+                                witness_occurrences_scratch,
+                                witness_types_scratch,
+                                witness_states_scratch,
+                                witness_observations_scratch,
+                                witness_opened_list,
+                                witness_known_types,
+                                witness_required_parameters,
+                                witness_supplied_parameters,
+                                witness_bindings_scratch,
+                                witness_opened_slots_scratch,
+                                witness_known_slots_scratch,
+                                witness_binding_slots_scratch,
+                                formal_param_rows,
+                                public_field_clauses,
+                                actual_field_clauses,
+                                public_fields,
+                                supplied_fields,
+                                requirements_used_scratch
+                            );
+                            match step4 {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted -> {
+                                    let step5: |refusals|::StageOutcome = |proofs_and_citations|::verify_received_citations_and_seals_with_scratch(
+                                        @input.citations,
+                                        identity_rows,
+                                        identity_subject_carriers,
+                                        identity_subject_origins,
+                                        identity_signature,
+                                        identity_terms,
+                                        citation_machines,
+                                        citation_formals,
+                                        citation_carriers,
+                                        citation_parameters,
+                                        citation_applications,
+                                        citation_operations,
+                                        citation_rows,
+                                        citation_logical_callees_scratch,
+                                        citation_scalar_declarations,
+                                        citation_dom_matrix,
+                                        citation_app_arguments,
+                                        citation_sorted_declarations_scratch,
+                                        citation_derivations,
+                                        citation_expected_goals,
+                                        seal_machines,
+                                        seal_sites,
+                                        seal_goals,
+                                        seals,
+                                        seal_order_scratch,
+                                        machine_order_scratch
+                                    );
+                                    match step5 {
+                                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                        |refusals|::StageOutcome::Admitted -> {
+                                            let step6: |refusals|::StageOutcome = |proofs_and_citations|::verify_claims_and_closed_predicates_with_scratch(
+                                                @input.claims,
+                                                conformance_parameter_kinds,
+                                                conformance_finite_tuple_lens,
+                                                conformance_finite_tuple_keys,
+                                                conformance_rows,
+                                                reach_telescope_kinds,
+                                                reach_telescope_parameters,
+                                                reach_services,
+                                                reach_parent_ids,
+                                                reach_service_row,
+                                                reach_callback_bindings,
+                                                reach_dependencies,
+                                                reach_occurrences,
+                                                claim_declarations,
+                                                claim_child_ids,
+                                                claim_states_scratch,
+                                                claim_roster_stack_scratch,
+                                                sorted_held_claim_keys,
+                                                expected_frontier_leaf_keys,
+                                                matched_frontier_scratch,
+                                                theorem_derivations,
+                                                sum_shape_fields,
+                                                segment_kinds,
+                                                segment_starts,
+                                                segment_ends,
+                                                predicate_props,
+                                                predicate_prop_children,
+                                                predicate_scalars,
+                                                predicate_maths,
+                                                predicate_contents,
+                                                predicate_content_children,
+                                                predicate_wide_pool,
+                                                predicate_val_stack_scratch,
+                                                predicate_float_rows,
+                                                predicate_float_scratch,
+                                                predicate_budget_work_scratch,
+                                                predicate_prop_frames_scratch,
+                                                predicate_size_stack_scratch,
+                                                predicate_eval_frames_scratch
+                                            );
+                                            match step6 {
+                                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                                |refusals|::StageOutcome::Admitted -> {
+                                                    let step7: |refusals|::StageOutcome = |proofs_and_citations|::verify_bounded_proof_checks_with_scratch(
+                                                        @input.bounded,
+                                                        dfa_terms,
+                                                        dfa_cmps,
+                                                        dfa_vals_scratch,
+                                                        dfa_cur_states_scratch,
+                                                        dfa_next_states_scratch,
+                                                        dfa_seen_bits_scratch,
+                                                        quot_nodes,
+                                                        quot_stack_a_scratch,
+                                                        quot_stack_b_scratch,
+                                                        quot_frame_node_scratch,
+                                                        quot_frame_stage_scratch,
+                                                        quot_frame_lhs_scratch,
+                                                        sat_prop_nodes,
+                                                        sat_prop_children,
+                                                        sat_scalar_nodes,
+                                                        sat_math_nodes,
+                                                        sat_conjunct_scratch,
+                                                        sat_conjunct_frames_scratch,
+                                                        sat_eq_frames_scratch,
+                                                        cast_steps,
+                                                        traversal_props,
+                                                        traversal_prop_children,
+                                                        traversal_steps,
+                                                        traversal_proof_children,
+                                                        traversal_ambient,
+                                                        traversal_axioms,
+                                                        traversal_ambient_roster_scratch,
+                                                        traversal_axiom_roster_scratch,
+                                                        traversal_local_assumptions_scratch,
+                                                        traversal_scope_stack_scratch,
+                                                        traversal_memo_scratch,
+                                                        traversal_uses_local_scratch,
+                                                        traversal_pending_scratch,
+                                                        traversal_pairs_scratch,
+                                                        elab_props,
+                                                        elab_prop_lists,
+                                                        elab_nodes,
+                                                        elab_child_lists,
+                                                        elab_ambient_assumptions,
+                                                        elab_axioms,
+                                                        elab_terms_scratch,
+                                                        elab_pending_scratch,
+                                                        elab_local_roster_scratch,
+                                                        elab_local_positions_scratch,
+                                                        elab_scoped_cache_scratch,
+                                                        elab_ambient_cache_scratch,
+                                                        elab_eq_stack_a_scratch,
+                                                        elab_eq_stack_b_scratch
+                                                    );
+                                                    match step7 {
+                                                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                                        |refusals|::StageOutcome::Admitted -> {
+                                                            let step8: |refusals|::StageOutcome = |proofs_and_citations|::verify_mathematical_proof_checks_with_scratch(
+                                                                @input.mathematical,
+                                                                plain_members,
+                                                                plain_cases,
+                                                                plain_fields,
+                                                                indexed_parameters,
+                                                                indexed_fields,
+                                                                indexed_indices,
+                                                                indexed_cases,
+                                                                indexed_payloads,
+                                                                indexed_field_slots_scratch,
+                                                                indexed_aux_slots_scratch,
+                                                                int_arena,
+                                                                int_terms,
+                                                                int_memo_scratch,
+                                                                int_work_scratch,
+                                                                int_declarations,
+                                                                int_theory,
+                                                                ieee_narrow_cases_scratch,
+                                                                sig_context,
+                                                                sig_pending_scratch,
+                                                                sig_visited_scratch
+                                                            );
+                                                            match step8 {
+                                                                |refusals|::StageOutcome::Refused { reason } ->
+                                                                    |refusals|::StageOutcome::Refused { reason: reason },
+                                                                |refusals|::StageOutcome::Admitted ->
+                                                                    verify_execution_admission_with_scratch(
+                                                                        @input.execution_admission,
+                                                                        scalar_domains,
+                                                                        scalar_sets,
+                                                                        scalar_domain_pool,
+                                                                        coercion_source_domains,
+                                                                        coercion_destination_domains,
+                                                                        coercion_invariant_domains,
+                                                                        coercion_completion_domains,
+                                                                        selected_machine_ids,
+                                                                        selected_bodies,
+                                                                        selected_body_sorted_scratch,
+                                                                        body_coercions,
+                                                                        body_returns,
+                                                                        body_machine_edges,
+                                                                        structural_domains,
+                                                                        structural_required_pool,
+                                                                        structural_local_ok,
+                                                                        structural_key_index_scratch,
+                                                                        structural_remaining_scratch,
+                                                                        structural_dep_head_scratch,
+                                                                        structural_dep_nodes_scratch,
+                                                                        structural_pending_scratch,
+                                                                        structural_answers_scratch,
+                                                                        closure_pruned,
+                                                                        closure_pending_dom_scratch,
+                                                                        closure_pending_done_scratch,
+                                                                        closure_active_scratch,
+                                                                        closure_visited_scratch,
+                                                                        closure_nodes_out_scratch,
+                                                                        ext_formals,
+                                                                        ext_blocks,
+                                                                        ext_block_parameters,
+                                                                        ext_edge_arguments,
+                                                                        ext_frames_scratch,
+                                                                        ext_done_scratch,
+                                                                        sync_summary,
+                                                                        sync_transfer_tables,
+                                                                        sync_boundaries,
+                                                                        sync_transfer_boundaries,
+                                                                        sync_machines,
+                                                                        sync_blocks,
+                                                                        sync_operations,
+                                                                        sync_transfer_operations,
+                                                                        sync_portable_op_checks,
+                                                                        sync_build_waits,
+                                                                        sync_suspension_plans,
+                                                                        sync_suspension_sites,
+                                                                        sync_covered_plans_scratch,
+                                                                        sync_callback_binders,
+                                                                        sync_callback_apps,
+                                                                        sync_callback_inbounds,
+                                                                        sync_callback_bodies,
+                                                                        sync_callback_candidates,
+                                                                        sync_callback_matched_scratch,
+                                                                        sync_interrupt_calls,
+                                                                        sync_interrupt_registrations,
+                                                                        sync_interrupt_selections,
+                                                                        sync_interrupt_helpers,
+                                                                        sync_interrupt_reg_callbacks,
+                                                                        sync_interrupt_matched_scratch,
+                                                                        sync_callback_envelope_reach,
+                                                                        sync_callback_published_ceiling,
+                                                                        sync_callback_published_sync_entries,
+                                                                        sync_callback_wait_wake_services,
+                                                                        sync_local_provider_requirements,
+                                                                        sync_local_provider_edges,
+                                                                        sync_local_provider_visit_scratch,
+                                                                        sync_local_provider_node_scratch,
+                                                                        sync_local_provider_edge_scratch,
+                                                                        sync_inventory_fence_envelopes_ok,
+                                                                        sync_declared_policies,
+                                                                        sync_policy_roots_out_scratch,
+                                                                        sync_policy_seen_scratch,
+                                                                        sync_policy_queue_scratch
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

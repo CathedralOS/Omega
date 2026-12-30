@@ -1,0 +1,1724 @@
+// Received proof citations & obligation seals, claims & closed predicates
+// (V1-B `_with_scratch`), bounded proof rules/kernel/traversal/elaboration
+// (V1-B `_with_scratch`), and mathematical proof/indexed-data/IEEE checks
+// (V1-B `_with_scratch`) for Stage V2-4 (`reaches none`, caller-owned scratch).
+
+use {omega_bignum}/bignum.omg;
+use {psi_artifact_wire}/verification/proof_system.omg;
+use {psi_wire_identity_formations}/identity_formations.omg;
+use {psi_wire_theorem_citations}/theorem_citations.omg;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg;
+use {closed_conformances}/closed_conformances.omg;
+use {closed_reach}/closed_reach.omg;
+use {complete_claims}/complete_claims.omg;
+use {fixed_index_symmetry}/fixed_index_symmetry.omg;
+use {theorem_data_subjects}/theorem_data_subjects.omg;
+use {theorems}/theorems.omg;
+use {psi_closed_predicates}/closed_predicates.omg;
+use {psi_closed_predicates}/evaluators/budget.omg as pred_budget;
+use {psi_closed_predicates}/evaluators/ieee.omg as pred_ieee;
+use {psi_closed_predicates}/evaluators/integer.omg as pred_int;
+use {psi_proof_admission}/admission/admission_and_classicality.omg as bounded_admission;
+use {psi_proof_admission}/kernel/equality_and_order_rules.omg as bounded_eq_order;
+use {psi_proof_admission}/kernel/kernel_decision_rules.omg as bounded_kernel;
+use {psi_proof_admission}/kernel/saturating_cancellation.omg as bounded_sat;
+use {psi_proof_admission}/predicate_denotation/propositional_and_traversal.omg as bounded_traversal;
+use {bounded_vocabulary_and_bound_rules}/vocabulary_and_bound_rules.omg as bound_rules;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as cast_chains;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as math_remap;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use {psi_mathematical_integer_arithmetic}/ieee/basic.omg as math_ieee_basic;
+use {psi_mathematical_kernel}/typing/plain_and_indexed_data.omg as indexed_data;
+use {psi_mathematical_kernel}/proof_evidence/signature_and_proof_evidence.omg as math_sig;
+use refusals.omg;
+
+public const CITATION_SUBCODE_PROOF_SYSTEM_MARKER: u32 = 1u32;
+public const CITATION_SUBCODE_IDENTITY_FORMATIONS: u32 = 2u32;
+public const CITATION_SUBCODE_THEOREM_PARAMS: u32 = 3u32;
+public const CITATION_SUBCODE_SCRATCH_LOGICAL_CALLEES: u32 = 4u32;
+public const CITATION_SUBCODE_THEOREM_SUPPLY_SITES: u32 = 5u32;
+public const CITATION_SUBCODE_SCRATCH_SORTED_DECLS: u32 = 6u32;
+public const CITATION_SUBCODE_THEOREM_APP_SUBJECTS: u32 = 7u32;
+public const CITATION_SUBCODE_RECORDED_ROLES: u32 = 8u32;
+public const CITATION_SUBCODE_SCRATCH_SEAL_ORDER: u32 = 9u32;
+public const CITATION_SUBCODE_SCRATCH_MACHINE_ORDER: u32 = 10u32;
+public const CITATION_SUBCODE_OBLIGATION_SEALS: u32 = 11u32;
+
+public const CLAIMS_SUBCODE_CONFORMANCE_CLASS: u32 = 1u32;
+public const CLAIMS_SUBCODE_CONFORMANCE_COVERAGE: u32 = 2u32;
+public const CLAIMS_SUBCODE_CLAUSE_PURITY: u32 = 3u32;
+public const CLAIMS_SUBCODE_SELECTED_EFFECTS: u32 = 4u32;
+public const CLAIMS_SUBCODE_REACH_TELESCOPE: u32 = 5u32;
+public const CLAIMS_SUBCODE_REACH_SERVICE_ROW: u32 = 6u32;
+public const CLAIMS_SUBCODE_REACH_UNION: u32 = 7u32;
+public const CLAIMS_SUBCODE_SCRATCH_ROSTER: u32 = 8u32;
+public const CLAIMS_SUBCODE_ROSTER_INVALID: u32 = 9u32;
+public const CLAIMS_SUBCODE_SCRATCH_FRONTIER: u32 = 10u32;
+public const CLAIMS_SUBCODE_FRONTIER_INVALID: u32 = 11u32;
+public const CLAIMS_SUBCODE_THEOREM_CONTRACT: u32 = 12u32;
+public const CLAIMS_SUBCODE_THEOREM_CITATION_HEADER: u32 = 13u32;
+public const CLAIMS_SUBCODE_THEOREM_DERIVATIONS: u32 = 14u32;
+public const CLAIMS_SUBCODE_DATA_SUBJECT_SUM_SHAPE: u32 = 15u32;
+public const CLAIMS_SUBCODE_FIXED_INDEX_SCAN: u32 = 16u32;
+public const CLAIMS_SUBCODE_SCRATCH_PREDICATE_BUDGET: u32 = 17u32;
+public const CLAIMS_SUBCODE_PREDICATE_BUDGET: u32 = 18u32;
+public const CLAIMS_SUBCODE_SCRATCH_CLOSED_GUARD: u32 = 19u32;
+public const CLAIMS_SUBCODE_CLOSED_GUARD_REFUSED: u32 = 20u32;
+
+public const BOUNDED_SUBCODE_NON_DERIVATION_ROUTE: u32 = 1u32;
+public const BOUNDED_SUBCODE_MAGNITUDE_OR_LEDGER: u32 = 2u32;
+public const BOUNDED_SUBCODE_SCRATCH_DFA_VALS: u32 = 3u32;
+public const BOUNDED_SUBCODE_SCRATCH_DFA_STATES: u32 = 4u32;
+public const BOUNDED_SUBCODE_SCRATCH_DFA_SEEN: u32 = 5u32;
+public const BOUNDED_SUBCODE_ADDITIVE_DFA: u32 = 6u32;
+public const BOUNDED_SUBCODE_SCRATCH_QUOT_RECON: u32 = 7u32;
+public const BOUNDED_SUBCODE_QUOT_RECON: u32 = 8u32;
+public const BOUNDED_SUBCODE_SCRATCH_SAT_CANCEL: u32 = 9u32;
+public const BOUNDED_SUBCODE_SAT_CANCEL: u32 = 10u32;
+public const BOUNDED_SUBCODE_CAST_CHAIN: u32 = 11u32;
+public const BOUNDED_SUBCODE_SCRATCH_TRAVERSAL: u32 = 12u32;
+public const BOUNDED_SUBCODE_TRAVERSAL: u32 = 13u32;
+public const BOUNDED_SUBCODE_SCRATCH_ELABORATION: u32 = 14u32;
+public const BOUNDED_SUBCODE_ELABORATION: u32 = 15u32;
+public const BOUNDED_SUBCODE_ORDER_TRANSITIVITY: u32 = 16u32;
+
+public const MATH_SUBCODE_PLAIN_DATA: u32 = 1u32;
+public const MATH_SUBCODE_SCRATCH_INDEXED_FIELDS: u32 = 2u32;
+public const MATH_SUBCODE_SCRATCH_INDEXED_AUX: u32 = 3u32;
+public const MATH_SUBCODE_INDEXED_DATA: u32 = 4u32;
+public const MATH_SUBCODE_INTEGER_PREFIX: u32 = 5u32;
+public const MATH_SUBCODE_INTEGER_CORE: u32 = 6u32;
+public const MATH_SUBCODE_SCRATCH_IEEE_NARROW: u32 = 7u32;
+public const MATH_SUBCODE_IEEE_BASIC: u32 = 8u32;
+public const MATH_SUBCODE_SCRATCH_SIG_PREFIX: u32 = 9u32;
+public const MATH_SUBCODE_SIG_PREFIX: u32 = 10u32;
+
+public const IEEE_BASIC_NARROW_SCRATCH_MIN: u64 = 128u64;
+
+public data ReceivedCitationsInput [copy] {
+    check_proof_system_marker: bool8;
+    proof_system_marker: u16;
+    check_identity_formations: bool8;
+    identity_header: |identity_formations|::IdentityCatalogHeader;
+    check_theorem_citations: bool8;
+    application_dom_stride: u64;
+    check_recorded_roles: bool8;
+    check_obligation_seals: bool8;
+    seals_already_intact: bool8;
+}
+
+public data ClaimsAndPredicatesInput [copy] {
+    check_closed_conformances: bool8;
+    schema_kind: u8;
+    schema_id: u32;
+    lifetime_parameter_count: u32;
+    has_finite_tuples: bool8;
+    expected_realization: u64;
+    clause_purity: |closed_conformances|::ClausePurityFlags;
+    selected_effects: |closed_conformances|::SelectedEffectsFlags;
+    check_closed_reach: bool8;
+    reach_concrete_mask: u64;
+    reach_published_ceiling_mask: u64;
+    check_complete_claims: bool8;
+    check_theorems: bool8;
+    named_contract: |theorems|::NamedContractFlags;
+    citation_flags: |theorems|::CitationFlags;
+    check_sum_shape: bool8;
+    sum_is_sum: bool8;
+    sum_has_forbidden_extras: bool8;
+    check_fixed_index_scan: bool8;
+    check_closed_guard: bool8;
+    guard_root_id: u32;
+    require_guard_true: bool8;
+}
+
+public data BoundedProofsInput [copy] {
+    check_non_derivation_route: bool8;
+    non_deriv_route_tag: u8;
+    non_deriv_has_primitive: bool8;
+    non_deriv_class: |bounded_admission|::ObligationClass;
+    non_deriv_evidence: |bounded_admission|::AdmissionEvidence;
+    check_bound_rules: bool8;
+    magnitude_negative: bool8;
+    magnitude_bit_length: u64;
+    magnitude_word_count: u64;
+    magnitude_word0: u64;
+    magnitude_word1: u64;
+    first_is_value: bool8;
+    second_matches_op: bool8;
+    second_is_value: bool8;
+    first_matches_op: bool8;
+    witness_def_count: u64;
+    semantic_len: u64;
+    assumption_len: u64;
+    max_cited_semantic: u64;
+    has_semantic_citations: bool8;
+    lower_bound_ledger: u64;
+    upper_bound_ledger: u64;
+    cited_rule_kind: u64;
+    is_math_remainder_zero: bool8;
+    is_multiple_remainder: bool8;
+    check_additive_dfa: bool8;
+    dfa_width: u16;
+    dfa_signed: bool8;
+    dfa_num_atoms: u8;
+    dfa_state_bits: u8;
+    dfa_required_mask: u16;
+    dfa_goal_bit: u16;
+    check_quotient_reconstruction: bool8;
+    quot_left_root: u16;
+    quot_right_root: u16;
+    quot_max_steps: u64;
+    check_saturating_cancellation: bool8;
+    sat_premise_root: u32;
+    sat_conclusion_handle: u32;
+    sat_max_steps: u64;
+    check_cast_chain: bool8;
+    cast_root_id: u32;
+    cast_root_carrier: |cast_chains|::CastCarrier;
+    cast_target_id: u32;
+    cast_root_bound: |cast_chains|::SimpleRel;
+    cast_conclusion: |cast_chains|::SimpleRel;
+    check_proof_dag_traversal: bool8;
+    traversal_goal: u32;
+    traversal_root_node: u32;
+    traversal_max_steps: u64;
+    traversal_prop_max_steps: u64;
+    check_elaboration: bool8;
+    elab_root_node: u32;
+    elab_max_steps: u64;
+    elab_remaining_fuel: u64;
+    elab_eq_max_expansions: u32;
+    check_order_transitivity: bool8;
+    order_first: |bounded_eq_order|::BinaryRelation;
+    order_second: |bounded_eq_order|::BinaryRelation;
+    order_conclusion: |bounded_eq_order|::BinaryRelation;
+}
+
+public data MathematicalProofsInput [copy] {
+    check_plain_data: bool8;
+    check_indexed_data: bool8;
+    indexed_child_indices_len: u64;
+    check_integer_prefix: bool8;
+    check_integer_core: bool8;
+    check_ieee_basic: bool8;
+    ieee_binary_ops: |math_int|::BinaryOps;
+    ieee_binary_arith: |math_int|::BinaryArithOps;
+    ieee_ops: |math_int|::IeeeOps;
+    check_signature_prefix: bool8;
+    signature_term_len: u32;
+    signature_expected_term: u32;
+}
+
+public machine required_scratch_additive_dfa_states(
+    state_bits: u8
+) -> u64
+    ensures result <= 65536u64
+    reaches none
+{
+    transition state_bits == 0u8 || state_bits > 16u8 {
+        true -> 0u64,
+        false -> 1u64 << (state_bits as u32)
+    }
+}
+
+public machine required_scratch_additive_dfa_seen_words(
+    state_bits: u8
+) -> u64
+    reaches none
+{
+    let state_capacity: u64 = required_scratch_additive_dfa_states(state_bits);
+    transition state_capacity == 0u64 {
+        true -> 0u64,
+        false -> (state_capacity + 63u64) >> 6u32
+    }
+}
+
+public machine required_scratch_indexed_data_probe_slots(
+    item_count: u64
+) -> u64
+    reaches none
+{
+    |refusals|::required_probe_slots(item_count)
+}
+
+public machine required_scratch_ieee_basic_narrow_cases(
+) -> u64
+    reaches none
+{
+    IEEE_BASIC_NARROW_SCRATCH_MIN
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine max_indexed_payload_count_loop(
+    cases: @[|indexed_data|::IndexedCaseSpec],
+    case_index: u64,
+    best_count: u64
+) -> u64
+    requires case_index <= cases.length
+    terminates by cases.length - case_index
+    reaches none
+{
+    let outcome: u64 = match case_index == cases.length {
+        true -> best_count,
+        false -> max_indexed_payload_count_loop(cases, case_index + 1u64, max_u64(best_count, cases[case_index].payload_count as u64))
+    };
+    outcome
+}
+
+public machine verify_received_citations_and_seals_with_scratch(
+    input: @ReceivedCitationsInput,
+    identity_rows: @[|identity_formations|::FlatIdentityFormationRow],
+    identity_subject_carriers: @[u64],
+    identity_subject_origins: @[|identity_formations|::SubjectOrigin],
+    identity_signature: @[|identity_formations|::KernelDeclaration],
+    identity_terms: @[|identity_formations|::TermNode],
+    citation_machines: @[|theorem_citations|::FlatMachineHeader],
+    citation_formals: @[|theorem_citations|::ErasedProofFormal],
+    citation_carriers: @[|theorem_citations|::MathematicalCarrier],
+    citation_parameters: @[|theorem_citations|::TheoremParameterRow],
+    citation_applications: @[|theorem_citations|::FlatApplicationHeader],
+    citation_operations: @[|theorem_citations|::CallOperation],
+    citation_rows: @[|theorem_citations|::TheoremCitationRow],
+    citation_logical_callees_scratch: @mutable [u64],
+    citation_scalar_declarations: @[|theorem_citations|::ScalarDeclaration],
+    citation_dom_matrix: @[bool8],
+    citation_app_arguments: @[|theorem_citations|::ApplicationArg],
+    citation_sorted_declarations_scratch: @mutable [|theorem_citations|::ScalarDeclaration],
+    citation_derivations: @[|theorem_citations|::DerivationHeader],
+    citation_expected_goals: @[u64],
+    seal_machines: @[|obligation_evidence|::MachineEvidenceSpan],
+    seal_sites: @[|obligation_evidence|::ExecutionSite],
+    seal_goals: @[|obligation_evidence|::ExecutionEvidenceGoal],
+    seals: @[|obligation_evidence|::ObligationEvidenceSeal],
+    seal_order_scratch: @mutable [u64],
+    machine_order_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let marker_ok: bool8 = !input.check_proof_system_marker || |proof_system|::accepts(input.proof_system_marker);
+    let outcome: |refusals|::StageOutcome = match !marker_ok {
+        true ->
+            |refusals|::refused(
+                |refusals|::STAGE_REFUSAL_PROOF_SYSTEM_MARKER,
+                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                CITATION_SUBCODE_PROOF_SYSTEM_MARKER,
+                input.proof_system_marker as u64
+            ),
+        false -> {
+            let identity_outcome: |refusals|::StageOutcome = match input.check_identity_formations {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let id_status: u64 = |identity_formations|::validate_identity_formations_flat(
+                        @input.identity_header,
+                        identity_rows,
+                        identity_subject_carriers,
+                        identity_subject_origins,
+                        identity_signature,
+                        identity_terms
+                    );
+                    match id_status == |identity_formations|::ID_OK || id_status == |identity_formations|::ID_OK_EMPTY {
+                        true -> |refusals|::admitted(),
+                        false ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                CITATION_SUBCODE_IDENTITY_FORMATIONS,
+                                id_status
+                            )
+                    }
+                }
+            };
+            match identity_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let citation_outcome: |refusals|::StageOutcome = match input.check_theorem_citations {
+                        false -> |refusals|::admitted(),
+                        true -> {
+                            let roster_status: u8 = |theorem_citations|::validate_parameters_roster_flat(
+                                citation_machines,
+                                citation_formals,
+                                citation_carriers,
+                                citation_parameters,
+                                citation_applications
+                            );
+                            match roster_status != |theorem_citations|::STATUS_OK {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                        |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                        CITATION_SUBCODE_THEOREM_PARAMS,
+                                        roster_status as u64
+                                    ),
+                                false ->
+                                    match citation_logical_callees_scratch.length < citation_rows.length {
+                                        true ->
+                                            |refusals|::refused_scratch(
+                                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                CITATION_SUBCODE_SCRATCH_LOGICAL_CALLEES,
+                                                citation_rows.length
+                                            ),
+                                        false -> {
+                                            let supply_status: u8 = |theorem_citations|::validate_theorem_supply_sites_flat(
+                                                citation_machines,
+                                                citation_formals,
+                                                citation_operations,
+                                                citation_parameters,
+                                                citation_rows,
+                                                citation_logical_callees_scratch
+                                            );
+                                            match supply_status != |theorem_citations|::STATUS_OK {
+                                                true ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                        |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                        CITATION_SUBCODE_THEOREM_SUPPLY_SITES,
+                                                        supply_status as u64
+                                                    ),
+                                                false ->
+                                                    match citation_sorted_declarations_scratch.length < citation_scalar_declarations.length {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                                CITATION_SUBCODE_SCRATCH_SORTED_DECLS,
+                                                                citation_scalar_declarations.length
+                                                            ),
+                                                        false -> {
+                                                            let app_status: u8 = |theorem_citations|::validate_application_subjects_flat(
+                                                                citation_scalar_declarations,
+                                                                citation_dom_matrix,
+                                                                input.application_dom_stride,
+                                                                citation_applications,
+                                                                citation_app_arguments,
+                                                                citation_sorted_declarations_scratch
+                                                            );
+                                                            match app_status == |theorem_citations|::STATUS_OK {
+                                                                true -> |refusals|::admitted(),
+                                                                false ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                                        |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                                        CITATION_SUBCODE_THEOREM_APP_SUBJECTS,
+                                                                        app_status as u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    };
+                    match citation_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let roles_outcome: |refusals|::StageOutcome = match input.check_recorded_roles {
+                                false -> |refusals|::admitted(),
+                                true ->
+                                    match citation_expected_goals.length < 3u64 {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                CITATION_SUBCODE_RECORDED_ROLES,
+                                                citation_expected_goals.length
+                                            ),
+                                        false -> {
+                                            let roles_status: u8 = |theorem_citations|::validate_recorded_roles(
+                                                citation_derivations,
+                                                citation_derivations.length,
+                                                citation_expected_goals
+                                            );
+                                            match roles_status == |theorem_citations|::STATUS_OK {
+                                                true -> |refusals|::admitted(),
+                                                false ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                        |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                        CITATION_SUBCODE_RECORDED_ROLES,
+                                                        roles_status as u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                            };
+                            match roles_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted ->
+                                    match input.check_obligation_seals {
+                                        false -> |refusals|::admitted(),
+                                        true ->
+                                            match seal_order_scratch.length < seals.length {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                        CITATION_SUBCODE_SCRATCH_SEAL_ORDER,
+                                                        seals.length
+                                                    ),
+                                                false ->
+                                                    match machine_order_scratch.length < seal_machines.length {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                                CITATION_SUBCODE_SCRATCH_MACHINE_ORDER,
+                                                                seal_machines.length
+                                                            ),
+                                                        false -> {
+                                                            let seal_res: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
+                                                                seal_machines,
+                                                                seal_sites,
+                                                                seal_goals,
+                                                                seals,
+                                                                input.seals_already_intact,
+                                                                seal_order_scratch,
+                                                                machine_order_scratch
+                                                            );
+                                                            match seal_res.status == |obligation_evidence|::VALIDATE_OK {
+                                                                true -> |refusals|::admitted(),
+                                                                false ->
+                                                                    match seal_res.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED {
+                                                                        true ->
+                                                                            |refusals|::refused_scratch(
+                                                                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                                                CITATION_SUBCODE_SCRATCH_SEAL_ORDER,
+                                                                                seals.length +| 1u64
+                                                                            ),
+                                                                        false ->
+                                                                            |refusals|::refused(
+                                                                                |refusals|::STAGE_REFUSAL_PUBLICATION_RECEIPT,
+                                                                                |refusals|::SUBSTAGE_RECEIVED_CITATIONS,
+                                                                                CITATION_SUBCODE_OBLIGATION_SEALS,
+                                                                                seal_res.status as u64
+                                                                            )
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_claims_substage(
+    input: @ClaimsAndPredicatesInput,
+    conformance_parameter_kinds: @[u8],
+    conformance_finite_tuple_lens: @[u64],
+    conformance_finite_tuple_keys: @[u64],
+    conformance_rows: @[|closed_conformances|::SchemaRowSummary],
+    reach_telescope_kinds: @[u8],
+    reach_telescope_parameters: @[|closed_reach|::TelescopeParam],
+    reach_services: @[|closed_reach|::ServiceDecl],
+    reach_parent_ids: @[u64],
+    reach_service_row: @[u64],
+    reach_callback_bindings: @[|closed_reach|::CallbackBinding],
+    reach_dependencies: @[u64],
+    reach_occurrences: @[u64],
+    claim_declarations: @[|complete_claims|::ClaimTypeDecl],
+    claim_child_ids: @[u64],
+    claim_states_scratch: @mutable [u8],
+    claim_roster_stack_scratch: @mutable [|complete_claims|::RosterFrame],
+    sorted_held_claim_keys: @[u64],
+    expected_frontier_leaf_keys: @[u64],
+    matched_frontier_scratch: @mutable [u64],
+    theorem_derivations: @[|theorems|::DerivationHeader],
+    sum_shape_fields: @[|theorem_data_subjects|::SumFieldSpec],
+    segment_kinds: @[u32],
+    segment_starts: @[u64],
+    segment_ends: @[u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let conf_outcome: |refusals|::StageOutcome = match input.check_closed_conformances {
+        false -> |refusals|::admitted(),
+        true -> {
+            let class_status: u32 = |closed_conformances|::validate_schema_classification(
+                input.schema_kind,
+                input.lifetime_parameter_count,
+                conformance_parameter_kinds,
+                input.has_finite_tuples,
+                conformance_finite_tuple_lens
+            );
+            match class_status != |closed_conformances|::ERR_OK {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                        CLAIMS_SUBCODE_CONFORMANCE_CLASS,
+                        class_status as u64
+                    ),
+                false -> {
+                    let cov_status: u32 = |closed_conformances|::validate_schema_row_coverage(
+                        input.schema_kind,
+                        input.schema_id,
+                        input.expected_realization,
+                        conformance_finite_tuple_keys,
+                        conformance_rows
+                    );
+                    match cov_status != |closed_conformances|::ERR_OK {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                CLAIMS_SUBCODE_CONFORMANCE_COVERAGE,
+                                cov_status as u64
+                            ),
+                        false -> {
+                            let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(input.clause_purity);
+                            match purity_status != |closed_conformances|::ERR_OK {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                        CLAIMS_SUBCODE_CLAUSE_PURITY,
+                                        purity_status as u64
+                                    ),
+                                false -> {
+                                    let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(input.selected_effects);
+                                    match effects_status == |closed_conformances|::ERR_OK {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                CLAIMS_SUBCODE_SELECTED_EFFECTS,
+                                                effects_status as u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let outcome: |refusals|::StageOutcome = match conf_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let reach_outcome: |refusals|::StageOutcome = match input.check_closed_reach {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let tel_status: u8 = |closed_reach|::validate_telescope(reach_telescope_kinds, reach_telescope_parameters);
+                    match tel_status != |closed_reach|::CR_OK {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_SERVICE_DECLARATION,
+                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                CLAIMS_SUBCODE_REACH_TELESCOPE,
+                                tel_status as u64
+                            ),
+                        false -> {
+                            let row_status: u8 = |closed_reach|::validate_service_row(
+                                reach_services,
+                                reach_parent_ids,
+                                reach_service_row,
+                                0u64,
+                                reach_service_row.length
+                            );
+                            match row_status != |closed_reach|::CR_OK {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_SERVICE_DECLARATION,
+                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                        CLAIMS_SUBCODE_REACH_SERVICE_ROW,
+                                        row_status as u64
+                                    ),
+                                false -> {
+                                    let union_res: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+                                        input.reach_concrete_mask,
+                                        reach_dependencies,
+                                        reach_callback_bindings,
+                                        reach_occurrences,
+                                        input.reach_published_ceiling_mask
+                                    );
+                                    match union_res.status == |closed_reach|::CR_OK {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_SERVICE_DECLARATION,
+                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                CLAIMS_SUBCODE_REACH_UNION,
+                                                union_res.status as u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match reach_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let complete_outcome: |refusals|::StageOutcome = match input.check_complete_claims {
+                        false -> |refusals|::admitted(),
+                        true ->
+                            match claim_states_scratch.length < claim_declarations.length || claim_roster_stack_scratch.length < claim_declarations.length {
+                                true ->
+                                    |refusals|::refused_scratch(
+                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                        CLAIMS_SUBCODE_SCRATCH_ROSTER,
+                                        claim_declarations.length
+                                    ),
+                                false -> {
+                                    let roster_status: u32 = |complete_claims|::prepare_claim_roster(
+                                        claim_declarations,
+                                        claim_child_ids,
+                                        claim_states_scratch,
+                                        claim_roster_stack_scratch
+                                    );
+                                    match roster_status != |complete_claims|::ERR_OK {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_PROOF_CLAUSE,
+                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                CLAIMS_SUBCODE_ROSTER_INVALID,
+                                                roster_status as u64
+                                            ),
+                                        false ->
+                                            match matched_frontier_scratch.length < expected_frontier_leaf_keys.length {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                        CLAIMS_SUBCODE_SCRATCH_FRONTIER,
+                                                        expected_frontier_leaf_keys.length
+                                                    ),
+                                                false -> {
+                                                    let frontier: |complete_claims|::FrontierValidationResult = |complete_claims|::validate_frontier_leaves(
+                                                        sorted_held_claim_keys,
+                                                        expected_frontier_leaf_keys,
+                                                        matched_frontier_scratch
+                                                    );
+                                                    match frontier.status == |complete_claims|::ERR_OK {
+                                                        true -> |refusals|::admitted(),
+                                                        false ->
+                                                            match frontier.status == |complete_claims|::ERR_SHORT_SCRATCH {
+                                                                true ->
+                                                                    |refusals|::refused_scratch(
+                                                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                                        CLAIMS_SUBCODE_SCRATCH_FRONTIER,
+                                                                        expected_frontier_leaf_keys.length
+                                                                    ),
+                                                                false ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_PROOF_CLAUSE,
+                                                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                                        CLAIMS_SUBCODE_FRONTIER_INVALID,
+                                                                        frontier.status as u64
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    };
+                    match complete_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let thm_outcome: |refusals|::StageOutcome = match input.check_theorems {
+                                false -> |refusals|::admitted(),
+                                true -> {
+                                    let named_status: u32 = |theorems|::validate_named_contract(input.named_contract);
+                                    match named_status != |theorems|::ERR_OK {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                CLAIMS_SUBCODE_THEOREM_CONTRACT,
+                                                named_status as u64
+                                            ),
+                                        false -> {
+                                            let header_status: u32 = |theorems|::validate_citation_header(input.citation_flags);
+                                            match header_status != |theorems|::ERR_OK {
+                                                true ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                        CLAIMS_SUBCODE_THEOREM_CITATION_HEADER,
+                                                        header_status as u64
+                                                    ),
+                                                false -> {
+                                                    let deriv_status: u32 = |theorems|::validate_citation_derivations(theorem_derivations);
+                                                    match deriv_status == |theorems|::ERR_OK {
+                                                        true -> |refusals|::admitted(),
+                                                        false ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                                CLAIMS_SUBCODE_THEOREM_DERIVATIONS,
+                                                                deriv_status as u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match thm_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted ->
+                                    match input.check_sum_shape && !|theorem_data_subjects|::validate_sum_shape(
+                                            input.sum_is_sum,
+                                            input.sum_has_forbidden_extras,
+                                            sum_shape_fields
+                                        ) {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_PROOF_CLAUSE,
+                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                CLAIMS_SUBCODE_DATA_SUBJECT_SUM_SHAPE,
+                                                sum_shape_fields.length
+                                            ),
+                                        false ->
+                                            match input.check_fixed_index_scan {
+                                                false -> |refusals|::admitted(),
+                                                true ->
+                                                    match segment_kinds.length != segment_starts.length || segment_kinds.length != segment_ends.length {
+                                                        true ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_PROOF_CLAUSE,
+                                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                                CLAIMS_SUBCODE_FIXED_INDEX_SCAN,
+                                                                segment_kinds.length
+                                                            ),
+                                                        false -> {
+                                                            let _scan: |fixed_index_symmetry|::SegmentScanOutcome = |fixed_index_symmetry|::classify_segment_scan(
+                                                                segment_kinds,
+                                                                segment_starts,
+                                                                segment_ends
+                                                            );
+                                                            |refusals|::admitted()
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_claims_and_closed_predicates_with_scratch(
+    input: @ClaimsAndPredicatesInput,
+    conformance_parameter_kinds: @[u8],
+    conformance_finite_tuple_lens: @[u64],
+    conformance_finite_tuple_keys: @[u64],
+    conformance_rows: @[|closed_conformances|::SchemaRowSummary],
+    reach_telescope_kinds: @[u8],
+    reach_telescope_parameters: @[|closed_reach|::TelescopeParam],
+    reach_services: @[|closed_reach|::ServiceDecl],
+    reach_parent_ids: @[u64],
+    reach_service_row: @[u64],
+    reach_callback_bindings: @[|closed_reach|::CallbackBinding],
+    reach_dependencies: @[u64],
+    reach_occurrences: @[u64],
+    claim_declarations: @[|complete_claims|::ClaimTypeDecl],
+    claim_child_ids: @[u64],
+    claim_states_scratch: @mutable [u8],
+    claim_roster_stack_scratch: @mutable [|complete_claims|::RosterFrame],
+    sorted_held_claim_keys: @[u64],
+    expected_frontier_leaf_keys: @[u64],
+    matched_frontier_scratch: @mutable [u64],
+    theorem_derivations: @[|theorems|::DerivationHeader],
+    sum_shape_fields: @[|theorem_data_subjects|::SumFieldSpec],
+    segment_kinds: @[u32],
+    segment_starts: @[u64],
+    segment_ends: @[u64],
+    predicate_props: @[|pred_budget|::PropNode],
+    predicate_prop_children: @[u32],
+    predicate_scalars: @[|pred_budget|::ScalarNode],
+    predicate_maths: @[|pred_budget|::MathNode],
+    predicate_contents: @[|pred_budget|::ContentNode],
+    predicate_content_children: @[u32],
+    predicate_wide_pool: @[|bignum|::BigInt],
+    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_float_rows: @[|pred_ieee|::FloatMeaningRow],
+    predicate_float_scratch: @mutable [|bignum|::ExactFloat],
+    predicate_budget_work_scratch: @mutable [|pred_budget|::BudgetWorkItem],
+    predicate_prop_frames_scratch: @mutable [|closed_predicates|::PropFrame],
+    predicate_size_stack_scratch: @mutable [|pred_int|::SizeWorkItem],
+    predicate_eval_frames_scratch: @mutable [|pred_int|::EvalFrame]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let claims_outcome: |refusals|::StageOutcome = verify_claims_substage(
+        input,
+        conformance_parameter_kinds,
+        conformance_finite_tuple_lens,
+        conformance_finite_tuple_keys,
+        conformance_rows,
+        reach_telescope_kinds,
+        reach_telescope_parameters,
+        reach_services,
+        reach_parent_ids,
+        reach_service_row,
+        reach_callback_bindings,
+        reach_dependencies,
+        reach_occurrences,
+        claim_declarations,
+        claim_child_ids,
+        claim_states_scratch,
+        claim_roster_stack_scratch,
+        sorted_held_claim_keys,
+        expected_frontier_leaf_keys,
+        matched_frontier_scratch,
+        theorem_derivations,
+        sum_shape_fields,
+        segment_kinds,
+        segment_starts,
+        segment_ends
+    );
+    let outcome: |refusals|::StageOutcome = match claims_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted ->
+            match input.check_closed_guard {
+                false -> |refusals|::admitted(),
+                true ->
+                    match predicate_budget_work_scratch.length == 0u64 {
+                        true ->
+                            |refusals|::refused_scratch(
+                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                CLAIMS_SUBCODE_SCRATCH_PREDICATE_BUDGET,
+                                predicate_props.length +| 1u64
+                            ),
+                        false ->
+                            match predicate_prop_frames_scratch.length == 0u64 || predicate_size_stack_scratch.length == 0u64 || predicate_eval_frames_scratch.length == 0u64 {
+                                true ->
+                                    |refusals|::refused_scratch(
+                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                        CLAIMS_SUBCODE_SCRATCH_CLOSED_GUARD,
+                                        predicate_props.length +| 1u64
+                                    ),
+                                false -> {
+                                    mutable budget: |pred_budget|::PredicateBudget = |pred_budget|::budget_new();
+                                    let budget_ok: bool8 = |pred_budget|::budget_charge_proposition(
+                                        @mutable budget,
+                                        predicate_props,
+                                        predicate_prop_children,
+                                        predicate_scalars,
+                                        predicate_maths,
+                                        predicate_contents,
+                                        predicate_content_children,
+                                        predicate_budget_work_scratch,
+                                        input.guard_root_id
+                                    );
+                                    match !budget_ok {
+                                        true ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                CLAIMS_SUBCODE_PREDICATE_BUDGET,
+                                                input.guard_root_id as u64
+                                            ),
+                                        false -> {
+                                            mutable evaluator: |pred_int|::ClosedIntegerEvaluator = |pred_int|::evaluator_new();
+                                            let guard: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard_with_scratch(
+                                                predicate_props,
+                                                predicate_prop_children,
+                                                predicate_scalars,
+                                                predicate_maths,
+                                                predicate_wide_pool,
+                                                predicate_val_stack_scratch,
+                                                predicate_float_rows,
+                                                predicate_float_scratch,
+                                                @mutable evaluator,
+                                                predicate_prop_frames_scratch,
+                                                predicate_size_stack_scratch,
+                                                predicate_eval_frames_scratch,
+                                                input.guard_root_id
+                                            );
+                                            match guard.status == |pred_int|::EVAL_RESOURCE_LIMIT {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                        CLAIMS_SUBCODE_SCRATCH_CLOSED_GUARD,
+                                                        predicate_prop_frames_scratch.length *| 2u64
+                                                    ),
+                                                false ->
+                                                    match guard.status != |pred_int|::EVAL_OK {
+                                                        true ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_PROOF_CLAUSE,
+                                                                |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                                CLAIMS_SUBCODE_CLOSED_GUARD_REFUSED,
+                                                                guard.status as u64
+                                                            ),
+                                                        false ->
+                                                            match input.require_guard_true && guard.truth != |pred_ieee|::TRI_TRUE {
+                                                                true ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_PROOF_CLAUSE,
+                                                                        |refusals|::SUBSTAGE_CLAIMS_AND_PREDICATES,
+                                                                        CLAIMS_SUBCODE_CLOSED_GUARD_REFUSED,
+                                                                        guard.truth as u64
+                                                                    ),
+                                                                false -> |refusals|::admitted()
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine verify_bounded_rules_and_decisions_substage(
+    input: @BoundedProofsInput,
+    dfa_terms: @[|bounded_kernel|::AdditiveOp],
+    dfa_cmps: @[|bounded_kernel|::AdditiveCmp],
+    dfa_vals_scratch: @mutable [bool8],
+    dfa_cur_states_scratch: @mutable [u16],
+    dfa_next_states_scratch: @mutable [u16],
+    dfa_seen_bits_scratch: @mutable [u64],
+    quot_nodes: @[|bounded_kernel|::IntMathTermNode],
+    quot_stack_a_scratch: @mutable [u16],
+    quot_stack_b_scratch: @mutable [u16],
+    quot_frame_node_scratch: @mutable [u16],
+    quot_frame_stage_scratch: @mutable [u8],
+    quot_frame_lhs_scratch: @mutable [i64],
+    sat_prop_nodes: @[|bounded_sat|::PropositionNode],
+    sat_prop_children: @[u32],
+    sat_scalar_nodes: @[|bounded_sat|::ScalarTermNode],
+    sat_math_nodes: @[|bounded_sat|::IntegerMathNode],
+    sat_conjunct_scratch: @mutable [u32],
+    sat_conjunct_frames_scratch: @mutable [|bounded_sat|::ConjunctFrame],
+    sat_eq_frames_scratch: @mutable [|bounded_sat|::ScalarEqFrame],
+    cast_steps: @[|cast_chains|::CastStepAxiom]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let non_deriv_outcome: |refusals|::StageOutcome = match input.check_non_derivation_route {
+        false -> |refusals|::admitted(),
+        true -> {
+            let route_status: u8 = |bounded_admission|::check_non_derivation_route(
+                input.non_deriv_route_tag,
+                input.non_deriv_has_primitive,
+                input.non_deriv_class,
+                input.non_deriv_evidence
+            );
+            match route_status == 0u8 {
+                true -> |refusals|::admitted(),
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                        BOUNDED_SUBCODE_NON_DERIVATION_ROUTE,
+                        route_status as u64
+                    )
+            }
+        }
+    };
+    let outcome: |refusals|::StageOutcome = match non_deriv_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let bound_outcome: |refusals|::StageOutcome = match input.check_bound_rules {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let magnitude: |bound_rules|::FixedMagnitudeResult = |bound_rules|::decode_fixed_magnitude_limbs(
+                        input.magnitude_negative,
+                        input.magnitude_bit_length,
+                        input.magnitude_word_count,
+                        input.magnitude_word0,
+                        input.magnitude_word1
+                    );
+                    let orientation: u64 = |bound_rules|::check_exact_definition_orientation(
+                        input.first_is_value,
+                        input.second_matches_op,
+                        input.second_is_value,
+                        input.first_matches_op
+                    );
+                    let ledger: u64 = |bound_rules|::check_correlated_ledger_boundaries(
+                        input.witness_def_count,
+                        input.semantic_len,
+                        input.assumption_len,
+                        input.max_cited_semantic,
+                        input.has_semantic_citations,
+                        input.lower_bound_ledger,
+                        input.upper_bound_ledger
+                    );
+                    let cited_ok: bool8 = |bound_rules|::is_cited_integer_bound_rule(input.cited_rule_kind);
+                    let rem_class: u64 = |bound_rules|::classify_remainder_zero_rule(input.is_math_remainder_zero, input.is_multiple_remainder);
+                    match magnitude.fits && orientation != |bound_rules|::DEF_ORIENT_MISMATCH && ledger == |bound_rules|::LEDGER_OK && cited_ok
+                            && rem_class != 0u64 {
+                        true -> |refusals|::admitted(),
+                        false ->
+                            |refusals|::refused(
+                                |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                BOUNDED_SUBCODE_MAGNITUDE_OR_LEDGER,
+                                ledger
+                            )
+                    }
+                }
+            };
+            match bound_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let dfa_outcome: |refusals|::StageOutcome = match input.check_additive_dfa {
+                        false -> |refusals|::admitted(),
+                        true -> {
+                            let needed_states: u64 = required_scratch_additive_dfa_states(input.dfa_state_bits);
+                            let needed_seen: u64 = required_scratch_additive_dfa_seen_words(input.dfa_state_bits);
+                            match needed_states == 0u64 {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                        BOUNDED_SUBCODE_ADDITIVE_DFA,
+                                        input.dfa_state_bits as u64
+                                    ),
+                                false ->
+                                    match dfa_vals_scratch.length < dfa_terms.length {
+                                        true ->
+                                            |refusals|::refused_scratch(|refusals|::SUBSTAGE_BOUNDED_PROOFS, BOUNDED_SUBCODE_SCRATCH_DFA_VALS, dfa_terms.length),
+                                        false ->
+                                            match dfa_cur_states_scratch.length < needed_states || dfa_next_states_scratch.length < needed_states {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                        BOUNDED_SUBCODE_SCRATCH_DFA_STATES,
+                                                        needed_states
+                                                    ),
+                                                false ->
+                                                    match dfa_seen_bits_scratch.length < needed_seen {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                                BOUNDED_SUBCODE_SCRATCH_DFA_SEEN,
+                                                                needed_seen
+                                                            ),
+                                                        false -> {
+                                                            let verdict: u8 = |bounded_kernel|::decide_additive_dfa_with_scratch(
+                                                                input.dfa_width,
+                                                                input.dfa_signed,
+                                                                input.dfa_num_atoms,
+                                                                input.dfa_state_bits,
+                                                                dfa_terms,
+                                                                dfa_cmps,
+                                                                input.dfa_required_mask,
+                                                                input.dfa_goal_bit,
+                                                                dfa_vals_scratch,
+                                                                dfa_cur_states_scratch,
+                                                                dfa_next_states_scratch,
+                                                                dfa_seen_bits_scratch
+                                                            );
+                                                            match verdict {
+                                                                |bounded_kernel|::KERNEL_DECIDE_TRUE -> |refusals|::admitted(),
+                                                                |bounded_kernel|::KERNEL_DECIDE_LIMIT ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                                        BOUNDED_SUBCODE_ADDITIVE_DFA,
+                                                                        verdict as u64
+                                                                    ),
+                                                                _ ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                                        BOUNDED_SUBCODE_ADDITIVE_DFA,
+                                                                        verdict as u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    match dfa_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let quot_outcome: |refusals|::StageOutcome = match input.check_quotient_reconstruction {
+                                false -> |refusals|::admitted(),
+                                true ->
+                                    match quot_stack_a_scratch.length == 0u64 || quot_stack_b_scratch.length == 0u64 || quot_frame_node_scratch.length == 0u64
+                                            || quot_frame_stage_scratch.length == 0u64 || quot_frame_lhs_scratch.length == 0u64 {
+                                        true ->
+                                            |refusals|::refused_scratch(
+                                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                BOUNDED_SUBCODE_SCRATCH_QUOT_RECON,
+                                                quot_nodes.length +| 1u64
+                                            ),
+                                        false ->
+                                            match |bounded_kernel|::decide_quotient_reconstruction_with_scratch(
+                                                    quot_nodes,
+                                                    input.quot_left_root,
+                                                    input.quot_right_root,
+                                                    input.quot_max_steps,
+                                                    quot_stack_a_scratch,
+                                                    quot_stack_b_scratch,
+                                                    quot_frame_node_scratch,
+                                                    quot_frame_stage_scratch,
+                                                    quot_frame_lhs_scratch
+                                                ) {
+                                                true -> |refusals|::admitted(),
+                                                false ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                        BOUNDED_SUBCODE_QUOT_RECON,
+                                                        input.quot_left_root as u64
+                                                    )
+                                            }
+                                    }
+                            };
+                            match quot_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted -> {
+                                    let sat_outcome: |refusals|::StageOutcome = match input.check_saturating_cancellation {
+                                        false -> |refusals|::admitted(),
+                                        true ->
+                                            match sat_conjunct_scratch.length == 0u64 || sat_conjunct_frames_scratch.length == 0u64 || sat_eq_frames_scratch.length == 0u64 {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                        BOUNDED_SUBCODE_SCRATCH_SAT_CANCEL,
+                                                        sat_prop_nodes.length +| 1u64
+                                                    ),
+                                                false ->
+                                                    match |bounded_sat|::establishes_with_scratch(
+                                                            sat_prop_nodes,
+                                                            sat_prop_children,
+                                                            input.sat_premise_root,
+                                                            input.sat_conclusion_handle,
+                                                            sat_scalar_nodes,
+                                                            sat_math_nodes,
+                                                            sat_conjunct_scratch,
+                                                            sat_conjunct_frames_scratch,
+                                                            sat_eq_frames_scratch,
+                                                            input.sat_max_steps
+                                                        ) {
+                                                        true -> |refusals|::admitted(),
+                                                        false ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                                BOUNDED_SUBCODE_SAT_CANCEL,
+                                                                input.sat_conclusion_handle as u64
+                                                            )
+                                                    }
+                                            }
+                                    };
+                                    match sat_outcome {
+                                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                        |refusals|::StageOutcome::Admitted -> {
+                                            let order_outcome: |refusals|::StageOutcome = match input.check_order_transitivity {
+                                                false -> |refusals|::admitted(),
+                                                true -> {
+                                                    let ord_status: u8 = |bounded_eq_order|::check_le_transitivity(
+                                                        input.order_first,
+                                                        input.order_second,
+                                                        input.order_conclusion
+                                                    );
+                                                    match ord_status == |bounded_eq_order|::RULE_CHECK_OK {
+                                                        true -> |refusals|::admitted(),
+                                                        false ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                                BOUNDED_SUBCODE_ORDER_TRANSITIVITY,
+                                                                ord_status as u64
+                                                            )
+                                                    }
+                                                }
+                                            };
+                                            match order_outcome {
+                                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                                |refusals|::StageOutcome::Admitted ->
+                                                    match input.check_cast_chain {
+                                                        false -> |refusals|::admitted(),
+                                                        true -> {
+                                                            let chain: |cast_chains|::CheckedCastChain = |cast_chains|::check_integer_cast_chain_witness(
+                                                                input.cast_root_id,
+                                                                input.cast_root_carrier,
+                                                                input.cast_target_id,
+                                                                cast_steps
+                                                            );
+                                                            match |cast_chains|::check_integer_cast_bound_conversion(
+                                                                    chain,
+                                                                    input.cast_root_bound,
+                                                                    input.cast_conclusion
+                                                                ) {
+                                                                true -> |refusals|::admitted(),
+                                                                false ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE,
+                                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                                        BOUNDED_SUBCODE_CAST_CHAIN,
+                                                                        input.cast_target_id as u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_bounded_proof_checks_with_scratch(
+    input: @BoundedProofsInput,
+    dfa_terms: @[|bounded_kernel|::AdditiveOp],
+    dfa_cmps: @[|bounded_kernel|::AdditiveCmp],
+    dfa_vals_scratch: @mutable [bool8],
+    dfa_cur_states_scratch: @mutable [u16],
+    dfa_next_states_scratch: @mutable [u16],
+    dfa_seen_bits_scratch: @mutable [u64],
+    quot_nodes: @[|bounded_kernel|::IntMathTermNode],
+    quot_stack_a_scratch: @mutable [u16],
+    quot_stack_b_scratch: @mutable [u16],
+    quot_frame_node_scratch: @mutable [u16],
+    quot_frame_stage_scratch: @mutable [u8],
+    quot_frame_lhs_scratch: @mutable [i64],
+    sat_prop_nodes: @[|bounded_sat|::PropositionNode],
+    sat_prop_children: @[u32],
+    sat_scalar_nodes: @[|bounded_sat|::ScalarTermNode],
+    sat_math_nodes: @[|bounded_sat|::IntegerMathNode],
+    sat_conjunct_scratch: @mutable [u32],
+    sat_conjunct_frames_scratch: @mutable [|bounded_sat|::ConjunctFrame],
+    sat_eq_frames_scratch: @mutable [|bounded_sat|::ScalarEqFrame],
+    cast_steps: @[|cast_chains|::CastStepAxiom],
+    traversal_props: @[|bounded_traversal|::PropRecord],
+    traversal_prop_children: @[u32],
+    traversal_steps: @[|bounded_traversal|::ProofStep],
+    traversal_proof_children: @[u32],
+    traversal_ambient: @[u32],
+    traversal_axioms: @[u32],
+    traversal_ambient_roster_scratch: @mutable [|bounded_traversal|::Premise],
+    traversal_axiom_roster_scratch: @mutable [|bounded_traversal|::Premise],
+    traversal_local_assumptions_scratch: @mutable [u32],
+    traversal_scope_stack_scratch: @mutable [u32],
+    traversal_memo_scratch: @mutable [|bounded_traversal|::ProofMemo],
+    traversal_uses_local_scratch: @mutable [bool8],
+    traversal_pending_scratch: @mutable [|bounded_traversal|::PendingAction],
+    traversal_pairs_scratch: @mutable [|bounded_traversal|::PropositionPair],
+    elab_props: @[|elaboration_driver|::PropDesc],
+    elab_prop_lists: @[u32],
+    elab_nodes: @[|elaboration_driver|::ProofNodeDesc],
+    elab_child_lists: @[u32],
+    elab_ambient_assumptions: @[u32],
+    elab_axioms: @[u32],
+    elab_terms_scratch: @mutable [|elaboration_driver|::TermNode],
+    elab_pending_scratch: @mutable [|elaboration_driver|::PendingFrame],
+    elab_local_roster_scratch: @mutable [u32],
+    elab_local_positions_scratch: @mutable [u32],
+    elab_scoped_cache_scratch: @mutable [|elaboration_driver|::ScopedCacheRow],
+    elab_ambient_cache_scratch: @mutable [|elaboration_driver|::AmbientCacheRow],
+    elab_eq_stack_a_scratch: @mutable [u32],
+    elab_eq_stack_b_scratch: @mutable [u32]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let first_outcome: |refusals|::StageOutcome = verify_bounded_rules_and_decisions_substage(
+        input,
+        dfa_terms,
+        dfa_cmps,
+        dfa_vals_scratch,
+        dfa_cur_states_scratch,
+        dfa_next_states_scratch,
+        dfa_seen_bits_scratch,
+        quot_nodes,
+        quot_stack_a_scratch,
+        quot_stack_b_scratch,
+        quot_frame_node_scratch,
+        quot_frame_stage_scratch,
+        quot_frame_lhs_scratch,
+        sat_prop_nodes,
+        sat_prop_children,
+        sat_scalar_nodes,
+        sat_math_nodes,
+        sat_conjunct_scratch,
+        sat_conjunct_frames_scratch,
+        sat_eq_frames_scratch,
+        cast_steps
+    );
+    let outcome: |refusals|::StageOutcome = match first_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let trav_outcome: |refusals|::StageOutcome = match input.check_proof_dag_traversal {
+                false -> |refusals|::admitted(),
+                true ->
+                    match traversal_memo_scratch.length < traversal_steps.length || traversal_uses_local_scratch.length < traversal_steps.length
+                            || traversal_pending_scratch.length == 0u64 {
+                        true ->
+                            |refusals|::refused_scratch(|refusals|::SUBSTAGE_BOUNDED_PROOFS, BOUNDED_SUBCODE_SCRATCH_TRAVERSAL, traversal_steps.length +| 1u64),
+                        false -> {
+                            let accepted: |bounded_traversal|::TraversalAcceptance = |bounded_traversal|::verify_proof_dag(
+                                traversal_props,
+                                traversal_prop_children,
+                                traversal_steps,
+                                traversal_proof_children,
+                                input.traversal_goal,
+                                traversal_ambient,
+                                traversal_axioms,
+                                input.traversal_root_node,
+                                traversal_ambient_roster_scratch,
+                                traversal_axiom_roster_scratch,
+                                traversal_local_assumptions_scratch,
+                                traversal_scope_stack_scratch,
+                                traversal_memo_scratch,
+                                traversal_uses_local_scratch,
+                                traversal_pending_scratch,
+                                traversal_pairs_scratch,
+                                input.traversal_max_steps,
+                                input.traversal_prop_max_steps
+                            );
+                            match accepted.status == |bounded_traversal|::TRAV_OK {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    match accepted.status == |bounded_traversal|::TRAV_ERR_STACK_OVERFLOW {
+                                        true ->
+                                            |refusals|::refused_scratch(
+                                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                BOUNDED_SUBCODE_SCRATCH_TRAVERSAL,
+                                                traversal_pending_scratch.length *| 2u64
+                                            ),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                BOUNDED_SUBCODE_TRAVERSAL,
+                                                accepted.status as u64
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            };
+            match trav_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted ->
+                    match input.check_elaboration {
+                        false -> |refusals|::admitted(),
+                        true ->
+                            match elab_terms_scratch.length == 0u64 || elab_pending_scratch.length == 0u64 {
+                                true ->
+                                    |refusals|::refused_scratch(
+                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                        BOUNDED_SUBCODE_SCRATCH_ELABORATION,
+                                        elab_nodes.length +| 1u64
+                                    ),
+                                false -> {
+                                    let elab: |elaboration_driver|::ElaborationOutcome = |elaboration_driver|::elaborate_proof_dag_slice(
+                                        elab_props,
+                                        elab_prop_lists,
+                                        elab_nodes,
+                                        elab_child_lists,
+                                        elab_ambient_assumptions,
+                                        elab_axioms,
+                                        input.elab_root_node,
+                                        elab_terms_scratch,
+                                        elab_pending_scratch,
+                                        elab_local_roster_scratch,
+                                        elab_local_positions_scratch,
+                                        elab_scoped_cache_scratch,
+                                        elab_ambient_cache_scratch,
+                                        input.elab_max_steps,
+                                        input.elab_remaining_fuel,
+                                        input.elab_eq_max_expansions,
+                                        elab_eq_stack_a_scratch,
+                                        elab_eq_stack_b_scratch
+                                    );
+                                    match elab.status == |elaboration_driver|::ELAB_OK {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            match elab.status == |elaboration_driver|::ELAB_ERR_POOL_OVERFLOW || elab.status == |elaboration_driver|::ELAB_ERR_DEPTH_LIMIT {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                        BOUNDED_SUBCODE_SCRATCH_ELABORATION,
+                                                        elab_terms_scratch.length *| 2u64
+                                                    ),
+                                                false ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_PROOF_NODE,
+                                                        |refusals|::SUBSTAGE_BOUNDED_PROOFS,
+                                                        BOUNDED_SUBCODE_ELABORATION,
+                                                        elab.status as u64
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_mathematical_proof_checks_with_scratch(
+    input: @MathematicalProofsInput,
+    plain_members: @[|indexed_data|::PlainMemberSpan],
+    plain_cases: @[|indexed_data|::PlainCaseSpan],
+    plain_fields: @[|indexed_data|::PlainFieldSpec],
+    indexed_parameters: @[|indexed_data|::IndexedFieldSpec],
+    indexed_fields: @[|indexed_data|::IndexedFieldSpec],
+    indexed_indices: @[u32],
+    indexed_cases: @[|indexed_data|::IndexedCaseSpec],
+    indexed_payloads: @[|indexed_data|::IndexedFieldSpec],
+    indexed_field_slots_scratch: @mutable [u32],
+    indexed_aux_slots_scratch: @mutable [u32],
+    int_arena: @mutable |math_int|::IntegerProofState,
+    int_terms: @mutable [|math_terms|::TermNode],
+    int_memo_scratch: @mutable [|math_remap|::RemapSlot],
+    int_work_scratch: @mutable [|math_terms|::RemapFrame],
+    int_declarations: @mutable [|math_terms|::Declaration],
+    int_theory: @mutable |math_int|::IntegerTheory,
+    ieee_narrow_cases_scratch: @mutable [u32],
+    sig_context: @[u32],
+    sig_pending_scratch: @mutable [u32],
+    sig_visited_scratch: @mutable [u64]
+) -> |refusals|::StageOutcome
+    reaches none
+{
+    let plain_outcome: |refusals|::StageOutcome = match input.check_plain_data {
+        false -> |refusals|::admitted(),
+        true -> {
+            let plain_res: |indexed_data|::PlainBlockValidation = |indexed_data|::validate_plain_data_block(plain_members, plain_cases, plain_fields);
+            match plain_res.status == |indexed_data|::PLAIN_DATA_OK {
+                true -> |refusals|::admitted(),
+                false ->
+                    |refusals|::refused(
+                        |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF,
+                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                        MATH_SUBCODE_PLAIN_DATA,
+                        plain_res.status as u64
+                    )
+            }
+        }
+    };
+    let outcome: |refusals|::StageOutcome = match plain_outcome {
+        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+        |refusals|::StageOutcome::Admitted -> {
+            let indexed_outcome: |refusals|::StageOutcome = match input.check_indexed_data {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let max_payload: u64 = max_indexed_payload_count_loop(indexed_cases, 0u64, 0u64);
+                    let max_aux_items: u64 = max_u64(indexed_parameters.length, max_payload);
+                    let field_probe_ok: u8 = |refusals|::probe_slots_sufficient(indexed_field_slots_scratch.length, indexed_fields.length);
+                    let aux_probe_ok: u8 = |refusals|::probe_slots_sufficient(indexed_aux_slots_scratch.length, max_aux_items);
+                    match field_probe_ok != |refusals|::SCRATCH_OK {
+                        true ->
+                            |refusals|::refused_scratch(
+                                |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                MATH_SUBCODE_SCRATCH_INDEXED_FIELDS,
+                                required_scratch_indexed_data_probe_slots(indexed_fields.length)
+                            ),
+                        false ->
+                            match aux_probe_ok != |refusals|::SCRATCH_OK {
+                                true ->
+                                    |refusals|::refused_scratch(
+                                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                        MATH_SUBCODE_SCRATCH_INDEXED_AUX,
+                                        required_scratch_indexed_data_probe_slots(max_aux_items)
+                                    ),
+                                false -> {
+                                    let idx_status: u8 = |indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+                                        indexed_parameters,
+                                        indexed_fields,
+                                        indexed_indices,
+                                        indexed_cases,
+                                        indexed_payloads,
+                                        input.indexed_child_indices_len,
+                                        indexed_field_slots_scratch,
+                                        indexed_aux_slots_scratch
+                                    );
+                                    match idx_status == |indexed_data|::INDEXED_OK {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            match idx_status == |indexed_data|::INDEXED_ERR_INSUFFICIENT_SCRATCH {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                        MATH_SUBCODE_SCRATCH_INDEXED_FIELDS,
+                                                        required_scratch_indexed_data_probe_slots(max_u64(indexed_fields.length, max_aux_items))
+                                                    ),
+                                                false ->
+                                                    |refusals|::refused(
+                                                        |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF,
+                                                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                        MATH_SUBCODE_INDEXED_DATA,
+                                                        idx_status as u64
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            };
+            match indexed_outcome {
+                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                |refusals|::StageOutcome::Admitted -> {
+                    let prefix_outcome: |refusals|::StageOutcome = match input.check_integer_prefix {
+                        false -> |refusals|::admitted(),
+                        true ->
+                            match |math_int|::valid_prefix(int_arena, @int_terms[..], @int_declarations[..]) {
+                                true -> |refusals|::admitted(),
+                                false ->
+                                    |refusals|::refused(
+                                        |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF,
+                                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                        MATH_SUBCODE_INTEGER_PREFIX,
+                                        int_arena.status as u64
+                                    )
+                            }
+                    };
+                    match prefix_outcome {
+                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                        |refusals|::StageOutcome::Admitted -> {
+                            let core_outcome: |refusals|::StageOutcome = match input.check_integer_core {
+                                false -> |refusals|::admitted(),
+                                true ->
+                                    match |math_int|::ensure_integer_core(
+                                            int_arena,
+                                            int_terms,
+                                            int_memo_scratch,
+                                            int_work_scratch,
+                                            int_declarations,
+                                            int_theory
+                                        ) {
+                                        true -> |refusals|::admitted(),
+                                        false ->
+                                            |refusals|::refused(
+                                                |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF,
+                                                |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                MATH_SUBCODE_INTEGER_CORE,
+                                                int_arena.status as u64
+                                            )
+                                    }
+                            };
+                            match core_outcome {
+                                |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                |refusals|::StageOutcome::Admitted -> {
+                                    let ieee_outcome: |refusals|::StageOutcome = match input.check_ieee_basic {
+                                        false -> |refusals|::admitted(),
+                                        true ->
+                                            match ieee_narrow_cases_scratch.length < required_scratch_ieee_basic_narrow_cases() {
+                                                true ->
+                                                    |refusals|::refused_scratch(
+                                                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                        MATH_SUBCODE_SCRATCH_IEEE_NARROW,
+                                                        required_scratch_ieee_basic_narrow_cases()
+                                                    ),
+                                                false -> {
+                                                    let _ieee_basic: |math_int|::IeeeBasicOps = |math_ieee_basic|::emit_with_scratch(
+                                                        int_arena,
+                                                        int_terms,
+                                                        int_memo_scratch,
+                                                        int_work_scratch,
+                                                        int_declarations,
+                                                        input.ieee_binary_ops,
+                                                        input.ieee_binary_arith,
+                                                        input.ieee_ops,
+                                                        ieee_narrow_cases_scratch
+                                                    );
+                                                    match int_arena.status == |math_int|::ARITH_STATUS_OK {
+                                                        true -> |refusals|::admitted(),
+                                                        false ->
+                                                            |refusals|::refused(
+                                                                |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF,
+                                                                |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                                MATH_SUBCODE_IEEE_BASIC,
+                                                                int_arena.status as u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    };
+                                    match ieee_outcome {
+                                        |refusals|::StageOutcome::Refused { reason } -> |refusals|::StageOutcome::Refused { reason: reason },
+                                        |refusals|::StageOutcome::Admitted ->
+                                            match input.check_signature_prefix {
+                                                false -> |refusals|::admitted(),
+                                                true -> {
+                                                    let term_eff: u64 = match (input.signature_term_len as u64) <= int_terms.length {
+                                                        true -> input.signature_term_len as u64,
+                                                        false -> int_terms.length
+                                                    };
+                                                    let needed_pending: u64 = sig_context.length +| 1u64;
+                                                    let needed_visited: u64 = (term_eff +| 63u64) >> 6u32;
+                                                    match sig_pending_scratch.length < needed_pending || sig_visited_scratch.length < needed_visited {
+                                                        true ->
+                                                            |refusals|::refused_scratch(
+                                                                |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                                MATH_SUBCODE_SCRATCH_SIG_PREFIX,
+                                                                max_u64(needed_pending, needed_visited)
+                                                            ),
+                                                        false -> {
+                                                            let trim: |math_sig|::PrefixTrimResult = |math_sig|::proof_evidence_type_signature_prefix(
+                                                                @int_terms[..],
+                                                                input.signature_term_len,
+                                                                @int_declarations[..],
+                                                                sig_context,
+                                                                input.signature_expected_term,
+                                                                sig_pending_scratch,
+                                                                sig_visited_scratch
+                                                            );
+                                                            match trim.status == |math_sig|::PROOF_EVIDENCE_OK {
+                                                                true -> |refusals|::admitted(),
+                                                                false ->
+                                                                    |refusals|::refused(
+                                                                        |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF,
+                                                                        |refusals|::SUBSTAGE_MATHEMATICAL_PROOFS,
+                                                                        MATH_SUBCODE_SIG_PREFIX,
+                                                                        trim.status as u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

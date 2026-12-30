@@ -1,0 +1,1474 @@
+// Positive, fail-closed negative, and undersized-scratch twin tests for Stage
+// V2-4 received citations & seals, claims & V1-B closed predicates, V1-B
+// bounded & mathematical proof kernels, qualifications, closed synchronization,
+// and `verify_execution_admission_with_scratch`.
+
+use {omega_bignum}/bignum.omg;
+use {psi_wire_identity_formations}/identity_formations.omg;
+use {psi_wire_theorem_citations}/theorem_citations.omg;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg;
+use {closed_conformances}/closed_conformances.omg;
+use {closed_reach}/closed_reach.omg;
+use {complete_claims}/complete_claims.omg;
+use {theorem_data_subjects}/theorem_data_subjects.omg;
+use {theorems}/theorems.omg;
+use {psi_closed_predicates}/closed_predicates.omg;
+use {psi_closed_predicates}/evaluators/budget.omg as pred_budget;
+use {psi_closed_predicates}/evaluators/ieee.omg as pred_ieee;
+use {psi_closed_predicates}/evaluators/integer.omg as pred_int;
+use {psi_proof_admission}/kernel/equality_and_order_rules.omg as bounded_eq_order;
+use {psi_proof_admission}/kernel/kernel_decision_rules.omg as bounded_kernel;
+use {psi_proof_admission}/kernel/saturating_cancellation.omg as bounded_sat;
+use {psi_proof_admission}/predicate_denotation/propositional_and_traversal.omg as bounded_traversal;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as cast_chains;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as math_remap;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use {psi_mathematical_kernel}/typing/plain_and_indexed_data.omg as indexed_data;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_semantics_scalar_qualifications}/scalar_field_requirements.omg as scalar_fields;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as type_reqs;
+use {psi_semantics_supply_contracts}/external_completions.omg;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
+
+use refusals.omg;
+use supply_and_packages.omg;
+use proofs_and_citations.omg;
+use admission_and_sync.omg;
+use content_proofs_and_admission.omg as stage;
+
+public trait ProofsAndAdmissionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_citations_and_obligation_seals_twins()
+    satisfies ProofsAndAdmissionTests::run
+    crashes? Trap
+{
+    let empty_idr: [|identity_formations|::FlatIdentityFormationRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_iso: [|identity_formations|::SubjectOrigin; 0] = [];
+    let empty_ikd: [|identity_formations|::KernelDeclaration; 0] = [];
+    let empty_itn: [|identity_formations|::TermNode; 0] = [];
+    let empty_cm: [|theorem_citations|::FlatMachineHeader; 0] = [];
+    let empty_epf: [|theorem_citations|::ErasedProofFormal; 0] = [];
+    let empty_mc: [|theorem_citations|::MathematicalCarrier; 0] = [];
+    let empty_tpr: [|theorem_citations|::TheoremParameterRow; 0] = [];
+    let empty_fah: [|theorem_citations|::FlatApplicationHeader; 0] = [];
+    let empty_co: [|theorem_citations|::CallOperation; 0] = [];
+    let empty_tcr: [|theorem_citations|::TheoremCitationRow; 0] = [];
+    mutable scratch_callees: [u64; 1];
+    let empty_sdecl: [|theorem_citations|::ScalarDeclaration; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+    let empty_aarg: [|theorem_citations|::ApplicationArg; 0] = [];
+    mutable scratch_sdecl: [|theorem_citations|::ScalarDeclaration; 1];
+    let empty_dh: [|theorem_citations|::DerivationHeader; 0] = [];
+
+    let seal_machines: [|obligation_evidence|::MachineEvidenceSpan; 1] = [|obligation_evidence|::MachineEvidenceSpan { machine_id: 1u64, site_start: 0u64, site_count: 1u64, goal_start: 0u64, goal_count: 1u64 }];
+    let seal_sites: [|obligation_evidence|::ExecutionSite; 1] = [|obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 10u64 }];
+    let seal_goals: [|obligation_evidence|::ExecutionEvidenceGoal; 1] = [|obligation_evidence|::ExecutionEvidenceGoal { site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 10u64 }, obligation_id: 5u64, has_proposition: true, proposition_digest: 777u64 }];
+    let good_seals: [|obligation_evidence|::ObligationEvidenceSeal; 1] = [|obligation_evidence|::ObligationEvidenceSeal { machine_id: 1u64, obligation_id: 5u64, goal_digest: 777u64, assumptions_count: 0u64, axioms_count: 0u64, fingerprint: 999u64, expected_fingerprint: 999u64 }];
+    let tampered_seals: [|obligation_evidence|::ObligationEvidenceSeal; 1] = [|obligation_evidence|::ObligationEvidenceSeal { machine_id: 1u64, obligation_id: 5u64, goal_digest: 777u64, assumptions_count: 0u64, axioms_count: 0u64, fingerprint: 998u64, expected_fingerprint: 999u64 }];
+    mutable seal_order: [u64; 1];
+    mutable machine_order: [u64; 1];
+    mutable empty_order: [u64; 0];
+
+    mutable input: |proofs_and_citations|::ReceivedCitationsInput = |proofs_and_citations|::ReceivedCitationsInput {
+        check_proof_system_marker: true,
+        proof_system_marker: 12u16,
+        check_identity_formations: true,
+        identity_header: |identity_formations|::IdentityCatalogHeader { .. },
+        check_theorem_citations: true,
+        application_dom_stride: 0u64,
+        check_recorded_roles: false,
+        check_obligation_seals: true,
+        seals_already_intact: false
+    };
+
+    // Positive: marker 12 + empty identity formations + matching seal admit.
+    let ok: |refusals|::StageOutcome = |proofs_and_citations|::verify_received_citations_and_seals_with_scratch(
+        @input,
+        @empty_idr[..],
+        @empty_u64[..],
+        @empty_iso[..],
+        @empty_ikd[..],
+        @empty_itn[..],
+        @empty_cm[..],
+        @empty_epf[..],
+        @empty_mc[..],
+        @empty_tpr[..],
+        @empty_fah[..],
+        @empty_co[..],
+        @empty_tcr[..],
+        @mutable scratch_callees[..],
+        @empty_sdecl[..],
+        @empty_bool[..],
+        @empty_aarg[..],
+        @mutable scratch_sdecl[..],
+        @empty_dh[..],
+        @empty_u64[..],
+        @seal_machines[..],
+        @seal_sites[..],
+        @seal_goals[..],
+        @good_seals[..],
+        @mutable seal_order[..],
+        @mutable machine_order[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Negative twin 1: tampered seal fingerprint refuses with PUBLICATION_RECEIPT.
+    let tampered: |refusals|::StageOutcome = |proofs_and_citations|::verify_received_citations_and_seals_with_scratch(
+        @input,
+        @empty_idr[..],
+        @empty_u64[..],
+        @empty_iso[..],
+        @empty_ikd[..],
+        @empty_itn[..],
+        @empty_cm[..],
+        @empty_epf[..],
+        @empty_mc[..],
+        @empty_tpr[..],
+        @empty_fah[..],
+        @empty_co[..],
+        @empty_tcr[..],
+        @mutable scratch_callees[..],
+        @empty_sdecl[..],
+        @empty_bool[..],
+        @empty_aarg[..],
+        @mutable scratch_sdecl[..],
+        @empty_dh[..],
+        @empty_u64[..],
+        @seal_machines[..],
+        @seal_sites[..],
+        @seal_goals[..],
+        @tampered_seals[..],
+        @mutable seal_order[..],
+        @mutable machine_order[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(tampered) == |refusals|::STAGE_REFUSAL_PUBLICATION_RECEIPT);
+
+    // Undersized scratch twin: empty seal_order_scratch refuses with RESOURCE_LIMIT.
+    let short_res: |refusals|::StageOutcome = |proofs_and_citations|::verify_received_citations_and_seals_with_scratch(
+        @input,
+        @empty_idr[..],
+        @empty_u64[..],
+        @empty_iso[..],
+        @empty_ikd[..],
+        @empty_itn[..],
+        @empty_cm[..],
+        @empty_epf[..],
+        @empty_mc[..],
+        @empty_tpr[..],
+        @empty_fah[..],
+        @empty_co[..],
+        @empty_tcr[..],
+        @mutable scratch_callees[..],
+        @empty_sdecl[..],
+        @empty_bool[..],
+        @empty_aarg[..],
+        @mutable scratch_sdecl[..],
+        @empty_dh[..],
+        @empty_u64[..],
+        @seal_machines[..],
+        @seal_sites[..],
+        @seal_goals[..],
+        @good_seals[..],
+        @mutable empty_order[..],
+        @mutable machine_order[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_res) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin 2: unsupported proof system marker.
+    input.proof_system_marker = 77u16;
+    let bad_marker: |refusals|::StageOutcome = |proofs_and_citations|::verify_received_citations_and_seals_with_scratch(
+        @input,
+        @empty_idr[..],
+        @empty_u64[..],
+        @empty_iso[..],
+        @empty_ikd[..],
+        @empty_itn[..],
+        @empty_cm[..],
+        @empty_epf[..],
+        @empty_mc[..],
+        @empty_tpr[..],
+        @empty_fah[..],
+        @empty_co[..],
+        @empty_tcr[..],
+        @mutable scratch_callees[..],
+        @empty_sdecl[..],
+        @empty_bool[..],
+        @empty_aarg[..],
+        @mutable scratch_sdecl[..],
+        @empty_dh[..],
+        @empty_u64[..],
+        @seal_machines[..],
+        @seal_sites[..],
+        @seal_goals[..],
+        @good_seals[..],
+        @mutable seal_order[..],
+        @mutable machine_order[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_marker) == |refusals|::STAGE_REFUSAL_PROOF_SYSTEM_MARKER);
+}
+
+public machine test_claims_and_v1b_closed_guard_twins()
+    satisfies ProofsAndAdmissionTests::run
+    crashes? Trap
+{
+    let empty_u8: [u8; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_srs: [|closed_conformances|::SchemaRowSummary; 0] = [];
+    let empty_rt: [|closed_reach|::TelescopeParam; 0] = [];
+    let empty_rs: [|closed_reach|::ServiceDecl; 0] = [];
+    let empty_rcb: [|closed_reach|::CallbackBinding; 0] = [];
+    let claim_decls: [|complete_claims|::ClaimTypeDecl; 1] = [|complete_claims|::ClaimTypeDecl { type_id: 1u64, owns_linear_claim: true, unknown_owned_claims: false, shape: |complete_claims|::SHAPE_SCALAR, child_start: 0u64, child_count: 0u64, has_closed_array_len: false, array_len: 0u64 }];
+    mutable claim_states: [u8; 1];
+    mutable claim_stack: [|complete_claims|::RosterFrame; 1];
+    let held_keys: [u64; 1] = [10u64];
+    let expected_leaves: [u64; 1] = [10u64];
+    mutable matched_frontier: [u64; 1];
+    let empty_tdh: [|theorems|::DerivationHeader; 0] = [];
+    let empty_sfs: [|theorem_data_subjects|::SumFieldSpec; 0] = [];
+    let empty_u32: [u32; 0] = [];
+
+    // Closed predicate props: prop[0] = Truth, prop[1] = Falsehood.
+    let props: [|pred_budget|::PropNode; 2] = [
+        |pred_budget|::PropNode { kind: |pred_budget|::PROP_TRUTH, .. },
+        |pred_budget|::PropNode { kind: |pred_budget|::PROP_FALSEHOOD, .. }
+    ];
+    let empty_snode: [|pred_budget|::ScalarNode; 0] = [];
+    let empty_mnode: [|pred_budget|::MathNode; 0] = [];
+    let empty_cnode: [|pred_budget|::ContentNode; 0] = [];
+    let empty_bi: [|bignum|::BigInt; 0] = [];
+    mutable val_stack: [|bignum|::BigInt; 2];
+    let empty_fmr: [|pred_ieee|::FloatMeaningRow; 0] = [];
+    mutable fm_scratch: [|bignum|::ExactFloat; 1];
+    mutable budget_work: [|pred_budget|::BudgetWorkItem; 4];
+    mutable prop_frames: [|closed_predicates|::PropFrame; 4];
+    mutable empty_prop_frames: [|closed_predicates|::PropFrame; 0];
+    mutable size_stack: [|pred_int|::SizeWorkItem; 4];
+    mutable eval_frames: [|pred_int|::EvalFrame; 4];
+
+    mutable input: |proofs_and_citations|::ClaimsAndPredicatesInput = |proofs_and_citations|::ClaimsAndPredicatesInput {
+        check_complete_claims: true,
+        check_closed_guard: true,
+        guard_root_id: 0u32,
+        require_guard_true: true,
+        ..
+    };
+
+    // Positive: complete claim frontier matches + V1-B closed_guard_with_scratch evaluates Truth.
+    let ok: |refusals|::StageOutcome = |proofs_and_citations|::verify_claims_and_closed_predicates_with_scratch(
+        @input,
+        @empty_u8[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_srs[..],
+        @empty_u8[..],
+        @empty_rt[..],
+        @empty_rs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_rcb[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @claim_decls[..],
+        @empty_u64[..],
+        @mutable claim_states[..],
+        @mutable claim_stack[..],
+        @held_keys[..],
+        @expected_leaves[..],
+        @mutable matched_frontier[..],
+        @empty_tdh[..],
+        @empty_sfs[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @props[..],
+        @empty_u32[..],
+        @empty_snode[..],
+        @empty_mnode[..],
+        @empty_cnode[..],
+        @empty_u32[..],
+        @empty_bi[..],
+        @mutable val_stack[..],
+        @empty_fmr[..],
+        @mutable fm_scratch[..],
+        @mutable budget_work[..],
+        @mutable prop_frames[..],
+        @mutable size_stack[..],
+        @mutable eval_frames[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Negative twin: Falsehood guard fails closed with PROOF_CLAUSE.
+    input.guard_root_id = 1u32;
+    let false_guard: |refusals|::StageOutcome = |proofs_and_citations|::verify_claims_and_closed_predicates_with_scratch(
+        @input,
+        @empty_u8[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_srs[..],
+        @empty_u8[..],
+        @empty_rt[..],
+        @empty_rs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_rcb[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @claim_decls[..],
+        @empty_u64[..],
+        @mutable claim_states[..],
+        @mutable claim_stack[..],
+        @held_keys[..],
+        @expected_leaves[..],
+        @mutable matched_frontier[..],
+        @empty_tdh[..],
+        @empty_sfs[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @props[..],
+        @empty_u32[..],
+        @empty_snode[..],
+        @empty_mnode[..],
+        @empty_cnode[..],
+        @empty_u32[..],
+        @empty_bi[..],
+        @mutable val_stack[..],
+        @empty_fmr[..],
+        @mutable fm_scratch[..],
+        @mutable budget_work[..],
+        @mutable prop_frames[..],
+        @mutable size_stack[..],
+        @mutable eval_frames[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(false_guard) == |refusals|::STAGE_REFUSAL_PROOF_CLAUSE);
+
+    // Undersized scratch twin: empty prop_frames fails closed with RESOURCE_LIMIT.
+    input.guard_root_id = 0u32;
+    let short_guard: |refusals|::StageOutcome = |proofs_and_citations|::verify_claims_and_closed_predicates_with_scratch(
+        @input,
+        @empty_u8[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_srs[..],
+        @empty_u8[..],
+        @empty_rt[..],
+        @empty_rs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_rcb[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @claim_decls[..],
+        @empty_u64[..],
+        @mutable claim_states[..],
+        @mutable claim_stack[..],
+        @held_keys[..],
+        @expected_leaves[..],
+        @mutable matched_frontier[..],
+        @empty_tdh[..],
+        @empty_sfs[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @props[..],
+        @empty_u32[..],
+        @empty_snode[..],
+        @empty_mnode[..],
+        @empty_cnode[..],
+        @empty_u32[..],
+        @empty_bi[..],
+        @mutable val_stack[..],
+        @empty_fmr[..],
+        @mutable fm_scratch[..],
+        @mutable budget_work[..],
+        @mutable empty_prop_frames[..],
+        @mutable size_stack[..],
+        @mutable eval_frames[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_guard) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
+
+public machine test_bounded_and_math_v1b_twins()
+    satisfies ProofsAndAdmissionTests::run
+    crashes? Trap
+{
+    // Additive DFA: `a == a` on 8-bit unsigned (state_bits = 1 -> 2 states, 1 seen word).
+    let dfa_terms: [|bounded_kernel|::AdditiveOp; 1] = [|bounded_kernel|::AdditiveOp { kind: |bounded_kernel|::ADD_ATOM, a: 0u8, b: 0u8, carry_bit: 0u16, literal_val: 0u64 }];
+    let dfa_cmps: [|bounded_kernel|::AdditiveCmp; 1] = [|bounded_kernel|::AdditiveCmp { rel: |bounded_kernel|::REL_EQ, left: 0u8, right: 0u8, state_bit: 1u16 }];
+    mutable dfa_vals: [bool8; 1];
+    mutable dfa_cur: [u16; 2];
+    mutable dfa_next: [u16; 2];
+    mutable dfa_seen: [u64; 1];
+    mutable short_dfa_cur: [u16; 1];
+
+    // Quotient reconstruction: `(q * d) + r == a` where q = quot(a, d), r = rem(a, d), d = 3.
+    let quot_nodes: [|bounded_kernel|::IntMathTermNode; 6] = [
+        |bounded_kernel|::IntMathTermNode {
+            kind: |bounded_kernel|::IMT_ATOM,
+            left: 0u16,
+            right: 0u16,
+            atom_id: 1u32,
+            lit_val: 0i64
+        },
+        |bounded_kernel|::IntMathTermNode {
+            kind: |bounded_kernel|::IMT_LIT,
+            left: 0u16,
+            right: 0u16,
+            atom_id: 0u32,
+            lit_val: 3i64
+        },
+        |bounded_kernel|::IntMathTermNode {
+            kind: |bounded_kernel|::IMT_QUOT,
+            left: 0u16,
+            right: 1u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |bounded_kernel|::IntMathTermNode {
+            kind: |bounded_kernel|::IMT_REM,
+            left: 0u16,
+            right: 1u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |bounded_kernel|::IntMathTermNode {
+            kind: |bounded_kernel|::IMT_MUL,
+            left: 2u16,
+            right: 1u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |bounded_kernel|::IntMathTermNode {
+            kind: |bounded_kernel|::IMT_ADD,
+            left: 4u16,
+            right: 3u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        }
+    ];
+    mutable quot_sa: [u16; 8];
+    mutable quot_sb: [u16; 8];
+    mutable quot_fn: [u16; 8];
+    mutable quot_fs: [u8; 8];
+    mutable quot_fl: [i64; 8];
+
+    // Order transitivity: `1 <= 2` and `2 <= 3` => `1 <= 3`.
+    let rel1: |bounded_eq_order|::BinaryRelation = |bounded_eq_order|::BinaryRelation {
+        kind: |bounded_eq_order|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 1u32,
+        right: 2u32
+    };
+    let rel2: |bounded_eq_order|::BinaryRelation = |bounded_eq_order|::BinaryRelation {
+        kind: |bounded_eq_order|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 2u32,
+        right: 3u32
+    };
+    let rel_conc: |bounded_eq_order|::BinaryRelation = |bounded_eq_order|::BinaryRelation {
+        kind: |bounded_eq_order|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 1u32,
+        right: 3u32
+    };
+
+    let empty_spn: [|bounded_sat|::PropositionNode; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_stn: [|bounded_sat|::ScalarTermNode; 0] = [];
+    let empty_imn: [|bounded_sat|::IntegerMathNode; 0] = [];
+    mutable scratch_u32_a: [u32; 2];
+    mutable scratch_u32_b: [u32; 2];
+    mutable scratch_u32_c: [u32; 2];
+    mutable scratch_u32_d: [u32; 2];
+    mutable scratch_u32_e: [u32; 2];
+    mutable scratch_u32_f: [u32; 2];
+    mutable scratch_u32_g: [u32; 2];
+    mutable scratch_cf: [|bounded_sat|::ConjunctFrame; 2];
+    mutable scratch_sef: [|bounded_sat|::ScalarEqFrame; 2];
+    let empty_csa: [|cast_chains|::CastStepAxiom; 0] = [];
+    let empty_prec: [|bounded_traversal|::PropRecord; 0] = [];
+    let empty_pstep: [|bounded_traversal|::ProofStep; 0] = [];
+    mutable scratch_prem_a: [|bounded_traversal|::Premise; 1];
+    mutable scratch_prem_b: [|bounded_traversal|::Premise; 1];
+    mutable scratch_memo: [|bounded_traversal|::ProofMemo; 1];
+    mutable scratch_bool: [bool8; 1];
+    mutable scratch_pa: [|bounded_traversal|::PendingAction; 1];
+    mutable scratch_pair: [|bounded_traversal|::PropositionPair; 1];
+    let empty_epd: [|elaboration_driver|::PropDesc; 0] = [];
+    let empty_epnd: [|elaboration_driver|::ProofNodeDesc; 0] = [];
+    mutable scratch_etn: [|elaboration_driver|::TermNode; 1];
+    mutable scratch_epf: [|elaboration_driver|::PendingFrame; 1];
+    mutable scratch_escr: [|elaboration_driver|::ScopedCacheRow; 1];
+    mutable scratch_eacr: [|elaboration_driver|::AmbientCacheRow; 1];
+
+    mutable b_input: |proofs_and_citations|::BoundedProofsInput = |proofs_and_citations|::BoundedProofsInput {
+        check_additive_dfa: true,
+        dfa_width: 8u16,
+        dfa_signed: false,
+        dfa_num_atoms: 1u8,
+        dfa_state_bits: 1u8,
+        dfa_required_mask: 0u16,
+        dfa_goal_bit: 1u16,
+        check_quotient_reconstruction: true,
+        quot_left_root: 5u16,
+        quot_right_root: 0u16,
+        quot_max_steps: 64u64,
+        check_order_transitivity: true,
+        order_first: rel1,
+        order_second: rel2,
+        order_conclusion: rel_conc,
+        ..
+    };
+
+    // Positive: V1-B additive DFA + V1-B quotient reconstruction + LE transitivity all admit.
+    require_true(|proofs_and_citations|::required_scratch_additive_dfa_states(1u8) == 2u64);
+    require_true(|proofs_and_citations|::required_scratch_additive_dfa_seen_words(1u8) == 1u64);
+    let b_ok: |refusals|::StageOutcome = |proofs_and_citations|::verify_bounded_proof_checks_with_scratch(
+        @b_input,
+        @dfa_terms[..],
+        @dfa_cmps[..],
+        @mutable dfa_vals[..],
+        @mutable dfa_cur[..],
+        @mutable dfa_next[..],
+        @mutable dfa_seen[..],
+        @quot_nodes[..],
+        @mutable quot_sa[..],
+        @mutable quot_sb[..],
+        @mutable quot_fn[..],
+        @mutable quot_fs[..],
+        @mutable quot_fl[..],
+        @empty_spn[..],
+        @empty_u32[..],
+        @empty_stn[..],
+        @empty_imn[..],
+        @mutable scratch_u32_a[..],
+        @mutable scratch_cf[..],
+        @mutable scratch_sef[..],
+        @empty_csa[..],
+        @empty_prec[..],
+        @empty_u32[..],
+        @empty_pstep[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_prem_a[..],
+        @mutable scratch_prem_b[..],
+        @mutable scratch_u32_b[..],
+        @mutable scratch_u32_c[..],
+        @mutable scratch_memo[..],
+        @mutable scratch_bool[..],
+        @mutable scratch_pa[..],
+        @mutable scratch_pair[..],
+        @empty_epd[..],
+        @empty_u32[..],
+        @empty_epnd[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_etn[..],
+        @mutable scratch_epf[..],
+        @mutable scratch_u32_d[..],
+        @mutable scratch_u32_e[..],
+        @mutable scratch_escr[..],
+        @mutable scratch_eacr[..],
+        @mutable scratch_u32_f[..],
+        @mutable scratch_u32_g[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(b_ok));
+
+    // Undersized scratch twin: DFA state slice too small refuses with RESOURCE_LIMIT.
+    let b_short: |refusals|::StageOutcome = |proofs_and_citations|::verify_bounded_proof_checks_with_scratch(
+        @b_input,
+        @dfa_terms[..],
+        @dfa_cmps[..],
+        @mutable dfa_vals[..],
+        @mutable short_dfa_cur[..],
+        @mutable dfa_next[..],
+        @mutable dfa_seen[..],
+        @quot_nodes[..],
+        @mutable quot_sa[..],
+        @mutable quot_sb[..],
+        @mutable quot_fn[..],
+        @mutable quot_fs[..],
+        @mutable quot_fl[..],
+        @empty_spn[..],
+        @empty_u32[..],
+        @empty_stn[..],
+        @empty_imn[..],
+        @mutable scratch_u32_a[..],
+        @mutable scratch_cf[..],
+        @mutable scratch_sef[..],
+        @empty_csa[..],
+        @empty_prec[..],
+        @empty_u32[..],
+        @empty_pstep[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_prem_a[..],
+        @mutable scratch_prem_b[..],
+        @mutable scratch_u32_b[..],
+        @mutable scratch_u32_c[..],
+        @mutable scratch_memo[..],
+        @mutable scratch_bool[..],
+        @mutable scratch_pa[..],
+        @mutable scratch_pair[..],
+        @empty_epd[..],
+        @empty_u32[..],
+        @empty_epnd[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_etn[..],
+        @mutable scratch_epf[..],
+        @mutable scratch_u32_d[..],
+        @mutable scratch_u32_e[..],
+        @mutable scratch_escr[..],
+        @mutable scratch_eacr[..],
+        @mutable scratch_u32_f[..],
+        @mutable scratch_u32_g[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(b_short) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin: broken transitivity conclusion refuses with BOUNDED_PROOF_RULE.
+    b_input.order_conclusion.right = 99u32;
+    let b_bad: |refusals|::StageOutcome = |proofs_and_citations|::verify_bounded_proof_checks_with_scratch(
+        @b_input,
+        @dfa_terms[..],
+        @dfa_cmps[..],
+        @mutable dfa_vals[..],
+        @mutable dfa_cur[..],
+        @mutable dfa_next[..],
+        @mutable dfa_seen[..],
+        @quot_nodes[..],
+        @mutable quot_sa[..],
+        @mutable quot_sb[..],
+        @mutable quot_fn[..],
+        @mutable quot_fs[..],
+        @mutable quot_fl[..],
+        @empty_spn[..],
+        @empty_u32[..],
+        @empty_stn[..],
+        @empty_imn[..],
+        @mutable scratch_u32_a[..],
+        @mutable scratch_cf[..],
+        @mutable scratch_sef[..],
+        @empty_csa[..],
+        @empty_prec[..],
+        @empty_u32[..],
+        @empty_pstep[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_prem_a[..],
+        @mutable scratch_prem_b[..],
+        @mutable scratch_u32_b[..],
+        @mutable scratch_u32_c[..],
+        @mutable scratch_memo[..],
+        @mutable scratch_bool[..],
+        @mutable scratch_pa[..],
+        @mutable scratch_pair[..],
+        @empty_epd[..],
+        @empty_u32[..],
+        @empty_epnd[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable scratch_etn[..],
+        @mutable scratch_epf[..],
+        @mutable scratch_u32_d[..],
+        @mutable scratch_u32_e[..],
+        @mutable scratch_escr[..],
+        @mutable scratch_eacr[..],
+        @mutable scratch_u32_f[..],
+        @mutable scratch_u32_g[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(b_bad) == |refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE);
+
+    // Mathematical V1-B indexed data + IEEE basic undersized scratch twins.
+    let plain_members: [|indexed_data|::PlainMemberSpan; 1] = [|indexed_data|::PlainMemberSpan { case_start: 0u32, case_count: 1u32 }];
+    let plain_cases: [|indexed_data|::PlainCaseSpan; 1] = [|indexed_data|::PlainCaseSpan { field_start: 0u32, field_count: 0u32 }];
+    let plain_fields: [|indexed_data|::PlainFieldSpec; 0] = [];
+    let idx_params: [|indexed_data|::IndexedFieldSpec; 1] = [|indexed_data|::IndexedFieldSpec { name: 10u32, domain: 0u32 }];
+    let idx_fields: [|indexed_data|::IndexedFieldSpec; 2] = [
+        |indexed_data|::IndexedFieldSpec { name: 20u32, domain: 0u32 },
+        |indexed_data|::IndexedFieldSpec { name: 21u32, domain: 0u32 }
+    ];
+    let dup_idx_fields: [|indexed_data|::IndexedFieldSpec; 2] = [
+        |indexed_data|::IndexedFieldSpec { name: 20u32, domain: 0u32 },
+        |indexed_data|::IndexedFieldSpec { name: 20u32, domain: 0u32 }
+    ];
+    let idx_indices: [u32; 1] = [20u32];
+    let idx_cases: [|indexed_data|::IndexedCaseSpec; 1] = [|indexed_data|::IndexedCaseSpec { payload_start: 0u32, payload_count: 1u32, constraints: 0u32, child_start: 0u32, child_count: 0u32 }];
+    let idx_payloads: [|indexed_data|::IndexedFieldSpec; 1] = [|indexed_data|::IndexedFieldSpec { name: 30u32, domain: 0u32 }];
+    mutable idx_field_slots: [u32; 4];
+    mutable idx_aux_slots: [u32; 4];
+    mutable bad_pow2_slots: [u32; 3];
+    mutable int_arena: |math_int|::IntegerProofState;
+    mutable int_terms: [|math_terms|::TermNode; 4];
+    mutable int_memo: [|math_remap|::RemapSlot; 4];
+    mutable int_work: [|math_terms|::RemapFrame; 4];
+    mutable int_decls: [|math_terms|::Declaration; 4];
+    mutable int_theory: |math_int|::IntegerTheory;
+    mutable short_ieee_narrow: [u32; 16];
+    mutable sig_pending: [u32; 4];
+    mutable sig_visited: [u64; 2];
+
+    mutable m_input: |proofs_and_citations|::MathematicalProofsInput = |proofs_and_citations|::MathematicalProofsInput {
+        check_plain_data: true,
+        check_indexed_data: true,
+        indexed_child_indices_len: 0u64,
+        ..
+    };
+
+    // Positive: plain data + V1-B validate_indexed_data_spec_strict_with_scratch admit.
+    let m_ok: |refusals|::StageOutcome = |proofs_and_citations|::verify_mathematical_proof_checks_with_scratch(
+        @m_input,
+        @plain_members[..],
+        @plain_cases[..],
+        @plain_fields[..],
+        @idx_params[..],
+        @idx_fields[..],
+        @idx_indices[..],
+        @idx_cases[..],
+        @idx_payloads[..],
+        @mutable idx_field_slots[..],
+        @mutable idx_aux_slots[..],
+        @mutable int_arena,
+        @mutable int_terms[..],
+        @mutable int_memo[..],
+        @mutable int_work[..],
+        @mutable int_decls[..],
+        @mutable int_theory,
+        @mutable short_ieee_narrow[..],
+        @empty_u32[..],
+        @mutable sig_pending[..],
+        @mutable sig_visited[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(m_ok));
+
+    // Negative twin: duplicate indexed field refuses with MATHEMATICAL_PROOF.
+    let m_dup: |refusals|::StageOutcome = |proofs_and_citations|::verify_mathematical_proof_checks_with_scratch(
+        @m_input,
+        @plain_members[..],
+        @plain_cases[..],
+        @plain_fields[..],
+        @idx_params[..],
+        @dup_idx_fields[..],
+        @idx_indices[..],
+        @idx_cases[..],
+        @idx_payloads[..],
+        @mutable idx_field_slots[..],
+        @mutable idx_aux_slots[..],
+        @mutable int_arena,
+        @mutable int_terms[..],
+        @mutable int_memo[..],
+        @mutable int_work[..],
+        @mutable int_decls[..],
+        @mutable int_theory,
+        @mutable short_ieee_narrow[..],
+        @empty_u32[..],
+        @mutable sig_pending[..],
+        @mutable sig_visited[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(m_dup) == |refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF);
+
+    // Undersized/non-pow2 probe twin: 3-slot probe table fails closed with RESOURCE_LIMIT.
+    let m_bad_probe: |refusals|::StageOutcome = |proofs_and_citations|::verify_mathematical_proof_checks_with_scratch(
+        @m_input,
+        @plain_members[..],
+        @plain_cases[..],
+        @plain_fields[..],
+        @idx_params[..],
+        @idx_fields[..],
+        @idx_indices[..],
+        @idx_cases[..],
+        @idx_payloads[..],
+        @mutable bad_pow2_slots[..],
+        @mutable idx_aux_slots[..],
+        @mutable int_arena,
+        @mutable int_terms[..],
+        @mutable int_memo[..],
+        @mutable int_work[..],
+        @mutable int_decls[..],
+        @mutable int_theory,
+        @mutable short_ieee_narrow[..],
+        @empty_u32[..],
+        @mutable sig_pending[..],
+        @mutable sig_visited[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(m_bad_probe) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Undersized IEEE basic scratch twin: < 128 narrow_cases slots fails closed with RESOURCE_LIMIT.
+    m_input.check_ieee_basic = true;
+    let m_short_ieee: |refusals|::StageOutcome = |proofs_and_citations|::verify_mathematical_proof_checks_with_scratch(
+        @m_input,
+        @plain_members[..],
+        @plain_cases[..],
+        @plain_fields[..],
+        @idx_params[..],
+        @idx_fields[..],
+        @idx_indices[..],
+        @idx_cases[..],
+        @idx_payloads[..],
+        @mutable idx_field_slots[..],
+        @mutable idx_aux_slots[..],
+        @mutable int_arena,
+        @mutable int_terms[..],
+        @mutable int_memo[..],
+        @mutable int_work[..],
+        @mutable int_decls[..],
+        @mutable int_theory,
+        @mutable short_ieee_narrow[..],
+        @empty_u32[..],
+        @mutable sig_pending[..],
+        @mutable sig_visited[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(m_short_ieee) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
+
+public machine test_execution_admission_and_sync_twins()
+    satisfies ProofsAndAdmissionTests::run
+    crashes? Trap
+{
+    let scalar_domains: [|scalar_quals|::ScalarDomainRow; 2] = [
+        |scalar_quals|::ScalarDomainRow { id: 1u64, .. },
+        |scalar_quals|::ScalarDomainRow { id: 2u64, .. }
+    ];
+    let unsorted_domains: [|scalar_quals|::ScalarDomainRow; 2] = [
+        |scalar_quals|::ScalarDomainRow { id: 2u64, .. },
+        |scalar_quals|::ScalarDomainRow { id: 1u64, .. }
+    ];
+    let empty_sets: [|scalar_quals|::ScalarSetRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let selected_machines: [u64; 1] = [10u64];
+    let selected_bodies: [u64; 1] = [10u64];
+    mutable body_sorted: [u64; 1];
+    let empty_cbc: [|scalar_quals|::CoercionBodyCheck; 0] = [];
+    let empty_rbc: [|scalar_quals|::ReturnBodyCheck; 0] = [];
+    let empty_mbc: [|scalar_quals|::MachineEdgeBodyCheck; 0] = [];
+
+    let structural_domains: [|type_quals|::StructuralDomainDecl; 1] = [|type_quals|::StructuralDomainDecl { id: 100u64, semantic_domain: 100u64, carrier: 1u64, required_start: 0u64, required_len: 0u64, has_required_memberships: true,.. }];
+    let structural_local_ok: [bool8; 1] = [true];
+    let structural_local_bad: [bool8; 1] = [false];
+    mutable dki: [|type_reqs|::DomainKeyIndex; 1];
+    mutable rem: [u32; 1];
+    mutable dep_head: [u32; 1];
+    mutable dep_nodes: [|type_reqs|::DependentEdgeNode; 1];
+    mutable pending: [u32; 1];
+    mutable answers: [bool8; 1];
+    mutable cl_dom: [u64; 1];
+    mutable cl_done: [bool8; 1];
+    mutable cl_active: [u64; 1];
+    mutable cl_vis: [u64; 1];
+    mutable cl_out: [u64; 1];
+
+    // External completion machine (1 block forwarding to TERM_EXTERNAL_COMPLETION).
+    let ext_formals: [u32; 1] = [1u32];
+    mutable ext_blocks: [|external_completions|::ExtBlockRow; 1] = [|external_completions|::ExtBlockRow { block_id: 0u32, params_start: 0u64, params_len: 0u64, term_kind: |external_completions|::TERM_EXTERNAL_COMPLETION, ext_kind: 1u8, has_struct_args: false, target1: 0u32, args1_start: 0u64, args1_len: 1u64, target2: 0u32, args2_start: 0u64, args2_len: 0u64 }];
+    let ext_block_params: [u32; 0] = [];
+    let ext_edge_args: [u32; 1] = [1u32];
+    mutable ext_frames: [|external_completions|::TraceFrame; 4];
+    mutable ext_done: [|external_completions|::TraceDoneEntry; 4];
+    mutable short_ext_frames: [|external_completions|::TraceFrame; 1];
+
+    // Closed synchronization: valid single-machine publication + non-waiting callback + acyclic local provider.
+    let sync_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 1u64,
+        registrations_ok: true,
+        ..
+    };
+    let sync_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables { .. };
+    let sync_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
+    let sync_tboundaries: [|sync|::TransferBoundaryRow; 0] = [];
+    let sync_machines: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 1u64, block_start: 0u64, block_count: 1u64,.. }];
+    let sync_blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED,.. }];
+    let sync_ops: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_other(|sync|::TAG_ORDINARY), is_policy_allowed: true,.. }];
+    let sync_tops: [|sync|::TransferOperationRow; 0] = [];
+    let sync_pchecks: [|sync|::PortableTransferOpCheck; 0] = [];
+    let sync_waits: [|sync|::BuildCallSite; 0] = [];
+    let sync_plans: [|sync|::SuspensionCallPlanRow; 0] = [];
+    let sync_sites: [|sync|::SuspensionCallSiteRow; 0] = [];
+    mutable sync_covered: [bool8; 1];
+    let empty_cbsr: [|sync|::CallbackBinderSiteRow; 0] = [];
+    let empty_car: [|sync|::CallbackApplicationRow; 0] = [];
+    let empty_cibr: [|sync|::CallbackInboundBoundaryRow; 0] = [];
+    let empty_cbdr: [|sync|::CallbackBodyDeclRow; 0] = [];
+    let empty_cpcr: [|sync|::CallbackProviderCandidateRow; 0] = [];
+    mutable cb_matched: [bool8; 1];
+    let empty_ihcr: [|sync|::InterruptHelperCallRow; 0] = [];
+    let empty_irr: [|sync|::InterruptRegistrationRow; 0] = [];
+    let empty_imsr: [|sync|::InterruptMachineSelectionRow; 0] = [];
+    let empty_ihar: [|sync|::InterruptHelperAppRow; 0] = [];
+    let empty_ircr: [|sync|::InterruptRegistrationCallbackRow; 0] = [];
+    mutable int_matched: [bool8; 1];
+    let cb_reach: [u64; 1] = [5u64];
+    let cb_services: [|sync|::ServiceWaitWakeRow; 1] = [|sync|::ServiceWaitWakeRow { service_id: 5u64, is_wait_wake: false, has_wait_wake_parent: false }];
+    let lp_reqs: [|sync|::SyncRequirementNode; 1] = [|sync|::SyncRequirementNode { boundary_id: 1u64, is_local_provider: true, entry_service_start: 0u64, entry_service_count: 0u64 }];
+    let lp_edges: [|sync|::SyncServiceEdge; 0] = [];
+    mutable lp_visit: [u8; 1];
+    mutable lp_node: [u64; 1];
+    mutable lp_edge: [u64; 1];
+    let empty_bool: [bool8; 0] = [];
+    let empty_dpr: [|sync|::DeclaredPolicyRow; 0] = [];
+    mutable pol_roots: [u64; 1];
+    mutable pol_seen: [bool8; 1];
+    mutable pol_queue: [u64; 1];
+
+    let int_tag: |scalar_quals|::ScalarTypeTag = |scalar_quals|::ScalarTypeTag {
+        kind: |scalar_quals|::SCALAR_INT,
+        bits: 32u8,
+        is_signed: true
+    };
+    mutable exec_input: |admission_and_sync|::ExecutionAdmissionInput = |admission_and_sync|::ExecutionAdmissionInput {
+        qualifications: |admission_and_sync|::QualificationsInput {
+            require_opaque_representations_hidden: true,
+            exposed_opaque_representation_count: 0u64,
+            check_scalar_catalog: true,
+            check_selected_bodies: true,
+            check_bounded_field_entailment: true,
+            established_field: |scalar_fields|::BoundedFieldSpec {
+                kind: |scalar_fields|::FIELD_BOUNDED_INT,
+                carrier: int_tag,
+                min_i64: 1i64,
+                max_i64: 10i64,
+                has_bounds: true
+            },
+            required_field: |scalar_fields|::BoundedFieldSpec {
+                kind: |scalar_fields|::FIELD_BOUNDED_INT,
+                carrier: int_tag,
+                min_i64: 0i64,
+                max_i64: 20i64,
+                has_bounds: true
+            },
+            check_structural_requirements: true,
+            check_domain_closure: true,
+            closure_root_index: 0u64,
+            ..
+        },
+        external_completion: |supply_and_packages|::ExternalCompletionCheckInput {
+            has_ext_requirement: true,
+            expected_kind: 1u8,
+            has_struct_parameters: false
+        },
+        synchronization: |admission_and_sync|::ClosedSynchronizationInput {
+            check_publication_admission: true,
+            check_non_waiting_callback: true,
+            callback_contract: |sync|::PureCallbackContractInput {
+                caller_holds_tokens: false,
+                envelope_termination_ok: true,
+                proof_terminates: true,
+                ..
+            },
+            check_local_provider_acyclic: true,
+            local_provider_root_index: 0u64,
+            ..
+        }
+    };
+
+    // Positive: received execution admission passes qualifications + external completions + closed sync.
+    let ok: |refusals|::StageOutcome = |stage|::verify_execution_admission_with_scratch(
+        @exec_input,
+        @scalar_domains[..],
+        @empty_sets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @selected_machines[..],
+        @selected_bodies[..],
+        @mutable body_sorted[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @structural_domains[..],
+        @empty_u64[..],
+        @structural_local_ok[..],
+        @mutable dki[..],
+        @mutable rem[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @empty_u64[..],
+        @mutable cl_dom[..],
+        @mutable cl_done[..],
+        @mutable cl_active[..],
+        @mutable cl_vis[..],
+        @mutable cl_out[..],
+        @ext_formals[..],
+        @ext_blocks[..],
+        @ext_block_params[..],
+        @ext_edge_args[..],
+        @mutable ext_frames[..],
+        @mutable ext_done[..],
+        @sync_summary,
+        @sync_tables,
+        @sync_boundaries[..],
+        @sync_tboundaries[..],
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..],
+        @sync_tops[..],
+        @sync_pchecks[..],
+        @sync_waits[..],
+        @sync_plans[..],
+        @sync_sites[..],
+        @mutable sync_covered[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable cb_matched[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable int_matched[..],
+        @cb_reach[..],
+        @cb_reach[..],
+        @empty_u64[..],
+        @cb_services[..],
+        @lp_reqs[..],
+        @lp_edges[..],
+        @mutable lp_visit[..],
+        @mutable lp_node[..],
+        @mutable lp_edge[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable pol_roots[..],
+        @mutable pol_seen[..],
+        @mutable pol_queue[..]
+    );
+    require_true(|refusals|::outcome_is_admitted(ok));
+
+    // Negative twin 1: exposed opaque representation fails closed with QUALIFICATION.
+    exec_input.qualifications.exposed_opaque_representation_count = 1u64;
+    let opaque_exposed: |refusals|::StageOutcome = |stage|::verify_execution_admission_with_scratch(
+        @exec_input,
+        @scalar_domains[..],
+        @empty_sets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @selected_machines[..],
+        @selected_bodies[..],
+        @mutable body_sorted[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @structural_domains[..],
+        @empty_u64[..],
+        @structural_local_ok[..],
+        @mutable dki[..],
+        @mutable rem[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @empty_u64[..],
+        @mutable cl_dom[..],
+        @mutable cl_done[..],
+        @mutable cl_active[..],
+        @mutable cl_vis[..],
+        @mutable cl_out[..],
+        @ext_formals[..],
+        @ext_blocks[..],
+        @ext_block_params[..],
+        @ext_edge_args[..],
+        @mutable ext_frames[..],
+        @mutable ext_done[..],
+        @sync_summary,
+        @sync_tables,
+        @sync_boundaries[..],
+        @sync_tboundaries[..],
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..],
+        @sync_tops[..],
+        @sync_pchecks[..],
+        @sync_waits[..],
+        @sync_plans[..],
+        @sync_sites[..],
+        @mutable sync_covered[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable cb_matched[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable int_matched[..],
+        @cb_reach[..],
+        @cb_reach[..],
+        @empty_u64[..],
+        @cb_services[..],
+        @lp_reqs[..],
+        @lp_edges[..],
+        @mutable lp_visit[..],
+        @mutable lp_node[..],
+        @mutable lp_edge[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable pol_roots[..],
+        @mutable pol_seen[..],
+        @mutable pol_queue[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(opaque_exposed) == |refusals|::STAGE_REFUSAL_QUALIFICATION);
+    exec_input.qualifications.exposed_opaque_representation_count = 0u64;
+
+    // Negative twin 2: unsorted scalar domains + unsatisfied structural requirements fail closed.
+    let bad_dom: |refusals|::StageOutcome = |stage|::verify_execution_admission_with_scratch(
+        @exec_input,
+        @unsorted_domains[..],
+        @empty_sets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @selected_machines[..],
+        @selected_bodies[..],
+        @mutable body_sorted[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @structural_domains[..],
+        @empty_u64[..],
+        @structural_local_bad[..],
+        @mutable dki[..],
+        @mutable rem[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @empty_u64[..],
+        @mutable cl_dom[..],
+        @mutable cl_done[..],
+        @mutable cl_active[..],
+        @mutable cl_vis[..],
+        @mutable cl_out[..],
+        @ext_formals[..],
+        @ext_blocks[..],
+        @ext_block_params[..],
+        @ext_edge_args[..],
+        @mutable ext_frames[..],
+        @mutable ext_done[..],
+        @sync_summary,
+        @sync_tables,
+        @sync_boundaries[..],
+        @sync_tboundaries[..],
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..],
+        @sync_tops[..],
+        @sync_pchecks[..],
+        @sync_waits[..],
+        @sync_plans[..],
+        @sync_sites[..],
+        @mutable sync_covered[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable cb_matched[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable int_matched[..],
+        @cb_reach[..],
+        @cb_reach[..],
+        @empty_u64[..],
+        @cb_services[..],
+        @lp_reqs[..],
+        @lp_edges[..],
+        @mutable lp_visit[..],
+        @mutable lp_node[..],
+        @mutable lp_edge[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable pol_roots[..],
+        @mutable pol_seen[..],
+        @mutable pol_queue[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_dom) == |refusals|::STAGE_REFUSAL_QUALIFICATION);
+
+    // Negative twin 3: external-completion machine returns instead of forwarding.
+    ext_blocks[0u64].term_kind = |external_completions|::TERM_RETURN;
+    let bad_ext: |refusals|::StageOutcome = |stage|::verify_execution_admission_with_scratch(
+        @exec_input,
+        @scalar_domains[..],
+        @empty_sets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @selected_machines[..],
+        @selected_bodies[..],
+        @mutable body_sorted[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @structural_domains[..],
+        @empty_u64[..],
+        @structural_local_ok[..],
+        @mutable dki[..],
+        @mutable rem[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @empty_u64[..],
+        @mutable cl_dom[..],
+        @mutable cl_done[..],
+        @mutable cl_active[..],
+        @mutable cl_vis[..],
+        @mutable cl_out[..],
+        @ext_formals[..],
+        @ext_blocks[..],
+        @ext_block_params[..],
+        @ext_edge_args[..],
+        @mutable ext_frames[..],
+        @mutable ext_done[..],
+        @sync_summary,
+        @sync_tables,
+        @sync_boundaries[..],
+        @sync_tboundaries[..],
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..],
+        @sync_tops[..],
+        @sync_pchecks[..],
+        @sync_waits[..],
+        @sync_plans[..],
+        @sync_sites[..],
+        @mutable sync_covered[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable cb_matched[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable int_matched[..],
+        @cb_reach[..],
+        @cb_reach[..],
+        @empty_u64[..],
+        @cb_services[..],
+        @lp_reqs[..],
+        @lp_edges[..],
+        @mutable lp_visit[..],
+        @mutable lp_node[..],
+        @mutable lp_edge[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable pol_roots[..],
+        @mutable pol_seen[..],
+        @mutable pol_queue[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_ext) == |refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT);
+    ext_blocks[0u64].term_kind = |external_completions|::TERM_EXTERNAL_COMPLETION;
+
+    // Undersized scratch twin: short external-completion TraceFrame scratch fails closed with RESOURCE_LIMIT.
+    let short_ext: |refusals|::StageOutcome = |stage|::verify_execution_admission_with_scratch(
+        @exec_input,
+        @scalar_domains[..],
+        @empty_sets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @selected_machines[..],
+        @selected_bodies[..],
+        @mutable body_sorted[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @structural_domains[..],
+        @empty_u64[..],
+        @structural_local_ok[..],
+        @mutable dki[..],
+        @mutable rem[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @empty_u64[..],
+        @mutable cl_dom[..],
+        @mutable cl_done[..],
+        @mutable cl_active[..],
+        @mutable cl_vis[..],
+        @mutable cl_out[..],
+        @ext_formals[..],
+        @ext_blocks[..],
+        @ext_block_params[..],
+        @ext_edge_args[..],
+        @mutable short_ext_frames[..],
+        @mutable ext_done[..],
+        @sync_summary,
+        @sync_tables,
+        @sync_boundaries[..],
+        @sync_tboundaries[..],
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..],
+        @sync_tops[..],
+        @sync_pchecks[..],
+        @sync_waits[..],
+        @sync_plans[..],
+        @sync_sites[..],
+        @mutable sync_covered[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable cb_matched[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable int_matched[..],
+        @cb_reach[..],
+        @cb_reach[..],
+        @empty_u64[..],
+        @cb_services[..],
+        @lp_reqs[..],
+        @lp_edges[..],
+        @mutable lp_visit[..],
+        @mutable lp_node[..],
+        @mutable lp_edge[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable pol_roots[..],
+        @mutable pol_seen[..],
+        @mutable pol_queue[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(short_ext) == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin 4: non-waiting callback using a WaitWake service fails closed with LINEAR_SYNC_FLOW.
+    let wait_wake_services: [|sync|::ServiceWaitWakeRow; 1] = [|sync|::ServiceWaitWakeRow { service_id: 5u64, is_wait_wake: true, has_wait_wake_parent: false }];
+    let bad_sync: |refusals|::StageOutcome = |stage|::verify_execution_admission_with_scratch(
+        @exec_input,
+        @scalar_domains[..],
+        @empty_sets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @selected_machines[..],
+        @selected_bodies[..],
+        @mutable body_sorted[..],
+        @empty_cbc[..],
+        @empty_rbc[..],
+        @empty_mbc[..],
+        @structural_domains[..],
+        @empty_u64[..],
+        @structural_local_ok[..],
+        @mutable dki[..],
+        @mutable rem[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @empty_u64[..],
+        @mutable cl_dom[..],
+        @mutable cl_done[..],
+        @mutable cl_active[..],
+        @mutable cl_vis[..],
+        @mutable cl_out[..],
+        @ext_formals[..],
+        @ext_blocks[..],
+        @ext_block_params[..],
+        @ext_edge_args[..],
+        @mutable ext_frames[..],
+        @mutable ext_done[..],
+        @sync_summary,
+        @sync_tables,
+        @sync_boundaries[..],
+        @sync_tboundaries[..],
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..],
+        @sync_tops[..],
+        @sync_pchecks[..],
+        @sync_waits[..],
+        @sync_plans[..],
+        @sync_sites[..],
+        @mutable sync_covered[..],
+        @empty_cbsr[..],
+        @empty_car[..],
+        @empty_cibr[..],
+        @empty_cbdr[..],
+        @empty_cpcr[..],
+        @mutable cb_matched[..],
+        @empty_ihcr[..],
+        @empty_irr[..],
+        @empty_imsr[..],
+        @empty_ihar[..],
+        @empty_ircr[..],
+        @mutable int_matched[..],
+        @cb_reach[..],
+        @cb_reach[..],
+        @empty_u64[..],
+        @wait_wake_services[..],
+        @lp_reqs[..],
+        @lp_edges[..],
+        @mutable lp_visit[..],
+        @mutable lp_node[..],
+        @mutable lp_edge[..],
+        @empty_bool[..],
+        @empty_dpr[..],
+        @mutable pol_roots[..],
+        @mutable pol_seen[..],
+        @mutable pol_queue[..]
+    );
+    require_true(|refusals|::outcome_refusal_code(bad_sync) == |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW);
+}
