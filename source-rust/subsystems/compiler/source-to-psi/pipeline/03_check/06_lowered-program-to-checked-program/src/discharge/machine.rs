@@ -50,6 +50,219 @@ struct DeferredObligation {
     mode: EvidenceMode,
 }
 
+fn commit_verified_goal(
+    goals: &super::VerifiedGoalTable,
+    id: MachineId,
+    proof: super::PendingBatchProof,
+) {
+    if let Some(ledger) = goals.proofs() {
+        if proof.from_certificate {
+            ledger.record_hit();
+        }
+        // Serial discharge would hit the cache after the first closed proof.
+        if ledger.records_output()
+            && !(proof.assumptions.is_empty()
+                && proof.axioms.is_empty()
+                && goals.contains_empty(&proof.goal))
+        {
+            if let Some(seal) = proof.existing_seal {
+                ledger.record_seal(seal);
+            } else {
+                ledger.record(
+                    id,
+                    proof.obligation,
+                    &proof.goal,
+                    &proof.assumptions,
+                    &proof.axioms,
+                    &proof.proof_evidence,
+                );
+            }
+        }
+    }
+    goals.insert(
+        proof.goal,
+        proof.assumptions.into_vec(),
+        proof.axioms.into_vec(),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_machine_ranks(
+    lowered: &TerminalMachine,
+    ranking_bindings: &rankings::Bindings,
+    context: &semantic_vocabulary::PropositionContext,
+    graph: &crate::Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex,
+    verified_goals: &super::VerifiedGoalTable,
+    activity: &mut ProofSearchActivity,
+    unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
+    release_proofs: bool,
+    rank_slots: &[usize],
+    deferred_strict_ranks: &[DeferredObligation],
+    decided: &mut [Option<Checked<Discharged>>],
+    counterexamples: &mut Vec<(ObligationId, prove::OrderCounterexample)>,
+) -> Checked<()> {
+    let id = lowered.id;
+    let settle_mode = if release_proofs {
+        EvidenceMode::None
+    } else {
+        EvidenceMode::Retained
+    };
+    // Settlement depends on the committed machine verdicts. Keep preserving,
+    // equality and strict retries in one transaction, including a second
+    // settlement if strict search leaves a comparison unproved.
+    let run = |decided: &mut [Option<Checked<Discharged>>],
+               search: &mut ProofSearchActivity,
+               counterexamples: &mut Vec<_>,
+               mut pending: Option<&mut Vec<super::PendingBatchProof>>|
+     -> Checked<()> {
+        let mut certify = |obligation, point, goal, mode, counterexamples: &mut Vec<_>| {
+            let mut decision = super::goals::DecisionContext {
+                context,
+                graph,
+                tables,
+                knowledge,
+                id,
+                activity: search,
+                verified_goals: Some(verified_goals),
+            };
+            let target = super::goals::ObligationTarget {
+                obligation,
+                point,
+                goal,
+                unreached,
+            };
+            let Some(pending) = pending.as_mut() else {
+                return decide_indexed_discharged(
+                    &mut decision,
+                    target,
+                    call_witnesses,
+                    Some(counterexamples),
+                    mode,
+                );
+            };
+            match decide_indexed_discharged_batched(
+                &mut decision,
+                target,
+                call_witnesses,
+                Some(counterexamples),
+                mode,
+            )? {
+                BatchedObligationOutcome::Immediate(verdict) => Ok(verdict),
+                BatchedObligationOutcome::Deferred { pending: proof, .. } => {
+                    pending.push(*proof);
+                    Ok(Discharged::Verified)
+                }
+            }
+        };
+        let mut strict = deferred_strict_ranks.iter();
+        loop {
+            rankings::settle_comparisons(
+                lowered,
+                ranking_bindings,
+                decided,
+                |obligation, edge, goal| {
+                    certify(
+                        obligation,
+                        ProgramPoint::Edge(edge),
+                        goal,
+                        settle_mode,
+                        counterexamples,
+                    )
+                },
+            )?;
+            let mut retry = false;
+            for &DeferredObligation {
+                index,
+                obligation,
+                point,
+                ref goal,
+                mode,
+            } in strict.by_ref()
+            {
+                if matches!(decided[index], Some(Ok(_))) {
+                    continue;
+                }
+                counterexamples.retain(|(entry, _)| *entry != obligation);
+                let verdict = certify(obligation, point, goal.clone(), mode, counterexamples);
+                retry |= verdict.is_err();
+                decided[index] = Some(verdict);
+            }
+            if !retry {
+                return Ok(());
+            }
+        }
+    };
+    settle_rank_batch(
+        context,
+        id,
+        verified_goals,
+        activity,
+        rank_slots,
+        decided,
+        counterexamples,
+        run,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_rank_batch(
+    context: &semantic_vocabulary::PropositionContext,
+    id: MachineId,
+    verified_goals: &super::VerifiedGoalTable,
+    activity: &mut ProofSearchActivity,
+    rank_slots: &[usize],
+    decided: &mut [Option<Checked<Discharged>>],
+    counterexamples: &mut Vec<(ObligationId, prove::OrderCounterexample)>,
+    mut run: impl FnMut(
+        &mut [Option<Checked<Discharged>>],
+        &mut ProofSearchActivity,
+        &mut Vec<(ObligationId, prove::OrderCounterexample)>,
+        Option<&mut Vec<super::PendingBatchProof>>,
+    ) -> Checked<()>,
+) -> Checked<()> {
+    let batch = rank_slots
+        .iter()
+        .any(|&index| matches!(decided[index], Some(Err(_))));
+    if batch {
+        let saved = rank_slots
+            .iter()
+            .map(|&index| (index, decided[index].clone()))
+            .collect::<Vec<_>>();
+        let original = counterexamples.clone();
+        let mut probe = activity.take_probe();
+        let mut pending = Vec::new();
+        let result = run(decided, &mut probe, counterexamples, Some(&mut pending));
+        let accepted = result.is_ok()
+            && (pending.is_empty()
+                || super::verify_pending_batch(
+                    context,
+                    id,
+                    &pending,
+                    &mut probe.scratch.worker().batch_verify,
+                )
+                .iter()
+                .all(Result::is_ok));
+        activity.finish_probe(probe, accepted);
+        if accepted {
+            for proof in pending {
+                commit_verified_goal(verified_goals, id, proof);
+            }
+        } else {
+            for (index, verdict) in saved {
+                decided[index] = verdict;
+            }
+            *counterexamples = original;
+            run(decided, activity, counterexamples, None)?;
+        }
+    } else {
+        run(decided, activity, counterexamples, None)?;
+    }
+    Ok(())
+}
+
 fn can_defer_obligations(
     tables: &MachineTables,
     activity: &ProofSearchActivity,
@@ -1020,23 +1233,16 @@ fn check_prepared_machine(
         terminal_semantics::TargetScalarRange,
     )> = Vec::new();
     let mut rank_slots = Vec::new();
-    let mut comparison_count = 0;
-    let mut deferred_strict_ranks: Vec<(
-        usize,
-        ObligationId,
-        ProgramPoint,
-        Proposition,
-        EvidenceMode,
-    )> = Vec::new();
+    let mut deferred_strict_ranks = Vec::new();
     monitor.set_subphase("obligations", tables.knowledge.len());
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
-        if release_proofs {
-            if matches!(row.kind, ObligationKind::RankComparison { .. }) {
-                rank_slots.push(index);
-                comparison_count += 1;
-            } else if matches!(row.kind, ObligationKind::WellFoundedness { .. }) {
-                rank_slots.push(index);
-            }
+        if release_proofs
+            && matches!(
+                row.kind,
+                ObligationKind::RankComparison { .. } | ObligationKind::WellFoundedness { .. }
+            )
+        {
+            rank_slots.push(index);
         }
         if decided[index].is_some() {
             continue;
@@ -1276,13 +1482,13 @@ fn check_prepared_machine(
                 .candidate(id, obligation, &preserving_goal)
                 .is_some()
         {
-            deferred_strict_ranks.push((
+            deferred_strict_ranks.push(DeferredObligation {
                 index,
                 obligation,
-                discharge_point,
-                strict_goal.clone(),
-                evidence_mode(retention, tables, obligation, &row.kind),
-            ));
+                point: discharge_point,
+                goal: strict_goal.clone(),
+                mode: evidence_mode(retention, tables, obligation, &row.kind),
+            });
             decided[index] = Some(Err(refusal(
                 RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
                 id,
@@ -2200,6 +2406,11 @@ fn check_prepared_machine(
         for ((index, mode), (pending, batch_res)) in pending_meta.into_iter().zip(combined_iter) {
             match batch_res {
                 Ok(route) => {
+                    if mode == EvidenceMode::None {
+                        commit_verified_goal(&verified_goals, id, pending);
+                        decided[index] = Some(Ok(Discharged::Verified));
+                        continue;
+                    }
                     if pending.from_certificate
                         && let Some(proofs) = proofs_ref
                     {
@@ -2213,25 +2424,7 @@ fn check_prepared_machine(
                         used_axioms.clone(),
                     );
                     match mode {
-                        EvidenceMode::None => {
-                            if let Some(proofs) = proofs_ref {
-                                if let Some(existing_seal) = pending.existing_seal {
-                                    if proofs.records_output() {
-                                        proofs.record_seal(existing_seal);
-                                    }
-                                } else {
-                                    proofs.record(
-                                        id,
-                                        pending.obligation,
-                                        &pending.goal,
-                                        &used_assumptions,
-                                        &used_axioms,
-                                        &pending.proof_evidence,
-                                    );
-                                }
-                            }
-                            decided[index] = Some(Ok(Discharged::Verified));
-                        }
+                        EvidenceMode::None => unreachable!("committed above"),
                         EvidenceMode::OperationSafety => {
                             if let Some(existing_seal) = pending.existing_seal {
                                 if let Some(proofs) = proofs_ref
@@ -2420,165 +2613,23 @@ fn check_prepared_machine(
             ))));
         }
     }
-    let settle_mode = if release_proofs {
-        EvidenceMode::None
-    } else {
-        EvidenceMode::Retained
-    };
-    let settle = |decided: &mut [Option<Checked<Discharged>>],
-                  knowledge: &mut KnowledgeIndex,
-                  activity: &mut ProofSearchActivity,
-                  counterexamples: &mut Vec<_>|
-     -> Checked<()> {
-        // Settlement can probe equality after preserving comparisons and
-        // mutate the cycle relation. Roll back every affected slot on rejection
-        // and let ordinary settlement reproduce the precise edge diagnostic.
-        let mut batch = comparison_count > 1
-            && rank_slots
-                .iter()
-                .any(|&index| matches!(decided[index], Some(Err(_))));
-        loop {
-            let mut pending = Vec::new();
-            let start = counterexamples.len();
-            let saved = batch.then(|| {
-                rank_slots
-                    .iter()
-                    .map(|&index| (index, decided[index].clone()))
-                    .collect::<Vec<_>>()
-            });
-            let mut probe = batch.then(|| activity.take_probe());
-            let search = probe.as_mut().unwrap_or(activity);
-            let result = rankings::settle_comparisons(
-                lowered,
-                ranking_bindings,
-                decided,
-                |obligation, edge, goal| {
-                    let mut decision = super::goals::DecisionContext {
-                        context,
-                        graph,
-                        tables,
-                        knowledge,
-                        id,
-                        activity: search,
-                        verified_goals: Some(&verified_goals),
-                    };
-                    let target = super::goals::ObligationTarget {
-                        obligation,
-                        point: ProgramPoint::Edge(edge),
-                        goal,
-                        unreached,
-                    };
-                    if !batch {
-                        return decide_indexed_discharged(
-                            &mut decision,
-                            target,
-                            call_witnesses,
-                            Some(counterexamples),
-                            settle_mode,
-                        );
-                    }
-                    match decide_indexed_discharged_batched(
-                        &mut decision,
-                        target,
-                        call_witnesses,
-                        Some(counterexamples),
-                        settle_mode,
-                    )? {
-                        BatchedObligationOutcome::Immediate(verdict) => Ok(verdict),
-                        BatchedObligationOutcome::Deferred { pending: proof, .. } => {
-                            pending.push(*proof);
-                            Ok(Discharged::Verified)
-                        }
-                    }
-                },
-            );
-            let Some(mut probe) = probe else {
-                return result;
-            };
-            let accepted = pending.is_empty()
-                || super::verify_pending_batch(
-                    context,
-                    id,
-                    &pending,
-                    &mut probe.scratch.worker().batch_verify,
-                )
-                .iter()
-                .all(Result::is_ok);
-            activity.finish_probe(probe, accepted);
-            if accepted {
-                for proof in pending {
-                    if let Some(ledger) = verified_goals.proofs() {
-                        if proof.from_certificate {
-                            ledger.record_hit();
-                        }
-                        if let Some(seal) = proof.existing_seal {
-                            if ledger.records_output() {
-                                ledger.record_seal(seal);
-                            }
-                        } else {
-                            ledger.record(
-                                id,
-                                proof.obligation,
-                                &proof.goal,
-                                &proof.assumptions,
-                                &proof.axioms,
-                                &proof.proof_evidence,
-                            );
-                        }
-                    }
-                    verified_goals.insert(
-                        proof.goal,
-                        proof.assumptions.into_vec(),
-                        proof.axioms.into_vec(),
-                    );
-                }
-                return result;
-            }
-            for (index, original) in saved.expect("only batched settlement can have pending proofs")
-            {
-                decided[index] = original;
-            }
-            counterexamples.truncate(start);
-            batch = false;
-        }
-    };
-    settle(&mut decided, &mut knowledge, activity, &mut counterexamples)?;
-    if !deferred_strict_ranks.is_empty() {
-        let mut retried_any_unproved = false;
-        for (index, obligation, point, strict_goal, seal_mode) in deferred_strict_ranks {
-            if matches!(decided[index], Some(Ok(_))) {
-                continue;
-            }
-            counterexamples.retain(|(entry, _)| *entry != obligation);
-            let verdict = decide_indexed_discharged(
-                &mut super::goals::DecisionContext {
-                    context,
-                    graph,
-                    tables,
-                    knowledge: &mut knowledge,
-                    id,
-                    activity,
-                    verified_goals: Some(&verified_goals),
-                },
-                super::goals::ObligationTarget {
-                    obligation,
-                    point,
-                    goal: strict_goal,
-                    unreached,
-                },
-                call_witnesses,
-                Some(&mut counterexamples),
-                seal_mode,
-            );
-            if verdict.is_err() {
-                retried_any_unproved = true;
-            }
-            decided[index] = Some(verdict);
-        }
-        if retried_any_unproved {
-            settle(&mut decided, &mut knowledge, activity, &mut counterexamples)?;
-        }
-    }
+    settle_machine_ranks(
+        lowered,
+        ranking_bindings,
+        context,
+        graph,
+        tables,
+        &mut knowledge,
+        &verified_goals,
+        activity,
+        unreached,
+        call_witnesses,
+        release_proofs,
+        &rank_slots,
+        &deferred_strict_ranks,
+        &mut decided,
+        &mut counterexamples,
+    )?;
     monitor.set_subphase("storage_checks", tables.knowledge.len());
     let mut had_proof_gated_bool_goals = false;
     if !(pass_one_storage_clean && release_proofs) {
@@ -4945,5 +4996,360 @@ machine entry(value: u64) -> u64 requires value < 100u64 {
             ),
             valid
         );
+    }
+}
+
+#[cfg(test)]
+mod kernel_batch_tests {
+    use super::*;
+    use crate::discharge::{
+        VerifiedGoalTable,
+        ledger::{Batch, ProofSession},
+    };
+    use artifacts::compile_timings::counters::compile_work_counters;
+    use semantic_vocabulary::PropositionContext;
+
+    fn isolated(name: &str) -> bool {
+        const CHILD: &str = "OMEGA_MACHINE_BATCH_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg(name)
+                .env(CHILD, "1")
+                .status()
+                .unwrap()
+                .success()
+        );
+        false
+    }
+
+    #[test]
+    fn closed_goals_record_identical_pass_two_seals() {
+        if !isolated("closed_goals_record_identical_pass_two_seals") {
+            return;
+        }
+        let input = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(value: u64) -> u64 { value }",
+        );
+        let machine = &input.module.machines[0];
+        let id = machine.id;
+        let tables = input.tables.machines.get(id).unwrap();
+        let graph = crate::control_flow::graph::Graph::new(id, machine, tables).unwrap();
+        let context = PropositionContext::default();
+        let run = |batching: bool| {
+            let mut activity = ProofSearchActivity::default();
+            let session = ProofSession::new([1; 32], None);
+            let batch =
+                Batch::prepare_pass_one(&session, &input.module, &input.tables, &activity).unwrap();
+            assert!(batch.machines[0].records_output());
+            let goals = VerifiedGoalTable::new(Some(batch.machines[0].clone()), false, None);
+            let mut knowledge = KnowledgeIndex::new(&graph, tables).unwrap();
+            let mut pending = Vec::new();
+            let before = compile_work_counters().kernel_verifications;
+            let targets = [
+                Proposition::Truth,
+                Proposition::Equal(ScalarTerm::Boolean(true), ScalarTerm::Boolean(true)),
+            ];
+            // The serial cache omits the repeated closed goal from output.
+            for (index, goal) in targets
+                .iter()
+                .cloned()
+                .chain([Proposition::Truth])
+                .enumerate()
+            {
+                let mut decision = super::super::goals::DecisionContext {
+                    context: &context,
+                    graph: &graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity: &mut activity,
+                    verified_goals: Some(&goals),
+                };
+                let target = super::super::goals::ObligationTarget {
+                    obligation: ObligationId::new(index as u64 + 1).unwrap(),
+                    point: ProgramPoint::BlockEntry(machine.blocks[0].id),
+                    goal,
+                    unreached: &[],
+                };
+                if batching {
+                    let BatchedObligationOutcome::Deferred { pending: proof, .. } =
+                        decide_indexed_discharged_batched(
+                            &mut decision,
+                            target,
+                            &[],
+                            None,
+                            EvidenceMode::None,
+                        )
+                        .unwrap()
+                    else {
+                        panic!("closed proof verified eagerly")
+                    };
+                    assert!(proof.assumptions.is_empty() && proof.axioms.is_empty());
+                    pending.push(*proof);
+                } else {
+                    decide_indexed_discharged(&mut decision, target, &[], None, EvidenceMode::None)
+                        .unwrap();
+                }
+            }
+            if batching {
+                assert!(
+                    super::super::verify_pending_batch(
+                        &context,
+                        id,
+                        &pending,
+                        &mut Default::default()
+                    )
+                    .iter()
+                    .all(Result::is_ok)
+                );
+                for proof in pending {
+                    commit_verified_goal(&goals, id, proof);
+                }
+                assert_eq!(compile_work_counters().kernel_verifications - before, 1);
+            }
+            batch.finish();
+            let pass_two = Batch::prepare_pass_two(&session, &input.module, &activity).unwrap();
+            let before = compile_work_counters().kernel_verifications;
+            for (index, goal) in targets.iter().enumerate() {
+                let obligation = ObligationId::new(index as u64 + 1).unwrap();
+                let proofs = &pass_two.machines[0];
+                let seal = proofs.candidate(id, obligation, goal).unwrap();
+                assert!(matches!(
+                    proofs.try_reuse_pass_one_empty_candidate(
+                        id,
+                        obligation,
+                        goal,
+                        seal,
+                        EvidenceMode::None
+                    ),
+                    Some(Discharged::Verified)
+                ));
+            }
+            assert_eq!(compile_work_counters().kernel_verifications, before);
+            drop(pass_two);
+            let seals = session
+                .take_output()
+                .unwrap()
+                .decode_machine_seals(0)
+                .unwrap();
+            assert_eq!(seals.len(), 2);
+            seals
+        };
+        assert_eq!(run(false), run(true));
+    }
+
+    #[test]
+    fn multi_edge_rank_settlement_and_strict_retries_share_one_check() {
+        if !isolated("multi_edge_rank_settlement_and_strict_retries_share_one_check") {
+            return;
+        }
+        let mut input = crate::test_pipeline::lower_entry_with_core(
+            r#"
+machine entry(value: u64) -> u64 terminates by value {
+    transition value == 0u64 {
+        true -> entry(value),
+        false -> entry(value)
+    }
+}
+"#,
+        );
+        // Lowering recognizes unchanged transfers as preserving. Claim strict
+        // descent on the same edges to exercise the checker's equality diagnosis.
+        let Some(terminal_psi::TerminalRankedScc::Natural(cycles)) =
+            &mut input.module.machines[0].ranked_scc
+        else {
+            panic!("expected natural rank")
+        };
+        for cycle in cycles {
+            for edge in &mut cycle.edges {
+                edge.comparison = terminal_psi::TerminalNaturalRankComparison::Strict;
+            }
+        }
+        let id = input.module.machines[0].id;
+        let formed = formation::FormedModule::new(
+            &input.module,
+            &input.nominal_calls,
+            &input.static_schemas,
+        );
+        let inhabitation = crate::discharge::prepare_inhabitation(&input.module, id).unwrap();
+        let tables = input.tables.machines.get_mut(id).unwrap();
+        with_prepared_machine(
+            formed,
+            None,
+            None,
+            None,
+            false,
+            id,
+            tables,
+            &inhabitation,
+            minted::ClaimRows::Alone,
+            |prepared, tables| {
+                let mut initial = vec![None; tables.obligations.len()];
+                let mut slots = Vec::new();
+                let mut strict = Vec::new();
+                for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
+                    if let ObligationKind::WellFoundedness { component } = row.kind {
+                        slots.push(index);
+                        let relation = rankings::well_founded(
+                            prepared.lowered,
+                            prepared.ranking_bindings,
+                            obligation,
+                            component,
+                        )?;
+                        initial[index] = Some(Ok(Discharged::FiniteIntegerRanking(
+                            std::sync::Arc::new(relation),
+                        )));
+                    } else if let ObligationKind::RankComparison { component, edge } = row.kind {
+                        slots.push(index);
+                        let goal = rankings::goal(
+                            prepared.lowered,
+                            prepared.ranking_bindings,
+                            obligation,
+                            component,
+                            edge,
+                            rankings::Comparison::Claimed,
+                        )?;
+                        strict.push(DeferredObligation {
+                            index,
+                            obligation,
+                            point: ProgramPoint::Edge(edge),
+                            goal,
+                            mode: EvidenceMode::None,
+                        });
+                        initial[index] = Some(Err(refusal(
+                            RefusalReason::Unproved(
+                                terminal_check_tables::UnprovedCause::NoDerivation,
+                            ),
+                            id,
+                            Construct::Obligation(obligation),
+                            "deferred strict rank",
+                        )));
+                    }
+                }
+                assert!(strict.len() >= 2);
+                let run = |rank_slots: &[usize]| {
+                    let mut decided = initial.clone();
+                    let mut knowledge = KnowledgeIndex::new(prepared.graph, tables).unwrap();
+                    let before = compile_work_counters().kernel_verifications;
+                    settle_machine_ranks(
+                        prepared.lowered,
+                        prepared.ranking_bindings,
+                        prepared.context,
+                        prepared.graph,
+                        tables,
+                        &mut knowledge,
+                        &VerifiedGoalTable::default(),
+                        &mut ProofSearchActivity::default(),
+                        &[],
+                        &[],
+                        true,
+                        rank_slots,
+                        &strict,
+                        &mut decided,
+                        &mut Vec::new(),
+                    )
+                    .unwrap();
+                    let count = compile_work_counters().kernel_verifications - before;
+                    let errors = strict
+                        .iter()
+                        .map(|item| {
+                            let error = decided[item.index].as_ref().unwrap().as_ref().unwrap_err();
+                            assert!(error.detail.contains("provably equal"), "{error:?}");
+                            (error.site, error.reason, error.detail.clone())
+                        })
+                        .collect::<Vec<_>>();
+                    (count, errors)
+                };
+                let (_, serial) = run(&[]);
+                let (count, batched) = run(&slots);
+                assert_eq!(serial, batched);
+                assert_eq!(count, 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rank_batch_checks_edges_together_and_restores_rejected_slots() {
+        if !isolated("rank_batch_checks_edges_together_and_restores_rejected_slots") {
+            return;
+        }
+        use proof_admission::{
+            PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker,
+        };
+        let id = MachineId::new(1).unwrap();
+        let obligation = ObligationId::new(2).unwrap();
+        let refusal = refusal(
+            RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+            id,
+            Construct::Obligation(obligation),
+            "strict comparison refused",
+        );
+        for reject in [false, true] {
+            let mut decided = [Some(Err(refusal.clone())), Some(Err(refusal.clone()))];
+            let before = compile_work_counters().kernel_verifications;
+            let result = settle_rank_batch(
+                &PropositionContext::default(),
+                id,
+                &VerifiedGoalTable::default(),
+                &mut ProofSearchActivity::default(),
+                &[0, 1],
+                &mut decided,
+                &mut Vec::new(),
+                |slots, _, _, pending| {
+                    let Some(pending) = pending else {
+                        assert!(slots.iter().all(
+                            |slot| matches!(slot,Some(Err(error)) if error.detail == refusal.detail)
+                        ));
+                        return Err(refusal.clone());
+                    };
+                    for (index, slot) in slots.iter_mut().enumerate() {
+                        let raw = index as u64 + 1;
+                        let goal = if reject && index == 1 {
+                            Proposition::Falsehood
+                        } else {
+                            Proposition::Truth
+                        };
+                        pending.push(
+                            super::super::verification::prepare_pending_certificate_proof(
+                                ObligationId::new(raw).unwrap(),
+                                ProgramPoint::Edge(EdgeId::new(raw).unwrap()),
+                                goal.clone(),
+                                vec![],
+                                vec![],
+                                vec![],
+                                vec![],
+                                ProofEvidenceEnvelope {
+                                    identity: semantic_vocabulary::EvidenceIdentity::new(raw)
+                                        .unwrap(),
+                                    proof_system_marker: ProofSystemMarker::CURRENT,
+                                    proof: ProofNode {
+                                        conclusion: goal,
+                                        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                                    },
+                                },
+                                None,
+                                false,
+                                false,
+                            ),
+                        );
+                        *slot = Some(Ok(Discharged::Verified));
+                    }
+                    Ok(())
+                },
+            );
+            if reject {
+                let error = result.unwrap_err();
+                assert_eq!(error.site, refusal.site);
+                assert_eq!(error.detail, refusal.detail);
+            } else {
+                result.unwrap();
+                assert_eq!(compile_work_counters().kernel_verifications - before, 1);
+            }
+        }
     }
 }

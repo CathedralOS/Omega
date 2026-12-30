@@ -1,7 +1,10 @@
 // Owns the symbolic `Scope`, logical observation table, and open-addressed
 // `ProvedGoals` cache used while forming declaration clauses.
 
+use crate::discharge::Hypotheses;
+use proof_admission::ProofEvidenceEnvelope;
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, MachineId,
@@ -226,18 +229,63 @@ impl ProvedGoals {
     }
 }
 
+#[derive(Clone)]
+struct FormationProof {
+    context: PropositionContext,
+    goal: Proposition,
+    hypotheses: Hypotheses,
+    evidence: ProofEvidenceEnvelope,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Facts {
     pub(super) values: Vec<Value>,
     pub(super) value_types: Vec<ScalarType>,
     pub(super) premises: Vec<Proposition>,
     pub(super) equations: Vec<Proposition>,
-    /// Goals already proved and kernel-verified under an active prefix of this
+    // Only active inside clauses_complete. No speculative facts escape that call.
+    pending: Option<VecDeque<FormationProof>>,
+    /// Goals proved (provisionally during a batch) under an active prefix of this
     /// scope's append-only values, premises, and equations. Each entry records
     /// `premises.len()` when proved so `pop_implication_premise` discards any
     /// goal that could have depended on popped temporary premises.
     pub(super) proved_goals: ProvedGoals,
     pub(super) proved_log: Vec<(usize, Proposition)>,
+}
+
+// Clause substitution only appends facts. Keep queued proofs and the goal
+// cache on the same prefix when an unformed clause needs another attempt.
+struct ClauseCheckpoint {
+    values: usize,
+    premises: usize,
+    equations: usize,
+    proved: usize,
+    pending: usize,
+}
+
+impl Facts {
+    fn checkpoint(&self) -> ClauseCheckpoint {
+        ClauseCheckpoint {
+            values: self.values.len(),
+            premises: self.premises.len(),
+            equations: self.equations.len(),
+            proved: self.proved_log.len(),
+            pending: self.pending.as_ref().map_or(0, VecDeque::len),
+        }
+    }
+
+    fn restore(&mut self, checkpoint: ClauseCheckpoint) {
+        self.values.truncate(checkpoint.values);
+        self.value_types.truncate(checkpoint.values);
+        self.premises.truncate(checkpoint.premises);
+        self.equations.truncate(checkpoint.equations);
+        for (_, goal) in self.proved_log.drain(checkpoint.proved..).rev() {
+            self.proved_goals.remove(&goal);
+        }
+        if let Some(pending) = &mut self.pending {
+            pending.truncate(checkpoint.pending);
+        }
+    }
 }
 
 impl<'a> From<&'a Facts> for crate::known::ProofValues<'a> {
@@ -441,6 +489,82 @@ impl Scope<'_, '_> {
         Ok(subject)
     }
 
+    fn verify_formation(&self, mut pending: VecDeque<FormationProof>) -> bool {
+        while let Some(mut first) = pending.pop_front() {
+            let context = std::mem::take(&mut first.context);
+            let identity = first.evidence.identity;
+            let proof_system_marker = first.evidence.proof_system_marker;
+            let group = pending.iter().take_while(|item| item.context == context);
+            let rest = group.clone().count();
+            let ambient = first.hypotheses.assumptions.len()
+                + group
+                    .map(|item| item.hypotheses.assumptions.len())
+                    .sum::<usize>();
+            let probe = ObligationId::new(1).expect("nonzero");
+            if rest == 0 {
+                let item = first;
+                if crate::verify_proof_evidence(
+                    &context,
+                    self.diagnostic,
+                    probe,
+                    &item.goal,
+                    &item.hypotheses.assumptions,
+                    &item.hypotheses.axioms,
+                    &item.evidence,
+                )
+                .is_err()
+                {
+                    return false;
+                }
+                continue;
+            }
+            let mut union = Hypotheses {
+                assumptions: Vec::with_capacity(ambient),
+                axioms: Vec::new(),
+                assumption_rows: Vec::new(),
+                axiom_rows: Vec::new(),
+            };
+            let mut goals = Vec::with_capacity(rest + 1);
+            let mut children = Vec::with_capacity(rest + 1);
+            for mut item in std::iter::once(first).chain(pending.drain(..rest)) {
+                if item.evidence.proof_system_marker != proof_system_marker
+                    || !union.append_formation_proof(
+                        item.hypotheses,
+                        &mut item.evidence.proof,
+                        ambient,
+                    )
+                {
+                    return false;
+                }
+                goals.push(item.goal);
+                children.push(std::sync::Arc::new(item.evidence.proof));
+            }
+            let goal = Proposition::Conjunction(goals);
+            let evidence = ProofEvidenceEnvelope {
+                identity,
+                proof_system_marker,
+                proof: terminal_psi::ProofNode {
+                    conclusion: goal.clone(),
+                    rule: terminal_psi::ProofRule::ConjunctionIntroduction(children),
+                },
+            };
+            if crate::verify_proof_evidence(
+                &context,
+                self.diagnostic,
+                probe,
+                &goal,
+                &union.assumptions,
+                &union.axioms,
+                &evidence,
+            )
+            .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(super) fn prove(&mut self, goal: &Proposition) -> Result<(), BindingError> {
         self.prove_requirement(
             goal,
@@ -494,16 +618,30 @@ impl Scope<'_, '_> {
             true,
         )
         .map_err(unproved)?;
-        crate::verify_proof_evidence(
-            &context,
-            self.diagnostic,
-            probe,
-            goal,
-            &self.facts.premises,
-            &self.facts.equations,
-            &proof_evidence,
-        )
-        .map_err(unproved)?;
+        if let Some(pending) = &mut self.facts.pending {
+            let mut evidence = proof_evidence;
+            pending.push_back(FormationProof {
+                context,
+                goal: goal.clone(),
+                hypotheses: Hypotheses::formation(
+                    &self.facts.premises,
+                    &self.facts.equations,
+                    &mut evidence,
+                ),
+                evidence,
+            });
+        } else {
+            crate::verify_proof_evidence(
+                &context,
+                self.diagnostic,
+                probe,
+                goal,
+                &self.facts.premises,
+                &self.facts.equations,
+                &proof_evidence,
+            )
+            .map_err(unproved)?;
+        }
         if self.facts.proved_goals.insert(goal.clone()) {
             self.facts
                 .proved_log
@@ -610,17 +748,36 @@ impl Scope<'_, '_> {
         for clause in clauses {
             crate::proofs::conjuncts::append(clause, &mut pending);
         }
+        if pending.is_empty() {
+            return Ok(true);
+        }
+        let initial = self.facts.checkpoint();
+        let exhausted = self.activity.exhausted_steps();
+        self.facts.pending = Some(VecDeque::new());
+        let result = self.form_clauses(pending.clone(), owner);
+        let proofs = self.facts.pending.take().expect("formation batch");
+        if self.verify_formation(proofs) {
+            return result;
+        }
+        // Re-run with the original prefixes and individual checks so an invalid
+        // proof gets exactly the ordinary retry order and clause diagnostic.
+        self.facts.restore(initial);
+        self.activity.set_exhausted_steps(exhausted);
+        self.form_clauses(pending, owner)
+    }
+
+    fn form_clauses(&mut self, mut pending: Vec<&Proposition>, owner: &str) -> Checked<bool> {
         let mut complete = true;
         while !pending.is_empty() {
             let mut rest = Vec::new();
             let mut failure = None;
             let previous = pending.len();
             for clause in pending {
-                let checkpoint = self.facts.clone();
+                let checkpoint = self.facts.checkpoint();
                 match substitute_clause(clause, self) {
                     Ok(formed) => self.facts.premises.push(formed),
                     Err(error) => {
-                        self.facts = checkpoint;
+                        self.facts.restore(checkpoint);
                         // Other total clauses this scalar binding does not
                         // serve supply no premise here. Arithmetic and byte
                         // observations must bind completely in this phase;
@@ -690,6 +847,63 @@ mod proved_goals_tests {
             ),
             ScalarTerm::Boolean(true),
         )
+    }
+
+    #[test]
+    fn formation_batches_quotient_requirements_and_refuses_zero() {
+        use artifacts::compile_timings::counters::compile_work_counters;
+        use semantic_vocabulary::{IntegerMathTerm, IntegerValue};
+        const CHILD: &str = "OMEGA_FORMATION_BATCH_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            assert!(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("formation_batches_quotient_requirements_and_refuses_zero")
+                    .env(CHILD, "1")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            return;
+        }
+        let id = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(id);
+        let types = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        let number = |value| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+        let clause = |divisor| {
+            Proposition::IntegerMathLessOrEqual(
+                number(0),
+                IntegerMathTerm::Quotient(Box::new(number(12)), Box::new(number(divisor))),
+            )
+        };
+        for divisor in [3, 0] {
+            let mut activity = crate::ProofSearchActivity::default();
+            let mut scope = Scope::for_signature(
+                &module,
+                &types,
+                id,
+                &[],
+                &[],
+                &terminal_psi::TerminalMachineResult::Unit,
+                &mut activity,
+            );
+            let before = compile_work_counters().kernel_verifications;
+            let result = scope.clauses(&[clause(2), clause(divisor)], "requires");
+            if divisor == 0 {
+                let error = result.unwrap_err();
+                assert!(
+                    error
+                        .detail
+                        .contains("contract arithmetic is not proved total"),
+                    "{error:?}"
+                );
+            } else {
+                result.unwrap();
+                assert_eq!(scope.facts.proved_log.len(), 2);
+                assert_eq!(compile_work_counters().kernel_verifications - before, 1);
+            }
+        }
     }
 
     #[test]
