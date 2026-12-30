@@ -1389,3 +1389,421 @@ public machine test_dependent_arrow_mathematics_and_quotient_resolution_twins()
         )
     }
 }
+
+public machine test_full_core_relation_module_types_cleanly()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public trait Reflexive<C, R: C -> C -> |proof|::Type> { machine reflexive(value: C) ensures R(value, value); } public trait Symmetric<C, R: C -> C -> |proof|::Type> { machine symmetric(left: C, right: C) requires R(left, right) ensures R(right, left); } public trait Transitive<C, R: C -> C -> |proof|::Type> { machine transitive(left: C, middle: C, right: C) requires R(left, middle), R(middle, right) ensures R(left, right); } public trait Antisymmetric<C, R: C -> C -> |proof|::Type> { machine antisymmetric(left: C, right: C) requires R(left, right), R(right, left) ensures |proof|::Identity::<C>(left, right); } public let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); public trait MereRelation<C, R: C -> C -> |proof|::Type> { machine proofs_agree(a: C, b: C) ensures IsMere(R(a, b)); } public trait Equivalence<C, R: C -> C -> |proof|::Type>: Reflexive<C, R> + Symmetric<C, R> + Transitive<C, R> {} public trait MereEquivalence<C, R: C -> C -> |proof|::Type>: Equivalence<C, R> + MereRelation<C, R> {} public trait Preorder<C, R: C -> C -> |proof|::Type>: Reflexive<C, R> + Transitive<C, R> {} public trait PartialOrder<C, R: C -> C -> |proof|::Type>: Preorder<C, R> + Antisymmetric<C, R> {}",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_identity_ensures_fails_closed_on_non_type_param_and_mismatched_concrete_arg()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait BadConstId<const N: u64> { machine bad(left: u64, right: u64) ensures |proof|::Identity::<N>(left, right); }",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait BadPropId<C, R: C -> C -> |proof|::Type> { machine bad(left: C, right: C) ensures |proof|::Identity::<R>(left, right); }",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine bad_ensures(left: u64, right: bool8) ensures |proof|::Identity::<u64>(left, right) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_00()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<C, R: C -> C -> |proof|::Type> { machine swap(left: C, right: C) requires R(left, right) ensures R(right, left); }",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_01()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<C, R: C -> C -> |proof|::Type> { machine swap(left: C, right: C) requires R(left); }",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_02()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<C, R: C -> C -> |proof|::Type> { machine swap(left: C, right: C) requires R(left, right, left); }",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_03()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<C, R: C -> C -> |proof|::Type> { machine swap(left: C, right: C) -> bool8 { R(left, right) } }",
+        |typed_side|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_04()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<T> { machine keep(value: u64) requires T(value); }",
+        |typed_side|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_05()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<const N: u64> { machine keep(value: u64) requires N(value); }",
+        |typed_side|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}
+
+public machine test_proposition_parameters_form_only_in_contracts_06()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; trait Related<C, R: C -> C -> |proof|::Type> { machine swap(left: C, right: C) requires R(); }",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_00()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(eq(a, b)) {}",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_01()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(|proof|::Identity::<u64>(a, b)) {}",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_02()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(IsMere(eq(a, b))) {}",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_03()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); trait Related<C, R: C -> C -> |proof|::Type> { machine agree(left: C, right: C) ensures IsMere(R(left, right)); }",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_04()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(42u64) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_05()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(a == b) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_06()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere() {}",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_07()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(eq(a, b), eq(a, b)) {}",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_08()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: bool8) ensures IsMere(eq(a, b)) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_09()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: u64) ensures IsMere(eq(a)) {}",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_10()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); machine check(a: u64, b: bool8) ensures IsMere(IsMere(eq(a, b))) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_11()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let small(a: u64): |proof|::Strict<0> = a < 4; machine check(a: u64) ensures IsMere(small(a)) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_mere_predicates_check_their_proposition_12()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); trait Related<C, R: C -> C -> |proof|::Type> { machine agree(left: C, right: C) ensures IsMere(R(left)); }",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_dependent_arrow_predicates_fix_every_static_argument_00()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let Bounded(limit: u64): |proof|::Type<0> = (index: u64) -> |proof|::Identity::<u64>(limit, index); machine check(a: u64) requires Bounded(a) {}",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_dependent_arrow_predicates_fix_every_static_argument_01()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let Bounded(limit: u64): |proof|::Type<0> = (index: u64) -> |proof|::Identity::<u64>(limit, index); machine check(a: bool8) requires Bounded(a) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_dependent_arrow_predicates_fix_every_static_argument_02()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let Bounded(limit: u64): |proof|::Type<0> = (index: u64) -> |proof|::Identity::<u64>(limit, index); machine check(a: u64) requires Bounded(a, a) {}",
+        |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+    );
+}
+
+public machine test_dependent_arrow_predicates_fix_every_static_argument_03()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let Loose<v: |proof|::Level>(limit: u64): |proof|::Type<v> = (index: u64) -> |proof|::Identity::<u64>(limit, index); machine check(a: u64) requires Loose(a) {}",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+public machine test_dependent_arrow_predicates_fix_every_static_argument_04()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let Sized<const K: u64>(P: |proof|::Type<0>): |proof|::Type<0> = (p: P) -> |proof|::Identity::<P>(p, p); machine check(a: u64) requires Sized(eq(a, a)) {}",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+public machine test_dependent_arrow_predicates_fix_every_static_argument_05()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); let eq(a: u64, b: u64): |proof|::Type<0> = |proof|::Identity::<u64>(a, b); let Typed<T>(P: |proof|::Type<0>): |proof|::Type<0> = (p: P) -> |proof|::Identity::<P>(p, p); machine check(a: u64) requires Typed(eq(a, a)) {}",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+public machine test_dependent_arrow_definitions_need_a_proof_sort_00()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let Order(limit: u64): |proof|::Strict<0> = (index: u64) -> limit < index;",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_dependent_arrow_definitions_need_a_proof_sort_01()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let Order(limit: u64): u64 = (index: u64) -> |proof|::Identity::<u64>(limit, index);",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+public machine test_dependent_arrow_definitions_need_a_proof_sort_02()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let Order(limit: u64): |proof|::Type<1> = (index: u64) -> |proof|::Identity::<u64>(limit, index);",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+public machine test_dependent_arrow_definitions_need_a_proof_sort_03()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; let Order<const K: u64>(limit: u64): |proof|::Type<K> = (index: u64) -> |proof|::Identity::<u64>(limit, index);",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+machine proposition_case(
+    entry_source: @[u8],
+    refusal_kind: u8
+)
+    crashes? Trap
+{
+    mutable pool: [u8; 4096];
+    let entry_end: u64 = |source_text|::append_bytes(@mutable pool[..], 0, entry_source);
+    let path_end: u64 = |source_text|::append_bytes(@mutable pool[..], entry_end, "language/core/proof/foundation.omg");
+    let body_end: u64 = |source_text|::append_bytes(
+        @mutable pool[..],
+        path_end,
+        "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n"
+    );
+    |test_helpers|::require_true(entry_end == entry_source.length && path_end > entry_end && body_end > path_end && body_end <= pool.length);
+    mutable files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, entry_end),
+        |test_helpers|::source_file_span(1, path_end, body_end - path_end)
+    ];
+    files[1].path = |custody|::TextSpan { start: entry_end, len: path_end - entry_end };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |typed_side|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    |test_helpers|::parse_selected_entry(@files[..], @pool[..body_end], 1, @mutable pages, @mutable pages_entry);
+    |test_helpers|::expect_resolve_imported_entry(
+        entry_source,
+        files[0],
+        @pages_entry.roots,
+        @pool[..body_end],
+        @pages,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    let outcome: |type_batch|::ModuleResult = type_entry_with_pages(
+        entry_source,
+        @pages_entry,
+        @first,
+        @pool[..body_end],
+        @pages,
+        @bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    match outcome {
+        |type_batch|::ModuleResult::Complete -> |test_helpers|::require_true(refusal_kind == |typed_side|::TYPE_REFUSAL_NONE),
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> |test_helpers|::require_true(source_id == 0 && refusal.kind == refusal_kind),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |type_batch|::release_batch(move output);
+    |typed_side|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    |packed|::block_release(move pages);
+
+    machine type_entry_with_pages(
+        entry_source: @[u8],
+        pages_entry: @|syntax|::ParsedText,
+        first_page: @|resolve_batch|::ResolvedPage,
+        all_bytes: @[u8],
+        pages: @|packed|::Block,
+        dependency_pages: @[|resolve_batch|::ResolvedPage],
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_side|::TypedSyntaxSideTable,
+        output: @mutable |type_batch|::TypedBatch
+    ) -> |type_batch|::ModuleResult {
+        |type_batch|::type_with_entry(
+            entry_source,
+            @pages_entry.roots,
+            first_page,
+            all_bytes,
+            |packed|::tail(|packed|::view(pages)),
+            dependency_pages,
+            symbols,
+            typed,
+            output
+        )
+    }
+}

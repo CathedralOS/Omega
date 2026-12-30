@@ -4,6 +4,7 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // The batch driver enters here. The worklist schedules statements and finishes expressions.
 
 use declarations/contract_facts.omg as contracts;
+use declarations/proof_applications.omg as proofs;
 use expressions/walk/expression_queries.omg as queries;
 use expressions/walk/member_resolution.omg as members;
 use types/values/record_fields.omg as records;
@@ -722,7 +723,13 @@ public machine type_machine_body_reusing(
                     |machines|::Precondition::Requires { facts } ->
                         |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, stack, local_ctx, typed),
                     |machines|::Precondition::Ensures { facts } ->
-                        match |resolved_syntax_side_table|::scalar_guarantee(resolved, facts) {
+                        match |resolved_syntax_side_table|::scalar_guarantee(resolved, facts) || |proofs|::all_proof_facts(
+                                tables,
+                                resolved,
+                                clauses,
+                                facts,
+                                typed
+                            ) {
                             true -> |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, stack, local_ctx, typed),
                             false -> {}
                         },

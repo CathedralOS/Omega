@@ -143,6 +143,7 @@ use declarations/policy_operators.omg;
 use declarations/policy_casts.omg;
 use expressions/projection_embeddings.omg as embeddings;
 use declarations/mathematical_predicates.omg as predicates;
+use declarations/proof_applications.omg as proofs;
 use {domain_constraints_and_aliases}/domain_aliases.omg;
 use {domain_constraints_and_aliases}/domain_constraints_and_qualifications.omg as domain_constraints;
 use {stage03_items_and_atomics}/atomic_calls.omg as atomics;
@@ -13066,6 +13067,233 @@ public machine test_data_variant_constructor_carrier_and_static_selection_member
     let bad_trait_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(8u64), @mutable typed);
     require_ok(bad_trait_member == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
 
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_dependent_arrow_sorts_and_proposition_parameter_twins()
+    satisfies QuotientCarrierLiftTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let core_level: u32 = add_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_MATHEMATICAL_DEFINITION,
+        "core::Level",
+        true,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let core_type: u32 = add_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_MATHEMATICAL_DEFINITION,
+        "core::Type",
+        true,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let _core_strict: u32 = add_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_MATHEMATICAL_DEFINITION,
+        "core::Strict",
+        true,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let _core_squash: u32 = add_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_MATHEMATICAL_DEFINITION,
+        "core::Squash",
+        true,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let _core_identity: u32 = add_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_MATHEMATICAL_DEFINITION,
+        "core::Identity",
+        true,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let _core_box: u32 = add_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_MATHEMATICAL_DEFINITION,
+        "core::Box",
+        true,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    resolved.first_fixed_core = core_level;
+
+    let is_mere_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MATHEMATICAL_DEFINITION, "IsMere", true, 0u32, 0u64, 6u64);
+    let level_v_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, is_mere_sym, "v", false, 0u32, 0u64, 1u64);
+    |resolved_table|::parameter_role_set(@mutable resolved, (level_v_sym -| 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    let param_p_sym: u32 = add_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        is_mere_sym,
+        "P",
+        false,
+        |resolved_table|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    |resolved_table|::type_parameters_set(@mutable resolved, (is_mere_sym -| 1u32) as u64, make_span(0u64, 1u64));
+
+    let trait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "Rel", true, 1u32, 0u64, 3u64);
+    let carrier_c_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, trait_sym, "C", false, 1u32, 0u64, 1u64);
+    |resolved_table|::parameter_role_set(@mutable resolved, (carrier_c_sym -| 1u32) as u64, |resolved_table|::PARAMETER_TYPE);
+    let prop_r_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, trait_sym, "R", false, 2u32, 0u64, 1u64);
+    |resolved_table|::parameter_role_set(@mutable resolved, (prop_r_sym -| 1u32) as u64, |resolved_table|::PARAMETER_PROPOSITION);
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    // Type refs: 0 = Level (Named), 1 = v (Named), 2 = Type<v> (Generic arg 0 -> ref 1), 3 = u64 (Named)
+    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::Named { .. });
+    |types|::tref_nodes_set(@mutable tables.type_references, 1u64, |types|::TypeReferenceNode::Named { .. });
+    |types|::tref_nodes_set(@mutable tables.type_references, 2u64, |types|::TypeReferenceNode::Generic { arguments: make_span(0u64, 1u64),.. });
+    |types|::tref_nodes_set(@mutable tables.type_references, 3u64, |types|::TypeReferenceNode::Named { .. });
+    |types|::tref_arguments_set(@mutable tables.type_references, 0u64, make_handle(1u64));
+    tables.type_references.count = 4u64;
+    tables.type_references.argument_count = 1u64;
+    |resolved_table|::type_syms_set(@mutable resolved, 0u64, core_level);
+    |resolved_table|::type_syms_set(@mutable resolved, 1u64, level_v_sym);
+    |resolved_table|::type_syms_set(@mutable resolved, 2u64, core_type);
+
+    // Generic params: 0 = v: Level, 1 = C (Type), 2 = R (Proposition arity 2)
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(@mutable tables.generics, 1u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Proposition {
+                contract: |declarations|::PropositionParameterSignature { parameters: make_span(0u64, 2u64), result: make_handle(2u64) }
+            },
+            ..
+        }
+    );
+    tables.generics.type_count = 3u32;
+
+    // Math types & parameters: math_type 0 = Type<v>, math_type 1 = u64; math_param 0 = (P: Type<v>)
+    |math|::math_types_set(@mutable tables.mathematics, 0u64, |math|::TypeNode::Ordinary { reference: make_handle(2u64) });
+    |math|::math_types_set(@mutable tables.mathematics, 1u64, |math|::TypeNode::Ordinary { reference: make_handle(3u64) });
+    |math|::math_parameters_set(@mutable tables.mathematics, 0u64, |math|::Parameter { annotation: make_handle(0u64),.. });
+    tables.mathematics.used.types = 2u32;
+    tables.mathematics.used.parameters = 1u32;
+
+    // Positive 1: DependentArrow `IsMere<v: Level>(P: Type<v>): Type<v>` binds level, parameter sort, and level-0 result sort.
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let mere_def: |math|::Definition = |math|::Definition {
+        type_parameters: make_span(0u64, 1u64),
+        parameters: make_span(0u64, 1u64),
+        result: make_handle(0u64),
+        body: |math|::Body::DependentArrow { .. },
+        ..
+    };
+    |type_declarations|::type_mathematical_definition(@tables, @resolved, mere_def, is_mere_sym, @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed));
+    require_ok(|predicates|::is_level_binder(@resolved, @typed, is_mere_sym, level_v_sym));
+    require_ok(|predicates|::is_type_predicate(@resolved, @typed, is_mere_sym));
+    let p_sort: u32 = |type_declarations|::get_sym_type(@typed, param_p_sym);
+    require_ok(|typed_table|::type_kind(@typed.pool, p_sort) == |typed_table|::TY_KIND_MATHEMATICAL_SORT && |typed_table|::type_data_b(@typed.pool, p_sort) == level_v_sym);
+
+    // Negative 1: DependentArrow with non-proof result fails closed with TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS.
+    let bad_def: |math|::Definition = |math|::Definition {
+        type_parameters: make_span(0u64, 1u64),
+        parameters: make_span(0u64, 1u64),
+        result: make_handle(1u64),
+        body: |math|::Body::DependentArrow { .. },
+        ..
+    };
+    |type_declarations|::type_mathematical_definition(@tables, @resolved, bad_def, is_mere_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Expressions for proposition parameter calls (callee symbol lives on `call.callee`, `expr_syms[call] == 0`):
+    // 0: Name(R), 1: Name(C), 2: arg0, 3: arg1, 4: R(arg0, arg1), 5: R(arg0), 6: R(), 7: C(arg0)
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_handle(2u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1u64, make_handle(3u64));
+    tables.expressions.handle_count = 2u32;
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4u64,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { callee: make_handle(0u64), arguments: make_span(0u64, 2u64),.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        5u64,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { callee: make_handle(0u64), arguments: make_span(0u64, 1u64),.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        6u64,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { callee: make_handle(0u64),.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        7u64,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { callee: make_handle(1u64), arguments: make_span(0u64, 1u64),.. })
+    );
+    tables.expressions.count = 8u64;
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, prop_r_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, carrier_c_sym);
+
+    // Positive 2: R(arg0, arg1) via `call.callee` resolves to TY_KIND_MATHEMATICAL_SORT(CORE_TYPE) and queues both args.
+    mutable stack: |work|::ExprWorkStack;
+    stack.len = 0u64;
+    let r_ok: bool8 = |proofs|::proof_application(@tables, @resolved, make_handle(4u64), @mutable stack, @mutable typed);
+    require_ok(r_ok && |typed_table|::is_ok(@typed) && stack.len == 2u64);
+    let r_sort: u32 = |typed_table|::expr_types_get(@typed, 4u64);
+    require_ok(|predicates|::is_type_sort(@resolved, @typed, r_sort));
+    require_ok(|typed_table|::call_targets_get(@typed, 4u64) == prop_r_sym);
+
+    // Negative 2: R(arg0) wrong arity refuses TYPE_REFUSAL_ARITY_MISMATCH.
+    stack.len = 0u64;
+    let r_short: bool8 = |proofs|::proof_application(@tables, @resolved, make_handle(5u64), @mutable stack, @mutable typed);
+    require_ok(r_short && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_ARITY_MISMATCH);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 3: R() zero arguments refuses TYPE_REFUSAL_ARITY_MISMATCH.
+    stack.len = 0u64;
+    let r_empty: bool8 = |proofs|::proof_application(@tables, @resolved, make_handle(6u64), @mutable stack, @mutable typed);
+    require_ok(r_empty && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_ARITY_MISMATCH);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 4: non-proposition type param C(arg0) is NOT admitted as a proof application.
+    stack.len = 0u64;
+    let c_bad: bool8 = |proofs|::proof_application(@tables, @resolved, make_handle(7u64), @mutable stack, @mutable typed);
+    require_ok(!c_bad && |typed_table|::is_ok(@typed));
+
+    // Positive 3 & Negative 5: `all_proof_facts` admits proposition-headed ensures facts and ignores membership/non-proof facts.
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    |machines|::clause_facts_set(@mutable clauses, 0u64, |machines|::ProofFact::Expression { value: make_handle(4u64) });
+    |machines|::clause_facts_set(@mutable clauses, 1u64, |machines|::ProofFact::Expression { value: make_handle(7u64) });
+    |machines|::clause_facts_set(@mutable clauses, 2u64, |machines|::ProofFact::Membership { test: |expressions|::TableMembershipExpression { .. } });
+    clauses.fact_count = 3u32;
+    require_ok(|proofs|::all_proof_facts(@tables, @resolved, @clauses, make_span(0u64, 1u64), @typed));
+    require_ok(!|proofs|::all_proof_facts(@tables, @resolved, @clauses, make_span(1u64, 1u64), @typed));
+    require_ok(!|proofs|::all_proof_facts(@tables, @resolved, @clauses, make_span(2u64, 1u64), @typed));
+
+    |machines|::clause_page_release(move clauses);
     |typed_table|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
