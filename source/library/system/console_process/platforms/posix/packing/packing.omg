@@ -92,7 +92,7 @@ machine pack_strings(
         index < items.length && index < pointers.length -> {
             pointers[index] = append_cstr_to_slab(items[index], slab, state, slab_base);
         },
-        index == items.length -> {
+        _ -> {
             pointers[index] = 0;
         }
     };
