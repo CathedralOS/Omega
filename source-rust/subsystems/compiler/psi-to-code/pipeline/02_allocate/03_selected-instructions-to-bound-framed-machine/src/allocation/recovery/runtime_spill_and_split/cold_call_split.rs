@@ -1235,6 +1235,11 @@ fn plan_cold_call_split<'env>(
                 }
                 let domain = &ranges.block_domains[block_index];
                 let block = &function.blocks[block_index];
+                // A rewrite can empty a block after its cold flag was cached.
+                // The terminator alone cannot anchor a store and reload.
+                let Some(last_instruction) = block.instructions.len().checked_sub(1) else {
+                    continue;
+                };
                 if fragment.start != domain.start
                     || fragment.end != domain.end
                     || (function
@@ -1250,7 +1255,7 @@ fn plan_cold_call_split<'env>(
                     continue;
                 }
                 intervals.retain(|&(index, _, _)| index != block_index);
-                intervals.push((block_index, 0, block.instructions.len() - 1));
+                intervals.push((block_index, 0, last_instruction));
             }
         }
         if !valid || intervals.is_empty() {
@@ -2027,6 +2032,40 @@ mod tests {
             functions: vec![recovered.homes],
         };
         verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, env).expect(msg);
+    }
+
+    #[test]
+    fn cached_cold_block_emptied_by_recovery_has_no_spill_interval() {
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        // Sixteen live-through values exceed x64 capacity even after the body is removed.
+        let mut program = build_loop(target, &environment, 16, LoopPath::Pressure);
+        let dominance = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
+        let mut state = ColdCallSplitState::default();
+        let mut can_split = |program: &SelectedProgram| {
+            let liveness = analyze_liveness(program).unwrap();
+            let ranges = analyze_live_ranges(program, &liveness).unwrap();
+            let function: &FunctionLiveRanges = &ranges.plan().functions[0];
+            let inputs = ColdCallSplitInputs {
+                function_index: 0,
+                ranges: &Arc::new(function.clone()),
+                same_home: &SameHomeComponents::from_ranges(function),
+                environment: &environment,
+                dominance: &dominance,
+            };
+            state
+                .plan_split(program, &inputs, || vec![VirtualRegisterId(6)])
+                .is_some()
+        };
+        assert!(can_split(&program));
+
+        // Recovery preserves the CFG and cached flags while dropping all instructions.
+        let function = &mut Arc::make_mut(&mut program.plan).functions[0];
+        let terminator = function.blocks[2].terminator.clone();
+        function
+            .blocks
+            .replace_block_contents(2, Vec::new(), terminator);
+        assert!(!can_split(&program));
     }
 
     #[test]
