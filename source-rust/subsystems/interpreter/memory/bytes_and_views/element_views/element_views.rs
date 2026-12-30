@@ -68,6 +68,19 @@ pub(crate) struct CollectionStorage {
 }
 
 impl ElementViewHome {
+    fn with_selected_path<ResultValue>(
+        &self,
+        position: usize,
+        suffix: &[StructuralPathSegment],
+        access: impl FnOnce(&[StructuralPathSegment]) -> Result<ResultValue, TerminalInterpretError>,
+    ) -> Result<ResultValue, TerminalInterpretError> {
+        if self.path.is_empty() && suffix.is_empty() {
+            let index = u64::try_from(position).map_err(|_| malformed())?;
+            return access(&[StructuralPathSegment::FixedIndex(index)]);
+        }
+        access(&self.selected_path(position, suffix)?)
+    }
+
     fn selected_path(
         &self,
         position: usize,
@@ -914,8 +927,9 @@ impl ElementView {
             ));
         }
         if let Some(home) = &self.home {
-            let path = home.selected_path(position, suffix)?;
-            execution.primitive_home_access(home.storage, writing, &path)
+            home.with_selected_path(position, suffix, |selected| {
+                execution.primitive_home_access(home.storage, writing, selected)
+            })
         } else {
             let ElementViewBacking::Structural { collection } = &self.backing else {
                 return Err(malformed());

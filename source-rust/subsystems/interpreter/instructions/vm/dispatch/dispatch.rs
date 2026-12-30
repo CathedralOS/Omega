@@ -588,7 +588,7 @@ impl TerminalExecution<'_> {
                 self.exec_int_cast_cold(*exact, *dst, *src, *dst_ty, *obligation)?;
                 Ok(true)
             }
-            CompiledOp::FastRecordFixedArrayRead {
+            CompiledOp::FastFixedArrayRead {
                 dst,
                 source,
                 expected_type,
@@ -597,8 +597,8 @@ impl TerminalExecution<'_> {
                 array_len,
                 scalar_type,
             } => {
-                self.exec_fast_record_fixed_array_read(
-                    fields_and_views::FastRecordFixedArrayReadOp {
+                self.exec_fast_fixed_array_read(
+                    fields_and_views::FastFixedArrayReadOp {
                         dst: *dst,
                         source: *source,
                         expected_type: *expected_type,
@@ -613,7 +613,7 @@ impl TerminalExecution<'_> {
                 )?;
                 Ok(true)
             }
-            CompiledOp::FastRecordFixedArrayStore {
+            CompiledOp::FastFixedArrayStore {
                 destination,
                 expected_type,
                 field_identity,
@@ -622,8 +622,8 @@ impl TerminalExecution<'_> {
                 array_len,
                 scalar_type,
             } => {
-                self.exec_fast_record_fixed_array_store(
-                    fields_and_views::FastRecordFixedArrayStoreOp {
+                self.exec_fast_fixed_array_store(
+                    fields_and_views::FastFixedArrayStoreOp {
                         destination: *destination,
                         expected_type: *expected_type,
                         field_identity: *field_identity,
@@ -713,8 +713,8 @@ impl TerminalExecution<'_> {
             | CompiledOp::IntBinOp { .. }
             | CompiledOp::FastRecordFieldRead { .. }
             | CompiledOp::FastRecordFieldStore { .. }
-            | CompiledOp::FastRecordFixedArrayRead { .. }
-            | CompiledOp::FastRecordFixedArrayStore { .. } => unreachable!(),
+            | CompiledOp::FastFixedArrayRead { .. }
+            | CompiledOp::FastFixedArrayStore { .. } => unreachable!(),
             CompiledOp::IntBitNot { dst, src, ty } => {
                 if let Some(TerminalScalarValue::Integer {
                     scalar_type: source_type,

@@ -556,11 +556,11 @@ fn operation(
                 | K::WrappingIntegerShiftLeft { .. }
                 | K::WrappingIntegerShiftRight { .. }
         ),
-        F::FastRecordFieldRead { .. } | F::FastRecordFixedArrayRead { .. } => {
+        F::FastRecordFieldRead { .. } | F::FastFixedArrayRead { .. } => {
             matches!(op.kind, K::PrimitiveScalarRead { .. })
         }
         F::FastRecordFieldStore { .. } => matches!(op.kind, K::StructuralScalarFieldStore { .. }),
-        F::FastRecordFixedArrayStore { .. } => matches!(op.kind, K::WriteOnlyPrimitiveStore { .. }),
+        F::FastFixedArrayStore { .. } => matches!(op.kind, K::WriteOnlyPrimitiveStore { .. }),
     }
 }
 
@@ -744,9 +744,9 @@ impl crate::embedding::program::TerminalProgram<'_> {
                         | F::BoolEq { .. }
                         | F::BoolNot { .. }
                         | F::FastRecordFieldRead { .. }
-                        | F::FastRecordFixedArrayRead { .. }
+                        | F::FastFixedArrayRead { .. }
                         | F::FastRecordFieldStore { .. }
-                        | F::FastRecordFixedArrayStore { .. }
+                        | F::FastFixedArrayStore { .. }
                         | F::FastEstablishScalarRecord { .. }
                         | F::FastSharedDescriptorCopy { .. }
                         | F::FastCopyScalarRecord { .. }

@@ -15,21 +15,21 @@ pub(super) struct FastByteSequenceReadOp {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct FastRecordFixedArrayReadOp<'a> {
+pub(super) struct FastFixedArrayReadOp<'a> {
     pub(super) dst: usize,
     pub(super) source: PlaceId,
     pub(super) expected_type: StructuralTypeId,
-    pub(super) field_identity: terminal_psi::TerminalIdentityIndex,
+    pub(super) field_identity: Option<terminal_psi::TerminalIdentityIndex>,
     pub(super) index_slot: usize,
     pub(super) array_len: u64,
     pub(super) scalar_type: &'a ScalarType,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct FastRecordFixedArrayStoreOp<'a> {
+pub(super) struct FastFixedArrayStoreOp<'a> {
     pub(super) destination: PlaceId,
     pub(super) expected_type: StructuralTypeId,
-    pub(super) field_identity: terminal_psi::TerminalIdentityIndex,
+    pub(super) field_identity: Option<terminal_psi::TerminalIdentityIndex>,
     pub(super) index_slot: usize,
     pub(super) value_slot: usize,
     pub(super) array_len: u64,
@@ -945,9 +945,9 @@ impl TerminalExecution<'_> {
     }
 
     #[inline(always)]
-    pub(super) fn exec_fast_record_fixed_array_read(
+    pub(super) fn exec_fast_fixed_array_read(
         &mut self,
-        operation: FastRecordFixedArrayReadOp<'_>,
+        operation: FastFixedArrayReadOp<'_>,
         original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
@@ -982,7 +982,7 @@ impl TerminalExecution<'_> {
                 && let Some((chunk_index, entry_index)) = self.fast_array_table.get(
                     self.structural_primitive_storage.version(),
                     owner_identity,
-                    operation.field_identity.0,
+                    operation.field_identity.map(|field| field.0),
                     element_index,
                 )
                 && let Some(stored) = self
@@ -1016,14 +1016,14 @@ impl TerminalExecution<'_> {
         }
         *plain_env_clean = false;
         *verified_place = None;
-        self.exec_fast_record_fixed_array_read_slow(operation, original_op)
+        self.exec_fast_fixed_array_read_slow(operation, original_op)
     }
 
     #[cold]
     #[inline(never)]
-    fn exec_fast_record_fixed_array_read_slow(
+    fn exec_fast_fixed_array_read_slow(
         &mut self,
-        operation: FastRecordFixedArrayReadOp<'_>,
+        operation: FastFixedArrayReadOp<'_>,
         original_op: &Operation,
     ) -> Result<(), TerminalInterpretError> {
         let destination = &operation.dst;
@@ -1076,12 +1076,14 @@ impl TerminalExecution<'_> {
         }
         let identity = parent.opaque_identity;
         let version = self.structural_primitive_storage.version();
-        if let Some((chunk_index, entry_index)) =
-            self.fast_array_table
-                .get(version, identity, field_identity.0, element_index)
-            && let Some(stored) = self
-                .structural_primitive_storage
-                .get_local_at(chunk_index, entry_index)
+        if let Some((chunk_index, entry_index)) = self.fast_array_table.get(
+            version,
+            identity,
+            field_identity.map(|field| field.0),
+            element_index,
+        ) && let Some(stored) = self
+            .structural_primitive_storage
+            .get_local_at(chunk_index, entry_index)
         {
             if !Self::scalar_matches_type(stored, scalar_type) {
                 return Err(malformed());
@@ -1092,9 +1094,11 @@ impl TerminalExecution<'_> {
         }
         self.scratch_array_place.opaque_identity = identity;
         self.scratch_array_place.path.clear();
-        self.scratch_array_place
-            .path
-            .push(StructuralPathSegment::Field(*field_identity));
+        if let Some(field) = field_identity {
+            self.scratch_array_place
+                .path
+                .push(StructuralPathSegment::Field(*field));
+        }
         self.scratch_array_place
             .path
             .push(StructuralPathSegment::FixedIndex(element_index));
@@ -1112,7 +1116,7 @@ impl TerminalExecution<'_> {
             self.fast_array_table.set(
                 version,
                 identity,
-                field_identity.0,
+                field_identity.map(|field| field.0),
                 *array_len,
                 element_index,
                 position,
@@ -1135,9 +1139,9 @@ impl TerminalExecution<'_> {
     }
 
     #[inline(always)]
-    pub(super) fn exec_fast_record_fixed_array_store(
+    pub(super) fn exec_fast_fixed_array_store(
         &mut self,
-        operation: FastRecordFixedArrayStoreOp<'_>,
+        operation: FastFixedArrayStoreOp<'_>,
         original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
@@ -1175,7 +1179,7 @@ impl TerminalExecution<'_> {
                 && let Some((chunk_index, entry_index)) = self.fast_array_table.get(
                     self.structural_primitive_storage.version(),
                     owner_identity,
-                    operation.field_identity.0,
+                    operation.field_identity.map(|field| field.0),
                     element_index,
                 )
                 && let Some(val) = self.values.get_dense(operation.value_slot)
@@ -1220,14 +1224,14 @@ impl TerminalExecution<'_> {
         }
         *plain_env_clean = false;
         *verified_place = None;
-        self.exec_fast_record_fixed_array_store_slow(operation, original_op)
+        self.exec_fast_fixed_array_store_slow(operation, original_op)
     }
 
     #[cold]
     #[inline(never)]
-    fn exec_fast_record_fixed_array_store_slow(
+    fn exec_fast_fixed_array_store_slow(
         &mut self,
-        operation: FastRecordFixedArrayStoreOp<'_>,
+        operation: FastFixedArrayStoreOp<'_>,
         original_op: &Operation,
     ) -> Result<(), TerminalInterpretError> {
         let destination = &operation.destination;
@@ -1290,22 +1294,25 @@ impl TerminalExecution<'_> {
         let identity = parent.opaque_identity;
         let version = self.structural_primitive_storage.version();
         let val = Self::clone_scalar_fast(val);
-        if let Some((chunk_index, entry_index)) =
-            self.fast_array_table
-                .get(version, identity, field_identity.0, element_index)
-            && self.structural_primitive_storage.write_local_at(
-                chunk_index,
-                entry_index,
-                Self::clone_scalar_fast(&val),
-            )
-        {
+        if let Some((chunk_index, entry_index)) = self.fast_array_table.get(
+            version,
+            identity,
+            field_identity.map(|field| field.0),
+            element_index,
+        ) && self.structural_primitive_storage.write_local_at(
+            chunk_index,
+            entry_index,
+            Self::clone_scalar_fast(&val),
+        ) {
             return Ok(());
         }
         self.scratch_array_place.opaque_identity = identity;
         self.scratch_array_place.path.clear();
-        self.scratch_array_place
-            .path
-            .push(StructuralPathSegment::Field(*field_identity));
+        if let Some(field) = field_identity {
+            self.scratch_array_place
+                .path
+                .push(StructuralPathSegment::Field(*field));
+        }
         self.scratch_array_place
             .path
             .push(StructuralPathSegment::FixedIndex(element_index));
@@ -1319,7 +1326,7 @@ impl TerminalExecution<'_> {
             self.fast_array_table.set(
                 version,
                 identity,
-                field_identity.0,
+                field_identity.map(|field| field.0),
                 *array_len,
                 element_index,
                 position,

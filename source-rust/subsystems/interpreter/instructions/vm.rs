@@ -354,22 +354,22 @@ pub(crate) enum CompiledOp {
         scalar_type: ScalarType,
     },
     /// Direct read of a runtime-indexed element of a fixed-size primitive
-    /// scalar array field on a record place.
-    FastRecordFixedArrayRead {
+    /// scalar array, either a whole place or a record field.
+    FastFixedArrayRead {
         dst: usize,
         source: PlaceId,
         expected_type: StructuralTypeId,
-        field_identity: terminal_psi::TerminalIdentityIndex,
+        field_identity: Option<terminal_psi::TerminalIdentityIndex>,
         index_slot: usize,
         array_len: u64,
         scalar_type: ScalarType,
     },
     /// Pre-validated write of a runtime-indexed element of a fixed-size
-    /// primitive scalar array field on a mutable/owned record parameter.
-    FastRecordFixedArrayStore {
+    /// primitive scalar array or array field on a writable parameter.
+    FastFixedArrayStore {
         destination: PlaceId,
         expected_type: StructuralTypeId,
-        field_identity: terminal_psi::TerminalIdentityIndex,
+        field_identity: Option<terminal_psi::TerminalIdentityIndex>,
         index_slot: usize,
         value_slot: usize,
         array_len: u64,
@@ -453,8 +453,8 @@ impl CompiledOp {
             | Self::IntCast { .. }
             | Self::FastRecordFieldRead { .. }
             | Self::FastRecordFieldStore { .. }
-            | Self::FastRecordFixedArrayRead { .. }
-            | Self::FastRecordFixedArrayStore { .. } => true,
+            | Self::FastFixedArrayRead { .. }
+            | Self::FastFixedArrayStore { .. } => true,
             Self::IntBitNot { .. }
             | Self::FastEstablishPrimitiveLocal { .. }
             | Self::FastEstablishScalarArray { .. }
@@ -551,7 +551,7 @@ impl FlatFieldPositions {
 /// `(version, identity)` owner. Reuses flat slot spans across version turnover.
 #[derive(Debug, Default)]
 pub(crate) struct FlatArrayPositions {
-    owner: Option<(u64, u64)>,
+    owner: Option<(u64, u64, bool)>,
     epoch: u64,
     fields: arena::IdTable<StructuralFieldId, (u64, u32, u32)>, // (epoch, base_offset, span_len)
     slots: arena::IdTable<ValueId, (u64, u32, u32)>,            // (epoch, chunk_index, entry_index)
@@ -561,8 +561,8 @@ pub(crate) struct FlatArrayPositions {
 
 impl FlatArrayPositions {
     #[inline]
-    fn reset_owner(&mut self, version: u64, identity: u64) {
-        self.owner = Some((version, identity));
+    fn reset_owner(&mut self, version: u64, identity: u64, root: bool) {
+        self.owner = Some((version, identity, root));
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             self.epoch = 1;
@@ -582,12 +582,13 @@ impl FlatArrayPositions {
         &self,
         version: u64,
         identity: u64,
-        field_identity: u32,
+        field_identity: Option<u32>,
         element_index: u64,
     ) -> Option<(u32, u32)> {
-        if self.owner != Some((version, identity)) {
+        if self.owner != Some((version, identity, field_identity.is_none())) {
             return None;
         }
+        let field_identity = field_identity.unwrap_or(0);
         if (field_identity as usize) < DENSE_POSITION_LIMIT
             && let Some(&(field_epoch, base, span_len)) =
                 self.fields.as_slice().get(field_identity as usize)
@@ -614,14 +615,15 @@ impl FlatArrayPositions {
         &mut self,
         version: u64,
         identity: u64,
-        field_identity: u32,
+        field_identity: Option<u32>,
         array_len: u64,
         element_index: u64,
         position: (u32, u32),
     ) {
-        if self.owner != Some((version, identity)) {
-            self.reset_owner(version, identity);
+        if self.owner != Some((version, identity, field_identity.is_none())) {
+            self.reset_owner(version, identity, field_identity.is_none());
         }
+        let field_identity = field_identity.unwrap_or(0);
         if (field_identity as usize) < DENSE_POSITION_LIMIT
             && array_len <= DENSE_POSITION_LIMIT as u64
             && element_index < array_len
