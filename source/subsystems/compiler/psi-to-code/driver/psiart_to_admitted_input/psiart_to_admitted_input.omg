@@ -4751,6 +4751,29 @@ public machine inspect_and_lower_to_admitted(
     }
 }
 
+public machine check_saved_imports(
+    selected_profile: u8,
+    external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_boundary_ids: @[u64]
+) -> BlockTranslationStatus {
+    let ext_count: u64 = external_imports.count;
+    let outcome: BlockTranslationStatus = match {
+        ext_count > import_entries.length || ext_count > import_boundary_ids.length || external_imports.has_process_exit ->
+            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        arch_for_profile(selected_profile) == 255 ->
+            BlockTranslationStatus {
+                error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,
+                error_site: selected_profile as u64,
+                ..
+            },
+        !verify_external_boundary_ids(import_entries, import_boundary_ids, ext_count, 0u64) ->
+            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        _ -> BlockTranslationStatus { ok: true, .. }
+    };
+    outcome
+}
+
 public machine inspect_saved_program(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
@@ -4782,17 +4805,10 @@ public machine inspect_saved_program(
     rl_clauses: @mutable [|conditions|::Comparison]
 ) -> BlockTranslationStatus {
     let ext_count: u64 = external_imports.count;
+    let imports: BlockTranslationStatus = check_saved_imports(selected_profile, external_imports, import_entries, import_boundary_ids);
     let outcome: BlockTranslationStatus = match {
-        ext_count > import_entries.length || ext_count > import_boundary_ids.length || external_imports.has_process_exit ->
-            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
-        arch_for_profile(selected_profile) == 255 ->
-            BlockTranslationStatus {
-                error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,
-                error_site: selected_profile as u64,
-                ..
-            },
-        !verify_external_boundary_ids(import_entries, import_boundary_ids, ext_count, 0u64) ->
-            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        !imports.ok -> imports,
+        ext_count > import_boundary_ids.length -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         _ -> {
             match |scalar_inspection|::inspect_program_with_externals(
                     artifact_bytes,

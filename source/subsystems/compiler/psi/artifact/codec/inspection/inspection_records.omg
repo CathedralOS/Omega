@@ -102,11 +102,16 @@ public machine declaration_storage(
         true -> at.pub_metadata_len,
         false -> 0u64
     };
+    // Bound each declaration table by encoded rows, not bytes. In
+    // pub_replay_declarations_slices even an owner needs a u32 id and u8
+    // tag. Locations include three u32s, exports a package digest, and
+    // relocations two u64s. The byte pool still needs the full byte bound.
+    let declaration_rows: u64 = size / 5u64;
     let outcome: |metadata_arena|::Allocation = match |metadata_arena|::create() {
         |metadata_arena|::Allocation::Failed -> |metadata_arena|::Allocation::Failed,
         |metadata_arena|::Allocation::Ok { arena as created } -> {
             mutable arena: |metadata_arena|::MetadataArena = move created;
-            match |metadata_arena|::reserve(@mutable arena, 0u64, 0u64, size, size) {
+            match |metadata_arena|::reserve(@mutable arena, 0u64, 0u64, declaration_rows, size) {
                 false -> {
                     |metadata_arena|::release(move arena);
                     |metadata_arena|::Allocation::Failed
@@ -149,31 +154,48 @@ public machine read(
     result
 }
 
-// The ordered names and catalog scratch each need one row per identity.
-// Between them reserve the proof index, bounded by the wire receipt size.
-// Invalid framing is diagnosed by the ordinary decoder with empty scratch.
+public data InspectionSlots [copy] {
+    identities: u64;
+    goals: u64;
+}
+
 public machine identity_slots(
     bytes: @[u8],
     budget: |closed|::PsiLoadLimits
 ) -> u64 {
+    let slots: InspectionSlots = inspection_slots(bytes, budget);
+    slots.identities
+}
+
+// The ordered names and catalog scratch each need one row per identity.
+// Between them reserve the proof index, bounded by the wire receipt size.
+// Invalid framing is diagnosed by the ordinary decoder with empty scratch.
+public machine inspection_slots(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits
+) -> InspectionSlots {
     let at: |envelope|::EnvelopeSlices = storage_sections(bytes, budget);
-    let outcome: u64 = match {
-        at.semantic_len == 0 || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> 0,
+    let outcome: InspectionSlots = match {
+        at.semantic_len == 0 || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> InspectionSlots { .. },
         _ -> {
             let names: u64 = |prefix|::prefix_slots(@bytes[at.semantic_start..at.semantic_start + at.semantic_len]);
-            // Compressed size does not bound the number of seals.
+            // The wire inspector checks that every seal has a fingerprint
+            // before its count can size a table. The index uses two slots
+            // per seal, independent of the compressed evidence length.
             let start: u64 = at.pub_evidence_start;
-            let bound: u64 = match at.has_pub_evidence && bytes.length >= 48 && start <= bytes.length - 48 && at.pub_evidence_len >= 48 {
-                true -> (|byte_obs|::load_u32_le(bytes, start + 44) as u64) *% 2,
+            let evidence: u64 = match at.has_pub_evidence && start <= bytes.length && at.pub_evidence_len <= bytes.length - start {
+                true -> {
+                    let sizes: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v3_sizes(@bytes[start..start + at.pub_evidence_len]);
+                    match sizes.ok {
+                        true -> sizes.seal_count *| 2u64,
+                        false -> 0
+                    }
+                },
                 false -> 0
             };
-            let evidence: u64 = match bound < 1048576u64 {
-                true -> bound,
-                false -> 1048576u64
-            };
             match names == 0 || names > 18446744073709551615u64 - evidence {
-                true -> 0,
-                false -> names + evidence
+                true -> InspectionSlots { .. },
+                false -> InspectionSlots { identities: names + evidence, goals: evidence }
             }
         }
     };
