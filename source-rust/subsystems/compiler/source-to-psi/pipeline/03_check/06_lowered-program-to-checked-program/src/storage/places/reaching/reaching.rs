@@ -1155,7 +1155,7 @@ pub(super) enum Shape<'a> {
     View,
     /// The payload namespace of one case of a sum: a `Case` segment, which
     /// holds no storage of its own and is followed by a payload field.
-    Payload(&'a StructuralCaseDeclaration),
+    Payload((StructuralTypeId, &'a StructuralCaseDeclaration)),
 }
 
 /// What the walk is asked about a place.

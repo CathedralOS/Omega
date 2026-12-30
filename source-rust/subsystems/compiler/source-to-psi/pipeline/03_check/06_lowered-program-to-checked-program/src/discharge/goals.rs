@@ -562,7 +562,7 @@ pub(crate) struct ArrivalSlot<'a> {
     pub(crate) slot: usize,
     pub(crate) disposition: ArrivalDisposition,
     pub(crate) diagnose: bool,
-    pub(crate) pass_one_arrivals: Option<&'a [super::PassOneArrivalCertificate]>,
+    pub(crate) pass_one_arrivals: Option<&'a super::PassOneJoinWitness>,
     pub(crate) capture_certificate: Option<&'a mut Option<super::PassOneArrivalCertificate>>,
     pub(crate) capture_used_rows: Option<&'a mut Option<Box<[terminal_check_tables::KnowledgeId]>>>,
     pub(crate) defer_verify: bool,
@@ -1791,14 +1791,15 @@ pub(crate) fn decide_indexed_with_arrivals(
     let mut cone_axioms_len = usize::MAX;
     let mut cone_status = None;
     if independent.is_none() {
-        if let Some(certs) = pass_one_arrivals {
+        if let Some(witness) = pass_one_arrivals {
+            let certs = &witness.arrival_certificates;
             let opt_hints = verified_goals.and_then(VerifiedGoalTable::opt_hints);
             let exact_matched_cert = certs
                 .binary_search_by_key(&obligation, |entry| entry.obligation)
                 .ok()
                 .and_then(|pos| certs.get(pos))
                 .filter(|entry| entry.goal == goal)
-                .or_else(|| certs.iter().find(|entry| entry.goal == goal));
+                .or_else(|| witness.by_goal(&goal));
             let graft_only_cert = if exact_matched_cert.is_none()
                 && let Some(hints) = opt_hints
                 && !hints.value_substitutions.is_empty()
@@ -6207,6 +6208,13 @@ mod arrival_resolution_tests {
 
 #[test]
 fn cacheable_arrival_certificate_waits_for_kernel_batch() {
+    for certificate_id in [1, 2] {
+        check_arrival_certificate(ObligationId::new(certificate_id).unwrap());
+    }
+}
+
+#[cfg(test)]
+fn check_arrival_certificate(certificate_id: ObligationId) {
     use terminal_check_tables::values::{Justification, KnowledgeRow};
     let mut input =
         crate::test_pipeline::lower_entry_with_core("machine entry(value: u64) -> u64 { value }");
@@ -6231,7 +6239,7 @@ fn cacheable_arrival_certificate_waits_for_kernel_batch() {
     let mut knowledge = KnowledgeIndex::new(&graph, tables).unwrap();
     let obligation = ObligationId::new(1).unwrap();
     let certificate = super::PassOneArrivalCertificate {
-        obligation,
+        obligation: certificate_id,
         edge_scalar_arguments: Box::default(),
         has_erased_arguments: true,
         goal: goal.clone(),
@@ -6268,7 +6276,10 @@ fn cacheable_arrival_certificate_waits_for_kernel_batch() {
             slot: 0,
             disposition: ArrivalDisposition::VerifyOnly { cache: true },
             diagnose: false,
-            pass_one_arrivals: Some(&[certificate]),
+            pass_one_arrivals: Some(&super::PassOneJoinWitness::new(
+                [].into(),
+                [certificate].into(),
+            )),
             capture_certificate: None,
             capture_used_rows: None,
             defer_verify: true,

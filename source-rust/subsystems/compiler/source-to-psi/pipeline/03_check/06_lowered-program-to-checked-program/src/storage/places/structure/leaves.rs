@@ -83,7 +83,7 @@ impl Storage<'_> {
                 &mut established_array,
                 &mut visit,
             )?,
-            Shape::Payload(case) => self.field_leaves(
+            Shape::Payload((_, case)) => self.field_leaves(
                 &case.fields,
                 &mut at,
                 concerns,

@@ -341,6 +341,37 @@ fn vm_caches_rejection_and_does_not_skip_return_cleanup() {
 }
 
 #[test]
+fn compiled_entry_and_dispatch_share_sparse_block_slots() {
+    let mut program = empty_program();
+    let machine = &mut Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut()
+        .machines[0];
+    let mut entry = machine.blocks[0].clone();
+    let sparse = BlockId::new(u64::MAX).unwrap();
+    entry.id = sparse;
+    entry.terminator = Terminator::ReturnUnit {
+        edge: EdgeId::new(2).unwrap(),
+        cleanup_actions: Default::default(),
+    };
+    machine.entry = sparse;
+    machine.blocks = vec![machine.blocks[0].clone(), entry].into();
+    let compiled = CompiledProgram::compile(&program);
+    let translation = compiled.machine(&program, 0).unwrap();
+    let source = &program.catalogs.machines[0];
+    assert_eq!(translation.entry_block_idx, 1);
+    assert_eq!(translation.block_index(source, sparse), Some(1));
+    assert_eq!(
+        translation.block_index(source, source.blocks[0].id),
+        Some(0)
+    );
+    assert_eq!(
+        translation.block_index(source, BlockId::new(2).unwrap()),
+        None
+    );
+}
+
+#[test]
 fn lazy_vm_compilation_compiles_only_visited_machines_and_handles_overflow_ids() {
     let mut program = empty_program();
     let module = std::sync::Arc::get_mut(&mut program)

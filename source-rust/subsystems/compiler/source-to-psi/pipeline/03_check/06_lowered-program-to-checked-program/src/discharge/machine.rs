@@ -2390,10 +2390,10 @@ fn check_prepared_machine(
                             certs.into_iter().flatten().collect();
                         arrival_certificates.sort_unstable_by_key(|cert| cert.obligation);
                         if !settled_predicates.is_empty() || !arrival_certificates.is_empty() {
-                            captured_join_witness = Some(super::PassOneJoinWitness {
-                                settled_predicates: std::sync::Arc::from(settled_predicates),
-                                arrival_certificates: std::sync::Arc::from(arrival_certificates),
-                            });
+                            captured_join_witness = Some(super::PassOneJoinWitness::new(
+                                settled_predicates.into(),
+                                arrival_certificates.into(),
+                            ));
                         }
                     }
                 }

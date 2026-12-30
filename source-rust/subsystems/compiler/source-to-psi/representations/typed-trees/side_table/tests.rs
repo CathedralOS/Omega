@@ -1,11 +1,11 @@
 // Unit tests for `TypePool` builtin seeding and deduplication, `DenseU32Table` bounds
 // checks, sparse/dense index updates and rehashes, `record_storage` round-trips, and
-// index healing after external pushes.
+// indexed writes after decoding.
 
 use super::{
     CoercionEntry, CoercionKind, DenseU32Table, FieldApplicationEntry, FixedArrayExtent,
-    REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind, TypePool, TypeRefusal,
-    TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
+    REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TraitDefaultCall, TraitMethodId, TypeId,
+    TypeKind, TypePool, TypeRefusal, TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
 };
 use source_text::{SourceId, SourceSpan, Span};
 
@@ -307,7 +307,7 @@ fn type_refusals_and_record_storage_roundtrip() {
 }
 
 #[test]
-fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
+fn sparse_flat_indices_handle_rehashes_updates_decode_and_recording() {
     let mut table = TypedSideTable::default();
     let receiver_a = table
         .type_pool
@@ -412,7 +412,21 @@ fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
     assert_eq!(table.call_target_for_expression(999_999), None);
     assert_eq!(table.applied_field_type(receiver_a, 999_999), None);
 
-    // Decoded tables start with skipped/empty indices; reads fall back and subsequent writes rebuild.
+    let method = TraitMethodId {
+        trait_symbol: 7,
+        signature_index: 3,
+    };
+    let default_call = TraitDefaultCall {
+        expression_slot: 17,
+        conformance_symbol: 1,
+        trait_application: receiver_a,
+        signature_index: 3,
+        member_index: 5,
+    };
+    table.record_trait_method(17, method);
+    table.record_trait_default_call(default_call);
+    table.record_applied_call_argument(17, 2, receiver_b);
+
     let limits = record_storage::RecordLimits::default();
     let encoded = record_storage::encode(&table, limits).expect("side table should encode");
     let mut decoded: TypedSideTable =
@@ -422,6 +436,10 @@ fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
         decoded.coercion_for_expression(42 * 7 + 3),
         Some(updated_coercion)
     );
+    assert_eq!(record_storage::encode(&decoded, limits).unwrap(), encoded);
+    assert_eq!(decoded.trait_method(17), Some(method));
+    assert_eq!(decoded.trait_default_call(17), Some(&default_call));
+    assert_eq!(decoded.applied_call_argument(17, 2), Some(receiver_b));
     assert_eq!(decoded.member_field_for_expression(42 * 7 + 3), Some(999));
     assert_eq!(decoded.call_target_for_expression(42 * 7 + 3), Some(8888));
     assert_eq!(
@@ -429,8 +447,7 @@ fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
         Some(TypeId::STR)
     );
 
-    // Direct external push invalidates the index; reads fall back and next record heals the index.
-    decoded.field_applications.push(FieldApplicationEntry {
+    decoded.record_field_application(FieldApplicationEntry {
         receiver_type: receiver_b,
         field_symbol: 777,
         field_type: TypeId::F64,

@@ -199,35 +199,6 @@ impl CallableNamespace {
     /// Copy the reader's contracts into the module using the ordinary
     /// signature lowering. The rows only name obligations here; the checker
     /// must supply their proof evidence records before it can publish an artifact.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn publish(
-        &self,
-        context: MachineId,
-        signatures: &IdTable<MachineId, Signature>,
-        outcomes: &IdTable<MachineId, crate::Outcome>,
-        records: &crate::lower::places::Records<'_>,
-        boundaries: &crate::declare::boundaries::BoundaryNamespace,
-        tables: &CheckTables,
-        qualifications: &mut crate::qualifications::Qualifications,
-        module: &mut TerminalModule,
-    ) -> Checked<()> {
-        let next_obligation = self.publish_catalog_into(
-            context,
-            signatures,
-            outcomes,
-            records,
-            boundaries,
-            tables,
-            qualifications,
-            &module.machines,
-            &module.types.structural_types,
-            &mut module.identities,
-            &mut module.execution.callables,
-            None,
-        )?;
-        self.publish_refinement_obligations(context, next_obligation, module)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn publish_catalog_into(
         &self,
@@ -447,6 +418,12 @@ impl CallableNamespace {
                 envelope,
             });
         }
+        let mut machine_rows = arena::FlatFnvMap::new();
+        if !self.envelopes.is_empty() {
+            for body in machines {
+                machine_rows.insert(body.id.get(), body);
+            }
+        }
         catalog.machine_envelopes = self
             .envelopes
             .iter()
@@ -456,7 +433,7 @@ impl CallableNamespace {
                     .map(|envelope| {
                         // Each machine resolves its own applied reach rows.
                         let mut envelope = envelope.lower(machine)?;
-                        conditional_termination(machines, machine, &mut envelope)
+                        conditional_termination(&machine_rows, machine, &mut envelope)
                             .map_err(refuse)?;
                         Ok(TerminalMachineEnvelope { machine, envelope })
                     })
@@ -565,14 +542,11 @@ impl CallableNamespace {
 /// callable value of it carries the same condition (termination.md,
 /// "Opaque progress profiles").
 fn conditional_termination(
-    machines: &[terminal_psi::TerminalMachine],
+    machines: &arena::FlatFnvMap<u64, &terminal_psi::TerminalMachine>,
     machine: MachineId,
     envelope: &mut terminal_psi::TerminalCallableEnvelope,
 ) -> Result<(), &'static str> {
-    let body = machines
-        .get((machine.get() - 1) as usize)
-        .filter(|candidate| candidate.id == machine)
-        .or_else(|| machines.iter().find(|candidate| candidate.id == machine));
+    let body = machines.get(machine.get());
     let Some(contract) = body.map(|body| &body.contract) else {
         return Ok(());
     };
@@ -634,7 +608,7 @@ mod tests {
         let mut module = TerminalModule::declarations();
         module.execution.callables.machine_envelopes.push(None);
         let refusal = namespace
-            .publish(
+            .publish_catalog_into(
                 context,
                 &signatures,
                 &outcomes,
@@ -642,8 +616,13 @@ mod tests {
                 &boundaries,
                 &tables,
                 &mut qualifications,
-                &mut module,
+                &module.machines,
+                &module.types.structural_types,
+                &mut module.identities,
+                &mut module.execution.callables,
+                None,
             )
+            .and_then(|next| namespace.publish_refinement_obligations(context, next, &mut module))
             .expect_err("duplicate catalog publication must refuse");
         assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
         assert!(

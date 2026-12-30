@@ -195,6 +195,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         ));
     }
     let machines = &elaboration.module.machines;
+    let services = crate::ceilings::ServiceIndex::new(&elaboration.module);
     for declaration in &elaboration.generic_callable_declarations {
         let id = declaration.machine;
         // Machine IDs are usually dense and 1-based; probe the direct slot first
@@ -359,7 +360,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             })
             .collect::<Checked<Vec<_>>>()?;
         let checking = &declaration.envelope;
-        crate::static_contracts::check_envelope(&elaboration.module, id, checking, None)?;
+        crate::static_contracts::check_envelope(&services, id, checking, None)?;
         if !checking
             .invocations
             .iter()

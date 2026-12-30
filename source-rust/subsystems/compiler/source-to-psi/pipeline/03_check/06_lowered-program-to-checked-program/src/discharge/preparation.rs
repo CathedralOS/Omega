@@ -369,7 +369,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let result = {
         let independent;
         let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
-        let (mut references, type_index, layout_properties) = match shared {
+        let (mut references, type_index, layout_properties, machine_slots) = match shared {
             Some((analyses, summaries)) => {
                 let mut references = analyses
                     .analysis(kind, &reference_graph)
@@ -377,7 +377,12 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
                     references.share_summaries(summaries.borrowed_storage, formed.nominal_calls());
                 }
-                (references, analyses.types(), analyses.layout_properties())
+                (
+                    references,
+                    analyses.types(),
+                    analyses.layout_properties(),
+                    analyses.machine_slots(),
+                )
             }
             None => {
                 let result = match inference_analyses {
@@ -399,6 +404,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                     analyses.analysis(kind, &reference_graph),
                     analyses.types(),
                     analyses.layout_properties(),
+                    analyses.machine_slots(),
                 )
             }
         };
@@ -474,11 +480,12 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 propositions,
             });
         }
-        let ranking_bindings =
-            rankings
-                .as_ref()
-                .map_err(Clone::clone)?
-                .admit(&storage, &mut references, module)?;
+        let ranking_bindings = rankings.as_ref().map_err(Clone::clone)?.admit(
+            &storage,
+            &mut references,
+            module,
+            machine_slots,
+        )?;
         if fill {
             storage.owed_are_minted(tables)?;
             if capture_prepared {

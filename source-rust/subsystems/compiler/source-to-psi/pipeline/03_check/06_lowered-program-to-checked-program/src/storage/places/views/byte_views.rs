@@ -1323,7 +1323,7 @@ impl<'a> Storage<'a> {
         let carrier = self.stored_at(root, path, concerns)?;
         let fields = match self.shape(&carrier, concerns)? {
             Shape::Typed(owner) => self.declaration(owner, concerns)?.shape.direct_fields(),
-            Shape::Payload(case) => Some(case.fields.as_slice()),
+            Shape::Payload((_, case)) => Some(case.fields.as_slice()),
             Shape::ArrayWindow { .. } | Shape::Scalar(_) | Shape::Atomic(_) | Shape::View => None,
         }
         .ok_or_else(|| self.foreign(concerns, "a byte field has no record or payload carrier"))?;

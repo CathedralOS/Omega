@@ -1832,7 +1832,7 @@ impl<'a> Storage<'a> {
                         Shape::Typed(owner) => {
                             self.declaration(*owner, concerns)?.shape.direct_fields()
                         }
-                        Shape::Payload(case) => Some(case.fields.as_slice()),
+                        Shape::Payload((_, case)) => Some(case.fields.as_slice()),
                         Shape::Scalar(_)
                         | Shape::Atomic(_)
                         | Shape::View
