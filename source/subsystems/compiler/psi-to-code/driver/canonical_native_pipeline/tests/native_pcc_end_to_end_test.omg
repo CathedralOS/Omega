@@ -3419,9 +3419,10 @@ machine publish_peephole_obligation_program(
         ensures result > 0u64 && result <= 16384u64
         crashes? Trap
     {
+        mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
         mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
             publish_input: |pub_test_storage|::bind_test_input(@mutable storage_pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable storage_pair.scratch)
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable storage_pair.scratch)
         };
         |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
         pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -3606,6 +3607,7 @@ machine publish_peephole_obligation_program(
             @mutable pub_bufs.publish_scratch,
             out_buf
         );
+        |pub_test_storage|::release_metadata(move metadata_rows);
         |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
         artifact.written
     }
