@@ -1,7 +1,9 @@
 //! Seal reference writes, observations, access results and native roots on the admitted unit.
 use abstract_operations::{AbstractFunction, AbstractOperation, StructuralTypeCatalog};
+use optimization_unit_semantics::descriptor_results::{DescriptorTypes, NativeViewGraph};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, PlaceId, StructuralTypeId};
 use std::borrow::Cow;
+use std::sync::OnceLock;
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralPathSegment, StructuralTypeShape,
     structural_access_covers as access_covers,
@@ -214,9 +216,9 @@ fn indexed_candidates<'plan>(
                     {
                         return false;
                     }
-                    references
+                    !references
                         .writable_slots(types, parameter.place, structural_type, parameter.access)
-                        .is_none_or(|slots| !slots.is_empty())
+                        .is_some_and(|slots| slots.is_empty())
                 })
             })
         })
@@ -413,7 +415,7 @@ impl ReferenceDemand {
 
 struct Types<'a> {
     catalog: &'a StructuralTypeCatalog,
-    index: StructuralTypeIndex<'a>,
+    index: &'a StructuralTypeIndex<'a>,
 }
 
 fn leaf_type(
@@ -434,6 +436,8 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     calls: &crate::native_calls::NativeCalls,
     call_graph: &crate::native_calls::DescriptorCallGraph,
     demand: ReferenceDemand,
+    descriptors: &DescriptorTypes<'_>,
+    views: Option<NativeViewGraph<'_, '_>>,
 ) -> (
     StoredEffectCatalog,
     Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
@@ -441,7 +445,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     let plan = &input.plan;
     let types = &Types {
         catalog: &plan.structural_types,
-        index: StructuralTypeIndex::new(&plan.structural_types),
+        index: descriptors.index(),
     };
     let boundaries = &plan.boundary_machines;
     let callables = &plan.callables;
@@ -454,26 +458,12 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     };
     let trace_check_sites = std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some();
     let has_access_views = !types.catalog.access_views().is_empty();
-    let candidates = indexed_candidates(plan_functions.iter(), types.catalog, &types.index);
+    let candidates = indexed_candidates(plan_functions.iter(), types.catalog, types.index);
     let ReferenceDemand {
         observations_needed,
         borrow_at_machines,
     } = &demand;
-    let mut effects = StoredEffects {
-        native_roots: FlatIdMap::new(),
-        provider_outputs: FlatIdMap::new(),
-        observations: FlatIdMap::new(),
-        access_results: FlatIdMap::new(),
-        machines: candidates
-            .iter()
-            .map(|function| {
-                (
-                    function.machine,
-                    Err("stored-reference catalog graph could not be reconstructed"),
-                )
-            })
-            .collect(),
-    };
+    let mut effects = StoredEffects::default();
     for boundary in boundaries {
         if foreign(boundary.id).is_none() {
             continue;
@@ -513,6 +503,9 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
         && observations_needed.is_empty()
         && borrow_at_machines.is_empty()
     {
+        if let Some(graph) = views {
+            graph.release::<Workers>();
+        }
         return (std::sync::Arc::new(effects), None);
     }
     let mut boundary_occurrences: FlatIdMap<BoundaryMachineId, u8> = FlatIdMap::new();
@@ -577,7 +570,6 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
         has_access_views,
         &mut ranks,
     );
-    use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_tracked;
     let preserves_boundary =
         |function: &optimization_unit::PsiOptimizationFunction,
          node: &optimization_unit::OptimizationNode| {
@@ -612,10 +604,9 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                     .all(|(actual, formal)| actual.access == formal.access)
         };
     let functions = scoped_functions.unwrap_or_else(|| unit.functions.iter().collect());
-    let Some(reusable_graph) = optimized_reference_catalog_graph_tracked::<Workers>(
+    let Some(reusable_graph) = descriptors.references::<Workers>(
         functions,
         boundaries,
-        types.catalog,
         callables,
         |function, node| {
             if let AbstractOperation::BoundaryCall {
@@ -632,19 +623,23 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
         },
         preserves_boundary,
         Some(!borrow_at_machines.is_empty()),
+        views,
     ) else {
+        effects.machines = candidates
+            .iter()
+            .map(|function| {
+                (
+                    function.machine,
+                    Err("stored-reference catalog graph could not be reconstructed"),
+                )
+            })
+            .collect();
         if trace_check_sites {
             eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
         }
         return (std::sync::Arc::new(effects), None);
     };
     let graph = reusable_graph.machines.as_ref();
-    if !has_access_views {
-        for function in unit.functions.iter() {
-            effects.access_results.insert(function.machine, None);
-        }
-    }
-
     let mut candidates_by_machine: Vec<(MachineId, usize)> = candidates
         .iter()
         .enumerate()
@@ -686,7 +681,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     }
 
     let mut work_items: Vec<MachineWorkItem> = Vec::with_capacity(graph.len());
-    let mut matched_candidates = vec![false; candidates.len()];
+
     for (graph_index, machine) in graph.iter().enumerate() {
         let needs_borrow_at = borrow_at_machines.contains(&machine.id);
         let needs_observations = observations_needed.contains(&machine.id);
@@ -694,11 +689,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
         let candidate_index = candidates_by_machine
             .binary_search_by_key(&machine.id, |&(id, _)| id)
             .ok()
-            .map(|position| {
-                let candidate_index = candidates_by_machine[position].1;
-                matched_candidates[candidate_index] = true;
-                candidate_index
-            });
+            .map(|position| candidates_by_machine[position].1);
         if !needs_borrow_at
             && !needs_observations
             && !needs_access_result
@@ -722,40 +713,29 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     }
     work_items.sort_unstable_by_key(|item| (item.rank, item.graph_index));
 
-    // Any candidate absent from `graph` has no graph entry, so `stored_effects`
-    // would return `None`; match the exact error string immediately.
-    for (candidate_index, function) in candidates.iter().enumerate() {
-        if !matched_candidates[candidate_index] {
-            let reason =
-                "callee stored-reference body replay is unresolved or invalidates contents";
-            if trace_check_sites {
-                eprintln!(
-                    "CHECKSITE stored-reference-catalog machine={:?} result=unresolved reason={reason}",
-                    function.machine
-                );
-            }
-            effects.machines.insert(function.machine, Err(reason));
-        }
-    }
-
+    // Recursive calls adopt only complete, depth-compatible summaries. Never
+    // wait for another worker to finish a callee in the same recursive cycle.
+    let shared = terminal_semantics::descriptor_results::ModuleSummaries::reference_slots(
+        types.catalog,
+        graph,
+    );
+    let machines = (0..candidates.len())
+        .map(|_| OnceLock::new())
+        .collect::<Vec<_>>();
+    let observations = (0..graph.len())
+        .map(|_| OnceLock::new())
+        .collect::<Vec<_>>();
+    let access = (0..if has_access_views { graph.len() } else { 0 })
+        .map(|_| OnceLock::new())
+        .collect::<Vec<_>>();
     let effects_read = &effects;
     let process_chunk = |chunk: &[MachineWorkItem]| {
         let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, graph);
+        assert!(analysis.share_summaries(&shared, &[]));
         let mut local_native_roots: Vec<(
             (MachineId, semantic_vocabulary::OperationId),
             Vec<target_vocabulary::TargetReferenceOrigin>,
         )> = Vec::new();
-        let mut local_observations: Vec<(
-            MachineId,
-            terminal_semantics::descriptor_results::DescriptorSourceObservations,
-        )> = Vec::new();
-        let mut local_access_results: Vec<(
-            MachineId,
-            Option<
-                Vec<optimization_unit_semantics::descriptor_results::access_results::ResultSlot>,
-            >,
-        )> = Vec::new();
-        let mut local_machines: Vec<(MachineId, Result<Vec<Effect>, &'static str>)> = Vec::new();
         for item in chunk {
             let machine = &graph[item.graph_index];
             if item.needs_borrow_at
@@ -808,7 +788,11 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                 }
             }
             if item.needs_observations {
-                local_observations.push((machine.id, analysis.source_observations(machine.id)));
+                assert!(
+                    observations[item.graph_index]
+                        .set(analysis.source_observations(machine.id))
+                        .is_ok()
+                );
             }
             if item.needs_access_result {
                 let result = plan.function(machine.id).and_then(|function| {
@@ -826,7 +810,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                         },
                     )
                 });
-                local_access_results.push((machine.id, result));
+                assert!(access[item.graph_index].set(result).is_ok());
             }
             if let Some(candidate_index) = item.candidate_index {
                 let function = candidates[candidate_index];
@@ -1031,53 +1015,57 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                         function.machine
                     );
                 }
-                local_machines.push((function.machine, summary));
+                assert!(machines[candidate_index].set(summary).is_ok());
             }
             analysis.release_storage_snapshots_if_over(16_384);
         }
-        (
-            local_native_roots,
-            local_observations,
-            local_access_results,
-            local_machines,
-        )
+        local_native_roots
     };
-    let parts = if Workers::workers() <= 1 || work_items.len() <= 1 {
-        vec![process_chunk(&work_items)]
+    let ranges = optimization_unit::function_ranges::instruction_ranges(
+        work_items.iter().map(|item| item.weight),
+        if Workers::workers() > 1 {
+            Workers::workers().saturating_mul(4)
+        } else {
+            1
+        },
+    );
+    let roots = optimization_unit::function_ranges::ordered::<Workers, _, _>(
+        ranges.into_iter(),
+        |(range, _)| process_chunk(&work_items[range]),
+    );
+    effects.native_roots = roots.into_iter().flatten().collect();
+    effects.observations = graph
+        .iter()
+        .zip(observations)
+        .filter_map(|(machine, slot)| slot.into_inner().map(|rows| (machine.id, rows)))
+        .collect();
+    effects.access_results = if has_access_views {
+        graph
+            .iter()
+            .zip(access)
+            .map(|(machine, slot)| {
+                (
+                    machine.id,
+                    slot.into_inner().expect("missing access result"),
+                )
+            })
+            .collect()
     } else {
-        let ranges = optimization_unit::function_ranges::instruction_ranges(
-            work_items.iter().map(|item| item.weight),
-            Workers::workers(),
-        );
-        optimization_unit::function_ranges::ordered::<Workers, _, _>(
-            ranges.into_iter(),
-            |(range, _)| process_chunk(&work_items[range]),
-        )
+        unit.functions
+            .iter()
+            .map(|function| (function.machine, None))
+            .collect()
     };
-    let mut merged_native_roots = Vec::new();
-    let mut merged_observations = Vec::new();
-    let mut merged_access_results = Vec::new();
-    let mut merged_machines = Vec::new();
-    for (local_roots, local_obs, local_access, local_machines) in parts {
-        merged_native_roots.extend(local_roots);
-        merged_observations.extend(local_obs);
-        merged_access_results.extend(local_access);
-        merged_machines.extend(local_machines);
-    }
-    if !merged_native_roots.is_empty() {
-        effects.native_roots = merged_native_roots.into_iter().collect();
-    }
-    if !merged_observations.is_empty() {
-        effects.observations = merged_observations.into_iter().collect();
-    }
-    if has_access_views && !merged_access_results.is_empty() {
-        effects.access_results = merged_access_results.into_iter().collect();
-    }
-    if !merged_machines.is_empty() {
-        for (machine, summary) in merged_machines {
-            effects.machines.insert(machine, summary);
-        }
-    }
+    effects.machines = candidates
+        .iter()
+        .zip(machines)
+        .map(|(function, slot)| {
+            let summary = slot.into_inner().unwrap_or(Err(
+                "callee stored-reference body replay is unresolved or invalidates contents",
+            ));
+            (function.machine, summary)
+        })
+        .collect();
     (std::sync::Arc::new(effects), Some(reusable_graph))
 }
 
