@@ -9969,6 +9969,14 @@ public machine test_const_trait_requirement_generic_method_twins()
     };
 
     // Positive Twin 1: `Operation::apply::<CallerCap>()` keeps `value_count == 0` and closes to `RenameOp::apply<1024>`.
+    |expressions|::expr_spans_set(
+        @mutable tables.expressions,
+        0u64,
+        |relocation|::SyntaxSourceSpan {
+            span: |relocation|::SyntaxSpan { start: 179u32, end: 210u32 },
+            ..
+        }
+    );
     set_call_expr(
         @mutable tables.expressions,
         0u64,
@@ -10011,6 +10019,18 @@ public machine test_const_trait_requirement_generic_method_twins()
     let open_arg_start: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(closed_spec_open)) as u64;
     let open_closed_const: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, open_arg_start);
     require_ok(open_closed_const.kind == |prepared_table|::CONST_UINT && open_closed_const.u64_val == 1024u64);
+
+    // Lose only the forwarded capacity binding. The requirement is still
+    // known, so point to the entire call and identify its selected member.
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, |resolved_table|::SYMBOL_NONE);
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, apply_req_decl, apply_req_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, rename_apply_decl, rename_apply_sym, 0u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, caller_decl, caller_sym, 1u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, caller_decl, caller_sym, @mutable prepared);
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET && prepared.open_count == 0u32);
+    require_ok(prepared.refusal.span_start == 179u64 && prepared.refusal.span_end == 210u64 && prepared.refusal.related_symbol == apply_req_sym);
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, caller_cap_param);
 
     // Positive Twin 2: `Operation::apply::<1024>()` (literal const arg) also keeps `value_count == 0` and closes to `RenameOp::apply<1024>`.
     set_call_expr(
