@@ -210,11 +210,7 @@ fn read_chunk_128(
     (pointer, place, base, bytes): PackedInput,
     byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    if byte_offset
-        .checked_add(16)
-        .map(|end| end > bytes)
-        .unwrap_or(true)
-    {
+    if !byte_offset.checked_add(16).is_some_and(|end| end <= bytes) {
         return Err(invalid());
     }
     let place_offset = base.checked_add(byte_offset).ok_or_else(invalid)?;

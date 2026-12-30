@@ -891,13 +891,9 @@ pub(crate) fn covered_field_ranges(
             | terminal_psi::RecordFieldValue::PendingScalar { .. } => {
                 // Only mark whole-field coverage when the scalar field is not
                 // split into disjoint sub-fragments.
-                let fragmented = declarations
-                    .map(|declarations| {
-                        scalar_field_fragments(parent, &[], initializer.field, declarations)
-                            .is_some()
-                    })
-                    .unwrap_or(true);
-                if !fragmented {
+                if declarations.is_some_and(|declarations| {
+                    scalar_field_fragments(parent, &[], initializer.field, declarations).is_none()
+                }) {
                     covered.push((offset, end));
                 }
             }

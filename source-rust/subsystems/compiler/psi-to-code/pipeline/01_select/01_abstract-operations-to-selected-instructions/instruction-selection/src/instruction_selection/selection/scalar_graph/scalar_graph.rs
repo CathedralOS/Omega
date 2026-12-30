@@ -847,11 +847,10 @@ fn select_function(
             else {
                 return Err(invalid());
             };
-            if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
-                .map(|carrier| {
-                    carrier.byte_size != *byte_size || carrier != parameter.placement.shape
+            if !calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
+                .is_some_and(|carrier| {
+                    carrier.byte_size == *byte_size && carrier == parameter.placement.shape
                 })
-                .unwrap_or(true)
             {
                 return Err(invalid());
             }

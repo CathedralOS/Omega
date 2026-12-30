@@ -259,16 +259,14 @@ pub(crate) fn mask(width: u64) -> Result<u64, SelectedInstructionError> {
 fn container_width(fragment: &AuthoredBitFragment) -> Result<u32, SelectedInstructionError> {
     if !(8..=64).contains(&fragment.container_width_bits)
         || !fragment.container_width_bits.is_multiple_of(8)
-        || fragment
+        || !fragment
             .destination_lsb
             .checked_add(fragment.width)
-            .map(|end| end > fragment.container_width_bits)
-            .unwrap_or(true)
-        || fragment
+            .is_some_and(|end| end <= fragment.container_width_bits)
+        || !fragment
             .source_lsb
             .checked_add(fragment.width)
-            .map(|end| end > 64)
-            .unwrap_or(true)
+            .is_some_and(|end| end <= 64)
     {
         return Err(invalid());
     }

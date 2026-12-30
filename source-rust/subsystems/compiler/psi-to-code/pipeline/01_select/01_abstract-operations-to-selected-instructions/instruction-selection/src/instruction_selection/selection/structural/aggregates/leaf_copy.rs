@@ -641,10 +641,9 @@ fn immutable_copy_alias<'input>(
             || !geometry.pointer_slots.is_empty()
             || !geometry.elements.is_empty()
             || geometry.byte_offset != *byte_offset
-            || byte_offset
+            || !byte_offset
                 .checked_add(shape.byte_size)
-                .map(|end| end > src_shape.byte_size)
-                .unwrap_or(true)
+                .is_some_and(|end| end <= src_shape.byte_size)
             || src_shape.alignment < shape.alignment
             || !byte_offset.is_multiple_of(u32::from(shape.alignment))
         {

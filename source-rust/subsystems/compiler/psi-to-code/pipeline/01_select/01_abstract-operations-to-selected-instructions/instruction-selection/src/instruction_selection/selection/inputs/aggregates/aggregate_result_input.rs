@@ -72,14 +72,13 @@ pub(crate) fn parameter_homes(
                 .binary_search_by_key(&place, |&(candidate, _)| candidate)
             {
                 let slot = &mut self.required[self.eligible[index].1];
-                if !*slot
-                    && transport
-                        .map(argument_transport_requires_home)
-                        .unwrap_or(true)
+                if *slot
+                    || transport.is_some_and(|argument| !argument_transport_requires_home(argument))
                 {
-                    *slot = true;
-                    self.remaining_unmarked -= 1;
+                    return;
                 }
+                *slot = true;
+                self.remaining_unmarked -= 1;
             }
         }
     }

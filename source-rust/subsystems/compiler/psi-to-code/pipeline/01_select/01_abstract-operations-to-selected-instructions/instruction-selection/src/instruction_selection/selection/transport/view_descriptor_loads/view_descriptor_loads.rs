@@ -1645,11 +1645,15 @@ impl RegisterUsage {
             })
     }
 
-    fn has_use_def(&self, virtual_register_id: VirtualRegisterId) -> bool {
+    // Only a tracked register can be proven free of a forwarding constraint.
+    fn free_of(&self, virtual_register_id: VirtualRegisterId, flags: u16) -> bool {
         self.regs
             .get(virtual_register_id.0 as usize)
-            .map(|slot| slot.flags & REG_USAGE_USE_DEF != 0)
-            .unwrap_or(true)
+            .is_some_and(|slot| slot.flags & flags == 0)
+    }
+
+    fn has_use_def(&self, virtual_register_id: VirtualRegisterId) -> bool {
+        !self.free_of(virtual_register_id, REG_USAGE_USE_DEF)
     }
 
     fn has_tied_use(&self, virtual_register_id: VirtualRegisterId) -> bool {
@@ -1659,18 +1663,12 @@ impl RegisterUsage {
     }
 
     fn has_fixed_operand(&self, virtual_register_id: VirtualRegisterId) -> bool {
-        self.regs
-            .get(virtual_register_id.0 as usize)
-            .map(|slot| slot.flags & REG_USAGE_FIXED_OPERAND != 0)
-            .unwrap_or(true)
+        !self.free_of(virtual_register_id, REG_USAGE_FIXED_OPERAND)
     }
 
     #[inline]
     pub(super) fn is_non_return_fixed(&self, virtual_register_id: VirtualRegisterId) -> bool {
-        self.regs
-            .get(virtual_register_id.0 as usize)
-            .map(|slot| slot.flags & REG_USAGE_NON_RETURN_FIXED != 0)
-            .unwrap_or(true)
+        !self.free_of(virtual_register_id, REG_USAGE_NON_RETURN_FIXED)
     }
 
     #[inline]

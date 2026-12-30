@@ -717,12 +717,11 @@ impl ByteSliceArrayAliasPlan {
                     }
                     if ctx.vector_ssa.spec(read_place).is_none()
                         && ctx.place_aliasing.is_fragment_eligible(read_place)
-                        && crate::instruction_selection::selection::reference_input::root_type(
+                        && !crate::instruction_selection::selection::reference_input::root_type(
                             ctx.source, read_place,
                         )
                         .and_then(|root_ty| ctx.source.geometry().shape(root_ty).ok())
-                        .map(|shape| shape.byte_size <= 16)
-                        .unwrap_or(true)
+                        .is_some_and(|shape| shape.byte_size > 16)
                     {
                         continue;
                     }
@@ -779,13 +778,19 @@ impl ByteSliceArrayAliasPlan {
                 {
                     let total_bytes = storage.shape().byte_size;
                     let dest_spec = ctx.vector_ssa.spec(result.place);
+                    // A memory destination can accept the whole array. Vector SSA
+                    // destinations must also agree with the planned chunk layout.
+                    let destination_width = match dest_spec {
+                        Some(spec)
+                            if spec.total_bytes == total_bytes
+                                && matches!(spec.chunk_bytes, 16 | 32 | 64) =>
+                        {
+                            spec.chunk_bytes
+                        }
+                        Some(_) => continue,
+                        None => total_bytes,
+                    };
                     if !block_reads.is_empty()
-                        && dest_spec
-                            .map(|spec| {
-                                spec.total_bytes == total_bytes
-                                    && matches!(spec.chunk_bytes, 16 | 32 | 64)
-                            })
-                            .unwrap_or(true)
                         && result.claims.is_empty()
                         && result.qualification_establishments.is_empty()
                         && ctx
@@ -914,9 +919,7 @@ impl ByteSliceArrayAliasPlan {
                                         && chunk_bytes == 32
                                         && chunk_count == 2
                                         && block_has_512_join
-                                        && dest_spec
-                                            .map(|spec| spec.chunk_bytes == 64)
-                                            .unwrap_or(true);
+                                        && destination_width == 64;
                                     self.packed_chunk_copies.push(PackedChunkArrayCopy {
                                         operation: row.operation,
                                         chunk_bytes,
@@ -1392,10 +1395,7 @@ fn establish_in_fragments(
                 && fact.structural_type == established.structural_type
                 && fact.byte_size == byte_size
                 && !fact.escapes_address
-        }) && facts
-            .get(index + 1)
-            .map(|next| next.place != candidate)
-            .unwrap_or(true)
+        }) && !matches!(facts.get(index + 1), Some(next) if next.place == candidate)
     };
     if !transport.place_facts_sorted
         || !non_escaping(place)
