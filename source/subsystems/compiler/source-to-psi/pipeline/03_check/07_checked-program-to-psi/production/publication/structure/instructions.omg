@@ -440,8 +440,8 @@ machine emit_one_inst(
         |lowered_ir|::OP_CONST_BOOL -> emit_const_bool_op(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_CONST_INTEGER128 -> emit_const_int128(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_CONST_FLOAT -> emit_const_float(typed, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_SIZE_OF -> emit_layout_const_op(typed, verdict, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_ALIGN_OF -> emit_layout_const_op(typed, verdict, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_SIZE_OF -> emit_layout_const_op(resolved, typed, program, verdict, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_ALIGN_OF -> emit_layout_const_op(resolved, typed, program, verdict, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_PARAM ->
             emit_load_or_param(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_LOAD_LOCAL ->
@@ -955,7 +955,9 @@ machine emit_const_int_op(
 }
 
 machine emit_layout_const_op(
+    resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     original: |lowered_ir|::LoweredInst,
     inst_slot: u64,
@@ -965,12 +967,12 @@ machine emit_layout_const_op(
 ) {
     let instruction: |lowered_ir|::LoweredInst = |scalar_operations|::layout_constant(typed, original, |checked_verdict|::value_range_at(verdict, inst_slot));
     workspace.diagnostic_op = instruction.op;
-    match (instruction.op == |lowered_ir|::OP_CONST_UINT || instruction.op == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(
-            @typed.pool,
-            instruction.type_id as u32
-        ) == 128u32 {
-        true -> emit_const_int128(typed, instruction, inst_slot, state, workspace, arenas),
-        false -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
+    match {
+        instruction.op == 0u8 ->
+            |scalar_operations|::emit_layout_observation_op(resolved, typed, program, verdict, original, inst_slot, state, workspace, arenas),
+        (instruction.op == |lowered_ir|::OP_CONST_UINT || instruction.op == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id as u32) == 128u32 ->
+            emit_const_int128(typed, instruction, inst_slot, state, workspace, arenas),
+        _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
     };
 }
 
