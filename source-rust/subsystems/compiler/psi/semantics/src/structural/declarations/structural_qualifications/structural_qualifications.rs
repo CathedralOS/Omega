@@ -647,12 +647,35 @@ enum WindowWrite<'a> {
     ExclusiveCall(StructuralTypeId),
 }
 
+/// Preserve the first failed judgment and skip later checks on the same operation.
+fn check_storage_uses(
+    kind: &OperationKind,
+    mut check: impl FnMut(
+        terminal_psi::StructuralStorageUse<'_>,
+        Option<access_vocabulary::AccessOperation>,
+    ) -> Judged<()>,
+) -> Judged<()> {
+    let mut result = Ok(());
+    kind.visit_storage_uses_with_arguments(
+        |_| true,
+        |storage, effect| {
+            if result.is_ok() {
+                result = check(storage, effect);
+            }
+        },
+    );
+    result
+}
+
 /// Construction owes its clauses immediately. Writes and exclusive calls
 /// can instead open a restoration window on existing storage.
 pub fn operation_writes_default_storage(kind: &OperationKind) -> bool {
-    kind.storage_uses()
-        .iter()
-        .any(|(_, effect)| writes_default_storage(*effect))
+    let mut writes = false;
+    kind.visit_storage_uses_with_arguments(
+        |_| true,
+        |_, effect| writes |= writes_default_storage(effect),
+    );
+    writes
         || kind.structural_arguments().iter().any(|argument| {
             matches!(
                 argument.access,

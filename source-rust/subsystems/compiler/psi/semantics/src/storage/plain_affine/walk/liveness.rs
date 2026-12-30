@@ -964,9 +964,18 @@ pub(super) fn populate_live_entries(
         let word_end = word_start + words_per_block;
         let block_uses = &mut uses_words[word_start..word_end];
         let block_defs = &mut defs_words[word_start..word_end];
-        for projection in block.terminator.execution_storage_uses() {
-            observe(block_uses, projection.root)?;
-        }
+        let mut outcome = Ok(());
+        block
+            .terminator
+            .visit_execution_storage_uses_with_arguments(
+                |_| true,
+                |projection| {
+                    if outcome.is_ok() {
+                        outcome = observe(block_uses, projection.root);
+                    }
+                },
+            );
+        outcome?;
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
         if !reference_backing.is_empty() {
@@ -992,14 +1001,18 @@ pub(super) fn populate_live_entries(
                 block_uses[slot / 64] &= !mask;
                 block_defs[slot / 64] |= mask;
             }
-            for used in operation
-                .kind
-                .storage_uses()
-                .into_iter()
-                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
-            {
-                observe(block_uses, used)?;
-            }
+            let mut outcome = Ok(());
+            operation.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| {
+                    if outcome.is_ok()
+                        && let Some(used) = crate::storage::storage_use_root(storage)
+                    {
+                        outcome = observe(block_uses, used);
+                    }
+                },
+            );
+            outcome?;
             let position = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference end position overflows"))?;
             if !reference_backing.is_empty() {
@@ -1278,9 +1291,14 @@ pub fn borrowed_address_liveness(
                 }
             }
         }
-        for projection in block.terminator.execution_storage_uses() {
-            retain(projection.root, end);
-        }
+        block
+            .terminator
+            .visit_execution_storage_uses_with_arguments(
+                |_| true,
+                |projection| {
+                    retain(projection.root, end);
+                },
+            );
         for (position, operation) in block.operations.iter().enumerate() {
             // A block parameter cannot be defined again by an operation.
             if operation
@@ -1294,14 +1312,14 @@ pub fn borrowed_address_liveness(
             }
             let position = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference observation position overflows"))?;
-            for place in operation
-                .kind
-                .storage_uses()
-                .into_iter()
-                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
-            {
-                retain(place, position);
-            }
+            operation.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| {
+                    if let Some(place) = crate::storage::storage_use_root(storage) {
+                        retain(place, position);
+                    }
+                },
+            );
         }
         if last_uses.len() > 1 && !last_uses.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             last_uses

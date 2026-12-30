@@ -790,23 +790,19 @@ fn project_callable_values<'m>(
                 machine.block(&id)?
             };
             if let Some(operation) = block.operations.get(index as usize) {
-                Some(
-                    operation
-                        .kind
-                        .storage_uses()
-                        .into_iter()
-                        .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
-                        .collect(),
-                )
+                let mut roots = Vec::new();
+                operation.kind.visit_storage_uses_with_arguments(
+                    |_| true,
+                    |storage, _| roots.extend(crate::storage::storage_use_root(storage)),
+                );
+                Some(roots)
             } else if index as usize == block.operations.len() {
-                Some(
-                    block
-                        .terminator
-                        .storage_uses()
-                        .into_iter()
-                        .map(|projection| projection.root)
-                        .collect(),
-                )
+                let mut roots = Vec::new();
+                block.terminator.visit_storage_uses_with_arguments(
+                    |_| true,
+                    |projection| roots.push(projection.root),
+                );
+                Some(roots)
             } else {
                 None
             }

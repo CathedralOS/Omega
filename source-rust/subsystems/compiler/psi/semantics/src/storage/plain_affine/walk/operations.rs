@@ -473,9 +473,16 @@ impl<'a> Analysis<'a> {
                 self.read(state, *source, &[], site)?;
             }
             kind => {
-                for (used, _) in kind.storage_uses() {
-                    self.storage_use(state, used, site)?;
-                }
+                let mut outcome = Ok(());
+                kind.visit_storage_uses_with_arguments(
+                    |_| true,
+                    |used, _| {
+                        if outcome.is_ok() {
+                            outcome = self.storage_use(state, used, site);
+                        }
+                    },
+                );
+                outcome?;
             }
         }
         match &operation.kind {

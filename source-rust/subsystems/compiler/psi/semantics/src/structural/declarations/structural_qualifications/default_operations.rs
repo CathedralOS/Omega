@@ -252,9 +252,9 @@ impl<'a> DefaultRequirements<'a> {
         use terminal_psi::StructuralStorageUse;
         // A plain view can still lend storage whose owner has a domain. Keep
         // that owner's requirements after resolving the captured address.
-        for (used, effect) in operation.kind.storage_uses() {
+        check_storage_uses(&operation.kind, |used, effect| {
             if !writes_default_storage(effect) {
-                continue;
+                return Ok(());
             }
             let (root, path, payload, selects_field) = match used {
                 StructuralStorageUse::Projection(projection) => (
@@ -313,9 +313,11 @@ impl<'a> DefaultRequirements<'a> {
                             path: selected,
                         })?;
                     }
-                    continue;
+                    return Ok(());
                 }
-                _ => return Err(self.error("a default write has no supported storage projection")),
+                _ => {
+                    return Err(self.error("a default write has no supported storage projection"));
+                }
             };
             let replaces_whole = matches!(
                 operation.kind,
@@ -368,7 +370,8 @@ impl<'a> DefaultRequirements<'a> {
                     path: selected,
                 })?;
             }
-        }
+            Ok(())
+        })?;
         for (argument_index, argument) in operation.kind.structural_arguments().iter().enumerate() {
             if !matches!(
                 argument.access,

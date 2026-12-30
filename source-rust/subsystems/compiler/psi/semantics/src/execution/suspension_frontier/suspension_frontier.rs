@@ -161,25 +161,28 @@ fn push_operation_uses(operation: &Operation, uses: &mut Vec<Name>) {
         uses.push(Name::Value(value));
         value
     });
-    for (storage, _) in operation.kind.storage_uses() {
-        use terminal_psi::StructuralStorageUse;
-        let root = match storage {
-            StructuralStorageUse::Place(root)
-            | StructuralStorageUse::Canonical { root, .. }
-            | StructuralStorageUse::ObservedField { root, .. } => root,
-            StructuralStorageUse::Projection(projection) => {
-                push_path_values(projection.path, uses);
-                projection.root
-            }
-            StructuralStorageUse::Element { descriptor, path } => {
-                push_path_values(descriptor.path, uses);
-                push_path_values(path, uses);
-                descriptor.root
-            }
-            StructuralStorageUse::Type(_) => continue,
-        };
-        uses.push(Name::Root(root));
-    }
+    operation.kind.visit_storage_uses_with_arguments(
+        |_| true,
+        |storage, _| {
+            use terminal_psi::StructuralStorageUse;
+            let root = match storage {
+                StructuralStorageUse::Place(root)
+                | StructuralStorageUse::Canonical { root, .. }
+                | StructuralStorageUse::ObservedField { root, .. } => root,
+                StructuralStorageUse::Projection(projection) => {
+                    push_path_values(projection.path, uses);
+                    projection.root
+                }
+                StructuralStorageUse::Element { descriptor, path } => {
+                    push_path_values(descriptor.path, uses);
+                    push_path_values(path, uses);
+                    descriptor.root
+                }
+                StructuralStorageUse::Type(_) => return,
+            };
+            uses.push(Name::Root(root));
+        },
+    );
     for argument in operation.kind.structural_arguments() {
         uses.push(Name::Root(argument.place));
         push_path_values(&argument.path, uses);
@@ -204,10 +207,13 @@ fn push_terminator_uses(block: &Block, uses: &mut Vec<Name>) {
     block.terminator.visit_scalar_uses(&mut |value| {
         uses.push(Name::Value(value));
     });
-    for projection in block.terminator.storage_uses() {
-        uses.push(Name::Root(projection.root));
-        push_path_values(projection.path, uses);
-    }
+    block.terminator.visit_storage_uses_with_arguments(
+        |_| true,
+        |projection| {
+            uses.push(Name::Root(projection.root));
+            push_path_values(projection.path, uses);
+        },
+    );
     for (_, arguments) in block.terminator.successor_storage_transfers() {
         for argument in arguments {
             uses.push(Name::Root(argument.place));

@@ -1945,7 +1945,7 @@ impl<'a> DescriptorDataflow<'a> {
         cleanups: states::CleanupCalls<'_>,
         mut current: State,
         history: HistoryStates<'_>,
-        history_fallback: Option<&States>,
+        history_fallback: Option<&MutableStates>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
         snapshots: &mut InvocationStates,

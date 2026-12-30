@@ -328,30 +328,39 @@ fn descriptor_place_is_immutable(
         {
             return false;
         }
-        for (used, access) in operation.kind.storage_uses() {
-            let touches_place = match used {
-                terminal_psi::StructuralStorageUse::Place(used_place) => used_place == place,
-                terminal_psi::StructuralStorageUse::Projection(projection) => {
-                    projection.root == place
-                }
-                terminal_psi::StructuralStorageUse::Canonical { root, .. }
-                | terminal_psi::StructuralStorageUse::ObservedField { root, .. } => root == place,
-                terminal_psi::StructuralStorageUse::Element { .. }
-                | terminal_psi::StructuralStorageUse::Type(_) => false,
-            };
-            if touches_place
-                && matches!(
-                    access,
-                    Some(
-                        AccessOperation::Write
-                            | AccessOperation::CompoundMutation
-                            | AccessOperation::Take
-                            | AccessOperation::Swap
+        let mut modified = false;
+        operation.kind.visit_storage_uses_with_arguments(
+            |_| true,
+            |used, access| {
+                let touches_place = match used {
+                    terminal_psi::StructuralStorageUse::Place(used_place) => used_place == place,
+                    terminal_psi::StructuralStorageUse::Projection(projection) => {
+                        projection.root == place
+                    }
+                    terminal_psi::StructuralStorageUse::Canonical { root, .. }
+                    | terminal_psi::StructuralStorageUse::ObservedField { root, .. } => {
+                        root == place
+                    }
+                    terminal_psi::StructuralStorageUse::Element { .. }
+                    | terminal_psi::StructuralStorageUse::Type(_) => false,
+                };
+                if touches_place
+                    && matches!(
+                        access,
+                        Some(
+                            AccessOperation::Write
+                                | AccessOperation::CompoundMutation
+                                | AccessOperation::Take
+                                | AccessOperation::Swap
+                        )
                     )
-                )
-            {
-                return false;
-            }
+                {
+                    modified = true;
+                }
+            },
+        );
+        if modified {
+            return false;
         }
     }
     true

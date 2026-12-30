@@ -864,7 +864,7 @@ impl<'a> DescriptorDataflow<'a> {
                     observed: Vec::new(),
                     unobserved: writable,
                 },
-                invalidates_contents: states.values().any(|state| state.contents_invalidated),
+                invalidates_contents: states.unique.iter().any(|state| state.contents_invalidated),
                 storage_frame: StorageFrame::default(),
             };
             let summary = Arc::new(summary);

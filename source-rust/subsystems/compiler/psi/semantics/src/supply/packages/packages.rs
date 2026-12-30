@@ -885,12 +885,12 @@ pub(crate) fn check_package_sites_indexed(
     let abstract_types = &binders.types;
     for machine in &module.machines {
         for block in &machine.blocks {
-            if block
-                .terminator
-                .storage_uses()
-                .into_iter()
-                .any(|operand| enters_package(module, type_index, machine, operand))
-            {
+            let mut enters = false;
+            block.terminator.visit_storage_uses_with_arguments(
+                |_| true,
+                |operand| enters = enters || enters_package(module, type_index, machine, operand),
+            );
+            if enters {
                 return Err("terminator transports a package field outside its opening");
             }
         }

@@ -118,37 +118,19 @@ impl Terminator {
         &self,
         include: impl Fn(&StructuralArgument) -> bool,
     ) -> Vec<crate::OperationProjection<'_>> {
-        let head_capacity = match self {
-            Self::InvokeNoNormal {
-                structural_arguments,
-                ..
-            }
-            | Self::ExternalCompletion {
-                structural_arguments,
-                ..
-            } => structural_arguments.len(),
-            Self::StructuralCase { .. }
-            | Self::EliminateEmpty { .. }
-            | Self::ReturnStructural { .. }
-            | Self::PrivilegeExit {
-                restored_registers: Some(_),
-                ..
-            } => 1,
-            Self::Jump { .. }
-            | Self::Conditional { .. }
-            | Self::Return { .. }
-            | Self::ReturnUnit { .. }
-            | Self::Crash { .. }
-            | Self::PrivilegeExit {
-                restored_registers: None,
-                ..
-            } => 0,
-        };
-        let successor_capacity: usize = self
-            .successors()
-            .map(|edge| edge.structural_arguments.len())
-            .sum();
-        let mut projections = Vec::with_capacity(head_capacity + successor_capacity);
+        let mut projections = Vec::new();
+        self.visit_execution_storage_uses_with_arguments(include, |projection| {
+            projections.push(projection)
+        });
+        projections
+    }
+
+    /// Visit inspected storage and included arguments in execution order, without cleanup.
+    pub fn visit_execution_storage_uses_with_arguments<'a>(
+        &'a self,
+        include: impl Fn(&StructuralArgument) -> bool,
+        mut push: impl FnMut(crate::OperationProjection<'a>),
+    ) {
         fn argument(argument: &StructuralArgument) -> crate::OperationProjection<'_> {
             crate::OperationProjection {
                 field: None,
@@ -166,23 +148,22 @@ impl Terminator {
                 structural_arguments,
                 ..
             } => {
-                projections.extend(
-                    structural_arguments
-                        .iter()
-                        .filter(|arg| include(arg))
-                        .map(argument),
-                );
+                structural_arguments
+                    .iter()
+                    .filter(|arg| include(arg))
+                    .map(argument)
+                    .for_each(&mut push);
             }
             Self::StructuralCase { source, path, .. }
             | Self::EliminateEmpty { source, path, .. } => {
-                projections.push(crate::OperationProjection {
+                push(crate::OperationProjection {
                     field: None,
                     root: *source,
                     path,
                 });
             }
             Self::ReturnStructural { source, .. } => {
-                projections.push(crate::OperationProjection {
+                push(crate::OperationProjection {
                     field: None,
                     root: *source,
                     path: &[],
@@ -193,7 +174,7 @@ impl Terminator {
                 ..
             } => {
                 if include(arg) {
-                    projections.push(argument(arg));
+                    push(argument(arg));
                 }
             }
             Self::Return { .. }
@@ -205,14 +186,12 @@ impl Terminator {
             } => {}
         }
         for edge in self.successors() {
-            projections.extend(
-                edge.structural_arguments
-                    .iter()
-                    .filter(|arg| include(arg))
-                    .map(argument),
-            );
+            edge.structural_arguments
+                .iter()
+                .filter(|arg| include(arg))
+                .map(argument)
+                .for_each(&mut push);
         }
-        projections
     }
 
     /// Branch and tail-call arguments may transport a pointer without
@@ -221,24 +200,27 @@ impl Terminator {
         &self,
         include: impl Fn(&StructuralArgument) -> bool,
     ) -> Vec<crate::OperationProjection<'_>> {
-        let mut projections = self.execution_storage_uses_with_arguments(include);
-        let cleanup_count: usize = self
-            .cleanup_rosters()
-            .map(|(_, actions)| actions.len())
-            .sum();
-        if cleanup_count > 0 {
-            projections.reserve(cleanup_count);
-            for (_, actions) in self.cleanup_rosters() {
-                for action in actions {
-                    projections.push(crate::OperationProjection {
-                        field: None,
-                        root: action.place(),
-                        path: action.path(),
-                    });
-                }
+        let mut projections = Vec::new();
+        self.visit_storage_uses_with_arguments(include, |projection| projections.push(projection));
+        projections
+    }
+
+    /// Visit execution uses first, then every cleanup roster in edge order.
+    pub fn visit_storage_uses_with_arguments<'a>(
+        &'a self,
+        include: impl Fn(&StructuralArgument) -> bool,
+        mut push: impl FnMut(crate::OperationProjection<'a>),
+    ) {
+        self.visit_execution_storage_uses_with_arguments(include, &mut push);
+        for (_, actions) in self.cleanup_rosters() {
+            for action in actions {
+                push(crate::OperationProjection {
+                    field: None,
+                    root: action.place(),
+                    path: action.path(),
+                });
             }
         }
-        projections
     }
 
     pub fn map_structural_uses(&mut self, map: &mut impl FnMut(PlaceId) -> PlaceId) {
@@ -719,6 +701,110 @@ mod tests {
     use super::*;
     use crate::StructuralAccess;
 
+    fn check_visitors(terminator: &Terminator) {
+        for accept in [false, true] {
+            let include = |_: &StructuralArgument| accept;
+            let mut execution = Vec::new();
+            terminator.visit_execution_storage_uses_with_arguments(include, |projection| {
+                execution.push(projection)
+            });
+            assert_eq!(
+                execution,
+                terminator.execution_storage_uses_with_arguments(include)
+            );
+            let mut all = Vec::new();
+            terminator
+                .visit_storage_uses_with_arguments(include, |projection| all.push(projection));
+            assert_eq!(all, terminator.storage_uses_with_arguments(include));
+            assert!(all.starts_with(&execution));
+            assert_eq!(
+                all.len() - execution.len(),
+                terminator
+                    .cleanup_rosters()
+                    .map(|(_, actions)| actions.len())
+                    .sum::<usize>()
+            );
+        }
+    }
+
+    #[test]
+    fn storage_visitors_preserve_execution_and_cleanup_order() {
+        let edge = EdgeId::new(1).unwrap();
+        let source = PlaceId::new(1).unwrap();
+        let argument =
+            || StructuralArgument::whole(PlaceId::new(2).unwrap(), StructuralAccess::Owned);
+        let cleanup = || vec![TerminalAffineCleanupAction::DiscardRoot(source)].into();
+        for terminator in [
+            Terminator::Jump {
+                edge,
+                target: BlockId::new(1).unwrap(),
+                arguments: Default::default(),
+                erased_arguments: Default::default(),
+                erased_proof_arguments: Default::default(),
+                structural_arguments: vec![argument()].into(),
+                cleanup_actions: cleanup(),
+            },
+            Terminator::InvokeNoNormal {
+                edge,
+                static_reach_binding: None,
+                required_contract: None,
+                callee: MachineId::new(1).unwrap(),
+                arguments: Default::default(),
+                erased_arguments: Default::default(),
+                erased_proof_arguments: Default::default(),
+                structural_arguments: vec![argument()].into(),
+                claim_transfers: Default::default(),
+                requirement_obligations: Default::default(),
+                crash_continuations: Default::default(),
+            },
+            Terminator::ExternalCompletion {
+                edge,
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                kind: ExternalCompletionKind::ProcessExit,
+                arguments: Default::default(),
+                structural_arguments: vec![argument()].into(),
+                requirement_obligations: Default::default(),
+                frontier_lower_bound: Default::default(),
+            },
+            Terminator::Return {
+                edge,
+                value: ValueId::new(1).unwrap(),
+                cleanup_actions: cleanup(),
+            },
+            Terminator::ReturnUnit {
+                edge,
+                cleanup_actions: cleanup(),
+            },
+            Terminator::ReturnStructural {
+                edge,
+                source,
+                returned_claims: Vec::new(),
+                cleanup_actions: cleanup(),
+            },
+            Terminator::EliminateEmpty {
+                edge,
+                source,
+                path: vec![crate::StructuralPathSegment::Referent],
+            },
+            Terminator::Crash {
+                edge,
+                cause: CrashCause::Trap,
+                site_guard: Vec::new(),
+                frontier_lower_bound: Vec::new(),
+            },
+            Terminator::PrivilegeExit {
+                edge,
+                machine_control: ServiceId::new(1).unwrap(),
+                interrupt_control: ServiceId::new(2).unwrap(),
+                kind: language_core::inline_assembly::AsmPrivilegeExitKind::SystemReturnFullContext,
+                operands: Vec::new(),
+                restored_registers: Some(argument()),
+            },
+        ] {
+            check_visitors(&terminator);
+        }
+    }
+
     #[test]
     fn execution_storage_uses_includes_case_arm_arguments_and_excludes_cleanup() {
         let place = |raw| PlaceId::new(raw).unwrap();
@@ -753,6 +839,7 @@ mod tests {
             ],
         };
 
+        check_visitors(&terminator);
         let execution_roots: Vec<PlaceId> = terminator
             .execution_storage_uses()
             .into_iter()
@@ -797,8 +884,12 @@ mod tests {
                 arguments: vec![value(2), value(3)].into(),
                 erased_arguments: Vec::new().into(),
                 erased_proof_arguments: Vec::new().into(),
-                structural_arguments: Vec::new().into(),
-                cleanup_actions: Vec::new().into(),
+                structural_arguments: vec![StructuralArgument::whole(
+                    place(3),
+                    StructuralAccess::Owned,
+                )]
+                .into(),
+                cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place(4))].into(),
             }
             .into(),
             when_false: SuccessorEdge {
@@ -812,6 +903,7 @@ mod tests {
             }
             .into(),
         };
+        check_visitors(&conditional);
         let mut visited_values = Vec::new();
         conditional.visit_scalar_uses(&mut |scalar_value| visited_values.push(scalar_value));
         let mut mapped_values = Vec::new();

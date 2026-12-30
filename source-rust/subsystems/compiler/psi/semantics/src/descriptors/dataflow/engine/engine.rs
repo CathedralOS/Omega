@@ -47,7 +47,8 @@ pub(crate) use origin_set::OriginSet;
 use state::Slots;
 pub(in crate::descriptors::dataflow) use state::StorageCoordinate;
 use state::{
-    AliasIndex, TransferDestination, is_empty_case_slot, merge_state, sort_and_merge_assigned,
+    AliasIndex, MutableStates, TransferDestination, is_empty_case_slot, merge_state,
+    sort_and_merge_assigned,
 };
 pub(crate) use state::{
     EffectObservations, InvocationStates, ResultObservations, State, States, StorageFrame,
@@ -86,10 +87,10 @@ pub(crate) struct PreparedStates {
     /// kept separate from `before` so frames, summaries, effects, and
     /// reachability stay strictly over reachable executions while per-position
     /// loan and storage checks on exhaustive arms still see live outer borrows.
-    pub(crate) pruned_before: Arc<States>,
-    pub(crate) arrivals: States,
+    pub(crate) pruned_before: Arc<MutableStates>,
+    pub(crate) arrivals: MutableStates,
     pub(crate) invocations: InvocationStates,
-    pub(crate) normal_exits: States,
+    pub(crate) normal_exits: MutableStates,
     /// Sorted, unique requests shared with the published module summary.
     pub(crate) callees: Arc<[MachineId]>,
     #[cfg(test)]
@@ -381,7 +382,7 @@ pub(crate) struct DescriptorReadDepth<'state> {
     depth: std::cell::Cell<usize>, // Incremented by `enter()`; refuses reads at `DATAFLOW_CALL_DEPTH_LIMIT`.
     pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>, // Active frozen snapshot cut for reading captured return rosters.
     pub(super) history: Option<(&'state DescriptorMachine, HistoryStates<'state>)>, // In-progress or completed per-position states for the machine being read.
-    pub(super) history_fallback: Option<&'state States>, // Pruned-arm states consulted only when `history` has no entry for a position.
+    pub(super) history_fallback: Option<&'state MutableStates>, // Pruned-arm states consulted only when `history` has no entry for a position.
     pub(super) live: Option<(&'state DescriptorMachine, &'state State)>, // Current live state to restore when crossing a reference out of a captured cut.
 }
 
@@ -417,7 +418,7 @@ impl<'state> DescriptorReadDepth<'state> {
         machine: &'state DescriptorMachine,
         live: &'state State,
         history: &'state States,
-        fallback: &'state States,
+        fallback: &'state MutableStates,
     ) -> Self {
         Self::at_history_with_fallback(machine, live, HistoryStates::Map(history), fallback)
     }
@@ -426,7 +427,7 @@ impl<'state> DescriptorReadDepth<'state> {
         machine: &'state DescriptorMachine,
         live: &'state State,
         history: HistoryStates<'state>,
-        fallback: &'state States,
+        fallback: &'state MutableStates,
     ) -> Self {
         Self {
             history: Some((machine, history)),
