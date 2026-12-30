@@ -8,15 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage04_preparation_passes" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../representations/typed-trees/selection/selection_and_scoped_occurrences" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../representations/typed-trees/expressions/native_locators_and_expression_spans" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/checked-output" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "specialization/quotients_and_integer_families" }));
     _ = builder.tests.group::<|ptest|::Stage04PreparationPassesTests::run>();
 }
