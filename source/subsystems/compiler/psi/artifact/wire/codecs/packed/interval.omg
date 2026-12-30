@@ -1,4 +1,4 @@
-// Format 330 uses one inclusive interval and a fresh binary model per page.
+// Format 332 uses one inclusive interval and a fresh binary model per page.
 // A zero arena cell denotes the initial probability. Adaptation never reaches zero.
 public const MODEL_CELLS: u64 = 303u64 * 256u64;
 public const UNIFORM: u64 = 302u64;

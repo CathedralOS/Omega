@@ -777,7 +777,6 @@ pub(crate) fn compute_claim_needs_walk(module: &terminal_psi::TerminalModule) ->
                         | OperationKind::IeeeFloatCompare { .. }
                         | OperationKind::ScalarRepresentationView { .. }
                         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | OperationKind::BooleanStructuralField { .. }
                         | OperationKind::ScalarStructuralField { .. }
                         | OperationKind::BooleanNot { .. }
                         | OperationKind::BooleanEqual { .. }

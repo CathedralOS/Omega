@@ -3149,14 +3149,14 @@ machine test_decompose_nominal_and_mixed_sum_twins()
 }
 
 // Ownership and vacancy accounting twins for `OP_MOVE_STRUCTURAL_FIELD` (tag 77)
-// and `OP_STORE_STRUCTURAL_FIELD_VACANT` (tag 78) on `@mutable` parameters.
+// and `OP_STORE_STRUCTURAL_FIELD with DISPOSITION_VACANT` (tag 78) on `@mutable` parameters.
 public machine test_field_move_and_vacant_store_cleanup_twins()
     satisfies CleanupTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive twin: swap two linear fields through `@mutable` parameter via
-    // OP_MOVE_STRUCTURAL_FIELD + OP_STORE_STRUCTURAL_FIELD_VACANT settles cleanly
+    // OP_MOVE_STRUCTURAL_FIELD + OP_STORE_STRUCTURAL_FIELD with DISPOSITION_VACANT settles cleanly
     // with zero residual cleanup actions.
     mutable arena_ok: |publisher|::CanonicalPublishArena = make_test_arena();
     mutable input_ok: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_ok);
@@ -3185,7 +3185,7 @@ public machine test_field_move_and_vacant_store_cleanup_twins()
     |cleanup|::release(move flow_ok);
 
     // Negative twin 1: unrestored `@mutable` vacancy (moved out, consumed by another op,
-    // never repopulated via OP_STORE_STRUCTURAL_FIELD_VACANT) fails closed.
+    // never repopulated via OP_STORE_STRUCTURAL_FIELD with DISPOSITION_VACANT) fails closed.
     input_ok.op_count = 1u64;
     input_ok.struct_op_count = 1u64;
     input_ok.struct_op_result_count = 1u64;
@@ -3250,7 +3250,7 @@ public machine test_field_move_and_vacant_store_cleanup_twins()
     check(!|cleanup|::return_discards(@mutable input_ok, @roots_ok, @mutable flow_owned_target, 0u64, 0u64, 0u64, false));
     |cleanup|::release(move flow_owned_target);
 
-    // Negative twin 4: OP_STORE_STRUCTURAL_FIELD_VACANT with a projected argument (seg_count != 0)
+    // Negative twin 4: OP_STORE_STRUCTURAL_FIELD with DISPOSITION_VACANT with a projected argument (seg_count != 0)
     // or non-OWNED access fails closed in `index_transfers`.
     input_ok.structural_params[0].access = |tags|::ACCESS_MUTABLE_BORROW;
     input_ok.struct_args[0].seg_count = 1u32;

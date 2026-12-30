@@ -381,7 +381,6 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
                         | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd {
                             ..
                         }
-                        | terminal_psi::OperationKind::BooleanStructuralField { .. }
                         | terminal_psi::OperationKind::ScalarStructuralField { .. }
                         | terminal_psi::OperationKind::BooleanNot { .. }
                         | terminal_psi::OperationKind::BooleanEqual { .. }

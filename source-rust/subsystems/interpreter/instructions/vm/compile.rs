@@ -2610,7 +2610,6 @@ pub(super) fn compile_op(
         | OperationKind::IeeeFloatCompare { .. }
         | OperationKind::ScalarRepresentationView { .. }
         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::IntegerBitOp { .. }
         | OperationKind::TrappingInteger { .. }

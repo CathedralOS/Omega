@@ -17,7 +17,7 @@ public data Literal [copy] {
     value: u64;
 }
 
-// A Boolean literal row needs at least 31 bytes and an integer needs more.
+// A Boolean literal row needs at least 33 bytes and an integer needs more.
 // Four bytes per 16 input bytes leaves room for every literal. Use just
 // two slots per operation when a body has large non-literal payloads.
 public machine build(

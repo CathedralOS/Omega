@@ -408,7 +408,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         {
                             syntax_trees::types::TypeReferenceNode::Named(ident) => {
                                 match ident.as_str(context.syntax) {
-                                    "u8" | "byte" => semantic_vocabulary::IntegerType::new(
+                                    "u8" => semantic_vocabulary::IntegerType::new(
                                         semantic_vocabulary::IntegerSign::Unsigned,
                                         8,
                                     )

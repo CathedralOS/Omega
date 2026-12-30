@@ -566,7 +566,6 @@ mod termination_tests {
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),
@@ -644,7 +643,7 @@ mod termination_tests {
     #[test]
     fn canonical_provider_wire_matches_ordered_machine_stream_across_waves() {
         use terminal_codec::sealing::{
-            StreamingFormat330Encoder, encode_closed_execution_module, encoded_fingerprint,
+            StreamingModuleEncoder, encode_closed_execution_module, encoded_fingerprint,
         };
         let (mut module, _) = fixture_module(true, Termination::Terminates);
         for ordinal in 2..=1025 {
@@ -653,7 +652,7 @@ mod termination_tests {
             machine.contract.id = ContractId::new(ordinal).unwrap();
             module.machines.push(machine);
         }
-        let mut serial = StreamingFormat330Encoder::new(module.machines.len()).unwrap();
+        let mut serial = StreamingModuleEncoder::new(module.machines.len()).unwrap();
         for machine in &module.machines {
             serial.push_machine(machine).unwrap();
         }

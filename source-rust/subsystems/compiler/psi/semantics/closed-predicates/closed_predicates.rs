@@ -164,8 +164,7 @@ fn closed_leaf(
             }
         }
         Proposition::Equal(left, right)
-            if left.scalar_type()
-                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
+            if matches!(left.scalar_type(), ScalarType::BooleanBits(_)) =>
         {
             left.boolean_value()
                 .zip(right.boolean_value())

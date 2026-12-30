@@ -331,7 +331,7 @@ machine write_sample_provider_candidate_row(
     |support|::put_u8(writer, target, |places|::SEG_REPRESENTATION_VIEW);
     |support|::put_id(writer, target, 19u64);
     |support|::put_bool(writer, target, true);
-    |support|::put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+    |support|::put_bool8_scalar_type(writer, target);
     |support|::put_id(writer, target, 21u64); // domain
 
     // refinement.positional_parameters: 1 pair

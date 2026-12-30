@@ -22,7 +22,7 @@ machine put_scalar_bool(
 )
     crashes? Trap
 {
-    |support|::put_u8(writer, buffer, 1u8); // ScalarType::Boolean
+    |support|::put_bool8_scalar_type(writer, buffer);
 }
 
 machine put_scalar_term_bool(

@@ -334,6 +334,7 @@ machine reduce(
                     mutable left_operand_reader: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
                     let left_hand_side_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable left_operand_reader, bytes);
                     let left_hand_side_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable left_operand_reader, bytes);
+                    let left_hand_side_version: |wire|::ReadU8Result = |wire|::read_u8(@mutable left_operand_reader, bytes);
                     let left_hand_side_root: |wire|::ReadU64Result = |wire|::read_id(@mutable left_operand_reader, bytes);
                     mutable lhs_path: |homes|::FieldPath;
                     let left_hand_side_ps: u8 = |homes|::read_field_path(@mutable left_operand_reader, bytes, false, @mutable lhs_path);
@@ -349,6 +350,7 @@ machine reduce(
                     match {
                         left_hand_side_count.status != |err|::CODEC_OK || left_hand_side_count.value != 1u32 || left_hand_side_tag.status != |err|::CODEC_OK || left_hand_side_tag.value != 35u8 ->
                             false,
+                        left_hand_side_version.status != |err|::CODEC_OK || left_hand_side_version.value != 2u8 -> false,
                         left_hand_side_root.status != |err|::CODEC_OK || |homes|::local_id(locals, left_hand_side_root.value) != locals.result_place -> false,
                         left_hand_side_ps != |err|::CODEC_OK || lhs_path.len != 2u64 || lhs_path.segments[0].tag != |paths|::SEG_CASE || lhs_path.segments[1].tag != |paths|::SEG_FIELD ->
                             false,
@@ -675,13 +677,29 @@ public machine forwarded_clauses_match(
                 let k_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable kr, bytes);
                 let c_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cr, bytes);
                 let k_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable kr, bytes);
+                let c_ver: |wire|::ReadU8Result = match c_tag.status == |err|::CODEC_OK && c_tag.value == 35u8 {
+                    true -> |wire|::read_u8(@mutable cr, bytes),
+                    false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 2u8 }
+                };
+                let k_ver: |wire|::ReadU8Result = match k_tag.status == |err|::CODEC_OK && k_tag.value == 35u8 {
+                    true -> |wire|::read_u8(@mutable kr, bytes),
+                    false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 2u8 }
+                };
+                let version_ok: bool8 = c_ver.status == |err|::CODEC_OK && k_ver.status == |err|::CODEC_OK && c_ver.value == k_ver.value && (c_ver.value == 1u8
+                    || c_ver.value == 2u8);
                 let c_root: |wire|::ReadU64Result = |wire|::read_id(@mutable cr, bytes);
                 let k_root: |wire|::ReadU64Result = |wire|::read_id(@mutable kr, bytes);
-                let root_maps: bool8 = (c_root.value == caller_res && k_root.value == callee_res) || (caller_param != 0 && callee_param != 0 && c_root.value == caller_param
-                    && k_root.value == callee_param);
+                let root_maps: bool8 = (c_ver.value != 1u8 && c_root.value == caller_res && k_root.value == callee_res) || (caller_param != 0
+                    && callee_param != 0 && c_root.value == caller_param && k_root.value == callee_param);
                 c_cnt.status == |err|::CODEC_OK && k_cnt.status == |err|::CODEC_OK && c_cnt.value == 1u32 && k_cnt.value == 1u32 && c_tag.status == |err|::CODEC_OK
-                    && k_tag.status == |err|::CODEC_OK && c_tag.value == k_tag.value && (c_tag.value == 35u8 || c_tag.value == 36u8) && c_root.status == |err|::CODEC_OK
-                    && k_root.status == |err|::CODEC_OK && root_maps && bytes_equal(bytes, cr.offset, c_end, kr.offset, k_end)
+                    && k_tag.status == |err|::CODEC_OK && c_tag.value == k_tag.value && (c_tag.value == 35u8 || c_tag.value == 36u8) && version_ok
+                    && c_root.status == |err|::CODEC_OK && k_root.status == |err|::CODEC_OK && root_maps && bytes_equal(
+                    bytes,
+                    cr.offset,
+                    c_end,
+                    kr.offset,
+                    k_end
+                )
             }
         };
         outcome

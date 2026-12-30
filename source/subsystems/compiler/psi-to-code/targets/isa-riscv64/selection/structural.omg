@@ -912,6 +912,13 @@ public machine rv_select_path_steps_into(
     path_steps_loop(out, count, dest, steps, step_count, 0u64, 0i64)
 }
 
+machine supported_boolean_width(
+    bits: u16
+) -> bool8 {
+    let bytes: u32 = ((bits as u32) + 7u32) / 8u32;
+    bytes == 1u32 || bytes == 2u32 || bytes == 4u32 || bytes == 8u32
+}
+
 // 1:1 port of `selection/structural.rs::load_scalar_from_addr`.
 public machine rv_select_load_scalar_from_addr_into(
     out: @mutable [|binding|::RvSelectedInst],
@@ -929,7 +936,38 @@ public machine rv_select_load_scalar_from_addr_into(
     let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
     let temporary: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let outcome: u64 = match scalar_kind == SCALAR_BOOL {
-        true -> push_selected(out, count, make_selected(|binding|::OP_LOAD, dest, base, zero, offset, 0u64, |encoding|::ACCESS_BYTE, 0u8)),
+        true ->
+            match supported_boolean_width(bits) {
+                false -> count,
+                true -> {
+                    let access: u8 = rv_scalar_load_access(bits, false);
+                    let count_after_boolean_load: u64 = push_selected(
+                        out,
+                        count,
+                        make_selected(|binding|::OP_LOAD, dest, base, zero, offset, 0u64, access, 0u8)
+                    );
+                    let count_after_shift: u64 = match bits < 64u16 {
+                        true ->
+                            push_selected(
+                                out,
+                                count_after_boolean_load,
+                                make_selected(|prog|::OP_SHIFT_LEFT, dest, dest, zero, 0i64, 0u64, (64u16 - bits) as u8, 0u8)
+                            ),
+                        false -> count_after_boolean_load
+                    };
+                    let count_after_negation: u64 = push_selected(
+                        out,
+                        count_after_shift,
+                        make_selected(|isel|::OP_BINARY, temporary, zero, dest, 0i64, 0u64, |encoding|::ALU_SUB, 0u8)
+                    );
+                    let count_after_or: u64 = push_selected(
+                        out,
+                        count_after_negation,
+                        make_selected(|isel|::OP_BINARY, dest, temporary, dest, 0i64, 0u64, |encoding|::ALU_OR, 0u8)
+                    );
+                    push_selected(out, count_after_or, make_selected(|prog|::OP_SHIFT_RIGHT, dest, dest, zero, 0i64, 0u64, 63u8, 0u8))
+                }
+            },
         _ -> {
             match scalar_kind == SCALAR_FLOAT32 {
                 true -> push_selected(out, count, make_selected(|binding|::OP_FLOAT_LOAD, dest, base, zero, offset, 0u64, |encoding|::FP_SINGLE, 0u8)),
@@ -994,7 +1032,11 @@ public machine rv_select_store_scalar_to_addr_into(
 {
     let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
     let outcome: u64 = match scalar_kind == SCALAR_BOOL {
-        true -> push_selected(out, count, make_selected(|binding|::OP_STORE, zero, base, source, offset, 0u64, |encoding|::ACCESS_BYTE, 0u8)),
+        true ->
+            match supported_boolean_width(bits) {
+                false -> count,
+                true -> push_selected(out, count, make_selected(|binding|::OP_STORE, zero, base, source, offset, 0u64, rv_scalar_store_access(bits), 0u8))
+            },
         _ -> {
             match scalar_kind == SCALAR_FLOAT32 {
                 true -> push_selected(out, count, make_selected(|binding|::OP_FLOAT_STORE, zero, base, source, offset, 0u64, |encoding|::FP_SINGLE, 0u8)),

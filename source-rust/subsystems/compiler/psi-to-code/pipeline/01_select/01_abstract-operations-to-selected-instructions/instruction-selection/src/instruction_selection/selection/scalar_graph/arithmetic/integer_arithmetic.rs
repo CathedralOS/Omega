@@ -1716,6 +1716,7 @@ pub(crate) fn emit(
                 raw
             } else {
                 let limited = super::super::ValueSequence {
+                    comparison_width: semantic_vocabulary::BooleanWidth::BYTE,
                     state: builder,
                     value: result.value,
                     site: result.definition_site,
@@ -2109,6 +2110,7 @@ pub(crate) fn emit(
             let count_integer = fixed_integer_word(count_type).ok_or_else(invalid)?;
             if proof.is_none() && value_integer.bits() < 64 {
                 count_register = super::super::ValueSequence {
+                    comparison_width: semantic_vocabulary::BooleanWidth::BYTE,
                     state: builder,
                     value: *count,
                     site: count_site,

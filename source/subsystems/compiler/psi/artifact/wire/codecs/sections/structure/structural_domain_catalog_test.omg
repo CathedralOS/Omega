@@ -212,6 +212,7 @@ public machine test_domain_memberships_predicates_and_byte_masks()
     |support|::put_u8(@mutable writer, @mutable buffer[..], 6u8);
     |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 35u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 77u64);
     |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     |support|::put_u8(@mutable writer, @mutable buffer[..], |structural_fields|::SEG_FIELD);
@@ -1078,6 +1079,7 @@ public machine test_domain_predicate_framed_equality_and_invalid_tag_twins()
     // Right operand: CURRENT_FIELD(root=77, [Field(9)], u64)
     |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 35u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 77u64);
     |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     |support|::put_u8(@mutable writer, @mutable buffer[..], |structural_fields|::SEG_FIELD);

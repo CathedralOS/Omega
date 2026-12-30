@@ -536,14 +536,13 @@ machine read_establishment_range(
             match domain_read.status != |codec|::CODEC_OK {
                 true -> domain_read.status,
                 false -> {
-                    let route_read: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match {
-                        route_read.status != |codec|::CODEC_OK -> route_read.status,
-                        route_read.value > |wire|::U32_MAX_U64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> {
+                    let route_read: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    match route_read.status != |codec|::CODEC_OK {
+                        true -> route_read.status,
+                        false -> {
                             out_establishments[establishment_index] = QualificationEstablishmentRow {
                                 domain_id: domain_read.value,
-                                route_index: route_read.value as u32
+                                route_index: route_read.value
                             };
                             read_establishment_range(reader, bytes, out_establishments, establishment_index + 1u64, establishment_end)
                         }

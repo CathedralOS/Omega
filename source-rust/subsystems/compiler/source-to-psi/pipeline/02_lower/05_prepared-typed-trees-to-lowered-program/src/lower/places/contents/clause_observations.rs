@@ -119,7 +119,12 @@ impl Lowering<'_> {
         }
         self.name_contents(exact, ValueType::plain(scalar))?;
         match scalar {
-            ScalarType::BooleanBits(_) => Ok(ScalarTerm::boolean_field_path(root, path)),
+            ScalarType::BooleanBits(width) => Ok(ScalarTerm::BooleanField {
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                root,
+                path,
+                width,
+            }),
             ScalarType::Integer(integer) => Ok(ScalarTerm::integer_field_path(root, path, integer)),
             ScalarType::IeeeFloat(format) => {
                 Ok(ScalarTerm::ieee_float_field_path(root, path, format))

@@ -182,7 +182,8 @@ public machine assigned_parameter(
     let slot: u64 = callee.result_bound.fields.scalar_result;
     let absent: Assignment = Assignment { .. };
     let outcome: Assignment = match {
-        recursive || call.kind != |scalar|::UNIT_CALL || call.has_binding || call.invoke_no_normal || !(call.external in |scalar|::ExternalCall::None) -> absent,
+        recursive || (call.kind != |scalar|::DIRECT_CALL || call.call_kind != |scalar|::CALL_UNIT) || call.has_binding || call.invoke_no_normal || !(call.external in |scalar|::ExternalCall::None) ->
+            absent,
         slot == 0 || slot > table.normal_results.count || slot > blocks.length || call.callee == 0 || call.callee != blocks[slot - 1].normal_result.owner ->
             absent,
         _ -> {
@@ -245,7 +246,7 @@ machine classify(
                         swapped: inner.left == second,
                         negated: false
                     },
-                inner.kind != |scalar|::SCALAR_CALL || !(inner.external in |scalar|::ExternalCall::None) || inner.callee == 0 || inner.has_binding || inner.invoke_no_normal || inner.record_result_slot != 0 || inner.record_arguments.count != 0 || inner.argument_count != 2 || start >= arguments.length || arguments.length - start < 2 ->
+                (inner.kind != |scalar|::DIRECT_CALL || inner.call_kind != |scalar|::CALL_SCALAR) || !(inner.external in |scalar|::ExternalCall::None) || inner.callee == 0 || inner.has_binding || inner.invoke_no_normal || inner.record_result_slot != 0 || inner.record_arguments.count != 0 || inner.argument_count != 2 || start >= arguments.length || arguments.length - start < 2 ->
                     Result::Unknown,
                 (arguments[start] == first && arguments[start + 1] == second) || (arguments[start] == second && arguments[start + 1] == first) ->
                     Result::Forward { callee: inner.callee, swapped: arguments[start] == second },
@@ -288,7 +289,7 @@ public machine integer_test(
                 right: operation.right,
                 expected: expected
             },
-        operation.kind != |scalar|::SCALAR_CALL || operation.has_binding || operation.invoke_no_normal || !(operation.external in |scalar|::ExternalCall::None) ->
+        (operation.kind != |scalar|::DIRECT_CALL || operation.call_kind != |scalar|::CALL_SCALAR) || operation.has_binding || operation.invoke_no_normal || !(operation.external in |scalar|::ExternalCall::None) ->
             unknown,
         operation.argument_count != 2 || operation.record_arguments.count != 0 || operation.record_result_slot != 0 || !|scalar|::is_boolean(operation.result.scalar_type) ->
             unknown,
@@ -361,7 +362,7 @@ machine collect(
                             };
                             let next: u64 = exits.end;
                             match {
-                                source < end && operations[source].kind == |scalar|::SCALAR_CALL -> {
+                                source < end && operations[source].kind == |scalar|::DIRECT_CALL && operations[source].call_kind == |scalar|::CALL_SCALAR -> {
                                     let call: |scalar|::ScalarOperation = operations[source];
                                     match {
                                         next >= blocks.length || next > slot || source < block.first_op || call.callee == 0 || call.has_binding || call.invoke_no_normal || call.record_result_slot != 0 ->
@@ -678,7 +679,7 @@ public machine direct_range(
             let call: |scalar|::ScalarOperation = prior[index];
             let slot: u64 = call.returned.scalar_result;
             match {
-                slot == 0 || slot > count || call.callee == 0 || call.record_result_slot != 0 || call.kind != |scalar|::SCALAR_CALL || call.has_binding || call.invoke_no_normal || !(call.external in |scalar|::ExternalCall::None) || blocks[slot - 1].normal_result.owner != call.callee ->
+                slot == 0 || slot > count || call.callee == 0 || call.record_result_slot != 0 || (call.kind != |scalar|::DIRECT_CALL || call.call_kind != |scalar|::CALL_SCALAR) || call.has_binding || call.invoke_no_normal || !(call.external in |scalar|::ExternalCall::None) || blocks[slot - 1].normal_result.owner != call.callee ->
                     known,
                 _ -> {
                     let result: Result = resolve(@blocks[..count], blocks[slot - 1].normal_result.result, false, count);

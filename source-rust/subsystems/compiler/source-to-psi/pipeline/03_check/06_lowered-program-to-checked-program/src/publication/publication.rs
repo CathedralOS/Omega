@@ -209,7 +209,7 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         // knowledge may never become its own premise.
         reuse.restore_lowered_inputs(&mut closure.elaboration.tables.machines);
         // Reclaim Pass-1 tables, stripped diagnostic names, and worker-side
-        // Format 330 fingerprint buffers from `PendingOptimization::new` before
+        // Format 332 fingerprint buffers from `PendingOptimization::new` before
         // `apply_closure` allocates optimization workspaces.
         let purge_large_module = closure.elaboration.module.machines.len() > 16_384;
         if purge_large_module {
@@ -1123,7 +1123,7 @@ machine pause() suspends? {}
         assert_eq!(diagnostics[26].message, "different message");
     }
 
-    fn lower_source_for_publication(text: &str) -> impl CompilationForPublication {
+    fn lower_source_for_publication(text: &str) -> TerminalCompilation {
         let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb7; 32]).unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
         let source = sources
@@ -1416,7 +1416,7 @@ machine pause() suspends? {}
             judge_publication(
                 TerminalCompilation::Prepared(PreparedCompilation::new(
                     RootPurpose::Execution,
-                    crate::test_pipeline::lower_entry_with_core(&invalid_source)
+                    crate::test_pipeline::lower_entry_with_core(&invalid_source),
                 )),
                 PublicationJudgmentRequest {
                     selections,

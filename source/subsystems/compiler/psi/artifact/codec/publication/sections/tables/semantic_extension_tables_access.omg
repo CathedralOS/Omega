@@ -38,10 +38,8 @@ public const FIELD_ACCESS_EXTERNAL: u8 = 2u8;
 public const FIELD_ACCESS_ATOMIC: u8 = 3u8;
 public const FIELD_ACCESS_REGION: u8 = 5u8;
 
-public const LIFECYCLE_OP_VIEW: u8 = 2u8;
 public const LIFECYCLE_EXEC_SELECTED_PROVIDER: u8 = 0u8;
 public const LIFECYCLE_EXEC_COMPILER_PRIMITIVE: u8 = 1u8;
-public const LIFECYCLE_OWNER_EXTENT: u8 = 0u8;
 
 public const BORROW_BOUNDARY_STATEMENT: u8 = 1u8;
 public const BORROW_BOUNDARY_CALL: u8 = 2u8;
@@ -171,7 +169,6 @@ public data AccessLifecyclePlanEntry [copy] {
     case_tag_size: u64;
     case_tag_alignment: u64;
     little_endian: bool8;
-    operation: u8;
     execution: u8;
     has_profile_type: bool8;
     profile_type_id: u64;
@@ -181,7 +178,6 @@ public data AccessLifecyclePlanEntry [copy] {
     image_field_start: u64;
     image_field_len: u64;
     carrier_id: u64;
-    owner: u8;
     base_id: u64;
     length_id: u64;
     granted_id: u64;
@@ -429,7 +425,7 @@ public machine encode_structural_qualification_changes_section(
                     false -> {
                         let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, est.domain_id);
                         let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, est.route_index as u64),
+                            true -> |semantic_extension_tables|::write_u32_checked(out, s0.next_pos, est.route_index),
                             false -> s0
                         };
                         match s1.code == |semantic_extension_tables|::EXT_OK {
@@ -1504,94 +1500,81 @@ public machine encode_access_lifecycle_plans_section(
             true -> ok_status(cursor),
             false -> {
                 let row: AccessLifecyclePlanEntry = plans[index];
-                match row.operation != LIFECYCLE_OP_VIEW || row.owner != LIFECYCLE_OWNER_EXTENT {
-                    true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor),
-                    false -> {
-                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, row.boundary_id);
-                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
-                            true -> write_target(out, s0.next_pos, row, text_bytes),
-                            false -> s0
-                        };
-                        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_byte_checked(out, s1.next_pos, LIFECYCLE_OP_VIEW),
-                            false -> s1
-                        };
-                        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
-                            true -> write_execution(out, s2.next_pos, row, profile_reqs),
-                            false -> s2
-                        };
-                        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_id_checked(out, s3.next_pos, row.schema_id),
-                            false -> s3
-                        };
-                        let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_nonzero_ids(out, s4.next_pos, image_fields, row.image_field_start, row.image_field_len),
-                            false -> s4
-                        };
-                        let carrier_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s5.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_id_checked(out, s5.next_pos, row.carrier_id),
-                            false -> s5
-                        };
-                        let lifecycle_owner_extent_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match carrier_id_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_byte_checked(out, carrier_id_write_status.next_pos, LIFECYCLE_OWNER_EXTENT),
-                            false -> carrier_id_write_status
-                        };
-                        let base_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match lifecycle_owner_extent_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_id_checked(out, lifecycle_owner_extent_write_status.next_pos, row.base_id),
-                            false -> lifecycle_owner_extent_write_status
-                        };
-                        let length_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match base_id_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_id_checked(out, base_id_write_status.next_pos, row.length_id),
-                            false -> base_id_write_status
-                        };
-                        let granted_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match length_id_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_id_checked(out, length_id_write_status.next_pos, row.granted_id),
-                            false -> length_id_write_status
-                        };
-                        let policy_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match granted_id_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_u32_checked(out, granted_id_write_status.next_pos, row.policy_identity),
-                            false -> granted_id_write_status
-                        };
-                        let policy_plan_machine_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match policy_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_u32_checked(out, policy_identity_write_status.next_pos, row.policy_plan_machine_identity),
-                            false -> policy_identity_write_status
-                        };
-                        let schema_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match policy_plan_machine_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true -> |semantic_extension_tables|::write_u32_checked(out, policy_plan_machine_identity_write_status.next_pos, row.schema_identity),
-                            false -> policy_plan_machine_identity_write_status
-                        };
-                        let text_bytes_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match schema_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true ->
-                                write_validated_placement(
-                                    out,
-                                    schema_identity_write_status.next_pos,
-                                    row.placement,
-                                    layout_entries,
-                                    layout_offsets,
-                                    field_accesses,
-                                    reach_services,
-                                    text_bytes
-                                ),
-                            false -> schema_identity_write_status
-                        };
-                        match text_bytes_write_status.code == |semantic_extension_tables|::EXT_OK {
-                            true ->
-                                write_rows(
-                                    out,
-                                    text_bytes_write_status.next_pos,
-                                    plans,
-                                    profile_reqs,
-                                    image_fields,
-                                    layout_entries,
-                                    layout_offsets,
-                                    field_accesses,
-                                    reach_services,
-                                    text_bytes,
-                                    index + 1u64
-                                ),
-                            false -> text_bytes_write_status
-                        }
-                    }
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, row.boundary_id);
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_target(out, s0.next_pos, row, text_bytes),
+                    false -> s0
+                };
+                let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_execution(out, s1.next_pos, row, profile_reqs),
+                    false -> s1
+                };
+                let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, s3.next_pos, row.schema_id),
+                    false -> s3
+                };
+                let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_nonzero_ids(out, s4.next_pos, image_fields, row.image_field_start, row.image_field_len),
+                    false -> s4
+                };
+                let carrier_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s5.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, s5.next_pos, row.carrier_id),
+                    false -> s5
+                };
+                let base_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match carrier_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, carrier_id_write_status.next_pos, row.base_id),
+                    false -> carrier_id_write_status
+                };
+                let length_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match base_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, base_id_write_status.next_pos, row.length_id),
+                    false -> base_id_write_status
+                };
+                let granted_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match length_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, length_id_write_status.next_pos, row.granted_id),
+                    false -> length_id_write_status
+                };
+                let policy_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match granted_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, granted_id_write_status.next_pos, row.policy_identity),
+                    false -> granted_id_write_status
+                };
+                let policy_plan_machine_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match policy_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, policy_identity_write_status.next_pos, row.policy_plan_machine_identity),
+                    false -> policy_identity_write_status
+                };
+                let schema_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match policy_plan_machine_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, policy_plan_machine_identity_write_status.next_pos, row.schema_identity),
+                    false -> policy_plan_machine_identity_write_status
+                };
+                let text_bytes_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match schema_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true ->
+                        write_validated_placement(
+                            out,
+                            schema_identity_write_status.next_pos,
+                            row.placement,
+                            layout_entries,
+                            layout_offsets,
+                            field_accesses,
+                            reach_services,
+                            text_bytes
+                        ),
+                    false -> schema_identity_write_status
+                };
+                match text_bytes_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true ->
+                        write_rows(
+                            out,
+                            text_bytes_write_status.next_pos,
+                            plans,
+                            profile_reqs,
+                            image_fields,
+                            layout_entries,
+                            layout_offsets,
+                            field_accesses,
+                            reach_services,
+                            text_bytes,
+                            index + 1u64
+                        ),
+                    false -> text_bytes_write_status
                 }
             }
         };

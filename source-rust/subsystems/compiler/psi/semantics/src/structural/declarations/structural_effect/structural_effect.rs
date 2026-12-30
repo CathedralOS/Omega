@@ -87,7 +87,6 @@ pub enum StructuralEffectCustody {
     ExactImmutableElementView,
     ExactMutableElementView,
     ExactElementViewMetadata,
-    ExactLiveBooleanField,
     ExactLiveScalarField,
     ExactPublishedService,
     ExactEmptyAffineLocal,
@@ -134,7 +133,6 @@ pub enum StructuralEffectAction {
     WriteElementView,
     EstablishElementViewSubslice,
     EstablishElementViewFixedArray,
-    ReadBooleanField,
     ReadScalarField,
     EmitPortWrite,
     EstablishAffinePlace,
@@ -184,7 +182,6 @@ pub enum StructuralEffectFrontierPolicy {
     RequiresAndKeepsStructuralPlace,
     RequiresViewAndEstablishesBorrowedView,
     AddsUnrestrictedPlace,
-    RequiresAndKeepsAffinePlace,
     KeepsPlaceFrontier,
     AddsAffinePlace,
     AddsOwnedPlace,
@@ -402,7 +399,6 @@ structural_effect_rows! {
     EstablishScalarCase => (Structural, ExactScalarCase, EstablishScalarCase, None, AddsOwnedPlace),
     EstablishStructuralCase => (Structural, ExactStructuralCase, EstablishStructuralCase, None, TransfersOwnedChildrenAndAddsOwnedPlace),
     EstablishByteSequenceLiteral => (Unit, ExactByteSequenceLiteral, EstablishByteSequencePlace, None, AddsUnrestrictedPlace),
-    BooleanStructuralField => (Boolean, ExactLiveBooleanField, ReadBooleanField, None, RequiresAndKeepsAffinePlace),
     ScalarStructuralField => (Scalar, ExactLiveScalarField, ReadScalarField, None, RequiresAndKeepsStructuralPlace),
     PortWrite => (Unit, ExactPublishedService, EmitPortWrite, PortWrite, KeepsPlaceFrontier),
     EstablishTrivialAffineLocal => (Unit, ExactEmptyAffineLocal, EstablishAffinePlace, None, AddsAffinePlace),
@@ -514,7 +510,6 @@ fn validate_structural_effect_schema(
         StructuralEffectAction::EstablishByteSequencePlace => {
             OperationSemanticTag::EstablishByteSequenceLiteral
         }
-        StructuralEffectAction::ReadBooleanField => OperationSemanticTag::BooleanStructuralField,
         StructuralEffectAction::ReadScalarField => OperationSemanticTag::ScalarStructuralField,
         StructuralEffectAction::EmitPortWrite => OperationSemanticTag::PortWrite,
         StructuralEffectAction::EstablishAffinePlace => {
@@ -751,13 +746,6 @@ fn validate_structural_effect_schema(
                     && schema.custody == StructuralEffectCustody::ExactByteSequenceLiteral
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier == StructuralEffectFrontierPolicy::AddsUnrestrictedPlace
-            }
-            StructuralEffectAction::ReadBooleanField => {
-                schema.result == StructuralEffectResultShape::Boolean
-                    && schema.custody == StructuralEffectCustody::ExactLiveBooleanField
-                    && schema.external_effect == StructuralEffectExternalEffect::None
-                    && schema.frontier
-                        == StructuralEffectFrontierPolicy::RequiresAndKeepsAffinePlace
             }
             StructuralEffectAction::ReadScalarField => {
                 schema.result == StructuralEffectResultShape::Scalar

@@ -45,11 +45,9 @@ public const TAG_FIELD_ERASED_PLAIN: u8 = 3u8;
 public const TAG_FIELD_IEEE_FLOAT: u8 = 4u8;
 public const TAG_FIELD_BYTE_SEQUENCE: u8 = 5u8;
 public const TAG_FIELD_BOUNDED_INTEGER: u8 = 6u8;
-public const TAG_FIELD_PREDICATE_BYTE_SEQUENCE: u8 = 7u8;
 public const TAG_FIELD_ATOMIC: u8 = 8u8;
 public const TAG_FIELD_REFINED_SCALAR: u8 = 9u8;
 public const TAG_FIELD_ATOMIC_BOUNDED_INTEGER: u8 = 10u8;
-public const TAG_FIELD_ERASED_SCALAR: u8 = 11u8;
 
 public data WireCursor [copy] {
     code: u32;
@@ -178,20 +176,28 @@ public machine encode_field_type(
         },
         FieldType::Erased { identity } -> {
             let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_PLAIN);
-            match s0 == |codec|::CODEC_OK {
-                true -> |wire|::write_u32(writer, bytes, identity),
-                false -> s0
-            }
-        },
-        FieldType::ErasedScalar { identity, value } -> {
-            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_SCALAR);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, bytes, identity),
                 false -> s0
             };
             match s1 == |codec|::CODEC_OK {
-                true -> |places|::encode_scalar_type_wire(writer, bytes, value),
+                true -> |wire|::write_bool(writer, bytes, false),
                 false -> s1
+            }
+        },
+        FieldType::ErasedScalar { identity, value } -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_PLAIN);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, identity),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, bytes, true),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> |places|::encode_scalar_type_wire(writer, bytes, value),
+                false -> s2
             }
         },
         FieldType::IeeeFloat { format } -> {
@@ -210,7 +216,7 @@ public machine encode_field_type(
                     match current.code == OK {
                         true -> {
                             writer.offset = current.offset;
-                            |codec|::CODEC_OK
+                            |wire|::write_u8(writer, bytes, 0u8)
                         },
                         false -> field_error(current.code)
                     }
@@ -335,7 +341,6 @@ public machine decode_field_type(
     bytes: @[u8],
     output: @mutable FieldType
 ) -> u8 {
-    let start: u64 = reader.offset;
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
@@ -366,14 +371,20 @@ public machine decode_field_type(
                 }
             }
         },
-        tag.value == TAG_FIELD_ERASED_PLAIN || tag.value == TAG_FIELD_ERASED_SCALAR -> {
+        tag.value == TAG_FIELD_ERASED_PLAIN -> {
             let identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            match {
-                identity.status != |codec|::CODEC_OK -> identity.status,
-                tag.value == TAG_FIELD_ERASED_SCALAR -> scalar(reader, bytes, tag.value, identity.value, output),
-                _ -> {
-                    $output = FieldType::Erased { identity: identity.value };
-                    |codec|::CODEC_OK
+            match identity.status != |codec|::CODEC_OK {
+                true -> identity.status,
+                false -> {
+                    let has_scalar: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                    match {
+                        has_scalar.status != |codec|::CODEC_OK -> has_scalar.status,
+                        has_scalar.value -> scalar(reader, bytes, TAG_FIELD_ERASED_PLAIN, identity.value, output),
+                        _ -> {
+                            $output = FieldType::Erased { identity: identity.value };
+                            |codec|::CODEC_OK
+                        }
+                    }
                 }
             }
         },
@@ -393,19 +404,21 @@ public machine decode_field_type(
                 false -> field_error(carrier.code),
                 true -> {
                     reader.offset = carrier.offset;
-                    $output = FieldType::ByteSequence { carrier: carrier.value };
-                    |codec|::CODEC_OK
-                }
-            }
-        },
-        tag.value == TAG_FIELD_PREDICATE_BYTE_SEQUENCE -> {
-            let predicate: DecodePredicateByteSeq = decode_predicate_byte_sequence_field(bytes, start);
-            match predicate.code == OK {
-                false -> field_error(predicate.code),
-                true -> {
-                    reader.offset = predicate.offset;
-                    $output = FieldType::PredicateByteSequence { value: predicate.value };
-                    |codec|::CODEC_OK
+                    let bits: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    match {
+                        bits.status != |codec|::CODEC_OK -> bits.status,
+                        bits.value == 0u8 -> {
+                            $output = FieldType::ByteSequence { carrier: carrier.value };
+                            |codec|::CODEC_OK
+                        },
+                        is_valid_nonempty_predicate_bits(bits.value) -> {
+                            $output = FieldType::PredicateByteSequence {
+                                value: PredicateByteSeqRecord { carrier: carrier.value, predicate_bits: bits.value }
+                            };
+                            |codec|::CODEC_OK
+                        },
+                        _ -> |codec|::CODEC_ERR_INVALID_TAG
+                    }
                 }
             }
         },
@@ -432,7 +445,7 @@ machine scalar(
             $output = FieldType::Atomic { value: decoded.value };
             |codec|::CODEC_OK
         },
-        tag == TAG_FIELD_ERASED_SCALAR -> {
+        tag == TAG_FIELD_ERASED_PLAIN -> {
             $output = FieldType::ErasedScalar { identity: identity, value: decoded.value };
             |codec|::CODEC_OK
         },
@@ -529,7 +542,7 @@ public machine read_u64_le(
 public machine is_valid_field_type_tag(
     tag: u8
 ) -> bool8 {
-    tag >= TAG_FIELD_SCALAR && tag <= TAG_FIELD_ERASED_SCALAR
+    (tag >= TAG_FIELD_SCALAR && tag <= TAG_FIELD_BOUNDED_INTEGER) || (tag >= TAG_FIELD_ATOMIC && tag <= TAG_FIELD_ATOMIC_BOUNDED_INTEGER)
 }
 
 public machine is_valid_nonempty_predicate_bits(
@@ -678,11 +691,11 @@ public machine encode_predicate_byte_sequence_field(
     let outcome: WireCursor = match is_valid_nonempty_predicate_bits(record.predicate_bits) {
         false -> WireCursor { code: ERR_INVALID_PREDICATE_BITS, offset: offset },
         true -> {
-            let after_tag_field_predicate_byte_sequence: WireCursor = write_u8(buffer, offset, TAG_FIELD_PREDICATE_BYTE_SEQUENCE);
-            match after_tag_field_predicate_byte_sequence.code == OK {
-                false -> after_tag_field_predicate_byte_sequence,
+            let after_tag_field_byte_sequence: WireCursor = write_u8(buffer, offset, TAG_FIELD_BYTE_SEQUENCE);
+            match after_tag_field_byte_sequence.code == OK {
+                false -> after_tag_field_byte_sequence,
                 true -> {
-                    let after_carrier: WireCursor = encode_byte_sequence_carrier(buffer, after_tag_field_predicate_byte_sequence.offset, record.carrier);
+                    let after_carrier: WireCursor = encode_byte_sequence_carrier(buffer, after_tag_field_byte_sequence.offset, record.carrier);
                     match after_carrier.code == OK {
                         false -> after_carrier,
                         true -> write_u8(buffer, after_carrier.offset, record.predicate_bits)
@@ -704,7 +717,7 @@ public machine decode_predicate_byte_sequence_field(
     let outcome: DecodePredicateByteSeq = match read_u8_result.code == OK {
         false -> DecodePredicateByteSeq { code: read_u8_result.code, offset: offset, value: fallback },
         true ->
-            match read_u8_result.value != TAG_FIELD_PREDICATE_BYTE_SEQUENCE {
+            match read_u8_result.value != TAG_FIELD_BYTE_SEQUENCE {
                 true -> DecodePredicateByteSeq { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 false -> {
                     let carrier_decoding: DecodeCarrier = decode_byte_sequence_carrier(buffer, read_u8_result.offset);

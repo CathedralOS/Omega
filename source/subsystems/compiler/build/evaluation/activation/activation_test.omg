@@ -695,7 +695,7 @@ public machine test_build_arguments_retain_ordered_contents_on_the_selected_rece
 {
     // Rust-emitted rows 2 through 5 for the byte view, element views and
     // Receiver<'storage> { other: u64; arguments: @'storage[@'storage[u8]]; }.
-    let source: @[u8] = "otherarguments\x04\0\0\0\0\x02\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x04\x01\x02\0\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x01\x01\0\x02\0\x08\x02\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x08\x02\0\0\0\0\0\0\0\x01\x02\0\x05\0\0\0\0\0\0\0\x09\0\0\0\xc2\0\0\0\0\x01\x01\0\x02\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x07\0\0\0\xc3\0\0\0\x01\x01\x0c\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x04\0\0\0\0\0\0\0\x08\0\0\0\xc4\0\0\0\x01\0\x02\x04\0\0\0\0\0\0\0";
+    let source: @[u8] = "otherarguments\x04\0\0\0\0\x02\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x04\x01\x02\0\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x01\x01\0\x02\0\x08\x02\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x08\x02\0\0\0\0\0\0\0\x01\x02\0\x05\0\0\0\0\0\0\0\x09\0\0\0\xc2\0\0\0\0\x01\x01\0\x02\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x07\0\0\0\xc3\0\0\0\x01\x01\x0c\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x04\0\0\0\0\0\0\0\x08\0\0\0\xc4\0\0\0\x01\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0";
     mutable rows: [|catalog|::StructuralRow; 4];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
     mutable names: [|prefix|::IdentitySlot; 200];
@@ -768,7 +768,7 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     // Rust-emitted packed records Policy { index_expansion_terms: u64; }
     // and Receiver { unrelated: u64; proof: Policy; }. Keep the declaration
     // IDs and descriptors and the field names used by these rows.
-    let source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    let source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0";
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
     mutable names: [|prefix|::IdentitySlot; 200];
@@ -801,7 +801,7 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     expect(|proof_policy|::default_proof_policy_override(source, @identities[..8], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // A Boolean with the expected spelling cannot accept a u64 override.
-    let bool_source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x01\0\0\0\x03\0\0\0\0\0\0\0\x05\0\0\0\xc3\0\0\0\x01\0\x01\x01\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    let bool_source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x01\0\0\0\x03\0\0\0\0\0\0\0\x05\0\0\0\xc3\0\0\0\x01\0\x01\x05\x08\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0";
     mutable bool_rows: [|catalog|::StructuralRow; 2];
     let bool_read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
         bool_source,
@@ -815,7 +815,7 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     expect(|proof_policy|::default_proof_policy_override(bool_source, @identities[..], @bool_rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // Unknown or duplicate subfields inside Policy fail closed.
-    let extra_source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\xc3\0\0\0\x01\0\x01\x01\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    let extra_source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\xc3\0\0\0\x01\0\x01\x05\x08\0\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0";
     mutable extra_rows: [|catalog|::StructuralRow; 2];
     let extra_read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
         extra_source,

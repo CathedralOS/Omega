@@ -20,40 +20,38 @@ public const TAG_OP_RESULT_UNIT: u8 = 0u8;
 public const TAG_OP_RESULT_SCALAR: u8 = 1u8;
 public const TAG_OP_RESULT_STRUCTURAL: u8 = 2u8;
 
-// Paired optional-obligation opcodes (absent | present).
+// DirectCall sub-tags (Format 332, carried under canonical opcode 33).
+public const DIRECT_CALL_KIND_SCALAR: u8 = 1u8;
+public const DIRECT_CALL_KIND_UNIT: u8 = 2u8;
+public const DIRECT_CALL_KIND_STRUCTURAL_SCALAR: u8 = 3u8;
+public const DIRECT_CALL_KIND_STRUCTURAL: u8 = 4u8;
+public const DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS: u8 = 5u8;
+
+// StoreStructuralField mode sub-tags (Format 332, carried under canonical opcode 78).
+public const STORE_MODE_VACANT: u8 = 0u8;
+public const STORE_MODE_REPLACE: u8 = 1u8;
+public const STORE_MODE_STREAMING: u8 = 2u8;
+
 public const OP_BYTE_VIEW_FIELD_STORE_PLAIN: u8 = 100u8;
-public const OP_BYTE_VIEW_FIELD_STORE_PREDICATE: u8 = 106u8;
 public const OP_SCALAR_FIELD_STORE_PLAIN: u8 = 46u8;
-public const OP_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
 public const OP_SCALAR_REPR_VIEW_PLAIN: u8 = 101u8;
-public const OP_SCALAR_REPR_VIEW_LANDING: u8 = 102u8;
 
 // Custom encode/decode opcodes in `block_wire.rs`.
 public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
 public const OP_PRIMITIVE_SCALAR_READ: u8 = 62u8;
 public const OP_ESTABLISH_REFERENCE: u8 = 69u8;
 public const OP_RELEASE_REFERENCE: u8 = 70u8;
-public const OP_STORE_STRUCTURAL_FIELD_VACANT: u8 = 78u8;
-public const OP_ELEMENT_VIEW_READ: u8 = 81u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 78u8;
+public const OP_ELEMENT_VIEW_READ: u8 = 160u8;
 public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
-public const OP_PRIMITIVE_SCALAR_READ_PROJECTED: u8 = 89u8;
-public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
-public const OP_ELEMENT_VIEW_READ_PROJECTED: u8 = 92u8;
 public const OP_ATOMIC_ACCESS: u8 = 93u8;
-public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
-public const OP_ESTABLISH_REFERENCE_STORAGE: u8 = 111u8;
-public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
-public const OP_STORE_STRUCTURAL_FIELD_REPLACE: u8 = 118u8;
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
 public const OP_TRANSFORM_CONTENT: u8 = 125u8;
-public const OP_REGISTER_ACCESS_PLAIN: u8 = 126u8;
-public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131u8;
-public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
 
-public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158u8;
+public const OP_BORROW_AT: u8 = 145u8;
 public const OP_CPU_SUPPORTS: u8 = 159u8;
 
-public const LAST_ASSIGNED_OP_TAG: u8 = OP_CPU_SUPPORTS;
+public const LAST_ASSIGNED_OP_TAG: u8 = OP_ELEMENT_VIEW_READ;
 
 public data WireCursor [copy] {
     code: u32;
@@ -215,8 +213,10 @@ public machine is_assigned_operation_tag(
     let outcome: bool8 = match tag == 0u8 || tag > LAST_ASSIGNED_OP_TAG {
         true -> false,
         false ->
-            match tag == 48u8 || tag == 49u8 || (tag >= 51u8 && tag <= 57u8) || tag == 61u8 || tag == 63u8 || tag == 67u8 || (tag >= 71u8 && tag <= 74u8)
-                    || tag == 76u8 || tag == 80u8 || tag == 82u8 || tag == 87u8 || tag == 88u8 || tag == 109u8 || tag == 110u8 {
+            match tag == 34u8 || tag == 38u8 || tag == 39u8 || tag == 41u8 || tag == 48u8 || tag == 49u8 || (tag >= 50u8 && tag <= 57u8) || tag == 61u8
+                    || tag == 63u8 || tag == 67u8 || (tag >= 71u8 && tag <= 76u8) || (tag >= 80u8 && tag <= 82u8) || (tag >= 87u8 && tag <= 90u8)
+                    || tag == 92u8 || tag == 102u8 || tag == 106u8 || (tag >= 108u8 && tag <= 111u8) || tag == 116u8 || tag == 118u8 || tag == 126u8
+                    || tag == 131u8 || tag == 157u8 || tag == 158u8 {
                 true -> false,
                 false -> true
             }
@@ -292,17 +292,6 @@ public machine decode_operation_prefix(
                     result_tag: result.value
                 }
             }
-    }
-}
-
-public machine select_paired_opcode(
-    absent_tag: u8,
-    present_tag: u8,
-    has_obligation: bool8
-) -> u8 {
-    transition has_obligation {
-        false -> absent_tag,
-        true -> present_tag
     }
 }
 
@@ -488,7 +477,7 @@ machine write_qualification_establishments(
                 let item: QualificationEstablishmentWire = items[index];
                 let s_dom: u8 = |decl_wire|::write_id(writer, buffer, item.domain);
                 let s_route: u8 = match s_dom == |codec|::CODEC_OK {
-                    true -> |decl_wire|::write_u64(writer, buffer, item.route as u64),
+                    true -> |decl_wire|::write_u32(writer, buffer, item.route),
                     false -> s_dom
                 };
                 match s_route == |codec|::CODEC_OK {

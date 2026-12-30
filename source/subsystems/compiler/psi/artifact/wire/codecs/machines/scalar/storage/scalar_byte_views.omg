@@ -712,7 +712,8 @@ machine resident_slice(
 ) -> bool8 {
     let target: u64 = call.left;
     let outcome: bool8 = match {
-        call.kind != |scalar|::SCALAR_CALL || call.callee != 0 || call.argument_count != 5 || call.right == 0 -> false,
+        call.kind != |scalar|::DIRECT_CALL || call.call_kind != |scalar|::CALL_STRUCTURAL_WITH_SCALARS || call.callee != 0 || call.argument_count != 5 || call.right == 0 ->
+            false,
         target == 0 || target > locals.count || target > locals.slots.length -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[target -1];
@@ -1385,15 +1386,19 @@ public machine establish_reference(
     records: @mutable |inputs|::Table,
     record_rows: @mutable [|inputs|::Input]
 ) -> bool8 {
-    let has_storage: bool8 = operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable source: |operands|::StructuralArgument;
     let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
-    let view_offset: |wire|::ReadU64Result = match has_storage && status == |err|::CODEC_OK {
+    let has_storage_flag: |wire|::ReadBoolResult = match status == |err|::CODEC_OK {
+        true -> |wire|::read_bool(@mutable reader, bytes),
+        false -> |wire|::ReadBoolResult { status: status, value: false }
+    };
+    let has_storage: bool8 = has_storage_flag.status == |err|::CODEC_OK && has_storage_flag.value;
+    let view_offset: |wire|::ReadU64Result = match has_storage {
         true -> |wire|::read_id(@mutable reader, bytes),
         false -> |wire|::ReadU64Result { status: |err|::CODEC_OK, value: 0u64 }
     };
-    let view_form: |wire|::ReadU8Result = match has_storage && status == |err|::CODEC_OK && view_offset.status == |err|::CODEC_OK {
+    let view_form: |wire|::ReadU8Result = match has_storage && view_offset.status == |err|::CODEC_OK {
         true -> |wire|::read_u8(@mutable reader, bytes),
         false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 0u8 }
     };
@@ -1407,8 +1412,8 @@ public machine establish_reference(
                 value: |places|::ScalarTypeWire { .. }
             }
     };
-    let storage_ok: bool8 = !has_storage || (view_offset.status == |err|::CODEC_OK && view_offset.value != 0u64 && view_form.status == |err|::CODEC_OK
-        && ((is_scalar_view && view_scalar.status == |err|::CODEC_OK) || is_plain_view));
+    let storage_ok: bool8 = has_storage_flag.status == |err|::CODEC_OK && (!has_storage || (view_offset.status == |err|::CODEC_OK && view_offset.value != 0u64
+        && view_form.status == |err|::CODEC_OK && ((is_scalar_view && view_scalar.status == |err|::CODEC_OK) || is_plain_view)));
     cursor_position.offset = reader.offset;
     let place: u64 = source.place;
     let result: u64 = produced.prefix.slot_id;

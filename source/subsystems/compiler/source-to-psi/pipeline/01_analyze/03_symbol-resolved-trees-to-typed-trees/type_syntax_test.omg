@@ -5662,7 +5662,7 @@ public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fa
     ));
     require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_PACKAGE_ESCAPE);
 
-    // Negative twin: undersized 64-slot buffer (and legacy wrapper) fail closed with TYPE_REFUSAL_PACKAGE_ESCAPE.
+    // The 64-slot buffer must report TYPE_REFUSAL_PACKAGE_ESCAPE.
     typed.refusal = |typed_table|::TypeRefusal { .. };
     mutable merged_64: [|package_escapes|::WitnessBinding; 64];
     require_ok(!|type_packages_and_borrows|::validate_witness_bindings_and_escapes_into(
@@ -5713,9 +5713,9 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
     require_ok(|embeddings|::contract_operands_into(@tables, @typed, bin, math_int, |typed_table|::TYPE_U64, @mutable wide_pending[..]) == math_int);
 
     // Negative twins: undersized 512-slot scratch and empty scratch fail closed.
-    mutable legacy_pending: [u32; 512];
-    require_ok(!|embeddings|::literals_into(@tables, root, @mutable legacy_pending[..]));
-    require_ok(|embeddings|::contract_operands_into(@tables, @typed, bin, math_int, |typed_table|::TYPE_U64, @mutable legacy_pending[..]) == 0u32);
+    mutable short_pending: [u32; 512];
+    require_ok(!|embeddings|::literals_into(@tables, root, @mutable short_pending[..]));
+    require_ok(|embeddings|::contract_operands_into(@tables, @typed, bin, math_int, |typed_table|::TYPE_U64, @mutable short_pending[..]) == 0u32);
     mutable empty_pending: [u32; 0];
     require_ok(!|embeddings|::literals_into(@tables, root, @mutable empty_pending[..]));
     |typed_table|::typed_syntax_side_table_release(move typed);

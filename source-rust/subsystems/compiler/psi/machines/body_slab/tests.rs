@@ -8,9 +8,8 @@ fn every_body_row_round_trips() {
     let blocks = fixtures::blocks();
     let slab = MachineBodySlab::from_blocks(&blocks);
     assert_eq!(slab.wide_scalar_types.len(), 1);
-    assert_eq!(slab.ops().len(), 122);
     assert_eq!(slab.blocks().len(), 11);
-    let mut tags = [false; 122];
+    let mut tags = [false; u8::MAX as usize + 1];
     for (slot, block) in blocks.iter().enumerate() {
         let term = &slab.blocks()[slot].term;
         assert_eq!(term.term_tag().unwrap() as u8, term.tag);
@@ -81,6 +80,15 @@ fn every_body_row_round_trips() {
             assert_eq!(roots, expected, "{:?}", row.op_tag());
             assert_eq!(row.decode_operation(&slab), *original);
         }
+    }
+    // The fixtures must cover every defined local tag exactly once, including
+    // after adding or retiring operations in the row table.
+    for tag in 0..=u8::MAX {
+        let row = super::OpRow {
+            tag,
+            ..slab.ops()[0]
+        };
+        assert_eq!(tags[usize::from(tag)], row.op_tag().is_some(), "tag {tag}");
     }
     assert_eq!(slab.materialize_blocks(), blocks);
 }

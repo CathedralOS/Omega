@@ -2492,9 +2492,10 @@ fn rewrite_subject_as_refinement_value(
                 version: semantic_vocabulary::ContentPlaceVersion::Current,
                 root,
                 path,
+                width,
             } if *root == subject
                 && path.is_empty()
-                && carrier == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
+                && carrier == ScalarType::BooleanBits(*width) =>
             {
                 Some(ScalarTerm::value(ScalarRefinement::SUBJECT, carrier))
             }

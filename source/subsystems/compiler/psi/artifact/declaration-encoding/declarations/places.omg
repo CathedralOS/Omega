@@ -26,19 +26,17 @@ public const SEG_REPRESENTATION_VIEW: u8 = 8u8;
 public const SEG_ORIGIN_ELEMENT: u8 = 9u8;
 public const SEG_ALL_ELEMENTS: u8 = 10u8;
 
-// StructuralPlaceKind wire tags (`places.rs`).
+// StructuralPlaceKind wire tags (`places.rs`). Tag 7 is retired.
 public const PLACE_PARAMETER: u8 = 1u8;
 public const PLACE_RESULT: u8 = 2u8;
 public const PLACE_TRIVIAL_AFFINE_LOCAL: u8 = 3u8;
 public const PLACE_BYTE_SEQUENCE_LITERAL: u8 = 4u8;
 public const PLACE_PROVIDER_ATTACHMENT: u8 = 5u8;
 public const PLACE_OPERATION_RESULT: u8 = 6u8;
-public const PLACE_TRIVIAL_AFFINE_CONSTRUCTED: u8 = 7u8;
 public const PLACE_BLOCK_PARAMETER: u8 = 8u8;
 
 // ScalarType wire tags (`terms/scalar_types.rs`) used by RepresentationView.
-// Tag 1 carries no width field. Its materialized value occupies one byte.
-public const SCALAR_BOOLEAN: u8 = 1u8;
+// Boolean values always carry a width, including the byte-sized type.
 public const BOOLEAN_STORAGE_BITS: u16 = 8u16;
 public const SCALAR_INTEGER: u8 = 2u8;
 public const SCALAR_IEEE_FLOAT: u8 = 3u8;
@@ -91,6 +89,7 @@ public data StructuralPathList [copy] {
 
 public data StructuralPlaceWire [copy] {
     tag: u8;
+    has_construction: bool8;
     ordinal_or_pos: u32;
     id_a: u64;
     id_b: u64;
@@ -236,8 +235,7 @@ public machine boolean_width(
 ) -> u16 {
     transition {
         scalar.sub_tag != 0 || scalar.contract_id != 0 -> 0,
-        scalar.tag == SCALAR_BOOLEAN && scalar.width_bits == 0 -> BOOLEAN_STORAGE_BITS,
-        scalar.tag == SCALAR_BOOLEAN_BITS && scalar.width_bits <= 4096 && scalar.width_bits != BOOLEAN_STORAGE_BITS -> scalar.width_bits,
+        scalar.tag == SCALAR_BOOLEAN_BITS && scalar.width_bits <= 4096 -> scalar.width_bits,
         _ -> 0
     }
 }
@@ -248,15 +246,9 @@ public machine encode_scalar_type_wire(
     scalar: ScalarTypeWire
 ) -> u8 {
     let outcome: u8 = match scalar.tag {
-        1u8 ->
-            match scalar.width_bits == 0 && scalar.sub_tag == 0 && scalar.contract_id == 0 {
-                true -> |wire|::write_u8(writer, buffer, SCALAR_BOOLEAN),
-                false -> |err|::CODEC_ERR_INVALID_TAG
-            },
         5u8 -> {
             match {
-                scalar.width_bits == 0 || scalar.width_bits > 4096 || scalar.width_bits == BOOLEAN_STORAGE_BITS || scalar.sub_tag != 0 || scalar.contract_id != 0 ->
-                    |err|::CODEC_ERR_INVALID_TAG,
+                boolean_width(scalar) == 0 -> |err|::CODEC_ERR_INVALID_TAG,
                 writer.offset > buffer.length || 3 > buffer.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     let status: u8 = |wire|::write_u8(writer, buffer, SCALAR_BOOLEAN_BITS);
@@ -322,22 +314,11 @@ public machine decode_scalar_type_wire(
         true -> ReadScalarTypeResult { status: rtag.status, value: zero },
         false ->
             match rtag.value {
-                1u8 ->
-                    ReadScalarTypeResult {
-                        status: |err|::CODEC_OK,
-                        value: ScalarTypeWire {
-                            tag: SCALAR_BOOLEAN,
-                            sub_tag: 0u8,
-                            width_bits: 0u16,
-                            contract_id: 0u64
-                        }
-                    },
                 5u8 -> {
                     let width: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
                     match {
                         width.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: width.status, value: zero },
-                        width.value == 0 || width.value > 4096 || width.value == BOOLEAN_STORAGE_BITS ->
-                            ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
+                        width.value == 0 || width.value > 4096 -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
                         _ -> ReadScalarTypeResult {
                                 status: |err|::CODEC_OK,
                                 value: ScalarTypeWire { tag: SCALAR_BOOLEAN_BITS, width_bits: width.value, .. }
@@ -409,7 +390,25 @@ public machine encode_structural_place_kind(
                     let s2: u8 = |wire|::write_u32(writer, buffer, place.ordinal_or_pos);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |wire|::write_id(writer, buffer, place.id_a)
+                        false -> {
+                            let s3: u8 = |wire|::write_id(writer, buffer, place.id_a);
+                            match s3 != |err|::CODEC_OK {
+                                true -> s3,
+                                false -> {
+                                    let s4: u8 = |wire|::write_bool(writer, buffer, place.has_construction);
+                                    match s4 != |err|::CODEC_OK || !place.has_construction {
+                                        true -> s4,
+                                        false -> {
+                                            let id_b_write_status: u8 = |wire|::write_id(writer, buffer, place.id_b);
+                                            match id_b_write_status != |err|::CODEC_OK {
+                                                true -> id_b_write_status,
+                                                false -> |wire|::write_u64(writer, buffer, place.index)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -459,31 +458,6 @@ public machine encode_structural_place_kind(
                 }
             }
         },
-        7u8 -> {
-            let s1: u8 = |wire|::write_u8(writer, buffer, PLACE_TRIVIAL_AFFINE_CONSTRUCTED);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
-                false -> {
-                    let s2: u8 = |wire|::write_u32(writer, buffer, place.ordinal_or_pos);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
-                        false -> {
-                            let s3: u8 = |wire|::write_id(writer, buffer, place.id_a);
-                            match s3 != |err|::CODEC_OK {
-                                true -> s3,
-                                false -> {
-                                    let id_b_write_status: u8 = |wire|::write_id(writer, buffer, place.id_b);
-                                    match id_b_write_status != |err|::CODEC_OK {
-                                        true -> id_b_write_status,
-                                        false -> |wire|::write_u64(writer, buffer, place.index)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
         8u8 -> {
             let s1: u8 = |wire|::write_u8(writer, buffer, PLACE_BLOCK_PARAMETER);
             match s1 != |err|::CODEC_OK {
@@ -508,6 +482,7 @@ public machine decode_structural_place_kind(
 ) -> ReadPlaceResult {
     let zero: StructuralPlaceWire = StructuralPlaceWire {
         tag: 0u8,
+        has_construction: false,
         ordinal_or_pos: 0u32,
         id_a: 0u64,
         id_b: 0u64,
@@ -528,6 +503,7 @@ public machine decode_structural_place_kind(
                                 status: |err|::CODEC_OK,
                                 value: StructuralPlaceWire {
                                     tag: PLACE_PARAMETER,
+                                    has_construction: false,
                                     ordinal_or_pos: rpos.value,
                                     id_a: 0u64,
                                     id_b: 0u64,
@@ -542,6 +518,7 @@ public machine decode_structural_place_kind(
                         status: |err|::CODEC_OK,
                         value: StructuralPlaceWire {
                             tag: PLACE_RESULT,
+                            has_construction: false,
                             ordinal_or_pos: 0u32,
                             id_a: 0u64,
                             id_b: 0u64,
@@ -557,18 +534,50 @@ public machine decode_structural_place_kind(
                             let rty: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                             match rty.status != |err|::CODEC_OK {
                                 true -> ReadPlaceResult { status: rty.status, value: zero },
-                                false ->
-                                    ReadPlaceResult {
-                                        status: |err|::CODEC_OK,
-                                        value: StructuralPlaceWire {
-                                            tag: PLACE_TRIVIAL_AFFINE_LOCAL,
-                                            ordinal_or_pos: rord.value,
-                                            id_a: rty.value,
-                                            id_b: 0u64,
-                                            id_c: 0u64,
-                                            index: 0u64
+                                false -> {
+                                    let has_ctor: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                                    match {
+                                        has_ctor.status != |err|::CODEC_OK -> ReadPlaceResult { status: has_ctor.status, value: zero },
+                                        !has_ctor.value ->
+                                            ReadPlaceResult {
+                                                status: |err|::CODEC_OK,
+                                                value: StructuralPlaceWire {
+                                                    tag: PLACE_TRIVIAL_AFFINE_LOCAL,
+                                                    has_construction: false,
+                                                    ordinal_or_pos: rord.value,
+                                                    id_a: rty.value,
+                                                    id_b: 0u64,
+                                                    id_c: 0u64,
+                                                    index: 0u64
+                                                }
+                                            },
+                                        _ -> {
+                                            let rb: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                                            match rb.status != |err|::CODEC_OK {
+                                                true -> ReadPlaceResult { status: rb.status, value: zero },
+                                                false -> {
+                                                    let ridx: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+                                                    match ridx.status != |err|::CODEC_OK {
+                                                        true -> ReadPlaceResult { status: ridx.status, value: zero },
+                                                        false ->
+                                                            ReadPlaceResult {
+                                                                status: |err|::CODEC_OK,
+                                                                value: StructuralPlaceWire {
+                                                                    tag: PLACE_TRIVIAL_AFFINE_LOCAL,
+                                                                    has_construction: true,
+                                                                    ordinal_or_pos: rord.value,
+                                                                    id_a: rty.value,
+                                                                    id_b: rb.value,
+                                                                    id_c: 0u64,
+                                                                    index: ridx.value
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
+                                }
                             }
                         }
                     }
@@ -586,6 +595,7 @@ public machine decode_structural_place_kind(
                                         status: |err|::CODEC_OK,
                                         value: StructuralPlaceWire {
                                             tag: PLACE_BYTE_SEQUENCE_LITERAL,
+                                            has_construction: false,
                                             ordinal_or_pos: rord.value,
                                             id_a: rty.value,
                                             id_b: 0u64,
@@ -614,6 +624,7 @@ public machine decode_structural_place_kind(
                                                 status: |err|::CODEC_OK,
                                                 value: StructuralPlaceWire {
                                                     tag: PLACE_PROVIDER_ATTACHMENT,
+                                                    has_construction: false,
                                                     ordinal_or_pos: 0u32,
                                                     id_a: ra.value,
                                                     id_b: rb.value,
@@ -640,6 +651,7 @@ public machine decode_structural_place_kind(
                                         status: |err|::CODEC_OK,
                                         value: StructuralPlaceWire {
                                             tag: PLACE_OPERATION_RESULT,
+                                            has_construction: false,
                                             ordinal_or_pos: 0u32,
                                             id_a: ra.value,
                                             id_b: rb.value,
@@ -647,42 +659,6 @@ public machine decode_structural_place_kind(
                                             index: 0u64
                                         }
                                     }
-                            }
-                        }
-                    }
-                },
-                7u8 -> {
-                    let rord: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    match rord.status != |err|::CODEC_OK {
-                        true -> ReadPlaceResult { status: rord.status, value: zero },
-                        false -> {
-                            let ra: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                            match ra.status != |err|::CODEC_OK {
-                                true -> ReadPlaceResult { status: ra.status, value: zero },
-                                false -> {
-                                    let rb: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                                    match rb.status != |err|::CODEC_OK {
-                                        true -> ReadPlaceResult { status: rb.status, value: zero },
-                                        false -> {
-                                            let ridx: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                                            match ridx.status != |err|::CODEC_OK {
-                                                true -> ReadPlaceResult { status: ridx.status, value: zero },
-                                                false ->
-                                                    ReadPlaceResult {
-                                                        status: |err|::CODEC_OK,
-                                                        value: StructuralPlaceWire {
-                                                            tag: PLACE_TRIVIAL_AFFINE_CONSTRUCTED,
-                                                            ordinal_or_pos: rord.value,
-                                                            id_a: ra.value,
-                                                            id_b: rb.value,
-                                                            id_c: 0u64,
-                                                            index: ridx.value
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -700,6 +676,7 @@ public machine decode_structural_place_kind(
                                         status: |err|::CODEC_OK,
                                         value: StructuralPlaceWire {
                                             tag: PLACE_BLOCK_PARAMETER,
+                                            has_construction: false,
                                             ordinal_or_pos: rpos.value,
                                             id_a: ra.value,
                                             id_b: 0u64,

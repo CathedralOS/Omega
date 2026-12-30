@@ -435,7 +435,6 @@ pub(crate) fn validates_scalar_result_equation(
         | OperationKind::IeeeFloatCompare { .. }
         | OperationKind::ScalarRepresentationView { .. }
         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::IntegerBitOp { .. }
         | OperationKind::IntegerExactCast { .. }
@@ -722,7 +721,7 @@ fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
         let reflexive = |part: &Proposition| {
             matches!(part, Proposition::Equal(left, right)
                 if left == right
-                    && matches!(left.scalar_type(), ScalarType::Integer(_) | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)))
+                    && matches!(left.scalar_type(), ScalarType::Integer(_) | ScalarType::BooleanBits(_)))
         };
         let holds = match premise.as_ref() {
             Proposition::Conjunction(parts) => parts.iter().all(reflexive),

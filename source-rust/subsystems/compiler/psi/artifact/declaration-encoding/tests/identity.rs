@@ -5,7 +5,6 @@ use access_admission::PlacementSnapshot;
 use access_vocabulary::BoundaryReach;
 use layout_plans::LayoutPlanReport;
 use psi_declaration_encoding::{
-    CodecError,
     access::lifecycles::{decode_access_lifecycle_catalog, encode_access_lifecycle_catalog},
     domains::Domain,
     encode_quotient_catalog, encode_structural_domain_declaration,
@@ -50,15 +49,12 @@ fn quotient_identity_keeps_its_representation_and_relation() {
 
 #[test]
 fn retired_access_lifecycle_fixture_fails_closed_and_view_plan_round_trips() {
-    // `fixtures/identity/access.bin` encodes the retired `Initialize` (tag 0)
-    // lifecycle removed by PR #26137 and must fail closed at decode time.
+    // `fixtures/identity/access.bin` encodes a retired pre-Format-332 lifecycle
+    // record and must fail closed at decode time.
     let legacy_bytes = include_bytes!("fixtures/identity/access.bin");
-    assert_eq!(
-        decode_access_lifecycle_catalog(legacy_bytes),
-        Err(CodecError::InvalidTag("access lifecycle operation", 0)),
-    );
+    assert!(decode_access_lifecycle_catalog(legacy_bytes).is_err());
 
-    // Live `View` plans round-trip canonically and reject non-empty content domains.
+    // Live `View` plans round-trip canonically without single-variant wire discriminants.
     let placement = PlacementSnapshot {
         layout: LayoutPlanReport {
             schema_report_fingerprint: 1,
@@ -72,7 +68,7 @@ fn retired_access_lifecycle_fixture_fails_closed_and_view_plan_round_trips() {
     }
     .validate()
     .unwrap();
-    let mut plans = vec![TerminalAccessLifecyclePlan {
+    let plans = vec![TerminalAccessLifecyclePlan {
         boundary: BoundaryMachineId::new(1).unwrap(),
         target: None,
         operation: TerminalAccessLifecycleOperation::View,
@@ -85,8 +81,6 @@ fn retired_access_lifecycle_fixture_fails_closed_and_view_plan_round_trips() {
             base: StructuralFieldId::new(4).unwrap(),
             length: StructuralFieldId::new(5).unwrap(),
             granted: StructuralDomainId::new(6).unwrap(),
-            vacant: None,
-            resident: None,
         },
         policy_identity: TerminalIdentityIndex(7),
         policy_plan_machine_identity: TerminalIdentityIndex(8),
@@ -99,10 +93,5 @@ fn retired_access_lifecycle_fixture_fails_closed_and_view_plan_round_trips() {
     assert_eq!(
         decoded[0].storage.carrier,
         StructuralTypeId::new(13).unwrap()
-    );
-    plans[0].storage.vacant = Some(StructuralDomainId::new(10).unwrap());
-    assert_eq!(
-        encode_access_lifecycle_catalog(&plans),
-        Err(CodecError::NonCanonicalEncoding),
     );
 }

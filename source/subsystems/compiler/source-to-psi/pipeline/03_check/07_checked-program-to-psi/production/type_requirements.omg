@@ -19,7 +19,8 @@ const PROP_DISJUNCTION: u8 = 10u8;
 const PROP_CASE_MEMBERSHIP: u8 = 13u8;
 
 const LEAF_LITERAL: u8 = 3u8;
-const LEAF_CURRENT_FIELD: u8 = 35u8;
+const LEAF_INTEGER_FIELD: u8 = 35u8;
+const VERSION_CURRENT: u8 = 2u8;
 
 const PATH_SEG_FIELD: u8 = 1u8;
 const PATH_SEG_CASE: u8 = 3u8;
@@ -232,15 +233,12 @@ machine write_field_term(
     let outcome: bool8 = match {
         !scalar.valid || field_id == 0u64 -> false,
         case_id != 0u64 ->
-            append_u32_le(bytes, 1u32) && append_u8(bytes, LEAF_CURRENT_FIELD) && append_u64_le(bytes, 1u64) && append_u32_le(bytes, 2u32) && append_u8(
-                bytes,
-                PATH_SEG_CASE
-            ) && append_u64_le(bytes, case_id) && append_u8(bytes, PATH_SEG_FIELD) && append_u64_le(bytes, field_id) && write_integer_type(bytes, scalar),
+            append_u32_le(bytes, 1u32) && append_u8(bytes, LEAF_INTEGER_FIELD) && append_u8(bytes, VERSION_CURRENT) && append_u64_le(bytes, 1u64)
+                && append_u32_le(bytes, 2u32) && append_u8(bytes, PATH_SEG_CASE) && append_u64_le(bytes, case_id) && append_u8(bytes, PATH_SEG_FIELD)
+                && append_u64_le(bytes, field_id) && write_integer_type(bytes, scalar),
         _ ->
-            append_u32_le(bytes, 1u32) && append_u8(bytes, LEAF_CURRENT_FIELD) && append_u64_le(bytes, 1u64) && append_u32_le(bytes, 1u32) && append_u8(
-                bytes,
-                PATH_SEG_FIELD
-            ) && append_u64_le(bytes, field_id) && write_integer_type(bytes, scalar)
+            append_u32_le(bytes, 1u32) && append_u8(bytes, LEAF_INTEGER_FIELD) && append_u8(bytes, VERSION_CURRENT) && append_u64_le(bytes, 1u64)
+                && append_u32_le(bytes, 1u32) && append_u8(bytes, PATH_SEG_FIELD) && append_u64_le(bytes, field_id) && write_integer_type(bytes, scalar)
     };
     outcome
 }

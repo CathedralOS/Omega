@@ -135,10 +135,6 @@ pub enum TerminalSuspensionValueLoans {
 pub enum TerminalSuspensionCallTarget {
     Machine(MachineId),
     Boundary(BoundaryMachineId),
-    Dynamic {
-        interface: u32,
-        slot: u32,
-    },
     Callable {
         callee: ValueId,
         contract: semantic_vocabulary::CallableContractId,
@@ -229,11 +225,6 @@ pub fn suspension_frontier_commitment(
         TerminalSuspensionCallTarget::Boundary(boundary) => {
             hash.byte(2);
             hash.raw(&boundary.get().to_le_bytes());
-        }
-        TerminalSuspensionCallTarget::Dynamic { interface, slot } => {
-            hash.byte(5);
-            hash.raw(&interface.to_le_bytes());
-            hash.raw(&slot.to_le_bytes());
         }
         TerminalSuspensionCallTarget::Callable { callee, contract } => {
             hash.byte(6);
@@ -487,7 +478,6 @@ fn hash_scalar_type(hash: &mut crate::digest_encoder::DomainDigestEncoder, scala
             hash.byte(4);
             hash.raw(&contract.get().to_le_bytes());
         }
-        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => hash.byte(1),
         ScalarType::BooleanBits(width) => {
             hash.byte(5);
             for byte in width.bits().to_le_bytes() {

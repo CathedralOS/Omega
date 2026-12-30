@@ -201,9 +201,14 @@ impl ScalarTerm {
             }
             Self::Boolean(_) => Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
             Self::IeeeFloatLiteral(value) => Ok(ScalarType::IeeeFloat(value.format())),
-            Self::BooleanField { root, version, .. } => {
+            Self::BooleanField {
+                root,
+                version,
+                width,
+                ..
+            } => {
                 context.check_field_place(*root, Some(*version))?;
-                Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
+                Ok(ScalarType::BooleanBits(*width))
             }
             Self::IntegerField {
                 root,

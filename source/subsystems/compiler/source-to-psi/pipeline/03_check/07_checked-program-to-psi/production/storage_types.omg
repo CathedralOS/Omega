@@ -289,8 +289,8 @@ public machine independent_structural(
 public machine value_scalar(
     carrier: |scalar_body|::ScalarType
 ) -> bool8 {
-    carrier.tag == 1u8 || carrier.tag == 5u8 || (carrier.tag == 2u8 && carrier.width > 0u16 && (carrier.width <= 64u16 || carrier.width == 128u16))
-        || (carrier.tag == 3u8 && (carrier.width == 32u16 || carrier.width == 64u16) && !carrier.signed)
+    (|scalar_body|::is_boolean(carrier) && carrier.width > 0 && carrier.width <= 4096) || (carrier.tag == 2u8 && carrier.width > 0u16 && (carrier.width <= 64u16
+        || carrier.width == 128u16)) || (carrier.tag == 3u8 && (carrier.width == 32u16 || carrier.width == 64u16) && !carrier.signed)
 }
 
 public machine is_uninhabited(
@@ -331,7 +331,7 @@ public machine scalar_type_for_type_id(
 ) -> |scalar_body|::ScalarType {
     transition type_id {
         |typed_table|::TYPE_U64 -> |scalar_body|::unsigned_type(64u16),
-        |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
+        |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_storage_type(8),
         |typed_table|::TYPE_U32 -> |scalar_body|::unsigned_type(32u16),
         |typed_table|::TYPE_U8 -> |scalar_body|::unsigned_type(8u16),
         |typed_table|::TYPE_U16 -> |scalar_body|::unsigned_type(16u16),
@@ -357,7 +357,7 @@ public machine scalar_type_for_type_id(
         let effective: u32 = unwrap_policy_integer(typed, type_id);
         let outcome: |scalar_body|::ScalarType = match {
             effective == |typed_table|::TYPE_NONE && type_id != |typed_table|::TYPE_NONE -> |scalar_body|::unknown_type(),
-            effective == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
+            effective == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_storage_type(8),
             effective == |typed_table|::TYPE_UNIT || effective == |typed_table|::TYPE_NEVER || effective == |typed_table|::TYPE_NONE ->
                 |scalar_body|::unit_result_type(),
             effective == |typed_table|::TYPE_U8 -> |scalar_body|::unsigned_type(8u16),

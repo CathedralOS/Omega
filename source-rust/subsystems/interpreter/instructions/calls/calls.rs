@@ -714,11 +714,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         } else {
             None
         };
-        let result_regions = if capture_candidate.is_some() {
-            capture_candidate.as_slice()
-        } else {
-            &boundary_declaration.result_reference_regions
-        };
+        let result_regions = capture_candidate.as_slice();
         let reference_result = !result_regions.is_empty()
             && operation.result.structural().is_some_and(|result| {
                 self.supports_captured_reference_result(result_regions, result)
@@ -983,20 +979,9 @@ impl<'artifact> TerminalExecution<'artifact> {
             structural_arguments,
             exported_values,
         )?;
-        if matches!(&returned, TerminalEffectResult::Reference(_))
-            && !provider_reference
-            && !boundary_declaration
-                .result_reference_regions
-                .iter()
-                .any(|region| {
-                    matches!(
-                        region.origin,
-                        terminal_psi::TerminalDynamicReferenceOrigin::Invocation { .. }
-                    )
-                })
-        {
+        if matches!(&returned, TerminalEffectResult::Reference(_)) && !provider_reference {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "materialized host reference result has no invocation-owned public region",
+                "materialized host reference result has no provider reference result slot",
             ));
         }
         boundary_arguments
@@ -1014,11 +999,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 if !reference_result {
                     return Err(malformed());
                 }
-                let result_regions = if capture_candidate.is_some() {
-                    capture_candidate.as_slice()
-                } else {
-                    &boundary_declaration.result_reference_regions
-                };
+                let result_regions = capture_candidate.as_slice();
                 Some(boundary_arguments.prepare_reference_result(
                     self,
                     result_regions,
@@ -1221,7 +1202,6 @@ impl<'artifact> TerminalExecution<'artifact> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }

@@ -1087,9 +1087,7 @@ fn check_prepared_machine(
         // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
         // `!v` is `v == false`.
         let boolean = |term: ScalarTerm| ClauseValue {
-            carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            )),
+            carrier: ClauseCarrier::Scalar(term.scalar_type()),
             operand: ClauseOperand::Scalar(term),
         };
         // Built-in integer and `bool` equalities follow from operand identity
@@ -1106,9 +1104,7 @@ fn check_prepared_machine(
             if left.scalar_type() != right.scalar_type() {
                 return None;
             }
-            if left.scalar_type()
-                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-            {
+            if matches!(left.scalar_type(), ScalarType::BooleanBits(_)) {
                 return Some(comparison(left.clone(), right.clone()));
             }
             let ScalarType::Integer(scalar_type) = left.scalar_type() else {
@@ -1133,8 +1129,9 @@ fn check_prepared_machine(
             } = goal
             && **conclusion == Proposition::Falsehood
             && let Proposition::Equal(left, ScalarTerm::Boolean(true)) = &**premise
-            && left.scalar_type()
-                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            // Unlike a truth proposition, a declaration identity requires
+            // the two operands to have exactly the same carrier.
+            && left.scalar_type() == ScalarTerm::Boolean(false).scalar_type()
         {
             return vec![comparison(left.clone(), ScalarTerm::Boolean(false))];
         }
@@ -3460,7 +3457,6 @@ fn operation_may_emit_storage_facts(kind: &terminal_psi::OperationKind) -> bool 
         | OperationKind::CallStructural { .. }
         | OperationKind::CallStructuralWithScalarArguments { .. }
         | OperationKind::BoundaryCall { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::AtomicAccess { .. } => true,
     }
@@ -3660,18 +3656,24 @@ pub(super) fn form_scalar_op_facts(
             }
             match operation.kind {
                 terminal_psi::OperationKind::CpuSupports { feature } => {
-                    let result = operation.result.expect_scalar();
+                    let result = operation
+                        .result
+                        .scalar_ref()
+                        .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+                        .ok_or_else(|| {
+                            refusal(
+                                RefusalReason::ForeignIdentity,
+                                id,
+                                Construct::Operation(operation.id),
+                                "CPU feature test has no declared Boolean result",
+                            )
+                        })?;
                     for implied in feature.implied() {
                         push_knowledge(
                             tables,
                             Proposition::Implication {
                                 premise: Box::new(Proposition::Equal(
-                                    ScalarTerm::Value {
-                                        id: result.id,
-                                        scalar_type: ScalarType::BooleanBits(
-                                            semantic_vocabulary::BooleanWidth::BYTE,
-                                        ),
-                                    },
+                                    ScalarTerm::value(result.id, result.scalar_type),
                                     ScalarTerm::Boolean(true),
                                 )),
                                 conclusion: Box::new(Proposition::CpuSupports(implied)),
@@ -3890,7 +3892,6 @@ pub(super) fn form_scalar_op_facts(
                 | terminal_psi::OperationKind::IeeeFloatCompare { .. }
                 | terminal_psi::OperationKind::ScalarRepresentationView { .. }
                 | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | terminal_psi::OperationKind::BooleanStructuralField { .. }
                 | terminal_psi::OperationKind::ScalarStructuralField { .. }
                 | terminal_psi::OperationKind::BooleanNot { .. }
                 | terminal_psi::OperationKind::BooleanEqual { .. }
@@ -3954,14 +3955,23 @@ pub(super) fn form_scalar_op_facts(
             when_false,
         } = &block.terminator
         {
+            let condition_type = types
+                .get(*condition)
+                .copied()
+                .filter(|ty| matches!(ty, ScalarType::BooleanBits(_)))
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        Construct::Value(*condition),
+                        "branch condition has no declared Boolean type",
+                    )
+                })?;
             for (edge, holds) in [(when_true.edge, true), (when_false.edge, false)] {
                 push_knowledge(
                     tables,
                     Proposition::Equal(
-                        ScalarTerm::value(
-                            *condition,
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                        ),
+                        ScalarTerm::value(*condition, condition_type),
                         ScalarTerm::Boolean(holds),
                     ),
                     edge_entries.get(edge).copied().ok_or_else(|| {

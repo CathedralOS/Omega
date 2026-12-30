@@ -1,4 +1,4 @@
-//! Explicit Format 330 bundled `omega::` stdlib `.psi` emitter.
+//! Explicit Format 332 bundled `omega::` stdlib `.psi` emitter.
 //!
 //! Usage:
 //!   mbx run --release -p omega --example emit_stdlib_psi -- <output_dir> [target ...]

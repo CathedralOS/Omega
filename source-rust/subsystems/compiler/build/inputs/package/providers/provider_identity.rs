@@ -304,12 +304,7 @@ impl SelectionSources {
         output.push(kind_tag(anchor.kind()));
     }
 
-    fn rows(
-        &self,
-        rows: &[RetainedProviderSelection],
-        observation: Option<[u8; 32]>,
-        encoding: ChoiceEncoding,
-    ) -> Vec<u8> {
+    fn rows(&self, rows: &[RetainedProviderSelection], observation: Option<[u8; 32]>) -> Vec<u8> {
         let mut output = Vec::new();
         match observation {
             None => output.push(0),
@@ -326,9 +321,7 @@ impl SelectionSources {
                     identity,
                     ..
                 } => {
-                    if encoding != ChoiceEncoding::Declarations {
-                        output.push(0);
-                    }
+                    output.push(0);
                     self.anchor(declaration, &mut output);
                     push_framed(&mut output, identity.as_bytes());
                 }
@@ -344,11 +337,9 @@ impl SelectionSources {
                 }
             }
             self.anchor(&row.provider, &mut output);
-            if encoding == ChoiceEncoding::RecordConstants {
-                integer(&mut output, row.record_constants.len() as u64);
-                for constant in &row.record_constants {
-                    self.anchor(constant, &mut output);
-                }
+            integer(&mut output, row.record_constants.len() as u64);
+            for constant in &row.record_constants {
+                self.anchor(constant, &mut output);
             }
             push_framed(&mut output, row.provider_identity.as_bytes());
             if let RetainedProviderSubject::Declaration { application, .. } = &row.subject {
@@ -398,34 +389,6 @@ pub(in crate::package) fn retained_declarations_digest(
     digest.finish()
 }
 
-// Selects the narrowest domain tag (`v3`/`v4`/`v5`) that covers the row shapes present
-// so older selection sets keep identical digests when newer features are unused.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ChoiceEncoding {
-    Declarations,
-    OperatorFamilies,
-    RecordConstants,
-}
-
-impl ChoiceEncoding {
-    fn for_rows(rows: &[RetainedProviderSelection]) -> Self {
-        let mut has_operator_family = false;
-        for row in rows {
-            if !row.record_constants.is_empty() {
-                return Self::RecordConstants;
-            }
-            if matches!(row.subject, RetainedProviderSubject::OperatorFamily(_)) {
-                has_operator_family = true;
-            }
-        }
-        if has_operator_family {
-            Self::OperatorFamilies
-        } else {
-            Self::Declarations
-        }
-    }
-}
-
 fn digest_sources(sources: &[SourceFile], digest: &mut crate::digest_encoder::DomainDigestEncoder) {
     digest.u64(sources.len() as u64);
     let mut owner = Vec::with_capacity(36);
@@ -449,14 +412,10 @@ pub(in crate::package) fn package_provider_selections_digest(
     observation: Option<[u8; 32]>,
 ) -> [u8; 32] {
     let pool = SelectionSources::collect(rows);
-    let encoding = ChoiceEncoding::for_rows(rows);
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(match encoding {
-        ChoiceEncoding::Declarations => b"omega-package-provider-choices-v3\0",
-        ChoiceEncoding::OperatorFamilies => b"omega-package-provider-choices-v4\0",
-        ChoiceEncoding::RecordConstants => b"omega-package-provider-choices-v5\0",
-    });
+    let mut digest =
+        crate::digest_encoder::DomainDigestEncoder::new(b"omega-package-provider-choices-v5\0");
     digest_sources(&pool.sources, &mut digest);
-    digest.bytes(&pool.rows(rows, observation, encoding));
+    digest.bytes(&pool.rows(rows, observation));
     digest.finish()
 }
 

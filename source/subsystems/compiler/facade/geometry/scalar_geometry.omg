@@ -36,7 +36,7 @@ machine fixed_integer(
 public machine field(
     scalar: |places|::ScalarTypeWire
 ) -> Shape {
-    let outcome: Shape = match fixed_integer(scalar) {
+    let outcome: Shape = match fixed_integer(scalar) || |places|::boolean_width(scalar) > 0 {
         true -> measured(|native|::shape_field_integer(scalar.width_bits)),
         false -> standalone(scalar)
     };
@@ -49,7 +49,7 @@ machine scalar_spec(
     let outcome: |terminal|::ScalarSpec = match {
         fixed_integer(scalar) -> |terminal|::scalar_spec_int(scalar.width_bits, scalar.sub_tag == |places|::INT_WIRE_SIGNED),
         scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == |places|::INT_WIRE_ADDRESS -> |terminal|::scalar_spec_addr(false),
-        scalar.tag == |places|::SCALAR_BOOLEAN -> |terminal|::scalar_spec_bool(),
+        |places|::boolean_width(scalar) > 0 -> |terminal|::scalar_spec_bool(scalar.width_bits),
         scalar.tag == |places|::SCALAR_CALLABLE -> |terminal|::scalar_spec_callable(),
         scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY32 -> |terminal|::scalar_spec_float(32),
         scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY64 -> |terminal|::scalar_spec_float(64),

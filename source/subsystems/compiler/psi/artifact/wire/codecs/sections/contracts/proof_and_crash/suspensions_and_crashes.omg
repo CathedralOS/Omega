@@ -20,7 +20,6 @@ machine decode_suspension_call_target(
         target_tag.status != |codec|::CODEC_OK -> target_tag.status,
         target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_MACHINE || target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_BOUNDARY ->
             |wire|::read_id(reader, bytes).status,
-        target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_DYNAMIC -> |pc_wire|::skip_fixed_bytes(reader, bytes, 8u64),
         target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_CALLABLE -> {
             let callee_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match callee_id.status != |codec|::CODEC_OK {

@@ -628,7 +628,6 @@ fn emission_records_a_callback_only_when_its_registrar_runs() {
             scalar_ensures: Vec::new(),
             program_local_root_introductions: Vec::new(),
             content_guarantees: Vec::new(),
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             reference_outputs: Vec::new(),
             fixed_service_reach: Vec::new(),

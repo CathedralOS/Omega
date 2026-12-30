@@ -443,14 +443,12 @@ machine field_at(
 
 // Keep logical bits for sign/zero extension. The default field layout
 // gives storage width and alignment independently (e.g. u24 is 3 bytes
-// at a 4-byte alignment). A default boolean occupies one byte; wider
-// booleans (`bool16`, `bool32`, `bool64`) retain their declared width.
+// at a 4-byte alignment). Booleans retain their declared width.
 machine field_geometry(
     scalar: |body|::ScalarType
 ) -> |abi|::ValueShape {
     let bits: u16 = match {
-        scalar.tag == |body|::boolean_type().tag && scalar.width == 0u16 -> 8u16,
-        |body|::is_boolean(scalar) && scalar.tag != |body|::boolean_type().tag && scalar.width > 0u16 && scalar.width <= 64u16 -> scalar.width,
+        |body|::is_boolean(scalar) && scalar.width <= 64u16 -> scalar.width,
         |body|::is_float(scalar) -> scalar.width,
         scalar.tag == |body|::unsigned_type(64).tag && scalar.width <= 64 -> scalar.width,
         _ -> 0u16
@@ -3269,9 +3267,9 @@ machine prematerialize_block_ops(
         true -> {
             let operation: |body|::ScalarOperation = ops[operation_start + operation_offset];
             let runtime_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot);
-            let needs_indexed_address: bool8 = runtime_index.value != 0u64 && (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-                || operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
-                || |body|::record_copy(operation.kind));
+            let needs_indexed_address: bool8 = runtime_index.value != 0u64 && ((operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected)
+                || operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
+                && operation.projected) || |body|::record_copy(operation.kind, operation.disposition));
             let left_ok: bool8 = match needs_indexed_address {
                 false -> true,
                 true -> prematerialize_place(locals, zext, fields_buffer, homes_buffer, arrays_buffer, operation.left, operations, cursor)
@@ -3587,17 +3585,15 @@ machine forward_fields(
     }
 }
 
-machine field_type(
+public machine field_type(
     scalar: |body|::ScalarType
 ) -> u8 {
     let outcome: u8 = match {
-        scalar.tag == |body|::boolean_type().tag && scalar.width == 0u16 -> |abstract_operation_program|::SCALAR_TYPE_BOOL,
-        |body|::is_boolean(scalar) && scalar.tag != |body|::boolean_type().tag && scalar.width > 0u16 && scalar.width <= 64u16 ->
-            |abstract_operation_program|::SCALAR_TYPE_BOOL,
-        |body|::is_boolean(scalar) -> |abstract_operation_program|::SCALAR_TYPE_INVALID,
+        |body|::is_boolean(scalar) && scalar.width <= 64u16 -> |abstract_operation_program|::SCALAR_TYPE_BOOL,
         |body|::is_float(scalar) && scalar.width == 32u16 -> |abstract_operation_program|::SCALAR_TYPE_F32,
         |body|::is_float(scalar) && scalar.width == 64u16 -> |abstract_operation_program|::SCALAR_TYPE_F64,
-        _ -> |abstract_operation_program|::integer_type(scalar.width, scalar.signed == true)
+        scalar.tag == |body|::unsigned_type(64).tag -> |abstract_operation_program|::integer_type(scalar.width, scalar.signed == true),
+        _ -> |abstract_operation_program|::SCALAR_TYPE_INVALID
     };
     outcome
 }
@@ -5848,7 +5844,7 @@ public machine lower(
             };
             FieldStep { ok: ok, next_dest: cursor }
         },
-        |body|::local_move(operation.kind) -> {
+        |body|::local_move(operation.kind, operation.disposition) -> {
             match operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE && operation.constant != 0 {
                 true -> {
                     mutable cursor: u64 = dest;
@@ -5901,15 +5897,15 @@ public machine lower(
             ),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE && result_type == |abstract_operation_program|::SCALAR_TYPE_BOOL ->
             scan_byte_sequence(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], operation, index, dest, out_ops),
-        !in_entry_chain && !|body|::record_copy(operation.kind) && operation.kind != |structural|::OP_BYTE_SEQUENCE_READ && operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@operation) && !|body|::case_constructor(operation.kind) && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(operation.kind) ->
+        !in_entry_chain && !|body|::record_copy(operation.kind, operation.disposition) && operation.kind != |structural|::OP_BYTE_SEQUENCE_READ && operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !(operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@operation) && !|body|::case_constructor(operation.kind) && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && !(operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) && !|body|::storage_observation(operation.kind) ->
             rejected,
         operation.left == 0 || (operation.argument_count != 0 && !|body|::local_constructor(operation.kind)) || operation.callee != 0 -> rejected,
         operation.left > arrays_buf.length -> rejected,
-        unit && operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
+        unit && (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) ->
             store_element(locals, zext, fields_buf, homes_buf, arrays_buf, operation, index, dest, in_entry_chain, out_ops),
-        operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && index.value != 0) ->
+        operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || ((operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) && index.value != 0) ->
             indexed_read(locals, zext, fields_buf, homes_buf, arrays_buf, operation, index, result_type, dest, in_entry_chain, out_ops),
-        operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
+        (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) -> {
             let array: ArrayHome = arrays_buf[operation.left - 1];
             match operation.right == 0 {
                 true ->
@@ -5988,7 +5984,7 @@ public machine lower(
             ) && materialize(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, total, out_ops, @mutable cursor);
             FieldStep { ok: ok, next_dest: cursor }
         },
-        |body|::record_copy(operation.kind) -> {
+        |body|::record_copy(operation.kind, operation.disposition) -> {
             mutable cursor: u64 = dest;
             let view: bool8 = |sets|::contains (locals.layout.byte_views, operation.left) == true;
             let view_replace: bool8 = view && operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 && index.extent == 0;
@@ -6091,7 +6087,7 @@ public machine lower(
             let field: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], operation.left, operation.constant);
             match {
                 field.place == 0 -> rejected,
-                operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED -> {
+                operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
                     mutable cursor: u64 = dest;
                     let ok: bool8 = unit && (in_entry_chain || field.address != 0) && write_field(
                         locals,
@@ -6267,7 +6263,7 @@ machine bind_slice_descriptor(
 }
 
 // Lowers `OP_BORROW_AT` (145) into a direct reference home binding and
-// `OP_BORROW_AT_BOUNDED_SLICE` (158) into a two-word `{ptr, len}` slice home
+// `OP_BORROW_AT` with an element count into a two-word `{ptr, len}` slice home
 // binding with zero emitted machine instructions. Fails closed on any
 // non-address base, non-u64 count, wrong place shape, or unestablished layout.
 public machine lower_borrow_at(
@@ -6293,7 +6289,7 @@ public machine lower_borrow_at(
         && address_register < zext.length && |body|::same_type(|value_types|::get(types, address_register), |body|::address_type());
     let outcome: FieldStep = match {
         !common_ok -> rejected,
-        operation.kind == |body|::OP_BORROW_AT -> {
+        operation.kind == |body|::OP_BORROW_AT && !operation.has_element_count -> {
             let field_count: u64 = place_field_count(@locals.layout, place);
             let ok: bool8 = operation.constant == 0u64 && !|sets|::contains (locals.layout.byte_views, place) && field_count > 0u64 && bind_reference_count(
                 locals,
@@ -6307,7 +6303,7 @@ public machine lower_borrow_at(
             );
             FieldStep { ok: ok, next_dest: destination }
         },
-        operation.kind == |body|::OP_BORROW_AT_BOUNDED_SLICE -> {
+        (operation.kind == |body|::OP_BORROW_AT && operation.has_element_count) -> {
             let count_register: u64 = operation.constant;
             let count_ok: bool8 = count_register > 0u64 && count_register < zext.length && |body|::same_type(
                 |value_types|::get(types, count_register),
@@ -6322,7 +6318,7 @@ public machine lower_borrow_at(
 }
 
 // Lowers pure ownership / reference-lifetime transitions
-// (`OP_DECOMPOSE_STRUCTURAL_VALUE` 140 and `OP_RELEASE_REFERENCE_PROJECTED` 108)
+// (`OP_DECOMPOSE_STRUCTURAL_VALUE` 140 and `OP_RELEASE_REFERENCE` with a path)
 // with zero runtime instructions after validating place and result invariants.
 public machine lower_extended_structural_noop(
     homes_buffer: @[RecordHome],
@@ -6332,7 +6328,7 @@ public machine lower_extended_structural_noop(
     requires homes_buffer.length == LOCAL_HOMES_CAPACITY
 {
     let unit: bool8 = operation.result.id == 0u64 && |body|::same_type(operation.result.scalar_type, |body|::unit_result_type());
-    let kind_ok: bool8 = operation.kind == |body|::OP_DECOMPOSE_STRUCTURAL_VALUE || operation.kind == |structural|::OP_RELEASE_REFERENCE_PROJECTED;
+    let kind_ok: bool8 = operation.kind == |body|::OP_DECOMPOSE_STRUCTURAL_VALUE || (operation.kind == |structural|::OP_RELEASE_REFERENCE && operation.projected);
     let ok: bool8 = kind_ok && unit && operation.id != 0u64 && operation.obligation == 0u64 && operation.store_obligation == 0u64 && operation.callee == 0u64
         && operation.argument_count == 0u64 && operation.right == 0u64 && operation.left > 0u64 && operation.left <= homes_buffer.length;
     FieldStep { ok: ok, next_dest: destination }
@@ -6578,8 +6574,9 @@ public machine lower_core_memory_call(
         let is_merge: bool8 = each_op == |body|::CORE_EACH_OP_MERGE_QUANTITY || each_op == |body|::CORE_EACH_OP_MERGE || each_op == |body|::CORE_EACH_OP_SPARSE_MERGE;
         let outcome: FieldStep = match {
             each_op > |body|::CORE_EACH_OP_MAX -> rejected,
-            is_retire -> FieldStep {
-                    ok: operation.kind == |body|::UNIT_CALL && rec_result.place == 0u64 && rec_count == 1u64,
+            is_retire ->
+                FieldStep {
+                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && rec_result.place == 0u64 && rec_count == 1u64,
                     next_dest: destination
                 },
             is_borrow_shared || is_borrow_mut -> {
@@ -6587,8 +6584,8 @@ public machine lower_core_memory_call(
                     true -> |selectors|::ACCESS_MUTABLE_BORROW,
                     false -> |selectors|::ACCESS_SHARED_BORROW
                 };
-                let ok: bool8 = operation.kind == |body|::SCALAR_CALL && rec_result.place > 0u64 && rec_result.place <= homes_buffer.length && rec_result.reference
-                    && rec_result.count == 0u64 && rec_count == 1u64 && record_rows[rec_start].access == expected_access;
+                let ok: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && rec_result.place > 0u64
+                    && rec_result.place <= homes_buffer.length && rec_result.reference && rec_result.count == 0u64 && rec_count == 1u64 && record_rows[rec_start].access == expected_access;
                 match ok {
                     true -> {
                         homes_buffer[rec_result.place - 1u64].reference = true;
@@ -6604,8 +6601,8 @@ public machine lower_core_memory_call(
                     _ -> 1u64
                 };
                 FieldStep {
-                    ok: operation.kind == |body|::SCALAR_CALL && rec_result.place > 0u64 && rec_result.place <= homes_buffer.length && !rec_result.reference
-                        && rec_result.count == 0u64 && rec_count == expected_rec_count,
+                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && rec_result.place > 0u64 && rec_result.place <= homes_buffer.length
+                        && !rec_result.reference && rec_result.count == 0u64 && rec_count == expected_rec_count,
                     next_dest: destination
                 }
             }
@@ -6649,18 +6646,19 @@ public machine lower_core_memory_call(
             resident_op > |body|::CORE_RESIDENT_OP_MAX -> rejected,
             resident_op == |body|::CORE_RESIDENT_OP_ADOPT_ZEROED || resident_op == |body|::CORE_RESIDENT_OP_RETIRE_PLAIN ->
                 FieldStep {
-                    ok: operation.kind == |body|::SCALAR_CALL && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64
-                        && (arg_count == 4u64 || arg_count == 0u64) && rec_count == 1u64,
+                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && place > 0u64 && place <= homes_buffer.length
+                        && !rec_result.reference && rec_result.count == 0u64 && (arg_count == 4u64 || arg_count == 0u64) && rec_count == 1u64,
                     next_dest: destination
                 },
             resident_op == |body|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE ->
                 FieldStep {
-                    ok: operation.kind == |body|::UNIT_CALL && place == 0u64 && arg_count == 2u64 && rec_count == 1u64,
+                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && place == 0u64 && arg_count == 2u64
+                        && rec_count == 1u64,
                     next_dest: destination
                 },
             resident_op == |body|::CORE_RESIDENT_OP_BORROW_SLICE || resident_op == |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT -> {
-                match operation.kind == |body|::SCALAR_CALL && arg_count == 5u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
-                        && rec_result.count == 2u64 {
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 5u64 && (rec_count == 1u64
+                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && rec_result.count == 2u64 {
                     false -> rejected,
                     true -> {
                         let base_register: u64 = arguments[arg_start];
@@ -6686,8 +6684,11 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_BORROW_SHARED || resident_op == |body|::CORE_RESIDENT_OP_BORROW_MUT -> {
-                match operation.kind == |body|::SCALAR_CALL && arg_count == 2u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
-                        && rec_result.reference && !|sets|::contains (locals.layout.byte_views, place) {
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 2u64 && (rec_count == 1u64
+                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && rec_result.reference && !|sets|::contains (
+                        locals.layout.byte_views,
+                        place
+                    ) {
                     false -> rejected,
                     true -> {
                         let address_register: u64 = arguments[arg_start];
@@ -6702,8 +6703,8 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_BORROW_PINNED_MUT -> {
-                match operation.kind == |body|::SCALAR_CALL && arg_count == 2u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
-                        && !rec_result.reference && rec_result.count == 1u64 {
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 2u64 && (rec_count == 1u64
+                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 1u64 {
                     false -> rejected,
                     true -> {
                         let address_register: u64 = arguments[arg_start];
@@ -6733,8 +6734,8 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_PINNED_AS_REF -> {
-                match operation.kind == |body|::SCALAR_CALL && arg_count == 0u64 && rec_count == 1u64 && place > 0u64 && place <= homes_buffer.length
-                        && rec_result.reference && !|sets|::contains (locals.layout.byte_views, place) {
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 0u64 && rec_count == 1u64
+                        && place > 0u64 && place <= homes_buffer.length && rec_result.reference && !|sets|::contains (locals.layout.byte_views, place) {
                     false -> rejected,
                     true -> {
                         let pinned_place: u64 = record_rows[rec_start].place;
@@ -6766,8 +6767,8 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_STACK_BACKING_OPEN -> {
-                match operation.kind == |body|::SCALAR_CALL && arg_count == 0u64 && rec_count == 1u64 && place > 0u64 && place <= homes_buffer.length
-                        && !rec_result.reference && rec_result.count == 1u64 && record_rows[rec_start].access == |selectors|::ACCESS_MUTABLE_BORROW
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 0u64 && rec_count == 1u64
+                        && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 1u64 && record_rows[rec_start].access == |selectors|::ACCESS_MUTABLE_BORROW
                         && |body|::same_type(|body|::local_field_type(@locals.layout, place, 0u64), |body|::address_type()) {
                     false -> rejected,
                     true -> {
@@ -6822,7 +6823,8 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_INITIALIZE || resident_op == |body|::CORE_RESIDENT_OP_INITIALIZE_PINNED -> {
-                match operation.kind == |body|::SCALAR_CALL && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64 {
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && place > 0u64 && place <= homes_buffer.length
+                        && !rec_result.reference && rec_result.count == 0u64 {
                     false -> rejected,
                     true ->
                         match {
@@ -6882,8 +6884,8 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_MOVE_OUT || resident_op == |body|::CORE_RESIDENT_OP_DESTROY_TAKE -> {
-                match operation.kind == |body|::SCALAR_CALL && arg_count == 3u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
-                        && !rec_result.reference {
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 3u64 && (rec_count == 1u64
+                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference {
                     false -> rejected,
                     true -> {
                         let address_register: u64 = arguments[arg_start];
@@ -6918,8 +6920,9 @@ public machine lower_core_memory_call(
             resident_op == |body|::CORE_RESIDENT_OP_ZERO_INITIALIZE -> {
                 let target_ok: bool8 = target_arch == |abstract_operation_program|::TARGET_ARCH_X86_64 || target_arch == |abstract_operation_program|::TARGET_ARCH_AARCH64
                     || target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA;
-                match target_ok && destination < operations.length && operation.kind == |body|::SCALAR_CALL && arg_count == 6u64 && (rec_count == 1u64
-                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64 {
+                match target_ok && destination < operations.length && (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT)
+                        && arg_count == 6u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference
+                        && rec_result.count == 0u64 {
                     false -> rejected,
                     true -> {
                         let base_register: u64 = arguments[arg_start];
@@ -6950,8 +6953,9 @@ public machine lower_core_memory_call(
             resident_op == |body|::CORE_RESIDENT_OP_RELOCATE -> {
                 let target_ok: bool8 = target_arch == |abstract_operation_program|::TARGET_ARCH_X86_64 || target_arch == |abstract_operation_program|::TARGET_ARCH_AARCH64
                     || target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA;
-                match target_ok && destination < operations.length && operation.kind == |body|::SCALAR_CALL && arg_count == 8u64 && (rec_count == 2u64
-                        || rec_count == 4u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64 {
+                match target_ok && destination < operations.length && (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT)
+                        && arg_count == 8u64 && (rec_count == 2u64 || rec_count == 4u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference
+                        && rec_result.count == 0u64 {
                     false -> rejected,
                     true -> {
                         let src_register: u64 = arguments[arg_start];

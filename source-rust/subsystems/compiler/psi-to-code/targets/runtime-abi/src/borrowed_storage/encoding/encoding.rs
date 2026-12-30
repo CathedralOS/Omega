@@ -2,10 +2,7 @@
 // `Arc`-shared `NativeBorrowedStorageLayouts` paired with its canonical
 // little-endian wire bytes and a 32-byte BLAKE3 identity digest.
 //
-// When every discriminator in the roster uses a 4-byte tag we emit the `v1`
-// domain header (`ORDINARY`) and omit per-discriminator widths; if any
-// discriminator has `tag_byte_size != 4` we switch to `v2`
-// (`EXPLICIT_TAG_WIDTHS`) and write each width explicitly. Equality compares
+// Each discriminator carries its own byte width. Equality compares
 // `Arc` pointers first, then the precomputed digest and canonical bytes.
 
 // Sealing binds geometry only: it grants neither access nor ownership of the
@@ -23,8 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 mod decoding;
 
-const ORDINARY: &[u8; 33] = b"omega.native-borrowed-storage.v1\0";
-const EXPLICIT_TAG_WIDTHS: &[u8; 33] = b"omega.native-borrowed-storage.v2\0";
+const LAYOUT_DOMAIN: &[u8; 33] = b"omega.native-borrowed-storage.v2\0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowedStorageEncodingError {
@@ -82,20 +78,12 @@ impl NativeBorrowedStorageLayouts {
                 });
             }
         }
-        let explicit_widths = layouts
-            .iter()
-            .flat_map(|layout| layout.discriminators())
-            .any(|row| row.tag_byte_size != 4);
         let mut canonical =
-            Vec::with_capacity(ORDINARY.len() + 8 + layouts.len().saturating_mul(38));
-        canonical.extend_from_slice(if explicit_widths {
-            EXPLICIT_TAG_WIDTHS
-        } else {
-            ORDINARY
-        });
+            Vec::with_capacity(LAYOUT_DOMAIN.len() + 8 + layouts.len().saturating_mul(38));
+        canonical.extend_from_slice(LAYOUT_DOMAIN);
         count(&mut canonical, layouts.len());
         for (layout_index, layout) in layouts.iter().enumerate() {
-            encode_layout(&mut canonical, layout, explicit_widths).map_err(|reason| {
+            encode_layout(&mut canonical, layout).map_err(|reason| {
                 BorrowedStorageEncodingError {
                     layout: layout_index,
                     reason,
@@ -284,7 +272,6 @@ fn unique_paths(
 fn encode_layout(
     bytes: &mut Vec<u8>,
     layout: &NativeBorrowedStorageLayout,
-    explicit_widths: bool,
 ) -> Result<(), &'static str> {
     if !layout.alignment.is_power_of_two() {
         return Err("storage layout alignment must be a positive power of two");
@@ -326,9 +313,7 @@ fn encode_layout(
         )?;
         bytes.extend_from_slice(&discriminator.structural_type.get().to_le_bytes());
         bytes.extend_from_slice(&discriminator.byte_offset.to_le_bytes());
-        if explicit_widths {
-            bytes.push(discriminator.tag_byte_size);
-        }
+        bytes.push(discriminator.tag_byte_size);
         let cases = rows(&layout.cases, discriminator.cases)?;
         if cases.len() > 1 {
             let mut previous_case: Option<StructuralCaseId> = None;

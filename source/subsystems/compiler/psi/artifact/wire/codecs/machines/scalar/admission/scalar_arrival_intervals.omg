@@ -733,7 +733,7 @@ machine on_operand(
             match {
                 subject == actual -> |ranges|::intersection(interval, goal),
                 position >= comparison || position >= operations.length -> interval,
-                (operations[position].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || operations[position].kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED) && |range_evidence|::same_observation(table, block_rows, record_rows, runtime_indices, record_results, body, operations, position, |guard_facts|::producer(operations, body.operation_count, actual)) ->
+                (operations[position].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (operations[position].kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operations[position].projected)) && |range_evidence|::same_observation(table, block_rows, record_rows, runtime_indices, record_results, body, operations, position, |guard_facts|::producer(operations, body.operation_count, actual)) ->
                     |ranges|::intersection(interval, goal),
                 _ -> {
                     let operation: |scalar|::ScalarOperation = operations[position];

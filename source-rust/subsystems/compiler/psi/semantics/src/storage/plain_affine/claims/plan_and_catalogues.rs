@@ -220,7 +220,6 @@ impl ClaimsPlan {
                     | Op::IeeeFloatCompare { .. }
                     | Op::ScalarRepresentationView { .. }
                     | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | Op::BooleanStructuralField { .. }
                     | Op::ScalarStructuralField { .. }
                     | Op::BooleanNot { .. }
                     | Op::BooleanEqual { .. }

@@ -87,6 +87,11 @@ use {omega_source}/source.omg as source_tools;
 
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
+const DIRECT_CALL_KIND_SCALAR: u8 = 1u8;
+const DIRECT_CALL_KIND_UNIT: u8 = 2u8;
+const DIRECT_CALL_KIND_STRUCTURAL_SCALAR: u8 = 3u8;
+const DIRECT_CALL_KIND_STRUCTURAL: u8 = 4u8;
+const DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS: u8 = 5u8;
 // Initial DynamicBuffer capacities for source analysis; buffers grow dynamically
 // on demand up to the u64 non-overflow arithmetic envelope with zero fixed caps.
 const ANALYZE_INITIAL_TYPES: u64 = 256u64;
@@ -2267,7 +2272,7 @@ machine shape_kind_from_tag(
     let outcome: u8 = match {
         tag == |structural_type_wire|::TAG_RECORD_PACKED -> |constraints|::SHAPE_PACKED_RECORD,
         |structural_type_wire|::is_record_storage_tag(tag) -> |constraints|::SHAPE_OTHER_RECORD,
-        tag == |structural_type_wire|::TAG_TARGET_SUM || tag == |structural_type_wire|::TAG_TARGET_SUM_WITH_REQUIRES -> |constraints|::SHAPE_TARGET_SUM,
+        tag == |structural_type_wire|::TAG_TARGET_SUM -> |constraints|::SHAPE_TARGET_SUM,
         tag == |structural_type_wire|::TAG_REFERENCE -> |constraints|::SHAPE_REFERENCE,
         tag == |structural_type_wire|::TAG_FIXED_ARRAY -> |constraints|::SHAPE_FIXED_ARRAY,
         tag == |structural_type_wire|::TAG_ELEMENT_VIEW -> |constraints|::SHAPE_ELEMENT_VIEW,
@@ -3280,17 +3285,10 @@ data DirectCall [copy] {
     structural_count: u64;
 }
 
-machine local_call_has_structural_list(
-    tag: u8
-) -> bool8 {
-    tag == |operation_tags|::OP_CALL_UNIT || tag == |operation_tags|::OP_CALL_STRUCTURAL_SCALAR || tag == |operation_tags|::OP_CALL_STRUCTURAL
-        || tag == |operation_tags|::OP_CALL_STRUCTURAL_WITH_SCALARS
-}
-
 machine is_direct_call(
     tag: u8
 ) -> bool8 {
-    tag == |operation_tags|::OP_CALL_SCALAR || tag == |operation_tags|::OP_BOUNDARY_CALL || local_call_has_structural_list(tag)
+    tag == |operation_tags|::OP_DIRECT_CALL || tag == |operation_tags|::OP_BOUNDARY_CALL
 }
 
 // read_operation has validated the payload. Keep absolute offsets into the
@@ -3313,22 +3311,36 @@ machine read_direct_call_payload(
     tag: u8
 ) -> DirectCall {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
-    let callee: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-    let arguments: |call_arguments|::ScalarArguments = match tag == |operation_tags|::OP_CALL_STRUCTURAL {
-        true -> |call_arguments|::ScalarArguments { byte_offset: reader.offset, count: 0 },
-        false -> |call_arguments|::read_counted(bytes, reader.offset)
+    let is_boundary: bool8 = tag == |operation_tags|::OP_BOUNDARY_CALL;
+    let call_kind_read: |wire|::ReadU8Result = match is_boundary {
+        true -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: 0u8 },
+        false -> |wire|::read_u8(@mutable reader, bytes)
     };
-    let scalar_end: u64 = |call_arguments|::end_offset(bytes, arguments);
+    let valid_call_kind: bool8 = is_boundary || (call_kind_read.status == |codec|::CODEC_OK && call_kind_read.value >= DIRECT_CALL_KIND_SCALAR
+        && call_kind_read.value <= DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS);
+    let callee: |wire|::ReadU64Result = match valid_call_kind {
+        true -> |wire|::read_id(@mutable reader, bytes),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+    };
+    let omits_scalars: bool8 = !is_boundary && call_kind_read.value == DIRECT_CALL_KIND_STRUCTURAL;
+    let arguments: |call_arguments|::ScalarArguments = match {
+        callee.status != |codec|::CODEC_OK -> |call_arguments|::ScalarArguments { byte_offset: 0, count: 0 },
+        omits_scalars -> |call_arguments|::ScalarArguments { byte_offset: reader.offset, count: 0 },
+        _ -> |call_arguments|::read_counted(bytes, reader.offset)
+    };
+    let scalar_end: u64 = match callee.status == |codec|::CODEC_OK {
+        true -> |call_arguments|::end_offset(bytes, arguments),
+        false -> 0u64
+    };
     let outcome: DirectCall = match callee.status != |codec|::CODEC_OK || scalar_end == 0 {
         true -> DirectCall { .. },
         false -> {
             reader.offset = scalar_end;
-            let structures: |wire|::ReadU64Result = structural_argument_count(@mutable reader, bytes, tag);
+            let structures: |wire|::ReadU64Result = structural_argument_count(@mutable reader, bytes, is_boundary, call_kind_read.value);
             match structures.status == |codec|::CODEC_OK {
                 false -> DirectCall { .. },
-                true ->
-                    DirectCall {
-                        is_boundary: tag == |operation_tags|::OP_BOUNDARY_CALL,
+                true -> DirectCall {
+                        is_boundary: is_boundary,
                         callee_id: callee.value,
                         scalar_arguments: arguments,
                         structural_count: structures.value
@@ -3342,12 +3354,13 @@ machine read_direct_call_payload(
 machine structural_argument_count(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    tag: u8
+    is_boundary: bool8,
+    call_kind: u8
 ) -> |wire|::ReadU64Result {
     let outcome: |wire|::ReadU64Result = match {
-        tag == |operation_tags|::OP_CALL_SCALAR -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 },
-        tag == |operation_tags|::OP_BOUNDARY_CALL || tag == |operation_tags|::OP_CALL_STRUCTURAL -> |wire|::read_bounded_count(reader, bytes, 13),
-        _ -> {
+        is_boundary || call_kind == DIRECT_CALL_KIND_STRUCTURAL -> |wire|::read_bounded_count(reader, bytes, 13),
+        call_kind == DIRECT_CALL_KIND_SCALAR -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 },
+        call_kind == DIRECT_CALL_KIND_UNIT || call_kind == DIRECT_CALL_KIND_STRUCTURAL_SCALAR || call_kind == DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS -> {
             let scalars: u8 = |mbody|::skip_scalar_terms(reader, bytes);
             let proofs: u8 = match scalars == |codec|::CODEC_OK {
                 true -> |mbody|::skip_proof_terms(reader, bytes),
@@ -3357,7 +3370,8 @@ machine structural_argument_count(
                 true -> |wire|::read_bounded_count(reader, bytes, 13),
                 false -> |wire|::ReadU64Result { status: proofs, value: 0 }
             }
-        }
+        },
+        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0 }
     };
     outcome
 }
@@ -4491,9 +4505,33 @@ machine find_first_idx_seg_rel(
 machine is_pure_sparse_op_tag(
     tag: u8
 ) -> bool8 {
-    (tag >= 1u8 && tag <= 33u8) || tag == 36u8 || tag == 37u8 || tag == 40u8 || tag == 42u8 || tag == 44u8 || tag == 45u8 || tag == 64u8 || tag == 65u8
-        || tag == 91u8 || tag == 94u8 || tag == 99u8 || tag == 101u8 || tag == 102u8 || tag == 103u8 || tag == 117u8 || tag == 119u8 || tag == 122u8
-        || tag == 126u8 || tag == 132u8 || tag == 135u8 || tag == 137u8 || tag == 138u8 || tag == 150u8 || tag == 155u8 || tag == 159u8
+    (tag >= 1u8 && tag <= 32u8) || tag == 36u8 || tag == 37u8 || tag == 40u8 || tag == 42u8 || tag == 44u8 || tag == 45u8 || tag == 64u8 || tag == 65u8
+        || tag == 91u8 || tag == 94u8 || tag == 99u8 || tag == 101u8 || tag == 103u8 || tag == 117u8 || tag == 119u8 || tag == 122u8 || tag == 132u8
+        || tag == 135u8 || tag == 137u8 || tag == 138u8 || tag == 150u8 || tag == 155u8 || tag == 159u8
+}
+
+machine register_access_uses_storage(
+    semantic: @[u8],
+    start: u64,
+    end: u64
+) -> bool8 {
+    let outcome: bool8 = match start <= end && end <= semantic.length {
+        false -> true,
+        true -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let slice: @[u8] = @semantic[..end];
+            let service: |wire|::ReadOptIdResult = |wire|::read_optional_id(@mutable reader, slice);
+            match {
+                service.status != |codec|::CODEC_OK -> true,
+                service.present -> true,
+                _ -> {
+                    let catalog_tag: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, slice);
+                    catalog_tag.status != |codec|::CODEC_OK || catalog_tag.value == 0x0507u16 || catalog_tag.value == 0x0508u16
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // Sparse induction accepts either signed or unsigned integer one. A
@@ -4730,43 +4768,21 @@ machine decode_sparse_access_op(
                 next_seg: path_segments.next_seg
             }
         },
-        tag == 81u8 || tag == 92u8 -> {
-            // ElementViewRead (whole=81, projected=92)
+        tag == 160u8 -> {
+            // ElementViewRead has a shared descriptor argument followed by the element path.
             mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
-            let raw_place: |wire|::ReadU64Result = |wire|::read_u64(@mutable wire_reader, semantic);
-            mutable source_place: u64 = 0u64;
-            mutable source_path_offset: u64 = 0u64;
-            mutable source_path_length: u64 = 0u64;
+            let place: |wire|::ReadU64Result = |wire|::read_id(@mutable wire_reader, semantic);
+            let source_place: u64 = place.value;
+            let access: |wire|::ReadU8Result = |wire|::read_u8(@mutable wire_reader, semantic);
+            let source_path_offset: u64 = wire_reader.offset;
+            let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, semantic, 1u64);
+            let source_path_length: u64 = segment_count.value;
             let source_status: u8 = match {
-                raw_place.status != |codec|::CODEC_OK -> raw_place.status,
-                raw_place.value != 0u64 -> {
-                    source_place = raw_place.value;
-                    |codec|::CODEC_OK
-                },
-                _ -> {
-                    let argument_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable wire_reader, semantic);
-                    let projected_place: |wire|::ReadU64Result = match argument_count.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(@mutable wire_reader, semantic),
-                        false -> |wire|::ReadU64Result { status: argument_count.status, value: 0u64 }
-                    };
-                    let access_status: u8 = match projected_place.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(@mutable wire_reader, semantic).status,
-                        false -> projected_place.status
-                    };
-                    source_place = projected_place.value;
-                    source_path_offset = wire_reader.offset;
-                    match access_status == |codec|::CODEC_OK {
-                        true -> {
-                            let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, semantic, 1u64);
-                            source_path_length = segment_count.value;
-                            match segment_count.status == |codec|::CODEC_OK {
-                                true -> skip_qual_path_segments_loop(@mutable wire_reader, semantic, segment_count.value),
-                                false -> segment_count.status
-                            }
-                        },
-                        false -> access_status
-                    }
-                }
+                place.status != |codec|::CODEC_OK -> place.status,
+                access.status != |codec|::CODEC_OK -> access.status,
+                access.value != 2u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                segment_count.status != |codec|::CODEC_OK -> segment_count.status,
+                _ -> skip_qual_path_segments_loop(@mutable wire_reader, semantic, segment_count.value)
             };
             let index_value_id: |wire|::ReadU64Result = match source_status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(@mutable wire_reader, semantic),
@@ -4780,11 +4796,10 @@ machine decode_sparse_access_op(
                 true -> |wire|::read_id(@mutable wire_reader, semantic).status,
                 false -> length_status
             };
-            let access_path: PathSegRead = match obligation_status == |codec|::CODEC_OK && tag == 92u8 {
+            let access_path: PathSegRead = match obligation_status == |codec|::CODEC_OK {
                 true -> read_path_into_acc_segs(@mutable wire_reader, semantic, @mutable views.acc_segs[..], segment_used),
-                false ->
-                    PathSegRead {
-                        ok: obligation_status == |codec|::CODEC_OK,
+                false -> PathSegRead {
+                        ok: false,
                         start: segment_used,
                         count: 0u64,
                         next_seg: segment_used,
@@ -4894,23 +4909,14 @@ machine decode_sparse_access_op(
                 next_seg: access_path.next_seg
             }
         },
-        tag == 62u8 || tag == 43u8 -> {
-            let kind: u8 = match tag == 62u8 {
-                true -> |access_rule|::ACCESS_OP_PRIMITIVE_SCALAR_READ,
-                false -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
-            };
-            SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(operation.identity, block_id, kind, true),
-                next_seg: segment_used
-            }
-        },
-        tag == 89u8 || tag == 90u8 || tag == 116u8 || tag == 46u8 || tag == 75u8 -> {
-            // Projected PrimitiveScalarRead (89), WriteOnlyPrimitiveStore (90,116), StructuralScalarFieldStore (46,75)
-            let is_field_store: bool8 = tag == 46u8 || tag == 75u8;
+        tag == 62u8 || tag == 43u8 || tag == 46u8 -> {
+            // Format 332: PrimitiveScalarRead (62), WriteOnlyPrimitiveStore (43), StructuralScalarFieldStore (46)
+            // all carry explicit place_id + structural_path.
+            let is_field_store: bool8 = tag == 46u8;
             let kind: u8 = match {
-                tag == 89u8 -> |access_rule|::ACCESS_OP_PRIMITIVE_SCALAR_READ,
+                tag == 62u8 -> |access_rule|::ACCESS_OP_PRIMITIVE_SCALAR_READ,
                 is_field_store -> |access_rule|::ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE,
-                tag == 90u8 || tag == 116u8 -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE,
+                tag == 43u8 -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE,
                 _ -> |access_rule|::ACCESS_OP_STORAGE_OTHER
             };
             mutable projection_reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
@@ -5025,7 +5031,7 @@ machine decode_sparse_access_op(
                 op: empty_cycle_access_op(operation.identity, block_id, |access_rule|::ACCESS_OP_CALL_MACHINE, true),
                 next_seg: segment_used
             },
-        tag == 145u8 || tag == 158u8 ->
+        tag == 145u8 ->
             SparseOpDecodeOutcome {
                 op: empty_cycle_access_op(operation.identity, block_id, |access_rule|::ACCESS_OP_BORROW_AT, true),
                 next_seg: segment_used
@@ -5034,11 +5040,12 @@ machine decode_sparse_access_op(
             // A call or record may carry storage through its operands.
             // Other operations have a fixed classification by tag.
             let uses_storage: bool8 = match {
-                local_call_has_structural_list(tag) -> {
+                tag == |operation_tags|::OP_DIRECT_CALL -> {
                     let direct_call: DirectCall = read_direct_call(semantic, operation);
                     direct_call.callee_id == 0 || direct_call.structural_count > 0
                 },
                 tag == 68 || tag == 83 -> establish_record_uses_storage(semantic, tag, operation.payload_start),
+                tag == 121u8 -> register_access_uses_storage(semantic, operation.payload_start, operation.payload_end),
                 _ -> !is_pure_sparse_op_tag(tag)
             };
             let kind: u8 = match uses_storage {

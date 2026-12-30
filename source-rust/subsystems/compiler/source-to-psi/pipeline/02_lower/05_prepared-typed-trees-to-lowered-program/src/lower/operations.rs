@@ -363,10 +363,11 @@ impl Lowering<'_> {
                 path,
                 scalar_type,
             },
-            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             ScalarType::IeeeFloat(format) => ScalarTerm::ieee_float_field_path(root, path, format),
             ScalarType::Callable(_) => {

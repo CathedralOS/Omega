@@ -224,7 +224,6 @@ pub enum StructuralEffectObservation {
         destination: PlaceId,
         obligation: ObligationId,
     },
-    BooleanFieldEquation(Proposition),
     ScalarFieldEquation(Proposition),
     PortWrite {
         service: ServiceId,
@@ -923,7 +922,12 @@ pub fn structural_effect_leaf_observation(
                 ScalarType::IeeeFloat(format) => {
                     ScalarTerm::ieee_float_field_path(*source, field_path, format)
                 }
-                ScalarType::BooleanBits(_) => ScalarTerm::boolean_field_path(*source, field_path),
+                ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: *source,
+                    path: field_path,
+                    width,
+                },
             };
             StructuralEffectObservation::ScalarFieldEquation(Proposition::Equal(
                 ScalarTerm::value(result.id, result.scalar_type),
@@ -936,28 +940,6 @@ pub fn structural_effect_leaf_observation(
         ) => StructuralEffectObservation::ByteSequencePlaceEstablished {
             destination: *destination,
         },
-        (
-            StructuralEffectAction::ReadBooleanField,
-            OperationKind::BooleanStructuralField {
-                source,
-                path,
-                field,
-            },
-        ) => {
-            let result = operation
-                .result
-                .scalar_ref()
-                .expect("validated Boolean structural-field result");
-            let mut full_path = Vec::with_capacity(path.len() + 1);
-            full_path.extend_from_slice(path);
-            full_path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                *field,
-            ));
-            StructuralEffectObservation::BooleanFieldEquation(Proposition::Equal(
-                ScalarTerm::value(result.id, result.scalar_type),
-                ScalarTerm::boolean_field_path(*source, full_path),
-            ))
-        }
         (
             StructuralEffectAction::EmitPortWrite,
             OperationKind::PortWrite {

@@ -5,14 +5,15 @@ use model.omg;
 
 // --- 3. Constructors, Equality, Ordering, Lifting, and Leaf Collection ---
 
-public machine scalar_type_boolean(
+public machine scalar_type_boolean_bits(
+    fixed_bits: u64
 ) -> |model|::ScalarTypeDesc {
     |model|::ScalarTypeDesc {
-        kind: |model|::SCALAR_KIND_BOOLEAN,
+        kind: |model|::SCALAR_KIND_BOOLEAN_BITS,
         integer_sign: |model|::INT_SIGN_UNSIGNED,
         integer_carrier: |model|::INT_CARRIER_FIXED,
         width_kind: |model|::INT_WIDTH_FIXED,
-        fixed_bits: 0u64,
+        fixed_bits: fixed_bits,
         width_owner_machine_id: 0u64,
         width_parameter_value_id: 0u64,
         float_format: |model|::FLOAT_FORMAT_BINARY32
@@ -94,8 +95,9 @@ public machine scalar_types_equal(
     let outcome: bool8 = match left_type.kind == right_type.kind {
         false -> false,
         true ->
-            match left_type.kind == |model|::SCALAR_KIND_BOOLEAN {
-                true -> true,
+            match left_type.kind == |model|::SCALAR_KIND_BOOLEAN_BITS {
+                true ->
+                    left_type.fixed_bits >= 1u64 && left_type.fixed_bits <= |model|::MAXIMUM_FIXED_INTEGER_WIDTH && left_type.fixed_bits == right_type.fixed_bits,
                 false ->
                     match left_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT {
                         true -> left_type.float_format == right_type.float_format,
@@ -294,7 +296,7 @@ public machine scalar_term_node_type(
     term_node: |model|::ScalarTermNode
 ) -> |model|::ScalarTypeDesc {
     let outcome: |model|::ScalarTypeDesc = match term_node.kind == |model|::SCALAR_TERM_BOOLEAN {
-        true -> scalar_type_boolean(),
+        true -> scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         false ->
             match term_node.kind == |model|::SCALAR_TERM_IEEE_FLOAT_LITERAL {
                 true -> scalar_type_ieee_float(term_node.float_format),

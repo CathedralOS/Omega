@@ -11,10 +11,12 @@ use terms/integer_values.omg;
 public const LITERAL: u8 = 3;
 public const CURRENT_FIELD: u8 = 35;
 public const VIEW_EXTENT: u8 = 36;
-public const ENTRY_FIELD: u8 = 43;
+public const VERSION_ENTRY: u8 = 1;
+public const VERSION_CURRENT: u8 = 2;
 
 public data IntegerLeaf [copy] {
     tag: u8;
+    version: u8;
     integer: |places|::ScalarTypeWire;
     low: u64;
     high: u64;
@@ -56,11 +58,20 @@ public machine decode_integer_row(
     tag: u8,
     output: @mutable IntegerLeaf
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         tag == LITERAL -> literal(reader, bytes, output),
-        tag == CURRENT_FIELD || tag == ENTRY_FIELD || tag == VIEW_EXTENT -> field(reader, bytes, segments, tag, output),
+        tag == CURRENT_FIELD -> {
+            let version_read: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match {
+                version_read.status != |err|::CODEC_OK -> version_read.status,
+                version_read.value != VERSION_ENTRY && version_read.value != VERSION_CURRENT -> |err|::CODEC_ERR_INVALID_TAG,
+                _ -> field(reader, bytes, segments, tag, version_read.value, output)
+            }
+        },
+        tag == VIEW_EXTENT -> field(reader, bytes, segments, tag, 0u8, output),
         _ -> |err|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine field(
@@ -68,6 +79,7 @@ machine field(
     bytes: @[u8],
     segments: @mutable [|structural_fields|::CanonicalStructuralSegment],
     tag: u8,
+    version: u8,
     output: @mutable IntegerLeaf
 ) -> u8 {
     let root: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -82,6 +94,7 @@ machine field(
                     match integer.status == |err|::CODEC_OK {
                         true -> {
                             output.tag = tag;
+                            output.version = version;
                             output.integer = integer.value;
                             output.root = root.value;
                             output.segment_count = path.value;
@@ -122,6 +135,7 @@ machine literal(
                         !|integer_values|::admits(integer.value, value) -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
                         _ -> {
                             output.tag = LITERAL;
+                            output.version = 0u8;
                             output.integer = integer.value;
                             output.root = 0;
                             output.segment_count = 0;

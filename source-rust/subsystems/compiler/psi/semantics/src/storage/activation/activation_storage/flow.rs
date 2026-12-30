@@ -1521,7 +1521,6 @@ fn run_flow(
                 | O::IeeeFloatCompare { .. }
                 | O::ScalarRepresentationView { .. }
                 | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | O::BooleanStructuralField { .. }
                 | O::ScalarStructuralField { .. }
                 | O::BooleanNot { .. }
                 | O::BooleanEqual { .. }

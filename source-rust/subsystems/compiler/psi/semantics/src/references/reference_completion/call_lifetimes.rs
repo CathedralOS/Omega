@@ -1010,12 +1010,7 @@ fn reference_call_lifetimes_with_index(
                 .map(|region| {
                     let region = region.map_err(refuse)?;
                     let terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } =
-                        region.origin
-                    else {
-                        return Err(refuse(
-                            "selected reference input unexpectedly uses provider storage",
-                        ));
-                    };
+                        region.origin;
                     usize::try_from(argument_index).map(Some).map_err(|_| {
                         refuse("selected reference input ordinal exceeds host positions")
                     })

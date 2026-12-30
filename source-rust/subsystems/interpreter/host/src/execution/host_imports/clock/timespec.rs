@@ -223,7 +223,6 @@ mod tests {
                 projected_qualifications: Vec::new(),
             }],
             result: result.clone(),
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             normal_qualifications: Vec::new(),
         };

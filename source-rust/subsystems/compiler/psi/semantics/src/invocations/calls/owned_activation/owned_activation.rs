@@ -813,7 +813,6 @@ fn checked_reply(
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
         || source.contract == [0; 32]
-        || !boundary.result_reference_regions.is_empty()
         || !only_declared_inputs(boundary)
         || text(specialized.template.identity()) != Some(source_owner("park").as_str())
         || text(specialized.template_entry.identity()) != Some(source_owner("park::entry").as_str())

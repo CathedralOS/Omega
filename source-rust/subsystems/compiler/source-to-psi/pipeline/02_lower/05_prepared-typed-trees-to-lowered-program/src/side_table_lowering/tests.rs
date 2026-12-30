@@ -66,7 +66,6 @@ fn push_unit_boundary_declaration(
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: terminal_psi::BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: Some(Vec::new()),
             requires: Vec::new(),
             normal_qualifications: Vec::new(),
@@ -5287,13 +5286,7 @@ fn boundary_boolean_argument_identity_keeps_mixed_operands_in_order() {
     let bit = pool.intern_boolean(1).unwrap();
     let wide = pool.intern_boolean((1 << 32) + 1).unwrap();
     let count = pool.intern_const_u64(7);
-    let arguments = [
-        bit.raw(),
-        count.raw(),
-        TypeId::U8.raw(),
-        wide.raw(),
-        TypeId::BOOL.raw(),
-    ];
+    let arguments = [bit.raw(), count.raw(), TypeId::U8.raw(), wide.raw()];
     let operands = boundary_method_operands(&pool, &arguments, &[]).unwrap();
     assert_eq!(operands.len(), arguments.len());
     assert_eq!(operands[0], (Type, compiler_type_identity("bool1")));
@@ -5303,7 +5296,7 @@ fn boundary_boolean_argument_identity_keeps_mixed_operands_in_order() {
         operands[3],
         (Type, compiler_type_identity("bool4294967297"))
     );
-    assert_eq!(operands[4], (Type, compiler_type_identity("bool")));
+    assert!(boundary_method_operands(&pool, &[TypeId::BOOL.raw()], &[]).is_none());
 
     // An explicit override can supply a missing constant, never a missing type.
     let mut missing = arguments;

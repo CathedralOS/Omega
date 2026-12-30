@@ -1642,7 +1642,6 @@ impl Normalize<'_> {
                             | OperationKind::IeeeFloatCompare { .. }
                             | OperationKind::ScalarRepresentationView { .. }
                             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | OperationKind::BooleanStructuralField { .. }
                             | OperationKind::ScalarStructuralField { .. }
                             | OperationKind::BooleanNot { .. }
                             | OperationKind::BooleanEqual { .. }
@@ -1796,7 +1795,6 @@ impl Normalize<'_> {
                             | OperationKind::IeeeFloatCompare { .. }
                             | OperationKind::ScalarRepresentationView { .. }
                             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | OperationKind::BooleanStructuralField { .. }
                             | OperationKind::ScalarStructuralField { .. }
                             | OperationKind::BooleanNot { .. }
                             | OperationKind::BooleanEqual { .. }
@@ -2191,7 +2189,6 @@ impl Normalize<'_> {
                     | OperationKind::FloatResultPolicy { .. }
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

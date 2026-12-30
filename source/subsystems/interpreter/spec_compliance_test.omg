@@ -662,9 +662,9 @@ machine run_release_108_case(
     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 103u8);
     write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-    // Op 2: Tag 108 ReleaseReference projected on p1.(field 7 or Referent)
+    // Op 2: Tag 70 ReleaseReference projected on p1.(field 7 or Referent)
     write_op_unit(@mutable writer, @mutable buffers.semantic[..], 201u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 108u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 70u8);
     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
     match use_referent_segment {
@@ -681,7 +681,7 @@ machine run_release_108_case(
     match double_release {
         true -> {
             write_op_unit(@mutable writer, @mutable buffers.semantic[..], 202u64);
-            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 108u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 70u8);
             _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
             _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
             _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_FIELD);
@@ -1689,7 +1689,8 @@ machine run_struct_qual_case(
     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
     write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
     write_op_unit(@mutable writer, @mutable buffers.semantic[..], 710u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 41u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 33u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 4u8);
     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
     write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
@@ -2007,7 +2008,7 @@ public machine test_reference_field_store_and_write_only_loan_traversal(
     terminates?
     crashes? Trap
 {
-    // Positive 1: @shared reference field rebind via OP_STORE_STRUCTURAL_FIELD_REPLACE (118u8) reads cell_b (22).
+    // Positive 1: @shared reference field rebind via OP_STORE_STRUCTURAL_FIELD (118u8) reads cell_b (22).
     expect_true(run_reference_field_rebind_case(
         bufs,
         11u64,
@@ -3789,9 +3790,9 @@ machine u16_type(
 machine bool_type(
 ) -> |places|::ScalarTypeWire {
     |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
+        tag: |places|::SCALAR_BOOLEAN_BITS,
         sub_tag: 0u8,
-        width_bits: 0u16,
+        width_bits: 8u16,
         contract_id: 0u64
     }
 }

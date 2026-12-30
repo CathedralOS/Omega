@@ -139,10 +139,12 @@ machine call_chain(
                             constant: 42,
                             ..
                         },
-                    false -> |scalar|::ScalarOperation {
+                    false ->
+                        |scalar|::ScalarOperation {
                             id: 1,
                             result: value,
-                            kind: |scalar|::SCALAR_CALL,
+                            kind: |scalar|::DIRECT_CALL,
+                            call_kind: |scalar|::CALL_SCALAR,
                             callee: callee,
                             ..
                         }
@@ -165,7 +167,7 @@ machine check_operation(
             crash Trap;
         },
         callee == 0 -> check(operations[slot].kind == |scalar|::INTEGER_CONSTANT && operations[slot].constant == 42),
-        _ -> check(operations[slot].kind == |scalar|::SCALAR_CALL && operations[slot].callee == callee)
+        _ -> check((operations[slot].kind == |scalar|::DIRECT_CALL && operations[slot].call_kind == |scalar|::CALL_SCALAR) && operations[slot].callee == callee)
     }
 }
 
@@ -690,7 +692,12 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 small.machines[caller].first_operation = caller * 2;
                 small.machines[caller].body.operation_count = 2;
                 small.operations[slot] = match pick < 6 {
-                    true -> |scalar|::ScalarOperation { kind: |scalar|::SCALAR_CALL, callee: pick + 1, .. },
+                    true -> |scalar|::ScalarOperation {
+                            kind: |scalar|::DIRECT_CALL,
+                            call_kind: |scalar|::CALL_SCALAR,
+                            callee: pick + 1,
+                            ..
+                        },
                     false -> |scalar|::ScalarOperation { kind: |scalar|::INTEGER_CONSTANT, .. }
                 };
                 match pick < 6 {

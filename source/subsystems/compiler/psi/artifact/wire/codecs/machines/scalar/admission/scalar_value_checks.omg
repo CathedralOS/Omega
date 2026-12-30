@@ -1093,11 +1093,11 @@ machine valid_ops(
                     false,
                 operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !|scalar|::same_qualified_type(operation.result.scalar_type, |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
                     false,
-                (operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED) && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
+                (operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
                     false,
-                operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && runtime_index.field == 0 && (operation.left == 0 || operation.left > body.layout.array_elements.length || !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), body.layout.array_elements[operation.left - 1])) ->
+                (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) && runtime_index.field == 0 && (operation.left == 0 || operation.left > body.layout.array_elements.length || !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), body.layout.array_elements[operation.left - 1])) ->
                     false,
-                operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && runtime_index.field != 0 && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, runtime_index.field - 1)) ->
+                (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) && runtime_index.field != 0 && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, runtime_index.field - 1)) ->
                     false,
                 operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @operation, runtime_index.field, runtime_index.byte_word_width, operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right)) ->
                     false,
@@ -1109,7 +1109,7 @@ machine valid_ops(
                     false,
                 operation.kind == |scalar|::OP_BORROW_AT && !|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |scalar|::address_type()) ->
                     false,
-                operation.kind == |scalar|::OP_BORROW_AT_BOUNDED_SLICE && (!|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |scalar|::unsigned_type(64u16)) || !|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.constant), |scalar|::unsigned_type(64u16))) ->
+                (operation.kind == |scalar|::OP_BORROW_AT && operation.has_element_count) && (!|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |scalar|::unsigned_type(64u16)) || !|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.constant), |scalar|::unsigned_type(64u16))) ->
                     false,
                 |scalar|::is_atomic_access(operation.kind) && !valid_atomic_access_operands(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, @operation) ->
                     false,

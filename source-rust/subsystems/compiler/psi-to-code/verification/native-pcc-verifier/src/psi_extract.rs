@@ -420,8 +420,7 @@ fn summarize_operation(
         | OperationKind::StructuralLeafCopy { path, .. } => {
             collect_path(path, safety_obligations);
         }
-        OperationKind::BooleanStructuralField { .. }
-        | OperationKind::ScalarStructuralField { .. }
+        OperationKind::ScalarStructuralField { .. }
         | OperationKind::StructuralCaseLeafCopy { .. } => {}
         OperationKind::EstablishScalarArray { .. } => {}
         OperationKind::EstablishActivationClaim { .. } => {}

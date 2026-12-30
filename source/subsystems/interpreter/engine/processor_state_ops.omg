@@ -1,5 +1,5 @@
 // Live wire validation and execution for modeled processor-state and port
-// operations (tags 36, 121, 126, 133, 134, 135, 136, 137).
+// operations (tags 36, 121, 133, 134, 135, 136, 137).
 //
 // `InterpreterState` does not attach a modeled x86/AArch64 processor state or
 // host port handler. Hint ops (`CpuPause`, `PrefetchRead`) advance directly on
@@ -205,30 +205,26 @@ machine exec_port_write(
     outcome
 }
 
-// Tags 121 (with service) and 126 (without service): RegisterAccess.
+// Tag 121: RegisterAccess { service: OptionalId, event: u16 + operands }.
 machine exec_register_access(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     summary: @|module_inspection|::ModuleSummary,
     catalog_buffers: @|storage|::CatalogBuffers,
     interpreter: @|storage|::InterpreterState,
-    site: @|operations|::Operation,
-    requires_service: bool8
+    site: @|operations|::Operation
 ) -> |engine|::OpOutcome {
     let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 121u8 });
-    let service_status: u8 = match requires_service {
-        true -> |wire|::read_id(reader, semantic).status,
-        false -> |codec|::CODEC_OK
-    };
-    let catalog_tag: |wire|::ReadU16Result = match service_status == |codec|::CODEC_OK {
+    let service: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, semantic);
+    let catalog_tag: |wire|::ReadU16Result = match service.status == |codec|::CODEC_OK {
         true -> |wire|::read_u16(reader, semantic),
-        false -> |wire|::ReadU16Result { status: service_status, value: 0u16 }
+        false -> |wire|::ReadU16Result { status: service.status, value: 0u16 }
     };
     let outcome: |engine|::OpOutcome = match catalog_tag.status != |codec|::CODEC_OK {
         true -> malformed,
         false -> {
             let info: |call_ops|::CatalogInfo = |call_ops|::classify_catalog_tag(catalog_tag.value);
-            match !info.known || info.requires_service != requires_service || info.descriptor_table {
+            match !info.known || info.requires_service != service.present || info.descriptor_table {
                 true -> malformed,
                 false -> exec_register_operands(reader, semantic, summary, catalog_buffers, interpreter, site, catalog_tag.value, info.operand_shape)
             }

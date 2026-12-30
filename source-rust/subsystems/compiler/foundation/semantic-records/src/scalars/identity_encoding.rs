@@ -3,7 +3,7 @@
 
 use crate::{IntegerCarrier, IntegerSign, IntegerType, ScalarType};
 
-// @Volatile: numeric tag bytes (`1..=4`, `1..=2`, `1..=3` below) feed directly
+// @Volatile: numeric tag bytes (`2..=5`, `1..=2`, `1..=3` below) feed directly
 // into unit and execution-plan identity hashes; changing any tag invalidates
 // persisted commitments.
 pub fn encode_scalar_type<B>(
@@ -13,7 +13,6 @@ pub fn encode_scalar_type<B>(
     encode_integer: impl FnOnce(&mut B, IntegerType),
 ) {
     match scalar_type {
-        ScalarType::BooleanBits(crate::BooleanWidth::BYTE) => push_u8(bytes, 1),
         ScalarType::BooleanBits(width) => {
             push_u8(bytes, 5);
             for byte in width.bits().to_le_bytes() {

@@ -812,7 +812,8 @@ public machine s07_1_linear_deref_move_and_vacant_store_twins()
         @mutable arenas
     );
     |fixture|::check(st3.error_code == |publisher|::CANONICAL_PUB_OK);
-    |fixture|::check(workspace.input.struct_op_count == 2u64 && workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT);
+    |fixture|::check(workspace.input.struct_op_count == 2u64 && workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD
+        && workspace.input.struct_ops[1].disposition == |storage_ops|::DISPOSITION_VACANT);
     |fixture|::check(workspace.input.struct_ops[1].id_a == slot_root && workspace.input.struct_args[0].place_id == fresh_root && workspace.input.struct_args[0].access == |tags|::ACCESS_OWNED);
 
     // Negative twin 3: a second store after restoration finds no open vacancy and fails closed.

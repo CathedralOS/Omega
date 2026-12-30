@@ -2,7 +2,7 @@
 // source-rust/subsystems/compiler/psi/artifact/wire/src/semantic_module/canonical_order.rs
 //
 // Validates canonical ordering across module declarations, callback/boundary applications,
-// float-meaning equalities & first-use transitional projections (O(1) counter), dense
+// float-meaning equalities & dense projections, dense
 // structural parameters, input observations, contiguous claim-run identity reshuffles,
 // partial affine jump residual discards, and contract rosters.
 
@@ -61,8 +61,6 @@ public data FloatEqualityItem [copy] {
 
 public data FloatProjectionItem [copy] {
     result_id: u32;
-    is_transitional_input: bool8;
-    source_id: u32;
 }
 
 public data ObsQualItem [copy] {
@@ -318,7 +316,7 @@ public machine validate_exact_boundary_application(
     }
 }
 
-// --- Float meaning equalities & O(1) dense transitional projections ---
+// --- Float meaning equalities & dense projections ---
 
 machine validate_float_eq_loop(
     rows: @[FloatEqualityItem],
@@ -348,8 +346,7 @@ public machine validate_float_meaning_equalities(
 
 machine validate_float_proj_loop(
     rows: @[FloatProjectionItem],
-    index: u64,
-    next_source_id: u64
+    index: u64
 ) -> u32
     requires index <= rows.length
     terminates by rows.length - index
@@ -360,21 +357,7 @@ machine validate_float_proj_loop(
             let range_value: FloatProjectionItem = rows[index];
             match (range_value.result_id as u64) == index {
                 false -> ERR_FLOAT_PROJECTION_DENSE,
-                true ->
-                    match range_value.is_transitional_input {
-                        false -> validate_float_proj_loop(rows, index + 1u64, next_source_id),
-                        true -> {
-                            let sid: u64 = range_value.source_id as u64;
-                            match sid < next_source_id {
-                                true -> validate_float_proj_loop(rows, index + 1u64, next_source_id),
-                                false ->
-                                    match sid == next_source_id {
-                                        false -> ERR_FLOAT_PROJECTION_DENSE,
-                                        true -> validate_float_proj_loop(rows, index + 1u64, sid + 1u64)
-                                    }
-                            }
-                        }
-                    }
+                true -> validate_float_proj_loop(rows, index + 1u64)
             }
         }
     };
@@ -384,7 +367,7 @@ machine validate_float_proj_loop(
 public machine validate_float_meaning_projections(
     rows: @[FloatProjectionItem]
 ) -> u32 {
-    validate_float_proj_loop(rows, 0u64, 0u64)
+    validate_float_proj_loop(rows, 0u64)
 }
 
 // --- Input observations & structural parameter order ---

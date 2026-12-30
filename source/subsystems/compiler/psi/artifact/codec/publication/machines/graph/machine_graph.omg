@@ -1,3 +1,4 @@
+use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -201,8 +202,7 @@ machine find_block_ext_for_slot(
 machine is_struct_direct_call_tag(
     tag: u8
 ) -> bool8 {
-    tag == |structural_operation_encode|::OP_CALL_SCALAR || tag == |structural_operation_encode|::OP_CALL_UNIT || tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_SCALAR
-        || tag == |structural_operation_encode|::OP_CALL_STRUCTURAL || tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS
+    tag == |structural_operation_encode|::OP_DIRECT_CALL
 }
 
 machine boundary_call_target(
@@ -297,13 +297,9 @@ machine block_requirements_for_machine(
                     let tag: u8 = row.op_tag;
                     reference_formation(tag) || measured_access(tag) || structural_data_obligation(input, spec, has_spec, row) || (runtime_indexed_path_tag(tag)
                         && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0
-                        || (tag != |structural_operation_encode|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64))))
-                        || (tag == |structural_operation_encode|::OP_BOUNDARY_CALL && (row.count_b != 0 || has_loan(
-                        input,
-                        row.first_a as u64,
-                        row.count_a as u64
-                    ))) || tag == |structural_operation_encode|::OP_TRAPPING_INTEGER || (tag >= |structural_operation_encode|::OP_INTEGER_EXACT_CAST
-                        && tag <= |structural_operation_encode|::OP_SATURATING_INTEGER_REMAINDER)
+                        || (row.call_kind != |bwire|::DIRECT_CALL_KIND_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64)))) || (tag == |structural_operation_encode|::OP_BOUNDARY_CALL
+                        && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64))) || tag == |structural_operation_encode|::OP_TRAPPING_INTEGER
+                        || (tag >= |structural_operation_encode|::OP_INTEGER_EXACT_CAST && tag <= |structural_operation_encode|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, operation)
             };
@@ -399,7 +395,7 @@ machine block_requirements_for_machine(
                     let place_row: |canon|::PublishedStructuralPlace = input.structural_places[first + index];
                     let kind_tag: u8 = place_row.kind.tag;
                     match {
-                        kind_tag == |places|::PLACE_OPERATION_RESULT || kind_tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> place_row.kind.id_b,
+                        kind_tag == |places|::PLACE_OPERATION_RESULT -> place_row.kind.id_b,
                         kind_tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL || kind_tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> place_row.kind.id_a,
                         kind_tag == |places|::PLACE_RESULT && spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL -> spec.result_structural_type,
                         kind_tag == |places|::PLACE_PARAMETER -> {
@@ -614,9 +610,8 @@ machine block_requirements_for_machine(
         let is_constructor: bool8 = tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE
             || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_ARRAY
             || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY;
-        let is_scalar_store: bool8 = tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
-            || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
-        let is_replace: bool8 = tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+        let is_scalar_store: bool8 = tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+        let is_replace: bool8 = tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && row.disposition == |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
         let result_slot: u64 = row.result_idx as u64;
         let outcome: bool8 = match {
             input.requirement_list_count == 0u64 -> false,
@@ -646,28 +641,25 @@ machine block_requirements_for_machine(
     machine reference_formation(
         tag: u8
     ) -> bool8 {
-        tag == |storage_ops|::OP_ESTABLISH_REFERENCE || tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE || tag == |structural_operation_encode|::OP_ESTABLISH_ELEMENT_VIEW
-            || tag == |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
+        tag == |storage_ops|::OP_ESTABLISH_REFERENCE || tag == |structural_operation_encode|::OP_ESTABLISH_ELEMENT_VIEW || tag == |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
     }
 
     machine measured_access(
         tag: u8
     ) -> bool8 {
         tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_READ || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |storage_ops|::OP_ELEMENT_VIEW_READ
-            || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_SUBSLICE
+            || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_SUBSLICE
             || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_SUBSLICE
     }
 
     machine runtime_indexed_path_tag(
         tag: u8
     ) -> bool8 {
-        tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
-            || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED || tag == |structural_operation_encode|::OP_STRUCTURAL_LEAF_COPY
-            || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
+        tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE
+            || tag == |structural_operation_encode|::OP_STRUCTURAL_LEAF_COPY || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE
             || tag == |structural_operation_encode|::OP_STRUCTURAL_CASE_MEMBERSHIP || tag == |structural_operation_encode|::OP_MOVE_STRUCTURAL_FIELD
             || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 93u8
-            || tag == 100u8 || tag == 106u8 || tag == 131u8 || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
-            || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
+            || tag == 100u8 || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD
     }
 
     machine indexed(

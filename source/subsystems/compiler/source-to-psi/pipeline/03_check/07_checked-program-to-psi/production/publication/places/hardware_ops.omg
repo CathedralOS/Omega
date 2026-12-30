@@ -229,10 +229,7 @@ public machine emit_register_access_op(
                     match info.requires_service && service_id == 0u64 {
                         true -> invalid,
                         false -> {
-                            let wire_op_tag: u8 = match info.requires_service {
-                                true -> |call_ops|::OP_REGISTER_ACCESS_SERVICE,
-                                false -> |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED
-                            };
+                            let wire_op_tag: u8 = |call_ops|::OP_REGISTER_ACCESS_SERVICE;
                             let result_kind: u8 = match expected_result_type == |typed_table|::TYPE_UNIT {
                                 true -> |block_wire|::TAG_OP_RESULT_UNIT,
                                 false -> |block_wire|::TAG_OP_RESULT_SCALAR
@@ -321,6 +318,7 @@ public machine emit_register_access_op(
                     inst_slot,
                     |canonical_publish|::PublishedStructOp {
                         op_tag: wire_op_tag,
+                        has_service: service_id != 0u64,
                         result_kind: result_kind,
                         first_a: catalog_tag as u32,
                         id_a: service_id,

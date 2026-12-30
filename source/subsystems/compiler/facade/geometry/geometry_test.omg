@@ -21,7 +21,8 @@ public trait AnalysisGeometryTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -32,7 +33,8 @@ machine require_true(
 
 public machine test_boundary_and_calling_storage_roots()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable structural_types: [|structural|::StructuralRow; 7];
     mutable boundary_machines: [|calling|::BoundaryMachineRow; 1];
@@ -105,7 +107,8 @@ public machine test_boundary_and_calling_storage_roots()
 
 public machine test_wide_integer_reference_has_no_codec_word()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 16];
     mutable rows: [|structural|::StructuralRow; 2];
     mutable shapes: [|geometry|::Shape; 2];
@@ -133,7 +136,8 @@ public machine test_wide_integer_reference_has_no_codec_word()
 
 public machine test_empty_array_keeps_its_element_chain()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let wide: u64 = 4294967296;
     let empty_outer: |geometry|::Shape = nested_array(64, wide, 0, 1);
     require_true(empty_outer.ok && empty_outer.size == 0 && empty_outer.alignment == 1);
@@ -152,7 +156,8 @@ public machine test_empty_array_keeps_its_element_chain()
         outer_length: u64,
         leaf_id: u64
     ) -> |geometry|::Shape
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable bytes: [u8; 64];
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
         let scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
@@ -184,7 +189,8 @@ public machine test_empty_array_keeps_its_element_chain()
 
 public machine test_atomic_array_keeps_compare_exchange_alignment()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let resident: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
@@ -217,7 +223,8 @@ public machine test_atomic_array_keeps_compare_exchange_alignment()
 
 public machine test_atomic_resident_requires_complete_bounds()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let bounds: |integers|::IntegerRange = |integers|::IntegerRange {
@@ -245,7 +252,8 @@ public machine test_atomic_resident_requires_complete_bounds()
 
 public machine test_integer_geometry_depends_on_storage_position()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable integer: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
@@ -277,9 +285,17 @@ public machine test_integer_geometry_depends_on_storage_position()
 
 public machine test_scalar_carriers_use_native_layout()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
-    let boolean: |geometry|::Shape = |geometry|::field(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN,.. });
+    crashes? Trap
+{
+    let boolean: |geometry|::Shape = |geometry|::field(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8,.. });
     require_true(boolean.ok && boolean.size == 1 && boolean.alignment == 1);
+    let wide: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 72, .. };
+    let member: |geometry|::Shape = |geometry|::field(wide);
+    let value: |geometry|::Shape = |geometry|::standalone(wide);
+    require_true(member.ok && member.size == 9 && member.alignment == 16);
+    require_true(value.ok && value.size == 9 && value.alignment == 8);
+    require_true(!|geometry|::has_storage_codec(wide));
+    require_true(!|geometry|::field(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS,.. }).ok);
     let float: |geometry|::Shape = |geometry|::ieee_float(|places|::FLOAT_BINARY32);
     require_true(float.ok && float.size == 4 && float.alignment == 4);
     require_true(!|geometry|::ieee_float(0).ok);
@@ -298,7 +314,8 @@ public machine test_scalar_carriers_use_native_layout()
 
 public machine test_record_sum_and_mixed_alignment()
     satisfies AnalysisGeometryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 2) == 0);
@@ -348,9 +365,10 @@ public machine test_record_sum_and_mixed_alignment()
     rows[0].header.shape.offset = common_end;
     |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
     let sum: |geometry|::Shape = shapes[0];
-    rows[0].header.shape.shape_tag = |stype|::TAG_SUM_WITH_REQUIRES;
+    rows[0].header.shape.shape_tag = 18u8;
     |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
-    require_true(shapes[0].ok && shapes[0].size == 2);
+    require_true(!shapes[0].ok);
+    rows[0].header.shape.shape_tag = |stype|::TAG_SUM;
     |reader|::resolve_type_shapes(@bytes[..4], @rows[..], @mutable shapes[..]);
     require_true(record.ok && record.size == 16 && record.alignment == 16);
     // The common fields end at byte 10. Padding them up to 16 before

@@ -555,8 +555,7 @@ machine hash_struct_op(
                 },
                 false -> {}
             };
-            let is_struct_call: bool8 = sop.op_tag == |sop_enc|::OP_CALL_SCALAR || sop.op_tag == |sop_enc|::OP_CALL_UNIT || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR
-                || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+            let is_struct_call: bool8 = sop.op_tag == |sop_enc|::OP_DIRECT_CALL;
             match is_struct_call && sop.id_a > 0u64 && sop.id_a <= all_keys.length {
                 true -> {
                     |digest_enc|::dde_byte(enc, 1u8);

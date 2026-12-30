@@ -928,7 +928,7 @@ machine op_in_codec_guarantee_fragment(
         // A forward call can supply interval evidence only if its own
         // edges are representable. The codec still checks the entire
         // call graph and rejects circular or unsatisfied evidence.
-        operation.kind == |scalar|::SCALAR_CALL -> {
+        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) -> {
             let callee: u64 = |machine_order|::original(numbering, operation.callee);
             match {
                 operation.callee != 0 && operation.callee <= input.machines.length && input.machines[operation.callee - 1].block_count != 0 ->
@@ -946,7 +946,8 @@ machine op_in_codec_guarantee_fragment(
                         |ranges|::StructuralRule::Unsupported ->
                             struct_tag == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || struct_tag == |structural|::OP_SCALAR_STRUCTURAL_FIELD
                                 || struct_tag == |structural|::OP_BYTE_SEQUENCE_LENGTH || struct_tag == |structural|::OP_BYTE_SEQUENCE_READ || struct_tag == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
-                                || struct_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR || struct_tag == |structural|::OP_CALL_STRUCTURAL || struct_tag == |structural|::OP_INTEGER_BIT_OP,
+                                || (struct_tag == |structural|::OP_DIRECT_CALL && (input.struct_ops[operation.constant].call_kind == |scalar|::CALL_STRUCTURAL_SCALAR
+                                || input.struct_ops[operation.constant].call_kind == |scalar|::CALL_STRUCTURAL)) || struct_tag == |structural|::OP_INTEGER_BIT_OP,
                         |ranges|::StructuralRule::Remainder -> !positive_lower,
                         |ranges|::StructuralRule::Add -> true,
                         |ranges|::StructuralRule::Subtract -> true,
@@ -1151,7 +1152,8 @@ machine boolean_result(
                     match {
                         producer.result.id != result || !|scalar|::is_boolean(producer.result.scalar_type) -> false,
                         producer.kind == |scalar|::BOOLEAN_CONSTANT -> producer.constant == expected,
-                        producer.kind != |scalar|::SCALAR_CALL || callee == 0 || called_slot >= machine_slot -> false,
+                        !(producer.kind == |scalar|::DIRECT_CALL && producer.call_kind != |scalar|::CALL_UNIT) || callee == 0 || called_slot >= machine_slot ->
+                            false,
                         called_slot >= program.machine_meta.length || called_slot >= program.machine_meta.length -> false,
                         !(|lowered_program|::guarantee_at(program, called_slot) in |lowered_program|::ScalarGuarantee::Other) -> false,
                         _ ->
@@ -1545,11 +1547,10 @@ machine direct_call_graph_reaches(
             false -> {
                 let operation: |scalar|::ScalarOperation = input.ops[slot];
                 let callee_id: u64 = match {
-                    operation.kind == |scalar|::SCALAR_CALL || operation.kind == |scalar|::UNIT_CALL -> operation.callee,
+                    operation.kind == |scalar|::DIRECT_CALL -> operation.callee,
                     operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
                         let struct_op: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
-                        match struct_op.op_tag == |structural|::OP_CALL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_UNIT || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL
-                                || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS {
+                        match struct_op.op_tag == |structural|::OP_DIRECT_CALL {
                             true -> struct_op.id_a,
                             false -> 0u64
                         }
@@ -1994,7 +1995,7 @@ machine eval_block_ops_exact(
                     let computed: |ranges|::ScalarInterval = match {
                         operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
                             let struct_op: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
-                            match struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR {
+                            match (struct_op.op_tag == |structural|::OP_DIRECT_CALL && struct_op.call_kind == |scalar|::CALL_STRUCTURAL_SCALAR) {
                                 true ->
                                     eval_callee_interval(
                                         input,
@@ -2022,7 +2023,7 @@ machine eval_block_ops_exact(
                                 }
                             }
                         },
-                        operation.kind == |scalar|::SCALAR_CALL ->
+                        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) ->
                             eval_callee_interval(
                                 input,
                                 bfs_visited,

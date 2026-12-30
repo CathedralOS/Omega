@@ -276,7 +276,7 @@ public machine cpu_pause_publishes_one_service_free_unit_event()
     let operation: |scalar_body|::ScalarOperation = workspace.input.ops[0];
     check(operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant == 0 && operation.id == 1 && operation.result.id == 0);
     let event: |codec|::PublishedStructOp = workspace.input.struct_ops[0];
-    check(event.op_tag == |extended_operation_encoding|::OP_REGISTER_ACCESS_UNPRIVILEGED && event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && event.first_a == |extended_operation_encoding|::TAG_CPU_PAUSE as u32
+    check(event.op_tag == |extended_operation_encoding|::OP_REGISTER_ACCESS_SERVICE && event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && event.first_a == |extended_operation_encoding|::TAG_CPU_PAUSE as u32
         && event.id_a == 0 && validate_ext_ok(@workspace.input, event));
     pause.selection = 1;
     check(|scalar_operations|::emit_cpu_pause(pause, result, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
@@ -1198,6 +1198,32 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
     |publisher|::release_arena(move _test_arena);
+}
+
+public machine test_boolean_bindings_keep_the_declared_storage_width()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let builtin: u16 = |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_BOOL);
+    check(builtin == |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(8)));
+    check_width(1);
+    check_width(8);
+    check_width(24);
+    check_width(4096);
+    check(|value_bindings|::pack_scalar_type(|scalar_body|::ScalarType { tag: 1,.. }) == 0);
+    check(|value_bindings|::unpack_scalar_type(2).tag == 0);
+    check(!|value_bindings|::is_single_word_value_scalar_code(2));
+
+    machine check_width(
+        width: u64
+    )
+        crashes? Trap
+    {
+        let code: u16 = |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(width));
+        let decoded: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(code);
+        check(|scalar_body|::is_boolean(decoded) && decoded.width as u64 == width);
+    }
 }
 
 public machine test_float_operators_keep_checked_overloads()
@@ -4758,8 +4784,8 @@ public machine test_float_classify_twins()
     |publisher|::release_arena(move _test_arena);
 }
 
-// Positive and fail-closed negative twins for restricted OP_ATOMIC_OP (wire tag 131
-// OP_ATOMIC_ACCESS_RESTRICTED): bounded store/swap/CAS/CAS-once emit tag 131 with
+// Positive and fail-closed negative twins for restricted OP_ATOMIC_OP (wire tag 93
+// OP_ATOMIC_ACCESS): bounded store/swap/CAS/CAS-once emit tag 93 with
 // id_d = resident obligation + EvidenceSeal; bounded load emits tag 93 with id_d = 0;
 // out-of-range values, incomplete domains, missing bounds, carrier mismatches, and
 // bounded RMW fail closed.
@@ -4976,7 +5002,7 @@ public machine test_restricted_atomic_access_twins()
     check(workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS && workspace.input.struct_ops[0].id_d == 0u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
 
-    // Positive twin 2: bounded Store emits OP_ATOMIC_ACCESS_RESTRICTED (tag 131, id_d = 1, 1 seal).
+    // Positive twin 2: bounded Store emits OP_ATOMIC_ACCESS (tag 93, id_d = 1, 1 seal).
     |lowered_program|::set_atomic_domain(@mutable program, 8u64, 1u32);
     let st_store: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
         @resolved,
@@ -4997,10 +5023,11 @@ public machine test_restricted_atomic_access_twins()
         @mutable arenas
     );
     check(st_store.error_code == |publisher|::CANONICAL_PUB_OK && st_store.next_obligation_id == 2u64 && workspace.input.evidence_seal_count == 1u64);
-    check(workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[1].id_d == 1u64);
+    check(workspace.input.struct_ops[1].atomic_restricted && workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[1].id_d == 1u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
 
-    // Positive twin 3: bounded Swap emits tag 131, id_d = 2, 2 seals.
+    // Positive twin 3: bounded Swap emits tag 93, id_d = 2, 2 seals.
     |lowered_program|::set_atomic_domain(@mutable program, 9u64, 1u32);
     let st_swap: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
         @resolved,
@@ -5021,10 +5048,11 @@ public machine test_restricted_atomic_access_twins()
         @mutable arenas
     );
     check(st_swap.error_code == |publisher|::CANONICAL_PUB_OK && st_swap.next_obligation_id == 3u64 && workspace.input.evidence_seal_count == 2u64);
-    check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[2].id_d == 2u64);
+    check(workspace.input.struct_ops[2].atomic_restricted && workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[2].id_d == 2u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
 
-    // Positive twin 4: bounded CompareExchange emits tag 131, id_d = 3, 3 seals.
+    // Positive twin 4: bounded CompareExchange emits tag 93, id_d = 3, 3 seals.
     |lowered_program|::set_atomic_domain(@mutable program, 10u64, 1u32);
     let st_cas: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
         @resolved,
@@ -5045,10 +5073,11 @@ public machine test_restricted_atomic_access_twins()
         @mutable arenas
     );
     check(st_cas.error_code == |publisher|::CANONICAL_PUB_OK && st_cas.next_obligation_id == 4u64 && workspace.input.evidence_seal_count == 3u64);
-    check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[3].id_d == 3u64);
+    check(workspace.input.struct_ops[3].atomic_restricted && workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[3].id_d == 3u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
 
-    // Positive twin 5: bounded CompareExchangeOnce emits tag 131, sub_tag 6, id_d = 4, 4 seals.
+    // Positive twin 5: bounded CompareExchangeOnce emits tag 93, sub_tag 6, id_d = 4, 4 seals.
     |lowered_program|::set_atomic_domain(@mutable program, 11u64, 1u32);
     let st_once: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
         @resolved,
@@ -5069,8 +5098,8 @@ public machine test_restricted_atomic_access_twins()
         @mutable arenas
     );
     check(st_once.error_code == |publisher|::CANONICAL_PUB_OK && st_once.next_obligation_id == 5u64 && workspace.input.evidence_seal_count == 4u64);
-    check(workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[4].sub_tag == 6u8
-        && workspace.input.struct_ops[4].id_d == 4u64);
+    check(workspace.input.struct_ops[4].atomic_restricted && workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[4].sub_tag == 6u8 && workspace.input.struct_ops[4].id_d == 4u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
     check(|arenas_mod|::value_places_at(@arenas, 11u64).access == |decl_tags|::ACCESS_OWNED);
 
@@ -5740,9 +5769,10 @@ public machine test_128bit_narrowing_exact_cast_twins()
 }
 
 // Positive and fail-closed negative twins for OP_BORROW_AT:
-// - single typed reference (wire tag 145) from `address` -> affine TAG_REFERENCE
+// - single typed reference (wire tag 145, optional count absent) from `address` -> affine TAG_REFERENCE
 //   with SEG_REFERENT projection in `value_places`,
-// - bounded native slice (wire tag 158) from `u64` base + `u64` count -> affine
+// - bounded native slice (Format 332 wire tag 145 + present optional count, in-memory
+//   `OP_BORROW_AT` selector) from `u64` base + `u64` count -> affine
 //   borrowed byte view or element view;
 // rejects wrong operand types, write-only borrows, slice/count mismatch, and
 // non-reference destinations.
@@ -5843,7 +5873,8 @@ public machine test_borrow_at_and_bounded_slice_twins()
         @workspace.input
     ));
 
-    // Positive twin 3: shared byte slice OP_BORROW_AT (@[u8] from u64 base + u64 count) emits tag 158.
+    // Positive twin 3: shared byte slice OP_BORROW_AT (@[u8] from u64 base + u64 count)
+    // records the bounded-slice selector encoded as Format 332 wire tag 145 + optional count.
     let st_byte_slice: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
         @resolved,
         @types,
@@ -5861,14 +5892,15 @@ public machine test_borrow_at_and_bounded_slice_twins()
         @mutable arenas
     );
     check(st_byte_slice.error_code == |publisher|::CANONICAL_PUB_OK && st_byte_slice.next_op_id == 4u64);
-    check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE && workspace.input.struct_ops[2].id_a == 2u64
-        && workspace.input.struct_ops[2].id_b == 3u64);
+    check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_BORROW_AT && workspace.input.struct_ops[2].has_element_count
+        && workspace.input.struct_ops[2].id_a == 2u64 && workspace.input.struct_ops[2].id_b == 3u64);
     check(workspace.input.struct_op_results[2].multiplicity == |decl_tags|::MULTIPLICITY_AFFINE);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
     let byte_slice_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 6u64);
     check(byte_slice_place.id == 3u64 && byte_slice_place.access == |decl_tags|::ACCESS_SHARED_BORROW && byte_slice_place.seg_count == 0u32);
 
-    // Positive twin 4: mutable scalar slice OP_BORROW_AT (@mutable [u64] from u64 base + u64 count) emits tag 158.
+    // Positive twin 4: mutable scalar slice OP_BORROW_AT (@mutable [u64] from u64 base + u64 count)
+    // records the bounded-slice selector encoded as Format 332 wire tag 145 + optional count.
     let st_elem_slice: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
         @resolved,
         @types,
@@ -5886,8 +5918,8 @@ public machine test_borrow_at_and_bounded_slice_twins()
         @mutable arenas
     );
     check(st_elem_slice.error_code == |publisher|::CANONICAL_PUB_OK && st_elem_slice.next_op_id == 5u64);
-    check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE && workspace.input.struct_ops[3].id_a == 2u64
-        && workspace.input.struct_ops[3].id_b == 3u64);
+    check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_BORROW_AT && workspace.input.struct_ops[3].has_element_count
+        && workspace.input.struct_ops[3].id_a == 2u64 && workspace.input.struct_ops[3].id_b == 3u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
     let elem_slice_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 7u64);
     check(elem_slice_place.id == 4u64 && elem_slice_place.access == |decl_tags|::ACCESS_MUTABLE_BORROW && elem_slice_place.seg_count == 0u32);
@@ -6457,8 +6489,8 @@ machine seed_pool_type_with_c(
 }
 
 // Positive and fail-closed negative twins for bounded atomic RMW (`ATOMIC_OP_FETCH_*`
-// with non-zero domain): seals resident obligation and emits wire tag 131
-// (`OP_ATOMIC_ACCESS_RESTRICTED`, `ATOMIC_EVENT_RMW`) when the update preserves
+// with non-zero domain): seals resident obligation and emits wire tag 93
+// (`OP_ATOMIC_ACCESS`, `ATOMIC_EVENT_RMW`) when the update preserves
 // `[minimum, maximum]`, and fails closed otherwise.
 public machine test_bounded_atomic_rmw_twins()
     satisfies ExtendedOpcodeTests::run
@@ -6679,8 +6711,9 @@ public machine test_bounded_atomic_rmw_twins()
             crash Trap;
         }
     };
-    check(workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[0].sub_tag == |extended_operation_encoding|::ATOMIC_EVENT_RMW
-        && workspace.input.struct_ops[0].id_d == 1u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+    check(workspace.input.struct_ops[0].atomic_restricted && workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[0].sub_tag == |extended_operation_encoding|::ATOMIC_EVENT_RMW && workspace.input.struct_ops[0].id_d == 1u64
+        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
 
     |lowered_program|::set_atomic_domain(@mutable program, 13u64, 2u32);
     let st_sub: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
@@ -6708,8 +6741,8 @@ public machine test_bounded_atomic_rmw_twins()
             crash Trap;
         }
     };
-    check(workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[1].id_d == 2u64
-        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
+    check(workspace.input.struct_ops[1].atomic_restricted && workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[1].id_d == 2u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
 
     |lowered_program|::set_atomic_domain(@mutable program, 14u64, 1u32);
     let st_and_zero: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
@@ -6737,8 +6770,8 @@ public machine test_bounded_atomic_rmw_twins()
             crash Trap;
         }
     };
-    check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[2].id_d == 3u64
-        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
+    check(workspace.input.struct_ops[2].atomic_restricted && workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[2].id_d == 3u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
 
     |lowered_program|::set_atomic_domain(@mutable program, 15u64, 2u32);
     let st_and_hi: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
@@ -6766,8 +6799,8 @@ public machine test_bounded_atomic_rmw_twins()
             crash Trap;
         }
     };
-    check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[3].id_d == 4u64
-        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
+    check(workspace.input.struct_ops[3].atomic_restricted && workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[3].id_d == 4u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
 
     |lowered_program|::set_atomic_domain(@mutable program, 16u64, 1u32);
     let st_or: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
@@ -6795,8 +6828,8 @@ public machine test_bounded_atomic_rmw_twins()
             crash Trap;
         }
     };
-    check(workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[4].id_d == 5u64
-        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
+    check(workspace.input.struct_ops[4].atomic_restricted && workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[4].id_d == 5u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
 
     |lowered_program|::set_atomic_domain(@mutable program, 17u64, 2u32);
     let st_xor: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
@@ -6824,8 +6857,8 @@ public machine test_bounded_atomic_rmw_twins()
             crash Trap;
         }
     };
-    check(workspace.input.struct_ops[5].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[5].id_d == 6u64
-        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[5]));
+    check(workspace.input.struct_ops[5].atomic_restricted && workspace.input.struct_ops[5].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS
+        && workspace.input.struct_ops[5].id_d == 6u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[5]));
 
     // Negative twins 1..5: FetchAdd(1), FetchOr(0x80), FetchAnd(0x07) on [8,15], FetchXor(0x08) on [8,15], signed i64 FetchAnd(0).
     |lowered_program|::set_atomic_domain(@mutable program, 18u64, 1u32);
@@ -9019,7 +9052,7 @@ public machine test_reference_field_write_and_projected_ref_trace()
     mutable field_path: |projection|::Projection = |projection|::Projection { count: 1u64, .. };
     field_path.segments[0] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_FIELD, u64_a: 1u64, .. };
 
-    // Positive twin 1: @Cell -> @Cell rebind emits OP_ESTABLISH_REFERENCE + OP_STORE_STRUCTURAL_FIELD_REPLACE,
+    // Positive twin 1: @Cell -> @Cell rebind emits OP_ESTABLISH_REFERENCE + OP_STORE_STRUCTURAL_FIELD,
     // reuses existing type 2 (no duplicate type added).
     let ok_shared: |block_state|::MachineBlockState = |place_updates|::emit_reference_field_write(
         @resolved,
@@ -9036,7 +9069,7 @@ public machine test_reference_field_write_and_projected_ref_trace()
     check(ok_shared.next_op_id == 3u64 && workspace.input.structural_type_count == 4u64);
     check(workspace.input.struct_op_count == 2u64);
     check(workspace.input.struct_ops[0].op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE);
-    check(workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    check(workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
     check(workspace.input.struct_ops[1].id_a == 4u64);
 
     // Positive twin 2: @mutable Cell -> @Cell covariance succeeds.
@@ -9744,7 +9777,7 @@ public machine register_access_ops_publish_wire_tags_121_and_126_twins()
     };
     st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, lfence_inst, 4u64, st, @mutable workspace, @mutable arenas);
     check(st.error_code == 0u32 && workspace.input.struct_op_count == 1u64);
-    check(workspace.input.struct_ops[0].op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && workspace.input.struct_ops[0].id_a == 0u64);
+    check(workspace.input.struct_ops[0].op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE && workspace.input.struct_ops[0].id_a == 0u64);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
 
     // Positive 2: unprivileged rdtsc (0x0303) -> wire tag 126, scalar u64 result.
@@ -9756,7 +9789,7 @@ public machine register_access_ops_publish_wire_tags_121_and_126_twins()
     };
     st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, rdtsc_inst, 5u64, st, @mutable workspace, @mutable arenas);
     check(st.error_code == 0u32 && workspace.input.struct_op_count == 2u64);
-    check(workspace.input.struct_ops[1].op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && workspace.input.struct_ops[1].result_kind == |bwire|::TAG_OP_RESULT_SCALAR);
+    check(workspace.input.struct_ops[1].op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE && workspace.input.struct_ops[1].result_kind == |bwire|::TAG_OP_RESULT_SCALAR);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
 
     // Positive 3: privileged hlt (0x0400) with MachineControl -> wire tag 121, service_id != 0.
@@ -10465,7 +10498,7 @@ public machine test_stage07_plain_storage_view_recast_twins()
     check(s1.error_code == |publisher|::CANONICAL_PUB_OK);
     check(workspace.input.struct_op_count == 1u64);
     check(workspace.input.struct_ops.length >= 4u64 && workspace.input.struct_args.length >= 4u64);
-    check(workspace.input.struct_ops[0].op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE && workspace.input.struct_ops[0].id_b == 0u64);
+    check(workspace.input.struct_ops[0].op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && workspace.input.struct_ops[0].id_b == 0u64);
     check(workspace.input.struct_args[0].place_id == 1u64 && workspace.input.struct_args[0].seg_count == 1u32);
     let p4: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 4u64);
     check(p4.id != 0u64 && p4.access == |decl_tags|::ACCESS_SHARED_BORROW && p4.seg_count == 1u32 && p4.resident_source == 5u32);
@@ -10487,7 +10520,7 @@ public machine test_stage07_plain_storage_view_recast_twins()
     check(s2.error_code == |publisher|::CANONICAL_PUB_OK);
     check(workspace.input.struct_op_count == 2u64);
     check(workspace.input.struct_ops.length >= 4u64 && workspace.input.struct_args.length >= 4u64);
-    check(workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE && workspace.input.struct_ops[1].id_b == 0u64);
+    check(workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && workspace.input.struct_ops[1].id_b == 0u64);
     check(workspace.input.struct_args[1].place_id == 2u64 && workspace.input.struct_args[1].seg_count == 0u32);
     let p5: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 5u64);
     check(p5.id != 0u64 && p5.access == |decl_tags|::ACCESS_SHARED_BORROW && p5.resident_source == 6u32);
@@ -10805,7 +10838,7 @@ public machine test_stage07_packed_write_referent_store_twins()
     st = |hardware_ops|::emit_packed_operation(@resolved, @types, @program, shuf_inst, 1u64, st, @mutable workspace, @mutable arenas);
     check(st.error_code == 0u32 && workspace.input.struct_op_count == 1u64);
 
-    // Positive: OP_STORE_LOCAL through @write [u32; 4] param publishes OP_STORE_STRUCTURAL_FIELD_REPLACE cleanly.
+    // Positive: OP_STORE_LOCAL through @write [u32; 4] param publishes OP_STORE_STRUCTURAL_FIELD cleanly.
     st = |places|::emit_place(@resolved, @types, @verdict, @program, 2u64, 0u64, 0u64, 2u64, st, @mutable workspace, @mutable arenas);
     check(st.error_code == 0u32 && workspace.input.struct_op_count == 2u64);
 

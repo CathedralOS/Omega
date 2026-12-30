@@ -1057,7 +1057,6 @@ macro_rules! non_handle_analysis_operation_pattern {
             | OperationKind::FloatResultPolicy { .. }
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::IntegerBitwiseNot { .. }
             | OperationKind::IntegerBitOp { .. }

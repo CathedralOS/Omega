@@ -71,7 +71,7 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 0u64,
         installed_interrupt_count: 0u64
     };
-    assert_true(|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
         @operations[..],
@@ -86,7 +86,7 @@ public machine test_closed_module_descriptors_and_candidates()
     ));
 
     // Negative: frontier check failure fails closed when descriptors/candidates exist.
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
         @operations[..],
@@ -100,7 +100,7 @@ public machine test_closed_module_descriptors_and_candidates()
         @mutable covered[..]
     ));
 
-    // Negative: legacy wrapper still fails closed when counts are nonzero without tables.
+    // Nonzero counts require the matching descriptor and candidate tables.
     assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
@@ -108,12 +108,16 @@ public machine test_closed_module_descriptors_and_candidates()
         @plans[..],
         @sites[..],
         @empty_waits[..],
+        @descriptors[..0u64],
+        @candidates[..0u64],
+        @boundary_ids[..],
+        true,
         @mutable covered[..]
     ));
 
     // Negative: missing descriptor machine, missing candidate machine, missing candidate boundary.
     let bad_descriptor: [u64; 1] = [99u64];
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
         @operations[..],
@@ -127,7 +131,7 @@ public machine test_closed_module_descriptors_and_candidates()
         @mutable covered[..]
     ));
     let bad_cand_machine: [|closed_module|::DirectGraphProviderCandidateRow; 1] = [|closed_module|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 99u64 }];
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
         @operations[..],
@@ -141,7 +145,7 @@ public machine test_closed_module_descriptors_and_candidates()
         @mutable covered[..]
     ));
     let bad_cand_boundary: [|closed_module|::DirectGraphProviderCandidateRow; 1] = [|closed_module|::DirectGraphProviderCandidateRow { boundary_id: 88u64, candidate_machine_id: 2u64 }];
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
         @operations[..],
@@ -157,7 +161,7 @@ public machine test_closed_module_descriptors_and_candidates()
 
     // Negative: provider candidates reject non-empty waits.
     let waits: [|closed_module|::BuildCallSite; 1] = [|closed_module|::BuildCallSite { machine_id: 1u64, operation_id: 10u64, boundary_id: 77u64 }];
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_ok,
         @machines[..],
         @operations[..],
@@ -180,7 +184,7 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 0u64,
         installed_interrupt_count: 0u64
     };
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_demand,
         @machines[..],
         @operations[..],
@@ -201,7 +205,7 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 1u64,
         installed_interrupt_count: 0u64
     };
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_cb,
         @machines[..],
         @operations[..],
@@ -222,7 +226,7 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 0u64,
         installed_interrupt_count: 1u64
     };
-    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
         globals_irq,
         @machines[..],
         @operations[..],

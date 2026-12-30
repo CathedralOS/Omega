@@ -182,7 +182,7 @@ fn clone_scalar_term_bounded(term: &ScalarTerm, depth: u8) -> ScalarTerm {
     clone_variants! {
         Application { application, scalar_type; },
         Value { id, scalar_type; },
-        BooleanField { version, root, path; },
+        BooleanField { version, root, path, width; },
         IntegerField { version, root, path, scalar_type; },
         IeeeFloatField { version, root, path, format; },
         ViewExtent { root, path, scalar_type; },
@@ -294,7 +294,7 @@ impl ScalarTerm {
         variants! {
             Application { application, scalar_type; },
             Value { id, scalar_type; },
-            BooleanField { version, root, path; },
+            BooleanField { version, root, path, width; },
             IntegerField { version, root, path, scalar_type; },
             IeeeFloatField { version, root, path, format; },
             ViewExtent { root, path, scalar_type; },

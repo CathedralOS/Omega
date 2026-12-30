@@ -157,7 +157,7 @@ public machine test_boolean_intervals_preserve_truth_and_carrier()
     satisfies ScalarIntervalTests::run
     crashes? Trap
 {
-    let flag: |scalar|::ScalarType = |scalar|::boolean_type();
+    let flag: |scalar|::ScalarType = |scalar|::boolean_storage_type(8);
     check(|scalar|::BOOLEAN_NOT, flag, 0, 0, 0, 0, 1, 1);
     check(|scalar|::BOOLEAN_NOT, flag, 1, 1, 0, 0, 0, 0);
     check(|scalar|::BOOLEAN_NOT, flag, 0, 1, 0, 0, 0, 1);

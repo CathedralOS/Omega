@@ -10,6 +10,46 @@ pub(in crate::aegraph::byte_site_replay) struct Source {
     bytes: Vec<u8>,        // Reassembled canonical Psi wire bytes from `DAGPSICHUNK1` records.
 }
 
+#[test]
+fn committed_traces_embed_current_psi() {
+    use std::io::{BufRead, BufReader, Read};
+
+    let mut directories =
+        vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/byte_oracle")];
+    let mut checked = 0;
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                directories.push(entry.path());
+            } else if entry.file_name().to_string_lossy().ends_with(".trace.gz") {
+                let file = std::fs::File::open(entry.path()).unwrap();
+                let trace = flate2::read::MultiGzDecoder::new(file).take(16 * 1024 * 1024);
+                let mut source = Source::default();
+                for line in BufReader::new(trace).lines() {
+                    let line = line.unwrap();
+                    if line.starts_with("DAGPSI1 ") || line.starts_with("DAGPSICHUNK1 ") {
+                        source.record(&line);
+                    }
+                }
+                assert_eq!(
+                    source.bytes.get(8..10),
+                    Some(
+                        &u16::try_from(terminal_wire::FORMAT_MARKER)
+                            .unwrap()
+                            .to_le_bytes()[..]
+                    ),
+                    "regenerate {} with the current Psi encoder",
+                    entry.path().display()
+                );
+                source.decode();
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0, "missing byte-oracle captures");
+}
+
 impl Source {
     pub(in crate::aegraph::byte_site_replay) fn record(&mut self, line: &str) {
         let mut fields = line.split(' ');
@@ -205,24 +245,16 @@ pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::binding
     }
 }
 
-// Captures from before width-indexed booleans used the debug spelling
-// "Boolean" for the byte-sized type. Never erase an explicit width.
 fn trace_type_matches(ty: ScalarType, kind: &str) -> bool {
-    if kind == "Boolean" {
-        return ty == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
-    }
     format!("{ty:?}").replace(' ', "") == kind
 }
 
 #[test]
-fn legacy_boolean_trace_requires_byte_storage() {
-    assert!(trace_type_matches(
-        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        "Boolean"
-    ));
-    let bit = ScalarType::boolean_storage_type(1).unwrap();
-    assert!(!trace_type_matches(bit, "Boolean"));
-    assert!(trace_type_matches(bit, "BooleanBits(BooleanWidth(1))"));
+fn boolean_trace_requires_an_exact_width() {
+    let byte = ScalarType::boolean_storage_type(8).unwrap();
+    assert!(!trace_type_matches(byte, "Boolean"));
+    assert!(!trace_type_matches(byte, "BooleanBits(BooleanWidth(1))"));
+    assert!(trace_type_matches(byte, "BooleanBits(BooleanWidth(8))"));
 }
 
 // Walk backwards from the authored value. A block parameter may be

@@ -244,7 +244,7 @@ machine make_default_policy(
     |model|::TransportPolicy {
         mode: mode,
         override_scalar_type: false,
-        forced_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        forced_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         assumption_index_offset: 0u64,
         axiom_index_offset: 0u64,
         witness_formal_count: 0u64,
@@ -265,7 +265,7 @@ machine make_type_argument(
 ) -> |model|::TypeArgument {
     |model|::TypeArgument {
         kind: kind,
-        scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         has_storage: has_storage,
         storage_type_id: storage_type_id
     }
@@ -412,7 +412,7 @@ machine make_scalar_relation_prop(
         right_index: right_term,
         float_cmp_kind: 0u8,
         float_format: 0u8,
-        target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        target_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         operation_identity: 0u64,
         is_float_meaning: false,
         child_start: 0u64,
@@ -432,7 +432,7 @@ machine make_float_comparison_prop(
         right_index: right_term,
         float_cmp_kind: comparison_kind,
         float_format: float_format,
-        target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        target_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         operation_identity: 0u64,
         is_float_meaning: false,
         child_start: 0u64,
@@ -452,7 +452,7 @@ machine make_declaration_identity_prop(
         right_index: 0u64,
         float_cmp_kind: 0u8,
         float_format: float_format,
-        target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        target_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         operation_identity: operation_identity,
         is_float_meaning: true,
         child_start: child_start,
@@ -470,7 +470,7 @@ machine make_conjunction_prop(
         right_index: 0u64,
         float_cmp_kind: 0u8,
         float_format: 0u8,
-        target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        target_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
         operation_identity: 0u64,
         is_float_meaning: false,
         child_start: child_start,
@@ -1070,6 +1070,13 @@ public machine test_type_parameter_and_width_argument_instantiation()
     assert_true(|term_transport|::instantiation_bind_type(@mutable type_instance, 0u64, bool_storage_one));
     assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 0u64, bool_storage_two));
     assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 0u64, structural_one));
+    let bool1_no_storage: |model|::TypeArgument = |model|::TypeArgument {
+        kind: |model|::TYPE_ARG_SCALAR,
+        scalar_type: |terms_and_equality|::scalar_type_boolean_bits(1u64),
+        has_storage: false,
+        storage_type_id: 0u64
+    };
+    assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 0u64, bool1_no_storage));
 
     bind_more_types(@mutable type_instance, bool_storage_one, 1u64);
     assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 16u64, bool_storage_two));
@@ -1511,7 +1518,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
             right_index: 4u64,
             float_cmp_kind: 0u8,
             float_format: 0u8,
-            target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+            target_scalar_type: |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH),
             operation_identity: 404u64,
             is_float_meaning: false,
             child_start: 0u64,
@@ -1651,7 +1658,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     // Format override to Boolean refuses float comparison and float literal transport.
     mutable bad_policy: |model|::TransportPolicy = swap_policy;
     bad_policy.override_scalar_type = true;
-    bad_policy.forced_scalar_type = |terms_and_equality|::scalar_type_boolean();
+    bad_policy.forced_scalar_type = |terms_and_equality|::scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH);
     let refused_comparison: |model|::NodeTransportResult = run_transport_proposition(
         bad_policy,
         @dummy_state,

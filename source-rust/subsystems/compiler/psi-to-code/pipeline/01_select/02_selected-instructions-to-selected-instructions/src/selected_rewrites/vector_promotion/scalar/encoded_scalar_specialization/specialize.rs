@@ -454,16 +454,13 @@ pub(super) const fn decode_native_scalar_codec(codec_word: u64) -> Option<(u8, b
         516 | 2052 => Some((4, false)),
         // IEEE binary64 (`520`) and 64-bit addresses (`2056`).
         520 | 2056 => Some((8, false)),
-        // Canonical 8-bit boolean (`ScalarStorageCodec::Boolean`).
-        1025 => Some((1, false)),
-        // Non-byte boolean bit widths (`(bits << 12) | 1024 | bytes`, `bits in 1..=64`, `bits != 8`).
+        // Canonical boolean bit widths (`(bits << 12) | 1024 | bytes`, `bits in 1..=64`).
         word if (word & 0xf00) == 1024 => {
             let bit_width = word >> 12;
             let byte_size = (word & 0xff) as u8;
             let expected_bytes = bit_width.div_ceil(8) as u8;
             if bit_width >= 1
                 && bit_width <= 64
-                && bit_width != 8
                 && byte_size == expected_bytes
                 && matches!(byte_size, 1 | 2 | 4 | 8)
             {

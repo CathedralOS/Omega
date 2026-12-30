@@ -667,7 +667,6 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                         program_local_root_introductions: Vec::new(),
                         content_guarantees: Vec::new(),
                         result,
-                        result_reference_regions: Vec::new(),
                         result_lifetimes: Some(Vec::new()),
                         service_reach_is_installation_bound: false,
                         fixed_service_reach: service_reach.clone(),

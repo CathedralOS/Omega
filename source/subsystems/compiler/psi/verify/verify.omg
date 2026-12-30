@@ -140,51 +140,6 @@ public data ManifestInspection {
     case Failed(reason: |module_inspection|::ModuleInspection);
 }
 
-machine manifest_needs_larger_ids(
-    outcome: @ManifestInspection
-) -> bool8 {
-    let selected_outcome: bool8 = match outcome {
-        ManifestInspection::Failed { reason } ->
-            match reason {
-                |module_inspection|::ModuleInspection::RecordRefusal { reason as inner } -> inner in |inspection_records|::InspectionRecords::ResourceLimit,
-                _ -> false
-            },
-        _ -> false
-    };
-    selected_outcome
-}
-
-machine inspect_artifact_manifest_small(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    workspace: @mutable VerificationState
-) -> ManifestInspection {
-    mutable ids: [|semantic_prefix|::IdentitySlot; 2048];
-    mutable declaration_scratch: [u8; 16384];
-    mutable goals: [|evidence|::GoalLink; 512];
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
-}
-
-machine inspect_artifact_manifest_medium(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    workspace: @mutable VerificationState
-) -> ManifestInspection {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact_bytes.length;
-    mutable ids: [|semantic_prefix|::IdentitySlot; 32768];
-    mutable declaration_scratch: [u8; 131072];
-    mutable goals: [|evidence|::GoalLink; 2048];
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
-}
-
-// Safe stack ceilings for pure `reaches none` fallback tiers.
-// Hosted / self-hosted callers supply heap-backed slices via
-// `inspect_artifact_manifest_with_catalog_slices` and
-// `verify_psiart_v4_module_with_catalog_slices`.
-const STACK_LARGE_IDS: u64 = 16384u64;
-const STACK_LARGE_META_BYTES: u64 = 131072u64;
-const STACK_LARGE_GOALS: u64 = 2048u64;
 const STACK_LARGE_MACHINES: u64 = 2048u64;
 const STACK_LARGE_STRUCTURAL_TYPES: u64 = 2048u64;
 const STACK_LARGE_EDGES: u64 = 16384u64;
@@ -200,52 +155,6 @@ const STACK_LARGE_RL_FIELDS: u64 = 2048u64;
 const STACK_LARGE_RL_KEYS: u64 = 4096u64;
 const STACK_LARGE_RL_DOMAINS: u64 = 512u64;
 const STACK_LARGE_RL_CLAUSES: u64 = 512u64;
-
-machine inspect_artifact_manifest_large(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    workspace: @mutable VerificationState
-) -> ManifestInspection {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact_bytes.length;
-    mutable ids: [|semantic_prefix|::IdentitySlot; STACK_LARGE_IDS];
-    mutable declaration_scratch: [u8; STACK_LARGE_META_BYTES];
-    mutable goals: [|evidence|::GoalLink; STACK_LARGE_GOALS];
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
-}
-
-// Return the original codec refusal so callers can report the same failure
-// as inspection, without decoding again or projecting verifier scratch.
-public machine inspect_artifact_manifest(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    workspace: @mutable VerificationState
-) -> ManifestInspection {
-    let outcome: ManifestInspection = match {
-        artifact_bytes.length <= 1048576u64 -> {
-            let small: ManifestInspection = inspect_artifact_manifest_small(artifact_bytes, limits, workspace);
-            match manifest_needs_larger_ids(@small) {
-                false -> small,
-                true -> {
-                    let medium: ManifestInspection = inspect_artifact_manifest_medium(artifact_bytes, limits, workspace);
-                    match manifest_needs_larger_ids(@medium) {
-                        false -> medium,
-                        true -> inspect_artifact_manifest_large(artifact_bytes, limits, workspace)
-                    }
-                }
-            }
-        },
-        artifact_bytes.length <= 4194304u64 -> {
-            let medium: ManifestInspection = inspect_artifact_manifest_medium(artifact_bytes, limits, workspace);
-            match manifest_needs_larger_ids(@medium) {
-                false -> medium,
-                true -> inspect_artifact_manifest_large(artifact_bytes, limits, workspace)
-            }
-        },
-        _ -> inspect_artifact_manifest_large(artifact_bytes, limits, workspace)
-    };
-    outcome
-}
 
 public machine inspect_artifact_manifest_with_slots(
     artifact_bytes: @[u8],
@@ -334,93 +243,6 @@ public machine inspect_artifact_manifest_with_catalog_slices(
             }
         },
         _ -> ManifestInspection::Failed { reason: inspection }
-    };
-    outcome
-}
-
-machine verify_needs_larger_ids(
-    outcome: @|refusals|::ArtifactVerifyOutcome
-) -> bool8 {
-    let selected_outcome: bool8 = match outcome {
-        |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
-            match reason {
-                |refusals|::VerifyRefusal::ResourceLimitExceeded { status } -> status == 1u8,
-                _ -> false
-            },
-        _ -> false
-    };
-    selected_outcome
-}
-
-machine verify_psiart_v4_module_small(
-    artifact_bytes: @[u8],
-    policy: @PsiVerifyPolicy,
-    workspace: @mutable VerificationState
-) -> |refusals|::ArtifactVerifyOutcome {
-    mutable ids: [|semantic_prefix|::IdentitySlot; 2048];
-    mutable declaration_scratch: [u8; 16384];
-    mutable goals: [|evidence|::GoalLink; 512];
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
-}
-
-machine verify_psiart_v4_module_medium(
-    artifact_bytes: @[u8],
-    policy: @PsiVerifyPolicy,
-    workspace: @mutable VerificationState
-) -> |refusals|::ArtifactVerifyOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact_bytes.length;
-    mutable ids: [|semantic_prefix|::IdentitySlot; 32768];
-    mutable declaration_scratch: [u8; 131072];
-    mutable goals: [|evidence|::GoalLink; 2048];
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
-}
-
-machine verify_psiart_v4_module_large(
-    artifact_bytes: @[u8],
-    policy: @PsiVerifyPolicy,
-    workspace: @mutable VerificationState
-) -> |refusals|::ArtifactVerifyOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact_bytes.length;
-    mutable ids: [|semantic_prefix|::IdentitySlot; STACK_LARGE_IDS];
-    mutable declaration_scratch: [u8; STACK_LARGE_META_BYTES];
-    mutable goals: [|evidence|::GoalLink; STACK_LARGE_GOALS];
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
-}
-
-// Verify a `PSIART` v4 (`PSITERM\0`) artifact across all trust-boundary
-// checks: envelope framing, load limits, full catalog/declaration/evidence-seal
-// inspection, vocabulary currency, BLAKE3 manifest custody, portable scope,
-// Host/Contained admission transition, entry root validity, scalar body closure,
-// per-machine control-graph validation, operation legality, and call closure.
-public machine verify_psiart_v4_module(
-    artifact_bytes: @[u8],
-    policy: @PsiVerifyPolicy,
-    workspace: @mutable VerificationState
-) -> |refusals|::ArtifactVerifyOutcome {
-    let outcome: |refusals|::ArtifactVerifyOutcome = match {
-        artifact_bytes.length <= 1048576u64 -> {
-            let small: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_small(artifact_bytes, policy, workspace);
-            match verify_needs_larger_ids(@small) {
-                false -> small,
-                true -> {
-                    let medium: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_medium(artifact_bytes, policy, workspace);
-                    match verify_needs_larger_ids(@medium) {
-                        false -> medium,
-                        true -> verify_psiart_v4_module_large(artifact_bytes, policy, workspace)
-                    }
-                }
-            }
-        },
-        artifact_bytes.length <= 4194304u64 -> {
-            let medium: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_medium(artifact_bytes, policy, workspace);
-            match verify_needs_larger_ids(@medium) {
-                false -> medium,
-                true -> verify_psiart_v4_module_large(artifact_bytes, policy, workspace)
-            }
-        },
-        _ -> verify_psiart_v4_module_large(artifact_bytes, policy, workspace)
     };
     outcome
 }

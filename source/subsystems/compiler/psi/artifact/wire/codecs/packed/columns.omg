@@ -1,8 +1,8 @@
-// Physical Format 330 framing, in module_wire table order. The caller owns
+// Physical Format 332 framing, in module_wire table order. The caller owns
 // the expanded storage. All returned offsets are relative to that arena.
 use packed.omg;
 
-public const MARKER: u16 = 331u16;
+public const MARKER: u16 = 332u16;
 public const VOCABULARY: u16 = 143u16;
 public const HEADER: u64 = 12u64;
 
@@ -185,9 +185,9 @@ public machine read(
     outcome
 }
 
-// Zero-copy Format 330 table directory over borrowed input bytes (mirrors
+// Zero-copy Format 332 table directory over borrowed input bytes (mirrors
 // `EncodedPsiTables` in `terminal-wire`). Validates the 12-byte `PSITERM\0`
-// Format 330 header, all six table spans, and exact EOF without decompressing.
+// Format 332 header, all six table spans, and exact EOF without decompressing.
 public data EncodedTables [copy] {
     ok: bool8;
     identities: |packed|::TableSpan;

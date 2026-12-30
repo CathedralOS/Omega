@@ -214,7 +214,6 @@ pub(super) fn pure_expr_key(
         | Op::IeeeFloatCompare { .. }
         | Op::ScalarRepresentationView { .. }
         | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | Op::BooleanStructuralField { .. }
         | Op::ScalarStructuralField { .. }
         | Op::IntegerExactCast { .. }
         | Op::ExactIntegerShiftLeft { .. }
@@ -354,7 +353,6 @@ pub(super) fn number_global_values_lazy(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }

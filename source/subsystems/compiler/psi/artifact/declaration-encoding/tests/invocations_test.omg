@@ -123,9 +123,9 @@ public machine test_callable_invocations_canonical_round_trip_and_truncations()
     |invocations|::summary_header_reset(@mutable bufs.summary_in);
     let zs: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let bool_sc: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
+        tag: |places|::SCALAR_BOOLEAN_BITS,
         sub_tag: 0u8,
-        width_bits: 0u16,
+        width_bits: 8u16,
         contract_id: 0u64
     };
 

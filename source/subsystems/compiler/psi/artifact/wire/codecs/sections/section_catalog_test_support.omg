@@ -367,6 +367,17 @@ public machine put_u64_scalar_type(
     put_u16(writer, buffer, 64u16);
 }
 
+// Writes `ScalarType::BooleanBits(8)`.
+public machine put_bool8_scalar_type(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u8(writer, buffer, |places|::SCALAR_BOOLEAN_BITS);
+    put_u16(writer, buffer, |places|::BOOLEAN_STORAGE_BITS);
+}
+
 // Writes empty prelude sections 7..10c (`scalar_qualifications`, `quotients`,
 // `folded_constants`, `scalar_applications`, and empty `proof_scope`).
 public machine put_empty_prelude_tail(

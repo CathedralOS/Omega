@@ -88,6 +88,7 @@ impl SubjectBinding {
                         root,
                         path,
                         version,
+                        ..
                     }
                     | ScalarTerm::IntegerField {
                         root,

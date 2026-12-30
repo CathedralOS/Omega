@@ -421,7 +421,6 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     | Op::IeeeFloatCompare { .. }
                     | Op::ScalarRepresentationView { .. }
                     | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | Op::BooleanStructuralField { .. }
                     | Op::ScalarStructuralField { .. }
                     | Op::BooleanNot { .. }
                     | Op::BooleanEqual { .. }

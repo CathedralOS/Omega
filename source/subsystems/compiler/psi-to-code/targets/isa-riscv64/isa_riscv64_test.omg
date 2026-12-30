@@ -1527,7 +1527,40 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
     require_true(p_len == 4u64 && output[0u64].op == |binding|::OP_ADD_IMM && output[0u64].imm == 24i64);
     require_true(output[1u64].op == |binding|::OP_LOAD && output[2u64].op == |prog|::OP_SHIFT_LEFT && output[2u64].aux0 == 2u8 && output[3u64].aux0 == |encoding|::ALU_ADD);
 
-    // 4. Scalar load/store (sub-word 12-bit signed normalize = 3 insts; f64 store = 1 inst).
+    // 4. Scalar loads and stores preserve the declared width.
+    let bool_load: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(
+        @mutable output[..],
+        0u64,
+        value_register_1,
+        second,
+        4i64,
+        |ssel|::SCALAR_BOOL,
+        13u16,
+        false
+    );
+    require_true(bool_load == 5u64 && output[0u64].aux0 == |encoding|::ACCESS_HALF && output[1u64].aux0 == 51u8);
+    require_true(output[2u64].aux0 == |encoding|::ALU_SUB && output[3u64].aux0 == |encoding|::ALU_OR && output[4u64].aux0 == 63u8);
+    let bool_store: u64 = |entry|::riscv64_select_store_scalar_to_addr_into(
+        @mutable output[..],
+        0u64,
+        second,
+        8i64,
+        value_register_2,
+        |ssel|::SCALAR_BOOL,
+        32u16
+    );
+    require_true(bool_store == 1u64 && output[0u64].aux0 == |encoding|::ACCESS_WORD);
+    require_true(|entry|::riscv64_select_store_scalar_to_addr_into(@mutable output[..], 0u64, second, 8i64, value_register_2, |ssel|::SCALAR_BOOL, 0u16) == 0u64);
+    require_true(|entry|::riscv64_select_load_scalar_from_addr_into(
+        @mutable output[..],
+        0u64,
+        value_register_1,
+        second,
+        4i64,
+        |ssel|::SCALAR_BOOL,
+        24u16,
+        false
+    ) == 0u64);
     let l12: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(
         @mutable output[..],
         0u64,

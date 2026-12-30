@@ -145,7 +145,7 @@ The verifier binds incoming rows to the function inventory and evaluates both se
 
 The `DAG proof_coverage` report counts exact operations from the original region inventory before judging correspondence. Rejected and unsupported occurrences remain in `unchecked`. The accounting identity is `observed = unchecked + retained + discharged + unresolved_checked`. This denominator covers observed regions only. The stage census must also pass.
 
-The `DAG lineage` report counts all regions by format and checked transports separately. `OMEGA_DAG_REQUIRE_LINEAGE=1` requires a nonempty set of checked transports, complete correspondence and exact accounting, and rejects every legacy region. Version 4 lacks the origins field and uses search only for historical comparisons. Never infer a new roster from an old capture.
+The `DAG lineage` report counts regions and checked transports separately. Every region must use `DAGBYTES5`. `OMEGA_DAG_REQUIRE_LINEAGE=1` additionally requires a nonempty set of checked transports, complete correspondence and exact accounting.
 
 Capture one x86-64 region with two identical sums and different obligations, then verify the recorded stage boundaries and proofs.
 
@@ -488,9 +488,9 @@ Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`
 and `linux_x86_64.trace.gz`. Review changes to the measured populations
 before updating the test and qualification expectations.
 
-Each capture contains 85 regions and four exact arithmetic inputs.
-The x86-64 capture exercises two indexed proof transports. The Arm64
-capture has none. Each has 26 function visits and 29 bound calls.
+Each capture contains 78 regions and four exact arithmetic inputs.
+The x86-64 capture exercises one indexed proof transport. The Arm64
+capture has none. Each has 19 function visits and 21 bound calls.
 The sealed invocation inventory also records three opaque boundary
 targets per architecture. Their external behavior is outside this check.
 

@@ -228,11 +228,6 @@ impl FlowAdapter<'_> {
                 source,
                 path,
                 field,
-            }
-            | OperationKind::BooleanStructuralField {
-                source,
-                path,
-                field,
             } => {
                 if self.scalar_premises
                     && let Some(result) = operation.result.scalar_ref()

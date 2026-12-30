@@ -261,6 +261,7 @@ mod tests {
                     CanonicalStructuralPathSegment::Case(StructuralCaseId::new(case).unwrap()),
                     field,
                 ],
+                width: semantic_vocabulary::BooleanWidth::BYTE,
             },
             ScalarTerm::IntegerField {
                 version: ContentPlaceVersion::Entry,

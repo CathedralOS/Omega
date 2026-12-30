@@ -1,5 +1,5 @@
-use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use codecs/machines/packed_selectors.omg as packed;
 use codecs/machines/scalar/calls/array_guarantees.omg;
 use codecs/machines/records/integer_predicates.omg as predicates;
@@ -78,13 +78,15 @@ public const WRAPPING_INTEGER_SHIFT_LEFT: u8 = 17;
 public const WRAPPING_INTEGER_SHIFT_RIGHT: u8 = 18;
 public const INTEGER_BITWISE_NOT: u8 = 19;
 public const INTEGER_WIDEN: u8 = 20;
-public const SCALAR_CALL: u8 = 33;
-public const UNIT_CALL: u8 = 34;
+public const DIRECT_CALL: u8 = |structural|::OP_DIRECT_CALL;
+public const CALL_SCALAR: u8 = |blocks|::DIRECT_CALL_KIND_SCALAR;
+public const CALL_UNIT: u8 = |blocks|::DIRECT_CALL_KIND_UNIT;
+public const CALL_STRUCTURAL_SCALAR: u8 = |blocks|::DIRECT_CALL_KIND_STRUCTURAL_SCALAR;
+public const CALL_STRUCTURAL: u8 = |blocks|::DIRECT_CALL_KIND_STRUCTURAL;
+public const CALL_STRUCTURAL_WITH_SCALARS: u8 = |blocks|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS;
 public const OP_ATOMIC_ACCESS: u8 = 93;
 public const OP_ATOMIC_FENCE: u8 = 119;
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121;
-public const OP_REGISTER_ACCESS_PLAIN: u8 = 126;
-public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131;
 public const OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 133;
 public const OP_ACTIVATE_TASK_REGISTER: u8 = 134;
 public const OP_READ_TASK_REGISTER: u8 = 135;
@@ -95,7 +97,6 @@ public const CALL_MACHINE: u8 = 139;
 public const OP_DECOMPOSE_STRUCTURAL_VALUE: u8 = 140;
 public const OP_BORROW_AT: u8 = 145;
 public const OP_FX_STATE: u8 = 154;
-public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158;
 public const OP_CPU_SUPPORTS: u8 = 159;
 const UNIT_RESULT: u8 = 255;
 
@@ -108,13 +109,13 @@ public machine is_packed_operation(
 public machine is_atomic_access(
     kind: u8
 ) -> bool8 {
-    kind == |blocks|::OP_ATOMIC_ACCESS || kind == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED
+    kind == |blocks|::OP_ATOMIC_ACCESS
 }
 
 public machine is_register_access(
     kind: u8
 ) -> bool8 {
-    kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE || kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED
+    kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE
 }
 
 public machine is_hardware_descriptor_operation(
@@ -127,14 +128,14 @@ public machine is_hardware_descriptor_operation(
 public machine is_borrow_at_operation(
     kind: u8
 ) -> bool8 {
-    kind == OP_BORROW_AT || kind == OP_BORROW_AT_BOUNDED_SLICE
+    kind == OP_BORROW_AT
 }
 
 public machine is_extended_structural_operation(
     kind: u8
 ) -> bool8 {
     is_packed_operation(kind) || is_borrow_at_operation(kind) || is_atomic_access(kind) || kind == OP_DECOMPOSE_STRUCTURAL_VALUE || kind == |structural|::OP_MOVE_STRUCTURAL_FIELD
-        || kind == |structural|::OP_STRUCTURAL_CASE_LEAF_COPY || kind == |structural|::OP_RELEASE_REFERENCE_PROJECTED
+        || kind == |structural|::OP_STRUCTURAL_CASE_LEAF_COPY
 }
 
 public machine is_stage10_deferred_operation(
@@ -152,15 +153,18 @@ public machine case_constructor(
 }
 
 public machine record_copy(
-    kind: u8
+    kind: u8,
+    disposition: u8
 ) -> bool8 {
-    kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
+    kind == |structural|::OP_STRUCTURAL_LEAF_COPY || (kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && disposition == |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE)
 }
 
 public machine local_move(
-    kind: u8
+    kind: u8,
+    disposition: u8
 ) -> bool8 {
-    kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
+    kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || (kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD
+        && disposition == |storage_ops|::DISPOSITION_VACANT)
 }
 
 // Ordered scalar operands live in the same table as call arguments.
@@ -187,9 +191,10 @@ public machine local_record_operation(
     kind: u8
 ) -> bool8 {
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || kind == |structural|::OP_BYTE_SEQUENCE_EQUAL
-        || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
-        || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
-        || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+        || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || local_constructor(kind)
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD
+        || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_PRIMITIVE_SCALAR_READ || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
         || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 
@@ -198,17 +203,19 @@ public machine local_record_operation(
 public machine cpu_pause(
     operation: @ScalarOperation
 ) -> bool8 {
-    operation.kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && operation.constant == |register_ops|::TAG_CPU_PAUSE as u64 && operation.id != 0
-        && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag && !operation.has_binding && operation.argument_count == 0
-        && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0 && operation.constant_high == 0
+    operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE && !operation.has_service && operation.constant == |register_ops|::TAG_CPU_PAUSE as u64
+        && operation.id != 0 && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag && !operation.has_binding
+        && operation.argument_count == 0 && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0
+        && operation.constant_high == 0
 }
 
 public machine cpu_nop(
     operation: @ScalarOperation
 ) -> bool8 {
-    operation.kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && operation.constant == |register_ops|::TAG_CPU_NOP as u64 && operation.id != 0
-        && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag && !operation.has_binding && operation.argument_count == 0
-        && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0 && operation.constant_high == 0
+    operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE && !operation.has_service && operation.constant == |register_ops|::TAG_CPU_NOP as u64
+        && operation.id != 0 && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag && !operation.has_binding
+        && operation.argument_count == 0 && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0
+        && operation.constant_high == 0
 }
 
 machine read_assembly_header_flags(
@@ -254,7 +261,7 @@ machine read_assembly_header_flags(
 public machine direct_call(
     kind: u8
 ) -> bool8 {
-    kind == SCALAR_CALL || kind == UNIT_CALL
+    kind == DIRECT_CALL
 }
 
 // Both forms can lend caller storage. Keep the indirect form until
@@ -464,15 +471,9 @@ public machine boolean_storage_type(
     width: u64
 ) -> ScalarType {
     transition {
-        width == (|places|::BOOLEAN_STORAGE_BITS as u64) -> boolean_type(),
         width > 0 && width <= 4096 -> ScalarType { tag: |places|::SCALAR_BOOLEAN_BITS, width: width as u16, .. },
         _ -> unknown_type()
     }
-}
-
-public machine boolean_type(
-) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_BOOLEAN, .. }
 }
 
 public machine unsigned_type(
@@ -533,7 +534,7 @@ public machine callable_type(
 public machine is_boolean(
     value: ScalarType
 ) -> bool8 {
-    value.tag == |places|::SCALAR_BOOLEAN || value.tag == |places|::SCALAR_BOOLEAN_BITS
+    value.tag == |places|::SCALAR_BOOLEAN_BITS && value.width > 0 && value.width <= 4096
 }
 
 public machine fixed_integer(
@@ -725,6 +726,13 @@ public machine alloc_record_result(
 // pools on `ScalarBlocks` (`0` = absent). Per-machine derived intervals live
 // directly in `ScalarBlocks.intervals`.
 public data ScalarOperation [copy] {
+    call_kind: u8;
+    projected: bool8;
+    streaming: bool8;
+    has_service: bool8;
+    has_element_count: bool8;
+    has_range_obligation: bool8;
+    disposition: u8;
     borrowed_write: |local_records|::BorrowedWrite;
     // One-based position of the closed callable input, set after call validation.
     callable_argument: u64;
@@ -1540,7 +1548,8 @@ public machine return_path(
         ScalarExit::Jump { successor } if successor.argument_count == 1 -> {
             let target: u64 = block_index_span(blocks, first, successor.target, count);
             match {
-                call.kind != SCALAR_CALL || call.result.id == 0 || call.record_result_slot != 0 || call.invoke_no_normal -> block.exit,
+                call.kind != DIRECT_CALL || call.call_kind == CALL_UNIT || call.result.id == 0 || call.record_result_slot != 0 || call.invoke_no_normal ->
+                    block.exit,
                 successor.target == 0 || target >= blocks.length || block.transfers.taken.count != 0 -> block.exit,
                 successor.argument_start >= arguments.length || arguments[successor.argument_start] != call.result.id -> block.exit,
                 blocks[target].op_count != 0 || blocks[target].param_count != 1 || blocks[target].transfers.parameters.count != 0 -> block.exit,

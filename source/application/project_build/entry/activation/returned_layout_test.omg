@@ -84,7 +84,7 @@ machine field(
     member.field_type = match {
         child != 0 -> |fields|::FieldType::Structural { type_id: child },
         identity == 4 -> |fields|::FieldType::Scalar {
-                value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+                value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8, .. }
             },
         _ ->
             |fields|::FieldType::Scalar {

@@ -213,7 +213,6 @@ impl MonotoneInputBounds {
                     | terminal_psi::OperationKind::IeeeFloatCompare { .. }
                     | terminal_psi::OperationKind::ScalarRepresentationView { .. }
                     | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
                     | terminal_psi::OperationKind::ScalarStructuralField { .. }
                     | terminal_psi::OperationKind::BooleanNot { .. }
                     | terminal_psi::OperationKind::BooleanEqual { .. }
@@ -643,7 +642,6 @@ impl MonotoneInputBounds {
                     | terminal_psi::OperationKind::IeeeFloatCompare { .. }
                     | terminal_psi::OperationKind::ScalarRepresentationView { .. }
                     | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
                     | terminal_psi::OperationKind::ScalarStructuralField { .. }
                     | terminal_psi::OperationKind::BooleanNot { .. }
                     | terminal_psi::OperationKind::BooleanEqual { .. }

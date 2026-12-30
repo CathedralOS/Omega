@@ -3909,39 +3909,26 @@ machine exec_packed_float_unary(
     site: @|operations|::Operation
 ) -> |engine|::OpOutcome {
     let selector_read: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    let outcome: |engine|::OpOutcome = match selector_read.status == |codec|::CODEC_OK {
-        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 211u8 }),
-        true -> exec_packed_float_unary_strict(reader, semantic, structural_types, interpreter, site, selector_read.value)
-    };
-    outcome
-}
-
-machine exec_packed_float_unary_strict(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    structural_types: @[|structural|::StructuralRow],
-    interpreter: @mutable |storage|::InterpreterState,
-    site: @|operations|::Operation,
-    selector: u8
-) -> |engine|::OpOutcome {
+    let selector: u8 = selector_read.value;
     let specs: PackedUnarySpecs = flt_un_specs(selector);
-    let outcome: |engine|::OpOutcome = match specs.ok {
-        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 231u8 }),
-        true -> {
+    let outcome: |engine|::OpOutcome = match {
+        selector_read.status != |codec|::CODEC_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 211u8 }),
+        !specs.ok -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 231u8 }),
+        _ -> {
             let control_res: ImmRead = match selector == 7u8 {
                 true -> read_checked_imm(reader, semantic, 0u8),
                 false -> ImmRead { ok: true, value: 0u8 }
             };
             match control_res.ok {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 231u8 }),
-                true -> run_flt_un_strict(reader, semantic, structural_types, interpreter, site, selector, specs, control_res.value)
+                true -> exec_flt_un_body(reader, semantic, structural_types, interpreter, site, selector, specs, control_res.value)
             }
         }
     };
     outcome
 }
 
-machine run_flt_un_strict(
+machine exec_flt_un_body(
     run_reader: @mutable |wire|::WireReader,
     run_semantic: @[u8],
     run_structural_types: @[|structural|::StructuralRow],

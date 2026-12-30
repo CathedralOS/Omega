@@ -201,16 +201,12 @@ public machine test_dynamic_origin_and_task_activation()
     crashes? Trap
 {
     let o_param: |static_reach_and_activation|::TerminalDynamicReferenceOrigin = |static_reach_and_activation|::TerminalDynamicReferenceOrigin {
-        kind: |static_reach_and_activation|::ORIGIN_PARAMETER,
-        argument_index: 2u32,
-        carrier_type: 0u64
+        argument_index: 2u32
     };
-    let o_inv: |static_reach_and_activation|::TerminalDynamicReferenceOrigin = |static_reach_and_activation|::TerminalDynamicReferenceOrigin {
-        kind: |static_reach_and_activation|::ORIGIN_INVOCATION,
-        argument_index: 0u32,
-        carrier_type: 99u64
+    let o_param_later: |static_reach_and_activation|::TerminalDynamicReferenceOrigin = |static_reach_and_activation|::TerminalDynamicReferenceOrigin {
+        argument_index: 5u32
     };
-    require_true(|static_reach_and_activation|::dynamic_origin_cmp(o_param, o_inv) < 0i8);
+    require_true(|static_reach_and_activation|::dynamic_origin_cmp(o_param, o_param_later) < 0i8);
 
     let declarations_ok: |static_reach_and_activation|::ExecutionDeclarationsHeader = |static_reach_and_activation|::ExecutionDeclarationsHeader {
         callable_count: 4u32,

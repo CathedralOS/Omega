@@ -81,7 +81,7 @@ fn case_mut(layout: &mut NativeBorrowedStorageLayout) -> &mut NativeStorageCaseT
 #[test]
 fn canonical_bytes_pin_geometry_and_scalar_identity() {
     let roster = NativeBorrowedStorageLayouts::seal(vec![layout()]).unwrap();
-    let mut expected = b"omega.native-borrowed-storage.v1\0".to_vec();
+    let mut expected = b"omega.native-borrowed-storage.v2\0".to_vec();
     expected.extend_from_slice(&[
         1, 0, 0, 0, 0, 0, 0, 0, // layouts
         1, 0, 0, 0, 0, 0, 0, 0, // structural type
@@ -89,7 +89,7 @@ fn canonical_bytes_pin_geometry_and_scalar_identity() {
         1, 0, 0, 0, 0, 0, 0, 0, // fields
         0, 0, 0, 0, 0, 0, 0, 0, // path
         0, 0, 0, 0, 0, 0, 0, 0, // repetitions
-        4, 0, 0, 0, 1, 2, 1, 2, 13, 0, // offset, Boolean, fixed unsigned 13-bit scalar
+        4, 0, 0, 0, 5, 8, 0, 2, 1, 2, 13, 0, // offset, bool8, fixed unsigned 13-bit scalar
         0, 0, 0, 0, 0, 0, 0, 0, // discriminators
         0, 0, 0, 0, 0, 0, 0, 0, // opaque regions
     ]);
@@ -107,6 +107,22 @@ fn canonical_bytes_pin_geometry_and_scalar_identity() {
         roster
     );
     assert!(Arc::ptr_eq(&roster.0, &roster.clone().0));
+    expected[LAYOUT_DOMAIN.len() - 2] = b'1';
+    assert!(NativeBorrowedStorageLayouts::decode(&expected).is_err());
+    expected[LAYOUT_DOMAIN.len() - 2] = b'2';
+    let logical_scalar = LAYOUT_DOMAIN.len() + 50;
+    expected[logical_scalar] = 1;
+    assert!(NativeBorrowedStorageLayouts::decode(&expected).is_err());
+    expected[logical_scalar] = 5;
+    expected[logical_scalar + 1] = 0;
+    assert!(NativeBorrowedStorageLayouts::decode(&expected).is_err());
+    expected[logical_scalar + 1] = 13;
+    let wider = NativeBorrowedStorageLayouts::decode(&expected).unwrap();
+    assert_eq!(
+        wider.layouts()[0].fields()[0].logical_scalar,
+        ScalarType::boolean_storage_type(13).unwrap()
+    );
+    assert_ne!(wider.identity_bytes(), roster.identity_bytes());
 }
 
 #[test]
@@ -119,7 +135,7 @@ fn borrowed_storage_rows_fit_the_root_and_each_repeated_element() {
         valid
     );
     let mut short_wire = valid.canonical_bytes().to_vec();
-    let size_offset = b"omega.native-borrowed-storage.v1\0".len() + 8 + 8;
+    let size_offset = LAYOUT_DOMAIN.len() + 8 + 8;
     short_wire[size_offset..size_offset + 4].copy_from_slice(&5u32.to_le_bytes());
     assert!(NativeBorrowedStorageLayouts::decode(&short_wire).is_err());
     scalar.byte_size = 5;
@@ -360,7 +376,7 @@ fn explicit_discriminator_width_bounds_and_preserves_the_physical_tag() {
     assert!(NativeBorrowedStorageLayouts::seal(vec![narrow.clone()]).is_err());
     case_mut(&mut narrow).0.as_mut().unwrap().native_tag = 42;
     let sealed = NativeBorrowedStorageLayouts::seal(vec![narrow]).unwrap();
-    assert!(sealed.canonical_bytes().starts_with(EXPLICIT_TAG_WIDTHS));
+    assert!(sealed.canonical_bytes().starts_with(LAYOUT_DOMAIN));
     assert_eq!(
         NativeBorrowedStorageLayouts::decode(sealed.canonical_bytes()).unwrap(),
         sealed

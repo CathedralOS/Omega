@@ -5037,24 +5037,12 @@ mod tests {
         let first = ValueId::new(1).unwrap();
         let second = ValueId::new(2).unwrap();
         let flag = ValueId::new(3).unwrap();
-        let context = PropositionContext::from_value_types([
-            (first, kind),
-            (second, kind),
-            (
-                flag,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ),
-        ])
-        .unwrap();
-        let values = ProofValues::ScalarTypes(&[
-            kind,
-            kind,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ]);
-        let condition = ScalarTerm::value(
-            flag,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        );
+        let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+        let context =
+            PropositionContext::from_value_types([(first, kind), (second, kind), (flag, boolean)])
+                .unwrap();
+        let values = ProofValues::ScalarTypes(&[kind, kind, boolean]);
+        let condition = ScalarTerm::value(flag, boolean);
         let left = ScalarTerm::value(first, kind);
         let right = ScalarTerm::value(second, kind);
         let strict = Proposition::LessThan(left.clone(), right.clone());

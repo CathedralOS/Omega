@@ -35,13 +35,9 @@ pub(super) fn bound_term<Error: From<&'static str>>(
             version,
             root,
             path,
+            width,
         } => {
-            return bindings.field(
-                *version,
-                *root,
-                path,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            );
+            return bindings.field(*version, *root, path, ScalarType::BooleanBits(*width));
         }
         ScalarTerm::IeeeFloatField {
             version,
@@ -152,12 +148,8 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                     version,
                     root,
                     path,
-                } => bindings.field(
-                    *version,
-                    *root,
-                    path,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                )?,
+                    width,
+                } => bindings.field(*version, *root, path, ScalarType::BooleanBits(*width))?,
                 ScalarTerm::IeeeFloatField {
                     version,
                     root,

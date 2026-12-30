@@ -48,9 +48,6 @@ wire_record! {
 }
 
 wire_enum! {
-    Operation: TerminalAccessLifecycleOperation, "access lifecycle operation" {
-        2 => View,
-    }
     Execution: TerminalAccessLifecycleExecution, "access lifecycle execution" {
         0 => SelectedProvider,
         1 => CompilerPrimitive {
@@ -58,32 +55,25 @@ wire_enum! {
             profile_requirements: List<ProfileRequirement>,
         },
     }
-    Owner: TerminalAccessOwner, "placement content owner" {
-        0 => Extent,
-    }
 }
 
 pub fn encode(writer: &mut Writer, plan: &TerminalAccessLifecyclePlan) -> Result<(), CodecError> {
     writer.id(plan.boundary);
     Optional::<Target>::write(writer, &plan.target)?;
-    Operation::write(writer, &plan.operation)?;
+    match plan.operation {
+        TerminalAccessLifecycleOperation::View => {}
+    }
     Execution::write(writer, &plan.execution)?;
     writer.id(plan.schema);
     Ids::write(writer, &plan.image_fields)?;
     let storage = &plan.storage;
     writer.id(storage.carrier);
-    Owner::write(writer, &storage.owner)?;
+    match storage.owner {
+        TerminalAccessOwner::Extent => {}
+    }
     writer.id(storage.base);
     writer.id(storage.length);
     writer.id(storage.granted);
-    // A view borrows content it does not own, so it names no content domains.
-    match plan.operation {
-        TerminalAccessLifecycleOperation::View => {
-            if storage.vacant.is_some() || storage.resident.is_some() {
-                return Err(CodecError::NonCanonicalEncoding);
-            }
-        }
-    }
     for identity in [
         plan.policy_identity,
         plan.policy_plan_machine_identity,
@@ -97,33 +87,26 @@ pub fn encode(writer: &mut Writer, plan: &TerminalAccessLifecyclePlan) -> Result
 pub fn decode(reader: &mut Reader<'_>) -> Result<TerminalAccessLifecyclePlan, CodecError> {
     let boundary = Id::read(reader)?;
     let target = Optional::<Target>::read(reader)?;
-    let operation = Operation::read(reader)?;
     let execution = Execution::read(reader)?;
     let schema = Id::read(reader)?;
     let image_fields = Ids::read(reader)?;
     let carrier = Id::read(reader)?;
-    let owner = Owner::read(reader)?;
     let base = Id::read(reader)?;
     let length = Id::read(reader)?;
     let granted = Id::read(reader)?;
-    let (vacant, resident) = match operation {
-        TerminalAccessLifecycleOperation::View => (None, None),
-    };
     Ok(TerminalAccessLifecyclePlan {
         boundary,
         target,
-        operation,
+        operation: TerminalAccessLifecycleOperation::View,
         execution,
         schema,
         image_fields,
         storage: TerminalAccessStorage {
             carrier,
-            owner,
+            owner: TerminalAccessOwner::Extent,
             base,
             length,
             granted,
-            vacant,
-            resident,
         },
         policy_identity: Index::read(reader)?,
         policy_plan_machine_identity: Index::read(reader)?,

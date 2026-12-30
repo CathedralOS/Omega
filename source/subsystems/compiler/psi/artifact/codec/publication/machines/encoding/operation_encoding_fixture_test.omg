@@ -147,7 +147,8 @@ public machine require_extended_round_trip(
         operation
     );
     let truncated_ok: bool8 = short_status == |declaration_error|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
-    require_ok(valid && encode_status == |declaration_error|::CODEC_OK && writer.offset == expected_length && artifact[0] == operation.op_tag
+    let expected_wire_tag: u8 = operation.op_tag;
+    require_ok(valid && encode_status == |declaration_error|::CODEC_OK && writer.offset == expected_length && artifact[0] == expected_wire_tag
         && truncated_ok && verify_operation_decode_exact(@artifact[..], expected_length));
 }
 

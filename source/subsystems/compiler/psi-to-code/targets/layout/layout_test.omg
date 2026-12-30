@@ -118,6 +118,10 @@ public machine test_carrier_geometry_and_layout_ids(
     let r_u13: |boundary_values|::ScalarRecipeResult = |boundary_values|::closed_scalar_recipe(|vocabulary|::SCALAR_FIXED_INTEGER, 13u16);
     let r_fn: |boundary_values|::ScalarRecipeResult = |boundary_values|::closed_scalar_recipe(|vocabulary|::SCALAR_CALLABLE, 64u16);
     assert_true(r_bool.error == |boundary_values|::BV_OK && r_bool.recipe.byte_size == 1u16);
+    assert_true(|boundary_values|::closed_scalar_recipe(|vocabulary|::SCALAR_BOOLEAN, 13u16).recipe.byte_size == 2u16);
+    assert_true(|boundary_values|::closed_scalar_recipe(|vocabulary|::SCALAR_BOOLEAN, 4096u16).recipe.byte_size == 512u16);
+    assert_true(|boundary_values|::closed_scalar_recipe(|vocabulary|::SCALAR_BOOLEAN, 0u16).error == |boundary_values|::BV_ERR_INVALID_SCALAR);
+    assert_true(|boundary_values|::closed_scalar_recipe(|vocabulary|::SCALAR_BOOLEAN, 4097u16).error == |boundary_values|::BV_ERR_INVALID_SCALAR);
     assert_true(r_u24.error == |boundary_values|::BV_OK && r_u24.recipe.byte_size == 3u16);
     assert_true(r_f32.error == |boundary_values|::BV_OK && r_f32.recipe.kind == |boundary_values|::RECIPE_FLOAT && r_f32.recipe.byte_size == 4u16);
     assert_true(r_u13.error == |boundary_values|::BV_ERR_INVALID_SCALAR && r_fn.error == |boundary_values|::BV_ERR_INVALID_SCALAR);

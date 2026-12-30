@@ -7,7 +7,7 @@ use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::AbstractParameter;
 use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,
+    BooleanWidth, IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,
 };
 use target_operations::{
     ScalarParameterLocation, TargetBooleanExpression, TargetBooleanOperand,
@@ -169,10 +169,8 @@ pub(crate) fn negate_boolean(
 }
 
 pub(crate) fn equal_boolean(
-    left_id: ValueId,
-    left: KnownScalar,
-    right_id: ValueId,
-    right: KnownScalar,
+    (left_id, left_width, left): (ValueId, BooleanWidth, KnownScalar),
+    (right_id, right_width, right): (ValueId, BooleanWidth, KnownScalar),
     psi_operation: OperationId,
     result: ValueId,
     allow_scalar_cleanup: bool,
@@ -191,6 +189,8 @@ pub(crate) fn equal_boolean(
         return Ok(KnownScalar::BooleanRuntime(
             TargetBooleanExpression::Equal {
                 psi_operation,
+                left_width,
+                right_width,
                 left: boolean_operand(left_id, left)?,
                 right: boolean_operand(right_id, right)?,
             },
@@ -213,6 +213,8 @@ pub(crate) fn equal_boolean(
         (KnownScalar::BooleanRuntime(left), KnownScalar::BooleanRuntime(right)) => Ok(
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal {
                 psi_operation,
+                left_width,
+                right_width,
                 left: left
                     .as_operand()
                     .ok_or(LoweringError::ValueTypeMismatch(result))?,
@@ -442,11 +444,14 @@ mod tests {
         );
 
         // Boolean equality identities: `x == true -> x`, `x == false -> !x`, `true == false -> false`.
+        let width = BooleanWidth::new(13).unwrap();
         let unfolded_eq_true = equal_boolean(
-            left_id,
-            KnownScalar::BooleanRuntime(runtime_bool.clone()),
-            right_id,
-            KnownScalar::Boolean(true),
+            (
+                left_id,
+                width,
+                KnownScalar::BooleanRuntime(runtime_bool.clone()),
+            ),
+            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
             operation,
             result_id,
             false,
@@ -454,13 +459,17 @@ mod tests {
         .unwrap();
         assert!(matches!(
             unfolded_eq_true,
-            KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal {
+                left_width, right_width: BooleanWidth::BYTE, ..
+            }) if left_width == width
         ));
         let folded_eq_true = equal_boolean(
-            left_id,
-            KnownScalar::BooleanRuntime(runtime_bool.clone()),
-            right_id,
-            KnownScalar::Boolean(true),
+            (
+                left_id,
+                BooleanWidth::BYTE,
+                KnownScalar::BooleanRuntime(runtime_bool.clone()),
+            ),
+            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
             operation,
             result_id,
             true,
@@ -472,10 +481,12 @@ mod tests {
         );
 
         let unfolded_eq_false = equal_boolean(
-            left_id,
-            KnownScalar::BooleanRuntime(runtime_bool.clone()),
-            right_id,
-            KnownScalar::Boolean(false),
+            (
+                left_id,
+                BooleanWidth::BYTE,
+                KnownScalar::BooleanRuntime(runtime_bool.clone()),
+            ),
+            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
             operation,
             result_id,
             false,
@@ -486,10 +497,12 @@ mod tests {
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
         ));
         let folded_eq_false = equal_boolean(
-            left_id,
-            KnownScalar::BooleanRuntime(runtime_bool),
-            right_id,
-            KnownScalar::Boolean(false),
+            (
+                left_id,
+                BooleanWidth::BYTE,
+                KnownScalar::BooleanRuntime(runtime_bool),
+            ),
+            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
             operation,
             result_id,
             true,
@@ -501,10 +514,8 @@ mod tests {
         ));
 
         let unfolded_const_eq = equal_boolean(
-            left_id,
-            KnownScalar::Boolean(true),
-            right_id,
-            KnownScalar::Boolean(false),
+            (left_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
+            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
             operation,
             result_id,
             false,
@@ -515,10 +526,8 @@ mod tests {
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
         ));
         let folded_const_eq = equal_boolean(
-            left_id,
-            KnownScalar::Boolean(true),
-            right_id,
-            KnownScalar::Boolean(false),
+            (left_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
+            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
             operation,
             result_id,
             true,
@@ -597,10 +606,8 @@ mod tests {
         };
         assert!(matches!(
             equal_boolean(
-                left_id,
-                int_scalar.clone(),
-                right_id,
-                KnownScalar::Boolean(true),
+                (left_id, BooleanWidth::BYTE, int_scalar.clone()),
+                (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
                 operation,
                 result_id,
                 true,
@@ -609,10 +616,8 @@ mod tests {
         ));
         assert!(matches!(
             equal_boolean(
-                left_id,
-                KnownScalar::Boolean(true),
-                right_id,
-                int_scalar,
+                (left_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
+                (right_id, BooleanWidth::BYTE, int_scalar),
                 operation,
                 result_id,
                 true,

@@ -439,7 +439,6 @@ fn reference_captures(
                 | Op::IeeeFloatCompare { .. }
                 | Op::ScalarRepresentationView { .. }
                 | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | Op::BooleanStructuralField { .. }
                 | Op::ScalarStructuralField { .. }
                 | Op::BooleanNot { .. }
                 | Op::BooleanEqual { .. }

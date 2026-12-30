@@ -5,7 +5,7 @@
 
 use proofs/obligations.omg;
 
-// Scalar type tag stand-in for `RigidType::DECLARED_AS` (`ScalarType::Boolean`).
+// Scalar type tag stand-in for `RigidType::DECLARED_AS` (`ScalarType::BooleanBits(BooleanWidth::BYTE)`).
 public const RIGID_DECLARED_AS_BOOL: u8 = 0u8;
 
 // ValueOrigin kinds (matching `tables/values.rs::ValueOrigin`).

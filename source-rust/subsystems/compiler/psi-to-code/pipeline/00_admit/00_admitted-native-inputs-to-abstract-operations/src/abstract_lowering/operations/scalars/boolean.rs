@@ -1,6 +1,6 @@
-// Support module in `operations::scalars` that lowers Boolean constants, Boolean structural field reads, logical negation, and Boolean equality into `AbstractOperation`.
+// Support module in `operations::scalars` that lowers Boolean constants, logical negation, and Boolean equality into `AbstractOperation`.
 
-use abstract_operations::{AbstractOperation, AbstractResult};
+use abstract_operations::AbstractOperation;
 use terminal_psi::{Operation, OperationKind};
 
 use crate::abstract_lowering::operations::LoweringError;
@@ -17,20 +17,6 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
             psi_operation: operation.id,
             result,
             value: *value,
-        },
-        OperationKind::BooleanStructuralField {
-            source,
-            path,
-            field,
-        } => AbstractOperation::StructuralScalarFieldRead {
-            psi_operation: operation.id,
-            result: AbstractResult {
-                value: result,
-                scalar_type: operation.result.expect_scalar().scalar_type,
-            },
-            source: *source,
-            path: path.clone(),
-            field: *field,
         },
         OperationKind::BooleanNot { operand } => AbstractOperation::BooleanNot {
             result_type: operation.result.expect_scalar().scalar_type,

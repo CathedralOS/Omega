@@ -126,34 +126,6 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                 ));
             }
         }
-        for region in &required.result_reference_regions {
-            match region.origin {
-                terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } => {
-                    let Some(position) = usize::try_from(argument_index).ok() else {
-                        return Err(refuse(
-                            "native conformance result reference region ordinal overflows",
-                        ));
-                    };
-                    if position >= required.parameter_order.len() {
-                        return Err(refuse(
-                            "native conformance result reference region escapes parameter order",
-                        ));
-                    }
-                }
-                terminal_psi::TerminalDynamicReferenceOrigin::Invocation { carrier_type } => {
-                    if !module
-                        .types
-                        .structural_types
-                        .iter()
-                        .any(|decl| decl.id == carrier_type)
-                    {
-                        return Err(refuse(
-                            "native conformance result reference region names no declared carrier type",
-                        ));
-                    }
-                }
-            }
-        }
         for (header, envelope) in [
             (&candidate.required, &candidate.required_envelope),
             (&candidate.supplied, &candidate.supplied_envelope),

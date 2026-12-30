@@ -874,43 +874,7 @@ public machine require_same_observation(
     ) == expected);
 }
 
-public machine insert_verbatim_flag(
-    raw: @[u8],
-    body_start: u64,
-    verbatim_byte: u8,
-    output: @mutable [u8]
-) -> u64
-    ensures result <= output.length
-{
-    let split_offset: u64 = body_start +| 9u64;
-    let outcome: u64 = match split_offset <= raw.length && split_offset < output.length && raw.length < output.length {
-        false -> 0u64,
-        true -> {
-            let prefix_ok: bool8 = |codec_bytes|::write_bytes(output, 0u64, @raw[0u64..split_offset]).ok;
-            output[split_offset] = verbatim_byte;
-            let next_offset: u64 = split_offset +| 1u64;
-            let suffix_ok: bool8 = |codec_bytes|::write_bytes(output, next_offset, @raw[split_offset..raw.length]).ok;
-            let result_length: u64 = raw.length +| 1u64;
-            match prefix_ok && suffix_ok && result_length <= output.length {
-                true -> result_length,
-                false -> 0u64
-            }
-        }
-    };
-    outcome
-}
-
-machine shift_after_verbatim_insert(
-    offset: u64,
-    split_offset: u64
-) -> u64 {
-    transition offset > split_offset {
-        true -> offset +| 1u64,
-        false -> offset
-    }
-}
-
-public machine read_body_raw(
+public machine read_body(
     encoded: @[u8],
     start_offset: u64,
     machine_id: u64,
@@ -947,52 +911,6 @@ public machine read_body_raw(
     )
 }
 
-public machine read_body(
-    encoded: @[u8],
-    start_offset: u64,
-    machine_id: u64,
-    declaration_start: u64,
-    declaration_end: u64,
-    parameter_types: @mutable [u32],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    sites: @[|scalar_body|::CallSite],
-    arguments: @mutable [u64],
-    argument_start: u64,
-    store: @mutable ScalarBlockStore
-) -> |scalar_body|::ScalarBodyResult {
-    |scalar_body|::reset_blocks(@mutable store.blocks);
-    mutable upgraded: [u8; 2048];
-    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
-    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read(
-        @upgraded[0u64..upgraded_length],
-        start_offset,
-        machine_id,
-        declaration_start,
-        declaration_end,
-        parameter_types,
-        parameters,
-        operations,
-        sites,
-        arguments,
-        argument_start,
-        @mutable store.blocks,
-        @mutable store.rows[..],
-        @mutable store.parameters[..],
-        @mutable store.literals[..],
-        @mutable store.records[..],
-        @mutable store.runtime_indices[..],
-        @mutable store.record_results[..]
-    );
-    match outcome.ok {
-        true -> {
-            outcome.next_offset = outcome.next_offset -| 1u64;
-        },
-        false -> {}
-    };
-    outcome
-}
-
 public machine read_body_for_target(
     encoded: @[u8],
     start_offset: u64,
@@ -1010,10 +928,8 @@ public machine read_body_for_target(
     native_admission: bool8
 ) -> |scalar_body|::ScalarBodyResult {
     |scalar_body|::reset_blocks(@mutable store.blocks);
-    mutable upgraded: [u8; 2048];
-    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
-    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read_for_target(
-        @upgraded[0u64..upgraded_length],
+    |scalar_body|::read_for_target(
+        encoded,
         start_offset,
         machine_id,
         declaration_start,
@@ -1033,14 +949,7 @@ public machine read_body_for_target(
         @mutable store.record_results[..],
         heads,
         native_admission
-    );
-    match outcome.ok {
-        true -> {
-            outcome.next_offset = outcome.next_offset -| 1u64;
-        },
-        false -> {}
-    };
-    outcome
+    )
 }
 
 public machine read_body_for_linking(
@@ -1059,10 +968,8 @@ public machine read_body_for_linking(
     heads: @mutable [u64]
 ) -> |scalar_body|::ScalarBodyResult {
     |scalar_body|::reset_blocks(@mutable store.blocks);
-    mutable upgraded: [u8; 2048];
-    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
-    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read_for_linking(
-        @upgraded[0u64..upgraded_length],
+    |scalar_body|::read_for_linking(
+        encoded,
         start_offset,
         machine_id,
         declaration_start,
@@ -1081,14 +988,7 @@ public machine read_body_for_linking(
         @mutable store.runtime_indices[..],
         @mutable store.record_results[..],
         heads
-    );
-    match outcome.ok {
-        true -> {
-            outcome.next_offset = outcome.next_offset -| 1u64;
-        },
-        false -> {}
-    };
-    outcome
+    )
 }
 
 public machine read_body_with_records(
@@ -1112,17 +1012,8 @@ public machine read_body_with_records(
     contract_spans: |scalar_body|::ContractSpans
 ) -> |scalar_body|::ScalarBodyResult {
     |scalar_body|::reset_blocks(@mutable store.blocks);
-    mutable upgraded: [u8; 4096];
-    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
-    let split_offset: u64 = start_offset +| 9u64;
-    let shifted_spans: |scalar_body|::ContractSpans = |scalar_body|::ContractSpans {
-        requirements: contract_spans.requirements,
-        structural_parameters: shift_after_verbatim_insert(contract_spans.structural_parameters, split_offset),
-        services: shift_after_verbatim_insert(contract_spans.services, split_offset),
-        synchronous: shift_after_verbatim_insert(contract_spans.synchronous, split_offset)
-    };
-    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read_with_records(
-        @upgraded[0u64..upgraded_length],
+    |scalar_body|::read_with_records(
+        encoded,
         qualifications,
         identities,
         start_offset,
@@ -1145,15 +1036,8 @@ public machine read_body_with_records(
         heads,
         native_admission,
         structural_rows,
-        shifted_spans
-    );
-    match outcome.ok {
-        true -> {
-            outcome.next_offset = outcome.next_offset -| 1u64;
-        },
-        false -> {}
-    };
-    outcome
+        contract_spans
+    )
 }
 
 public machine forwards_result_from_store(

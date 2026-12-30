@@ -544,7 +544,6 @@ fn project_callable_values<'m>(
                     | O::IeeeFloatCompare { .. }
                     | O::ScalarRepresentationView { .. }
                     | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | O::BooleanStructuralField { .. }
                     | O::ScalarStructuralField { .. }
                     | O::BooleanNot { .. }
                     | O::BooleanEqual { .. }
@@ -1178,7 +1177,6 @@ mod tests {
                 proof_result: TerminalMachineResult::Unit,
                 entry_claim_paths: Vec::new(),
                 result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
                 proof: MachineContract::empty(ContractId::new(1).unwrap()),
                 evidence_contract: Vec::new(),
                 envelope: TerminalCallableEnvelope {

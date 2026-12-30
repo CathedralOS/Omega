@@ -3,8 +3,7 @@
 
 use crate::{
     BoundaryMachineResult, BoundaryParameterKind, MachineContract, StructuralParameterDeclaration,
-    StructuralPathSegment, TerminalDynamicClaimPath, TerminalDynamicReferenceRegion,
-    TerminalIdentityIndex, ValueDeclaration,
+    StructuralPathSegment, TerminalDynamicClaimPath, TerminalIdentityIndex, ValueDeclaration,
 };
 use semantic_vocabulary::{
     BoundaryMachineId, CallableContractId, ContractId, MachineDescriptorId, MachineId,
@@ -58,7 +57,6 @@ pub struct TerminalCallableContract {
     pub proof_result: crate::TerminalMachineResult,
     pub entry_claim_paths: Vec<TerminalDynamicClaimPath>,
     pub result_claim_paths: Vec<Vec<StructuralPathSegment>>,
-    pub result_reference_regions: Vec<TerminalDynamicReferenceRegion>,
     pub proof: MachineContract,
     pub evidence_contract: Vec<TerminalCallableEvidenceLane>,
     pub envelope: TerminalCallableEnvelope,
@@ -291,7 +289,6 @@ impl TerminalCallableCatalog {
                 })
             && source_contract.entry_claim_paths == target_contract.entry_claim_paths
             && source_contract.result_claim_paths == target_contract.result_claim_paths
-            && source_contract.result_reference_regions == target_contract.result_reference_regions
             && source_contract.evidence_contract == target_contract.evidence_contract
             && source_contract
                 .envelope
@@ -337,7 +334,6 @@ mod tests {
             proof_result: TerminalMachineResult::Unit,
             entry_claim_paths: Vec::new(),
             result_claim_paths: Vec::new(),
-            result_reference_regions: Vec::new(),
             proof: MachineContract::empty(ContractId::new(id).unwrap()),
             evidence_contract: Vec::new(),
             envelope: TerminalCallableEnvelope {

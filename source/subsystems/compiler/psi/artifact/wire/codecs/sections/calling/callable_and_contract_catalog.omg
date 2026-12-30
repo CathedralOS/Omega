@@ -72,7 +72,6 @@ public data CallableContractRow [copy] {
     proof_result_tag: u8;
     entry_claim_path_count: u64;
     result_claim_path_count: u64;
-    result_reference_region_count: u64;
     proof_contract_start: u64;
     proof_contract_end: u64;
     requires_count: u64;
@@ -3740,52 +3739,6 @@ machine decode_operand_paths_loop(
     outcome
 }
 
-machine decode_reference_region_origin(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let origin_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let outcome: u8 = match {
-        origin_tag.status != |codec|::CODEC_OK -> origin_tag.status,
-        origin_tag.value == |tags|::REF_ORIGIN_PARAMETER -> |wire|::read_u32(reader, bytes).status,
-        origin_tag.value == |tags|::REF_ORIGIN_INVOCATION -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    outcome
-}
-
-machine decode_reference_regions_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_regions: u64
-) -> u8
-    terminates by remaining_regions
-{
-    let outcome: u8 = match remaining_regions == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let path_status: u8 = decode_structural_path_stream(reader, bytes, PATH_MODE_OPERAND);
-            let origin_status: u8 = match path_status == |codec|::CODEC_OK {
-                false -> path_status,
-                true -> decode_reference_region_origin(reader, bytes)
-            };
-            let source_path_status: u8 = match origin_status == |codec|::CODEC_OK {
-                true -> decode_structural_path_stream(reader, bytes, PATH_MODE_OPERAND),
-                false -> origin_status
-            };
-            let access_status: u8 = match source_path_status == |codec|::CODEC_OK {
-                true -> read_access_tag(reader, bytes).status,
-                false -> source_path_status
-            };
-            match access_status != |codec|::CODEC_OK {
-                true -> access_status,
-                false -> decode_reference_regions_loop(reader, bytes, remaining_regions - 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine decode_proposition_binder_kind(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -4131,21 +4084,6 @@ machine decode_operand_paths_list(
     outcome
 }
 
-machine decode_reference_regions_list(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> |wire|::ReadU64Result {
-    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 14u64);
-    let outcome: |wire|::ReadU64Result = match count_result.status != |codec|::CODEC_OK {
-        true -> count_result,
-        false -> {
-            let loop_status: u8 = decode_reference_regions_loop(reader, bytes, count_result.value);
-            |wire|::ReadU64Result { status: loop_status, value: count_result.value }
-        }
-    };
-    outcome
-}
-
 machine decode_callable_evidence_lanes_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -4214,15 +4152,11 @@ machine decode_callable_contract_row(
         false -> |wire|::ReadU64Result { status: entry_claim_paths.status, value: 0u64 },
         true -> decode_operand_paths_list(reader, bytes)
     };
-    let result_reference_regions: |wire|::ReadU64Result = match result_claim_paths.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: result_claim_paths.status, value: 0u64 },
-        true -> decode_reference_regions_list(reader, bytes)
-    };
     let proof_contract_start: u64 = reader.offset;
     mutable proof_contract: MachineContractSummary = zero_machine_contract_summary();
-    let proof_status: u8 = match result_reference_regions.status == |codec|::CODEC_OK {
+    let proof_status: u8 = match result_claim_paths.status == |codec|::CODEC_OK {
         true -> decode_machine_contract(reader, bytes, @mutable proof_contract),
-        false -> result_reference_regions.status
+        false -> result_claim_paths.status
     };
     let proof_contract_end: u64 = reader.offset;
     let evidence_lanes: |wire|::ReadU64Result = match proof_status == |codec|::CODEC_OK {
@@ -4255,7 +4189,6 @@ machine decode_callable_contract_row(
             out_row.proof_result_tag = proof_result.tag;
             out_row.entry_claim_path_count = entry_claim_paths.value;
             out_row.result_claim_path_count = result_claim_paths.value;
-            out_row.result_reference_region_count = result_reference_regions.value;
             out_row.proof_contract_start = proof_contract_start;
             out_row.proof_contract_end = proof_contract_end;
             out_row.erased_scalar_formal_count = proof_contract.erased_scalar_formal_count;

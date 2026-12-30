@@ -562,7 +562,6 @@ fn authority_walks_follow_the_evaluated_machine_and_leave_unused_code_out() {
             proof_result: TerminalMachineResult::Unit,
             entry_claim_paths: Vec::new(),
             result_claim_paths: Vec::new(),
-            result_reference_regions: Vec::new(),
             proof: MachineContract::empty(ContractId::new(1).unwrap()),
             evidence_contract: Vec::new(),
             envelope: TerminalCallableEnvelope {
@@ -759,7 +758,6 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
             proof_result: TerminalMachineResult::Unit,
             entry_claim_paths: Vec::new(),
             result_claim_paths: Vec::new(),
-            result_reference_regions: Vec::new(),
             proof: MachineContract::empty(ContractId::new(1).unwrap()),
             evidence_contract: Vec::new(),
             envelope: TerminalCallableEnvelope {

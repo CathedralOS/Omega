@@ -76,7 +76,11 @@ fn foreign_values_structural_observations_and_opaque_assumptions_reject() {
             ScalarTerm::boolean(true),
         ),
         Proposition::Equal(
-            ScalarTerm::boolean_field_path(PlaceId::new(1).unwrap(), Vec::new()),
+            ScalarTerm::boolean_field_path(
+                PlaceId::new(1).unwrap(),
+                Vec::new(),
+                crate::BooleanWidth::BYTE,
+            ),
             ScalarTerm::boolean(true),
         ),
         Proposition::Atom(crate::PropositionId::new(1).unwrap()),

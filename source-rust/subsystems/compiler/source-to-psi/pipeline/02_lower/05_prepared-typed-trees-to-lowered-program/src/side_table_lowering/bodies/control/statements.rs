@@ -1733,44 +1733,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let pattern = match arm.patterns.first().map(|pat| pat.pattern) {
                                 None | Some(MatchPattern::Wildcard) => None,
                                 Some(MatchPattern::Value(pattern_expr)) => {
-                                    let cond_expr = match self
-                                        .context
-                                        .syntax
-                                        .expressions
-                                        .expression(pattern_expr)
-                                    {
-                                        ExpressionNode::Boolean(true) => subject_expr.clone(),
-                                        ExpressionNode::Boolean(false) => Expression::new(
-                                            ExpressionKind::Not(std::sync::Arc::new(
-                                                subject_expr.clone(),
-                                            )),
-                                            Some(ValueType::plain(ScalarType::BooleanBits(
-                                                semantic_vocabulary::BooleanWidth::BYTE,
-                                            ))),
-                                            arm_origin,
-                                        ),
-                                        _ => {
-                                            if let Some(domain_predicate) = self
-                                                .lower_domain_value_pattern_predicate(
-                                                    &subject_expr,
-                                                    pattern_expr,
-                                                    arm_origin,
-                                                )?
-                                            {
-                                                domain_predicate
-                                            } else {
-                                                let mut rhs =
-                                                    self.lower_expression(pattern_expr)?;
-                                                if let Some(subject_ty) = subject_expr.result
-                                                    && rhs.result != Some(subject_ty)
-                                                {
-                                                    self.coerce_literal_expression(
+                                    let cond_expr =
+                                        match self
+                                            .context
+                                            .syntax
+                                            .expressions
+                                            .expression(pattern_expr)
+                                        {
+                                            ExpressionNode::Boolean(true) => subject_expr.clone(),
+                                            ExpressionNode::Boolean(false) => Expression::new(
+                                                ExpressionKind::Not(std::sync::Arc::new(
+                                                    subject_expr.clone(),
+                                                )),
+                                                Some(ValueType::plain(ScalarType::BooleanBits(
+                                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                                ))),
+                                                arm_origin,
+                                            ),
+                                            _ => {
+                                                if let Some(domain_predicate) = self
+                                                    .lower_domain_value_pattern_predicate(
+                                                        &subject_expr,
                                                         pattern_expr,
-                                                        &mut rhs,
-                                                        subject_ty,
-                                                    );
-                                                }
-                                                Expression::new(
+                                                        arm_origin,
+                                                    )?
+                                                {
+                                                    domain_predicate
+                                                } else {
+                                                    let mut rhs =
+                                                        self.lower_expression(pattern_expr)?;
+                                                    if let Some(subject_ty) = subject_expr.result
+                                                        && rhs.result != Some(subject_ty)
+                                                    {
+                                                        self.coerce_literal_expression(
+                                                            pattern_expr,
+                                                            &mut rhs,
+                                                            subject_ty,
+                                                        );
+                                                    }
+                                                    Expression::new(
                                                     ExpressionKind::Strict {
                                                         operation: Strict::Equal,
                                                         policy: None,
@@ -1779,16 +1780,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                                         ),
                                                         right: std::sync::Arc::new(rhs),
                                                     },
-                                                    Some(ValueType::plain(
-                                                        ScalarType::BooleanBits(
-                                                            semantic_vocabulary::BooleanWidth::BYTE,
-                                                        ),
-                                                    )),
+                                                    Some(ValueType::plain(ScalarType::BooleanBits(
+                                                        semantic_vocabulary::BooleanWidth::BYTE,
+                                                    ))),
                                                     arm_origin,
                                                 )
+                                                }
                                             }
-                                        }
-                                    };
+                                        };
                                     Some(cond_expr)
                                 }
                                 Some(MatchPattern::Destructure(binding))

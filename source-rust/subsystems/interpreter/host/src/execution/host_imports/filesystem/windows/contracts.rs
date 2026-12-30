@@ -872,7 +872,6 @@ fn windows_close_handle_distinguishes_native_and_guest_handles() {
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Scalar(integer(Signed, 32).into()),
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             requires: Vec::new(),
             normal_qualifications: Vec::new(),

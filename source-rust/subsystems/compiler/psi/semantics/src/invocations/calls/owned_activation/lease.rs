@@ -363,7 +363,6 @@ pub fn lease_park_shape(
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
         || source.contract == [0; 32]
-        || !boundary.result_reference_regions.is_empty()
         || !only_declared_inputs(boundary)
         || text(specialized.template.identity()) != Some(source_owner(name).as_str())
         || text(specialized.template_entry.identity()) != Some(source_owner(entry_name).as_str())

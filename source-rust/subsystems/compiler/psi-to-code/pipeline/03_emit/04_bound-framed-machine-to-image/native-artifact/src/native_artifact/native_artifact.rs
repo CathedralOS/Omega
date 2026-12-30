@@ -356,7 +356,7 @@ impl NativeImageArchive {
         }
     }
 
-    /// Compact the retained Psi artifact to its Format 330 wire bytes once all
+    /// Compact the retained Psi artifact to its Format 332 wire bytes once all
     /// stages that inspect `TerminalModule` (Native 01..03) have completed.
     pub fn compact_psi_artifact(&mut self) -> Result<(), Vec<Diagnostic>> {
         let compacted = self.terminal.compact_to_wire().map_err(|error| {

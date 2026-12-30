@@ -664,18 +664,15 @@ impl DominatorTrailState {
             }
             ScalarTermView::BooleanEqual(left, right) => {
                 for (target, known) in [(left, right), (right, left)] {
-                    let Some(ScalarTermView::Value(
-                        target,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    )) = arena.scalar_view(target)
+                    let Some(ScalarTermView::Value(target, ScalarType::BooleanBits(_))) =
+                        arena.scalar_view(target)
                     else {
                         continue;
                     };
                     let known = match arena.scalar_view(known) {
-                        Some(ScalarTermView::Value(
-                            id,
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                        )) => self.get_bool_value(id).map(|pair| pair.0),
+                        Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))) => {
+                            self.get_bool_value(id).map(|pair| pair.0)
+                        }
                         Some(ScalarTermView::Boolean(value)) => Some(value),
                         _ => None,
                     };
@@ -694,10 +691,8 @@ impl DominatorTrailState {
                 }
             }
             ScalarTermView::BooleanNot(inner) => {
-                if let Some(ScalarTermView::Value(
-                    inner_id,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                )) = arena.scalar_view(inner)
+                if let Some(ScalarTermView::Value(inner_id, ScalarType::BooleanBits(_))) =
+                    arena.scalar_view(inner)
                 {
                     let guard_index = length(self.guard_edges.len());
                     self.guard_edges.push(GuardEdge {
@@ -722,17 +717,11 @@ impl DominatorTrailState {
         let FactView::Equal(subject, rhs) = arena.view(part)? else {
             return None;
         };
-        let ScalarTermView::Value(
-            id,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ) = arena.scalar_view(subject)?
+        let ScalarTermView::Value(id, ScalarType::BooleanBits(_)) = arena.scalar_view(subject)?
         else {
             return None;
         };
-        let ScalarTermView::Value(
-            other,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ) = arena.scalar_view(rhs)?
+        let ScalarTermView::Value(other, ScalarType::BooleanBits(_)) = arena.scalar_view(rhs)?
         else {
             return None;
         };
@@ -742,10 +731,7 @@ impl DominatorTrailState {
         let FactView::Equal(subject, rhs) = arena.view(part)? else {
             return None;
         };
-        let ScalarTermView::Value(
-            id,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        ) = arena.scalar_view(subject)?
+        let ScalarTermView::Value(id, ScalarType::BooleanBits(_)) = arena.scalar_view(subject)?
         else {
             return None;
         };
@@ -909,10 +895,8 @@ impl DominatorTrailState {
         }
         let view = arena.view(id)?;
         if let FactView::Equal(left, right) = view
-            && let ScalarTermView::Value(
-                value,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ) = arena.scalar_view(left)?
+            && let ScalarTermView::Value(value, ScalarType::BooleanBits(_)) =
+                arena.scalar_view(left)?
             && let ScalarTermView::Boolean(expected) = arena.scalar_view(right)?
         {
             let (truth, source) = self.get_bool_value(value)?;
@@ -1053,20 +1037,14 @@ impl DominatorTrailState {
                 && let Some(FactView::Equal(eq_left, eq_right)) = arena.view(premise_id)
             {
                 let bool_obs = if let (
-                    Some(ScalarTermView::Value(
-                        id,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    )),
+                    Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))),
                     Some(ScalarTermView::Boolean(val)),
                 ) = (arena.scalar_view(eq_left), arena.scalar_view(eq_right))
                 {
                     Some((id, !val))
                 } else if let (
                     Some(ScalarTermView::Boolean(val)),
-                    Some(ScalarTermView::Value(
-                        id,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    )),
+                    Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))),
                 ) = (arena.scalar_view(eq_left), arena.scalar_view(eq_right))
                 {
                     Some((id, !val))
@@ -1154,8 +1132,7 @@ impl DominatorTrailState {
                 let bool_assign = if let (
                     ScalarTerm::Value {
                         id: bool_id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(truth),
                 ) = (&first, &second)
@@ -1165,8 +1142,7 @@ impl DominatorTrailState {
                     ScalarTerm::Boolean(truth),
                     ScalarTerm::Value {
                         id: bool_id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::BooleanBits(_),
                     },
                 ) = (&first, &second)
                 {
@@ -1188,10 +1164,8 @@ impl DominatorTrailState {
         }
         self.nonval_eqs.push(source);
         // Track boolean definitions `b == (x < y)` / `b == (x <= y)` / `b == (x == y)` / `b == !c`.
-        if let Some(ScalarTermView::Value(
-            result_id,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        )) = arena.scalar_view(left)
+        if let Some(ScalarTermView::Value(result_id, ScalarType::BooleanBits(_))) =
+            arena.scalar_view(left)
             && matches!(
                 arena.scalar_view(right),
                 Some(
@@ -1210,10 +1184,8 @@ impl DominatorTrailState {
                 if let Some(ScalarTermView::BooleanEqual(first, second)) = arena.scalar_view(right)
                 {
                     for operand in [first, second] {
-                        if let Some(ScalarTermView::Value(
-                            id,
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                        )) = arena.scalar_view(operand)
+                        if let Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))) =
+                            arena.scalar_view(operand)
                         {
                             self.watch_bool(id, BoolRule::Operand(result_id, right), source);
                         }
@@ -1750,13 +1722,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     Evidence::Exact(source) => self.cite(source)?,
                     Evidence::Boolean(source) => {
                         let Proposition::Equal(
-                            ScalarTerm::Value { id, .. },
+                            subject @ ScalarTerm::Value { .. },
                             ScalarTerm::Boolean(truth),
                         ) = premise.as_ref()
                         else {
                             return None;
                         };
-                        self.emit_bool_value(*id, *truth, source)?;
+                        self.emit_bool_value(subject, *truth, source)?;
                     }
                     Evidence::Bound(step) => {
                         let (Proposition::LessThan(left, right)
@@ -1811,15 +1783,29 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             return None;
         };
         let truth = !edge.is_negated;
-        let subject = ScalarTerm::value(
-            result,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        );
+        let subject = arms.iter().find_map(|arm| {
+            let Proposition::Conjunction(parts) = arm else {
+                return None;
+            };
+            parts.iter().find_map(|part| {
+                let Proposition::Equal(
+                    subject @ ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::BooleanBits(_),
+                    },
+                    ScalarTerm::Boolean(value),
+                ) = part
+                else {
+                    return None;
+                };
+                (*id == result && *value != truth).then_some(subject)
+            })
+        })?;
         let observed = Proposition::Equal(subject.clone(), ScalarTerm::Boolean(truth));
         // The online stream takes the premise first. Bind it once so both
         // branches refer to the observation one scope outside their arm.
         self.emit(target.clone(), Rule::ImplicationElimination)?;
-        self.emit_bool_value(result, truth, edge.observation_source)?;
+        self.emit_bool_value(subject, truth, edge.observation_source)?;
         self.emit(
             Proposition::Implication {
                 premise: Box::new(observed.clone()),
@@ -1885,14 +1871,8 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         }
         Some(())
     }
-    fn emit_bool_value(&mut self, value_id: ValueId, truth: bool, source: u32) -> Option<()> {
-        let target = Proposition::Equal(
-            ScalarTerm::value(
-                value_id,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ),
-            ScalarTerm::Boolean(truth),
-        );
+    fn emit_bool_value(&mut self, subject: &ScalarTerm, truth: bool, source: u32) -> Option<()> {
+        let target = Proposition::Equal(subject.clone(), ScalarTerm::Boolean(truth));
         if source & GUARD_SOURCE_BIT != 0 {
             let guard = self.state.guard_edges[(source & !GUARD_SOURCE_BIT) as usize];
             let def_prop = self.state.premise(guard.definition_source, self.resolve)?;
@@ -1900,17 +1880,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 return self.join_value(arms, guard, &target);
             }
             if let Proposition::Equal(
-                ScalarTerm::Value { id: outer, .. },
+                outer @ ScalarTerm::Value { .. },
                 ScalarTerm::BooleanEqual { left, right },
             ) = def_prop
             {
-                let subject = ScalarTerm::value(
-                    value_id,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                );
-                let known = if **left == subject {
+                let known = if left.as_ref() == subject {
                     right
-                } else if **right == subject {
+                } else if right.as_ref() == subject {
                     left
                 } else {
                     return None;
@@ -1925,51 +1901,34 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 self.cite(guard.definition_source)?;
                 if let ScalarTerm::Value { id, .. } = known.as_ref() {
                     let (value, source) = self.state.get_bool_value(*id)?;
-                    self.emit_bool_value(*id, value, source)?;
+                    self.emit_bool_value(known.as_ref(), value, source)?;
                 }
-                return self.emit_bool_value(*outer, !guard.is_negated, guard.observation_source);
+                return self.emit_bool_value(outer, !guard.is_negated, guard.observation_source);
             }
             let Proposition::Equal(
-                ScalarTerm::Value {
-                    id: outer_id,
-                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                outer @ ScalarTerm::Value {
+                    scalar_type: ScalarType::BooleanBits(_),
+                    ..
                 },
                 ScalarTerm::BooleanNot { operand },
             ) = def_prop
             else {
                 return None;
             };
-            if operand.as_ref()
-                != &ScalarTerm::value(
-                    value_id,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                )
-            {
+            if operand.as_ref() != subject {
                 return None;
             }
             self.emit(target, Rule::ValueEqualityTransport { equality_count: 1 })?;
             self.cite(guard.definition_source)?;
-            return self.emit_bool_value(*outer_id, !truth, guard.observation_source);
+            return self.emit_bool_value(outer, !truth, guard.observation_source);
         }
         let premise = self.state.premise(source, self.resolve)?;
         match premise {
             Proposition::Equal(first, second) => {
-                if first
-                    == &ScalarTerm::value(
-                        value_id,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    )
-                    && second == &ScalarTerm::Boolean(truth)
-                {
+                if first == subject && second == &ScalarTerm::Boolean(truth) {
                     return self.cite(source);
                 }
-                if second
-                    == &ScalarTerm::value(
-                        value_id,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    )
-                    && first == &ScalarTerm::Boolean(truth)
-                {
+                if second == subject && first == &ScalarTerm::Boolean(truth) {
                     self.emit(target, Rule::EqualitySymmetry)?;
                     return self.cite(source);
                 }
@@ -1981,10 +1940,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             } if matches!(conclusion.as_ref(), Proposition::Falsehood) => {
                 // Convert `(b == !truth) => Falsehood` into `b == truth` via
                 // `StructuralCaseExhaustion` + `DisjunctionElimination`.
-                let subj = ScalarTerm::value(
-                    value_id,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                );
+                let subj = subject.clone();
                 let opposite = Proposition::Equal(subj.clone(), ScalarTerm::Boolean(!truth));
                 if negated.as_ref() != &opposite
                     && negated.as_ref()
@@ -2091,10 +2047,8 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
     // The observation makes the comparison false. Transporting an equality
     // through its definition makes it true. The caller supplies that equality.
     fn refute_equality(&mut self, edge: GuardEdge) -> Option<()> {
-        let Proposition::Equal(
-            flag @ ScalarTerm::Value { id, .. },
-            ScalarTerm::IntegerEqual { .. },
-        ) = self.state.premise(edge.definition_source, self.resolve)?
+        let Proposition::Equal(flag @ ScalarTerm::Value { .. }, ScalarTerm::IntegerEqual { .. }) =
+            self.state.premise(edge.definition_source, self.resolve)?
         else {
             return None;
         };
@@ -2102,7 +2056,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             Proposition::Falsehood,
             Rule::ValueEqualityTransport { equality_count: 1 },
         )?;
-        self.emit_bool_value(*id, false, edge.observation_source)?;
+        self.emit_bool_value(flag, false, edge.observation_source)?;
         self.emit(
             Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
             Rule::ValueEqualityTransport { equality_count: 1 },
@@ -2179,9 +2133,9 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         let guard = self.state.guard_edges.get(guard_index as usize)?;
         let def_prop = self.state.premise(guard.definition_source, self.resolve)?;
         let Proposition::Equal(
-            ScalarTerm::Value {
-                id: bool_id,
-                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            subject @ ScalarTerm::Value {
+                scalar_type: ScalarType::BooleanBits(_),
+                ..
             },
             _,
         ) = def_prop
@@ -2195,7 +2149,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             Rule::ValueEqualityTransport { equality_count: 1 },
         )?;
         self.cite(guard.definition_source)?;
-        self.emit_bool_value(*bool_id, truth, guard.observation_source)
+        self.emit_bool_value(subject, truth, guard.observation_source)
     }
     fn emit_math_restate(&mut self, source: u32, target: &Proposition) -> Option<()> {
         let premise = self.state.premise(source, self.resolve)?;
@@ -2329,29 +2283,27 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     return self.local(imp_premise);
                 }
                 let bool_goal = if let Proposition::Equal(
-                    ScalarTerm::Value {
+                    subject @ ScalarTerm::Value {
                         id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(val),
                 ) = imp_premise.as_ref()
                 {
-                    Some((*id, *val, false))
+                    Some((subject, *id, *val, false))
                 } else if let Proposition::Equal(
                     ScalarTerm::Boolean(val),
-                    ScalarTerm::Value {
+                    subject @ ScalarTerm::Value {
                         id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::BooleanBits(_),
                     },
                 ) = imp_premise.as_ref()
                 {
-                    Some((*id, *val, true))
+                    Some((subject, *id, *val, true))
                 } else {
                     None
                 };
-                if let Some((bool_id, assumed_val, flipped)) = bool_goal
+                if let Some((subject, bool_id, assumed_val, flipped)) = bool_goal
                     && let Some((known_val, source)) = self.state.get_bool_value(bool_id)
                     && known_val != assumed_val
                 {
@@ -2366,27 +2318,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                         Rule::EqualityTransitivity { right_first: false },
                     )?;
                     self.emit(
-                        Proposition::Equal(
-                            ScalarTerm::Boolean(known_val),
-                            ScalarTerm::value(
-                                bool_id,
-                                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                            ),
-                        ),
+                        Proposition::Equal(ScalarTerm::Boolean(known_val), subject.clone()),
                         Rule::EqualitySymmetry,
                     )?;
-                    self.emit_bool_value(bool_id, known_val, source)?;
+                    self.emit_bool_value(subject, known_val, source)?;
                     if flipped {
                         self.emit(
-                            Proposition::Equal(
-                                ScalarTerm::value(
-                                    bool_id,
-                                    ScalarType::BooleanBits(
-                                        semantic_vocabulary::BooleanWidth::BYTE,
-                                    ),
-                                ),
-                                ScalarTerm::Boolean(assumed_val),
-                            ),
+                            Proposition::Equal(subject.clone(), ScalarTerm::Boolean(assumed_val)),
                             Rule::EqualitySymmetry,
                         )?;
                     }
@@ -2478,7 +2416,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             if let (
                 ScalarTerm::Value {
                     id: bool_id,
-                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    scalar_type: ScalarType::BooleanBits(_),
                 },
                 ScalarTerm::Boolean(truth),
             ) = (left, right)
@@ -2486,20 +2424,20 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 if let Some((known, source)) = self.state.get_bool_value(*bool_id)
                     && known == *truth
                 {
-                    return self.emit_bool_value(*bool_id, *truth, source);
+                    return self.emit_bool_value(left, *truth, source);
                 }
             } else if let (
                 ScalarTerm::Boolean(truth),
                 ScalarTerm::Value {
                     id: bool_id,
-                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    scalar_type: ScalarType::BooleanBits(_),
                 },
             ) = (left, right)
                 && let Some((known, source)) = self.state.get_bool_value(*bool_id)
                 && known == *truth
             {
                 self.emit(goal.clone(), Rule::EqualitySymmetry)?;
-                return self.emit_bool_value(*bool_id, *truth, source);
+                return self.emit_bool_value(right, *truth, source);
             }
             if let (Some(first), Some(second)) = (self.state.slot(left), self.state.slot(right))
                 && self.state.root(first) == self.state.root(second)
@@ -5699,10 +5637,12 @@ mod tests {
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let v1 = ValueId::new(1).unwrap();
         let v2 = ValueId::new(2).unwrap();
+        let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         let v3 = ValueId::new(3).unwrap(); // bool flag b = (v1 < v2)
         let v4 = ValueId::new(4).unwrap(); // bool flag c = !b
         let v5 = ValueId::new(5).unwrap(); // u64 widened from v1
-        let v6 = ValueId::new(6).unwrap(); // bool flag d established via (d == false) => Falsehood
+        let wide_boolean = ScalarType::boolean_storage_type(13).unwrap();
+        let v6 = ValueId::new(6).unwrap(); // bool13 flag d established via (d == false) => Falsehood
         let v7 = ValueId::new(7).unwrap(); // bool flag e = (v8 < v2) with e == false => v2 <= v8
         let v8 = ValueId::new(8).unwrap(); // u8 value constrained by negated comparison & math premise
         let v9 = ValueId::new(9).unwrap(); // u8 value constrained by ingested IntegerMathLessThan
@@ -5710,23 +5650,11 @@ mod tests {
             [
                 (v1, ScalarType::Integer(u8_ty)),
                 (v2, ScalarType::Integer(u8_ty)),
-                (
-                    v3,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                ),
-                (
-                    v4,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                ),
+                (v3, boolean),
+                (v4, boolean),
                 (v5, ScalarType::Integer(u64_ty)),
-                (
-                    v6,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                ),
-                (
-                    v7,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                ),
+                (v6, wide_boolean),
+                (v7, boolean),
                 (v8, ScalarType::Integer(u8_ty)),
                 (v9, ScalarType::Integer(u8_ty)),
             ],
@@ -5740,23 +5668,11 @@ mod tests {
         let s2 = ScalarTerm::value(v2, ScalarType::Integer(u8_ty));
         let s8 = ScalarTerm::value(v8, ScalarType::Integer(u8_ty));
         let s9 = ScalarTerm::value(v9, ScalarType::Integer(u8_ty));
-        let b = ScalarTerm::value(
-            v3,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        );
-        let c = ScalarTerm::value(
-            v4,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        );
+        let b = ScalarTerm::value(v3, boolean);
+        let c = ScalarTerm::value(v4, boolean);
         let w = ScalarTerm::value(v5, ScalarType::Integer(u64_ty));
-        let d = ScalarTerm::value(
-            v6,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        );
-        let e = ScalarTerm::value(
-            v7,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-        );
+        let d = ScalarTerm::value(v6, wide_boolean);
+        let e = ScalarTerm::value(v7, boolean);
         let case_subject = StructuralCaseSubject::new(PlaceId::new(1).unwrap(), Vec::new());
         let case_a = StructuralCaseId::new(1).unwrap();
         let case_b = StructuralCaseId::new(2).unwrap();

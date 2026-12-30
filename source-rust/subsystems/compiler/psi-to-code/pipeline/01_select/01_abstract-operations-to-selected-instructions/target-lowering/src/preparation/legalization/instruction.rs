@@ -938,14 +938,16 @@ fn scalar<'facts>(
         Scalar::Boolean(Boolean::Not { operand, .. }) => Kind::BooleanNot {
             operand: operand.operand_value(),
         },
-        Scalar::Boolean(Boolean::Equal { left, right, .. }) => Kind::Compare {
+        Scalar::Boolean(Boolean::Equal {
+            left_width,
+            right_width,
+            left,
+            right,
+            ..
+        }) => Kind::Compare {
             predicate: legalized_operations::LegalizedScalarComparison::Equal,
-            operand_type: semantic_vocabulary::ClosedScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            ),
-            right_operand_type: semantic_vocabulary::ClosedScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            ),
+            operand_type: semantic_vocabulary::ClosedScalarType::BooleanBits(*left_width),
+            right_operand_type: semantic_vocabulary::ClosedScalarType::BooleanBits(*right_width),
             left: left.operand_value(),
             right: right.operand_value(),
         },

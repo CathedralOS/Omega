@@ -96,13 +96,15 @@ fn eq_scalar_term_bounded(left: &ScalarTerm, right: &ScalarTerm, depth: u8) -> b
                 version: v1,
                 root: r1,
                 path: p1,
+                width: w1,
             },
             BooleanField {
                 version: v2,
                 root: r2,
                 path: p2,
+                width: w2,
             },
-        ) => v1 == v2 && r1 == r2 && p1 == p2,
+        ) => v1 == v2 && r1 == r2 && p1 == p2 && w1 == w2,
         (
             IntegerField {
                 version: v1,
@@ -673,13 +675,15 @@ fn eq_scalar_term_iterative(left: &ScalarTerm, right: &ScalarTerm) -> bool {
                     version: v1,
                     root: r1,
                     path: p1,
+                    width: w1,
                 },
                 BooleanField {
                     version: v2,
                     root: r2,
                     path: p2,
+                    width: w2,
                 },
-            ) => v1 == v2 && r1 == r2 && p1 == p2,
+            ) => v1 == v2 && r1 == r2 && p1 == p2 && w1 == w2,
             (
                 IntegerField {
                     version: v1,

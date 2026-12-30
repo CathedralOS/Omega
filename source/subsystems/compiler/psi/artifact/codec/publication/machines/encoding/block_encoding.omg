@@ -66,7 +66,7 @@ machine collect_calls(
                     graph.sites[slot] = |canon|::SummarySite {
                         target: target,
                         boundary: direct == 0,
-                        scalar: operation.kind == |scalar|::SCALAR_CALL,
+                        scalar: (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT),
                         ..
                     };
                     graph.site_count = slot + 1;

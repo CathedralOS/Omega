@@ -102,6 +102,7 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
                 version,
                 root,
                 path,
+                ..
             }
             | ScalarTerm::IeeeFloatField {
                 version,

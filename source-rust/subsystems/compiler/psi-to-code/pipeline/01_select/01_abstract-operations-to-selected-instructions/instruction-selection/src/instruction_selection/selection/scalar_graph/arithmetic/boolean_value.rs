@@ -442,8 +442,13 @@ fn mixed_integer(
     let LegalizedScalarInstructionKind::Compare { left, right, .. } = *operation.payload() else {
         return Err(SelectedInstructionError::custody());
     };
+    let semantic_vocabulary::ClosedScalarType::BooleanBits(comparison_width) = result.scalar_type
+    else {
+        return Err(SelectedInstructionError::custody());
+    };
     let mut sequence = super::super::ValueSequence {
         state,
+        comparison_width,
         value: result.value,
         site: result.definition_site,
         provenance: operation_provenance(operation, [left, right, result.value]),

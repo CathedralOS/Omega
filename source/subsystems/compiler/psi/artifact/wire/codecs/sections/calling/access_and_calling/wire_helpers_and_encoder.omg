@@ -641,13 +641,9 @@ machine encode_boundary_signature(
         true -> write_call_result_wire(writer, buffer, result),
         false -> boundary_write_status
     };
-    let u32_write_status_2: u8 = match call_result_wire_write_status == |codec|::CODEC_OK {
-        true -> |wire|::write_u32(writer, buffer, 0u32),
-        false -> call_result_wire_write_status
-    };
-    let lifetime: u8 = match u32_write_status_2 == |codec|::CODEC_OK {
+    let lifetime: u8 = match call_result_wire_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_bool(writer, buffer, numeric.some),
-        false -> u32_write_status_2
+        false -> call_result_wire_write_status
     };
     transition numeric.some && lifetime == |codec|::CODEC_OK {
         true -> |wire|::write_len(writer, buffer, 0),

@@ -456,7 +456,8 @@ public machine test_sg3_copyable_duplicate_record_argument_twins(
             ..
         };
         test_bufs.input.struct_ops[1u64] = |canon|::PublishedStructOp {
-            op_tag: |tags|::OP_CALL_UNIT,
+            op_tag: |tags|::OP_DIRECT_CALL,
+            call_kind: |scalar|::CALL_UNIT,
             result_kind: |block|::TAG_OP_RESULT_UNIT,
             id_a: 2u64,
             first_a: 0u32,
@@ -596,7 +597,7 @@ public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
         test_bufs.input.ops[1u64] = |scalar|::ScalarOperation {
             id: 2u64,
             kind: |scalar|::INTEGER_EQUAL,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_storage_type(8) },
             left: 1u64,
             right: 3u64,
             ..
@@ -604,7 +605,8 @@ public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
         test_bufs.input.ops[2u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty }, base_constant, 0u64);
         test_bufs.input.ops[3u64] = |scalar|::ScalarOperation {
             id: 4u64,
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
             callee: 1u64,
             argument_start: 0u64,
@@ -717,7 +719,7 @@ public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
         test_bufs.input.ops[1u64] = |scalar|::ScalarOperation {
             id: 2u64,
             kind: |scalar|::INTEGER_EQUAL,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_storage_type(8) },
             left: 1u64,
             right: 3u64,
             ..
@@ -725,7 +727,8 @@ public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
         test_bufs.input.ops[2u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty }, 5u64, 0u64);
         test_bufs.input.ops[3u64] = |scalar|::ScalarOperation {
             id: 4u64,
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
             callee: 2u64,
             argument_start: 0u64,
@@ -737,7 +740,7 @@ public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
         test_bufs.input.ops[5u64] = |scalar|::ScalarOperation {
             id: 2u64,
             kind: |scalar|::INTEGER_EQUAL,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_storage_type(8) },
             left: 1u64,
             right: 3u64,
             ..
@@ -745,7 +748,8 @@ public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
         test_bufs.input.ops[6u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty }, 5u64, 0u64);
         test_bufs.input.ops[7u64] = |scalar|::ScalarOperation {
             id: 4u64,
-            kind: |scalar|::SCALAR_CALL,
+            kind: |scalar|::DIRECT_CALL,
+            call_kind: |scalar|::CALL_SCALAR,
             result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
             callee: 1u64,
             argument_start: 1u64,

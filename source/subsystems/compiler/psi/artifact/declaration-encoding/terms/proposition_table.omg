@@ -62,15 +62,16 @@ public machine read_boolean_test(
     let left: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let read_u8_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let scalar_type_result: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
     let right: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     let constant: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let literal: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let boolean_bits: u16 = |places|::boolean_width(scalar_type_result.value);
     transition {
-        left.status != |codec|::CODEC_OK || tag.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || read_u8_result.status != |codec|::CODEC_OK ->
+        left.status != |codec|::CODEC_OK || tag.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || scalar_type_result.status != |codec|::CODEC_OK ->
             BooleanTest { .. },
         right.status != |codec|::CODEC_OK || constant.status != |codec|::CODEC_OK -> BooleanTest { .. },
-        left.value != 1 || tag.value != 1 || id.value == 0 || read_u8_result.value != |places|::SCALAR_BOOLEAN -> BooleanTest { .. },
+        left.value != 1 || tag.value != 1 || id.value == 0 || boolean_bits != |places|::BOOLEAN_STORAGE_BITS -> BooleanTest { .. },
         right.value != 1 || constant.value != 2 || literal.status != |codec|::CODEC_OK || literal.value > 1 -> BooleanTest { .. },
         _ -> BooleanTest { value: id.value, expected: literal.value == 1 }
     }
@@ -193,6 +194,18 @@ machine record_integer(
     scalar.status
 }
 
+machine decode_content_place_version(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU8Result {
+    let version_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        version_result.status != |codec|::CODEC_OK -> version_result,
+        version_result.value != 1u8 && version_result.value != 2u8 -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u8 },
+        _ -> version_result
+    }
+}
+
 machine decode_scalar_term_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -214,7 +227,9 @@ machine decode_scalar_term_row(
                     }
                 },
                 row_tag == 2u8 -> {
-                    result.tag = |places|::SCALAR_BOOLEAN;
+                    result.tag = |places|::SCALAR_BOOLEAN_BITS;
+                    result.sub_tag = 0;
+                    result.width_bits = |places|::BOOLEAN_STORAGE_BITS;
                     |wire|::read_bool(reader, bytes).status
                 },
                 row_tag == 3u8 -> {
@@ -280,11 +295,45 @@ machine decode_scalar_term_row(
                         }
                     }
                 },
-                row_tag == 34u8 || row_tag == 42u8 -> {
-                    result.tag = |places|::SCALAR_BOOLEAN;
-                    decode_canonical_structural_field_stream(reader, bytes, false)
+                row_tag == 34u8 -> {
+                    let version_result: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
+                    match version_result.status != |codec|::CODEC_OK {
+                        true -> version_result.status,
+                        false -> {
+                            let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
+                            match field_status != |codec|::CODEC_OK {
+                                true -> field_status,
+                                false -> {
+                                    let width_result: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
+                                    match {
+                                        width_result.status != |codec|::CODEC_OK -> width_result.status,
+                                        width_result.value == 0u16 || width_result.value > 4096u16 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        _ -> {
+                                            result.tag = |places|::SCALAR_BOOLEAN_BITS;
+                                            result.sub_tag = 0;
+                                            result.width_bits = width_result.value;
+                                            |codec|::CODEC_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 },
-                row_tag == 35u8 || row_tag == 36u8 || row_tag == 43u8 -> {
+                row_tag == 35u8 -> {
+                    let version_result: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
+                    match version_result.status != |codec|::CODEC_OK {
+                        true -> version_result.status,
+                        false -> {
+                            let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
+                            match field_status != |codec|::CODEC_OK {
+                                true -> field_status,
+                                false -> record_integer(result, |places|::decode_integer_type_wire(reader, bytes))
+                            }
+                        }
+                    }
+                },
+                row_tag == 36u8 -> {
                     let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
                     match field_status != |codec|::CODEC_OK {
                         true -> field_status,
@@ -300,11 +349,17 @@ machine decode_scalar_term_row(
                         _ -> |codec|::CODEC_ERR_INVALID_TAG
                     }
                 },
-                row_tag == 38u8 || row_tag == 44u8 -> {
-                    let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
-                    match field_status != |codec|::CODEC_OK {
-                        true -> field_status,
-                        false -> |canonical|::decode_ieee_float_format(reader, bytes).status
+                row_tag == 38u8 -> {
+                    let version_result: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
+                    match version_result.status != |codec|::CODEC_OK {
+                        true -> version_result.status,
+                        false -> {
+                            let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
+                            match field_status != |codec|::CODEC_OK {
+                                true -> field_status,
+                                false -> |canonical|::decode_ieee_float_format(reader, bytes).status
+                            }
+                        }
                     }
                 },
                 row_tag == 39u8 -> {
@@ -970,7 +1025,7 @@ public machine decode_proposition_row_with_scratch(
                         false -> {
                             operands.right = reader.offset;
                             let end_status: u8 = read_scalar_term_with_scratch(reader, bytes, @mutable right, scalar_stack);
-                            operands.boolean = left.tag == |places|::SCALAR_BOOLEAN && right.tag == left.tag;
+                            operands.boolean = |places|::boolean_width(left) == |places|::BOOLEAN_STORAGE_BITS && |places|::boolean_width(right) == |places|::BOOLEAN_STORAGE_BITS;
                             match left.tag == |places|::SCALAR_INTEGER && right.tag == left.tag && right.sub_tag == left.sub_tag && right.width_bits == left.width_bits {
                                 true -> {
                                     operands.carrier = ((left.sub_tag as u32) << 16) | (left.width_bits as u32);

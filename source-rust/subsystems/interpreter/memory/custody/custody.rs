@@ -529,7 +529,6 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 | other @ TerminalInterpretError::StructuralIdentityExhausted
                 | other @ TerminalInterpretError::StructuralScalarFieldMissing { .. }
                 | other @ TerminalInterpretError::StructuralScalarFieldArgumentInvalid { .. }
-                | other @ TerminalInterpretError::StructuralBooleanFieldMissing { .. }
                 | other @ TerminalInterpretError::BoundaryQualificationMissing { .. }
                 | other @ TerminalInterpretError::ClaimTransferMismatch
                 | other @ TerminalInterpretError::OwnedValueCustodyMismatch { .. }

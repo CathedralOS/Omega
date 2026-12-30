@@ -148,7 +148,7 @@ pub use invocation::{
     machine_invocation_for_signature_indexed, public_invocation, public_invocation_indexed,
     writable_descriptor_slots, writable_descriptor_slots_indexed,
 };
-pub(crate) use invocation::{machine_invocation, public_result_slots, public_result_slots_indexed};
+pub(crate) use invocation::{machine_invocation, public_result_slots};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DescriptorCallOrigin {
@@ -2039,7 +2039,7 @@ pub enum ProviderWriteEffect {
     Opaque,
     /// Writes no caller storage (e.g. a read-only boundary without native
     /// write reach, or `CheckedBoundaryExecution::AccessView` borrowing only
-    /// `toolchain::Extent` descriptors).
+    /// `toolchain::BackedRange` descriptors).
     None,
     /// Generated `AccessView` field write accessor on structural argument `0`.
     /// Writes external/resident storage (no Omega descriptor storage) when

@@ -14,7 +14,7 @@ use {compiler_foundation}/native_bindings.omg as native;
 //     and structural byte-sequence field ops tags 58/59/60/86)
 //   - `interpreter_atomics_and_call_args` (atomic Load/Store/RMW/Swap/CompareExchange tag 93
 //     plus ordering legality refusals)
-//   - `interpreter_element_views` (ElementViewRead tag 81, ElementViewWrite tag 97,
+//   - `interpreter_element_views` (ElementViewRead tag 160, ElementViewWrite tag 97,
 //     ElementViewSubslice tag 114, ElementViewFixedArray tag 144, FixedArrayLength tag 147)
 //   - `interpreter_scalar_array_init_loans` (PackedFloatUnary tag 153 F16<->F32 & Hmin/Hmax)
 
@@ -440,9 +440,9 @@ machine scalar_float_type(
 machine scalar_bool_type(
 ) -> |places|::ScalarTypeWire {
     |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
+        tag: |places|::SCALAR_BOOLEAN_BITS,
         sub_tag: 0u8,
-        width_bits: 0u16,
+        width_bits: |places|::BOOLEAN_STORAGE_BITS,
         contract_id: 0u64
     }
 }
@@ -1650,6 +1650,28 @@ machine write_byte_seq_read_op(
     write_ids_trailer(writer, buffer, ids);
 }
 
+machine write_element_view_read_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    value_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    place_id: u64,
+    index_id: u64,
+    length_id: u64,
+    obligation_id: u64,
+    segments: @[|places|::StructuralPathSeg]
+)
+    requires segments.length <= 4294967295u64
+{
+    write_op_scalar_tag(writer, buffer, op_id, value_id, result_type, 160u8);
+    write_whole_struct_arg(writer, buffer, place_id, |tags|::ACCESS_SHARED_BORROW);
+    let read_ids: [u64; 3] = [index_id, length_id, obligation_id];
+    write_ids_loop(writer, buffer, @read_ids[..], 0u64);
+    write_path_segs(writer, buffer, segments);
+    write_op_trailer(writer, buffer);
+}
+
 machine write_place_ids_unit_op(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
@@ -1720,7 +1742,14 @@ machine write_struct_place_op(
 ) {
     write_structural_result(writer, buffer, op_id, dest_place, type_id, multiplicity);
     _ = |wire|::write_u8(writer, buffer, op_tag);
-    write_whole_struct_arg_trailer(writer, buffer, source_place, access_tag);
+    write_whole_struct_arg(writer, buffer, source_place, access_tag);
+    match op_tag == 69u8 {
+        true -> {
+            _ = |wire|::write_bool(writer, buffer, false);
+        },
+        false -> {}
+    };
+    write_op_trailer(writer, buffer);
 }
 
 machine write_copy_place_op(
@@ -1753,7 +1782,7 @@ machine write_proj_scalar_read_op(
     requires segments.length <= 4294967295u64
 {
     write_scalar_result(writer, buffer, op_id, value_id, result_type, qualification);
-    write_u8_id(writer, buffer, 89u8, place_id);
+    write_u8_id(writer, buffer, 62u8, place_id);
     write_path_segs(writer, buffer, segments);
     write_op_trailer(writer, buffer);
 }
@@ -1866,13 +1895,10 @@ machine write_scalar_boundary_call_op(
 machine write_atomic_prefix(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_tag: u8,
-    contract_id: u64,
     place_id: u64,
     action_tag: u8
 ) {
-    _ = |wire|::write_u8(writer, buffer, op_tag);
-    write_opt_id(writer, buffer, op_tag == 131u8, contract_id);
+    _ = |wire|::write_u8(writer, buffer, 93u8);
     write_id_u32(writer, buffer, place_id, 0u32);
     _ = |wire|::write_u8(writer, buffer, action_tag);
 }
@@ -1894,12 +1920,13 @@ machine write_atomic_op(
     order_b: u8
 ) {
     write_op_header_scalar(writer, buffer, op_id, value_id, scalar_type);
-    write_atomic_prefix(writer, buffer, op_tag, contract_id, place_id, action_tag);
+    write_atomic_prefix(writer, buffer, place_id, action_tag);
     write_opt_u8(writer, buffer, action_tag == 3u8, sub_op);
     write_opt_id(writer, buffer, action_tag >= 3u8, first_id);
     write_opt_id(writer, buffer, action_tag == 5u8, second_id);
     _ = |wire|::write_u8(writer, buffer, order_a);
     write_opt_u8(writer, buffer, action_tag == 5u8, order_b);
+    _ = |wire|::write_optional_id(writer, buffer, op_tag == 131u8, contract_id);
     write_op_trailer(writer, buffer);
 }
 
@@ -2620,7 +2647,7 @@ public machine test_dispatch_rechecks_actual_site(
     require_refused(exec_term_once(bufs, length, @summary));
     require_ok(bufs.vm.work.usage.total_units == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == term_offset && bufs.vm.frame_depth == 1u64);
     require_ok(!|indexing|::local_operation(35u8) && |indexing|::local_operation(93u8) && |indexing|::local_operation(119u8));
-    require_ok(|indexing|::local_operation(131u8) && |indexing|::local_operation(132u8) && !|indexing|::local_operation(139u8) && !|indexing|::local_operation(255u8));
+    require_ok(!|indexing|::local_operation(131u8) && |indexing|::local_operation(132u8) && !|indexing|::local_operation(139u8) && !|indexing|::local_operation(255u8));
 }
 
 machine check_exhaustion(
@@ -3073,7 +3100,9 @@ machine run_byte_field_length(
     write_establish_structural_op(@mutable fixture.writer, @mutable bufs.semantic[..], 471u64, 2u64, home_type, 103u8);
     write_op_header_unit(@mutable fixture.writer, @mutable bufs.semantic[..], 472u64);
     write_byte_field_target(@mutable fixture.writer, @mutable bufs.semantic[..], 100u8, destination);
-    write_id_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
     match measured_field == 0 {
         true -> write_collection_length_op(@mutable fixture.writer, @mutable bufs.semantic[..], 473u64, 1u64, 115u8, 2u64, |tags|::ACCESS_SHARED_BORROW),
         false -> {
@@ -3106,14 +3135,17 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     write_establish_structural_op(@mutable fixture.writer, @mutable bufs.semantic[..], 471u64, 2u64, 21u64, 103u8);
     write_op_header_unit(@mutable fixture.writer, @mutable bufs.semantic[..], 472u64);
     write_byte_field_target(@mutable fixture.writer, @mutable bufs.semantic[..], 100u8, 77u64);
-    write_id_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
     let field_seg: [|places|::StructuralPathSeg; 1] = [|places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 7u32,.. }];
     write_copy_place_op(@mutable fixture.writer, @mutable bufs.semantic[..], 473u64, 3u64, 20u64, 2u64, @field_seg[..]);
     write_byte_literal_op(@mutable fixture.writer, @mutable bufs.semantic[..], 474u64, 4u64, "");
     write_op_header_unit(@mutable fixture.writer, @mutable bufs.semantic[..], 475u64);
-    write_byte_field_target(@mutable fixture.writer, @mutable bufs.semantic[..], 106u8, 77u64);
+    write_byte_field_target(@mutable fixture.writer, @mutable bufs.semantic[..], 100u8, 77u64);
     _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 4u64);
-    write_id_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 61u64);
+    _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable bufs.semantic[..], true, 61u64);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
     write_collection_length_op(@mutable fixture.writer, @mutable bufs.semantic[..], 476u64, 1u64, 115u8, 3u64, |tags|::ACCESS_SHARED_BORROW);
     write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 477u64, 2u64, scalar_u64_type());
     write_byte_field_target(@mutable fixture.writer, @mutable bufs.semantic[..], 59u8, 77u64);
@@ -3426,7 +3458,7 @@ public machine test_atomics_element_views_and_f16_simd(
     write_structural_result(@mutable fixture.writer, @mutable bufs.semantic[..], 516u64, 4u64, 33u64, |tags|::MULTIPLICITY_AFFINE);
     write_u8_id(@mutable fixture.writer, @mutable bufs.semantic[..], 98u8, 4u64);
     write_whole_struct_arg(@mutable fixture.writer, @mutable bufs.semantic[..], 3u64, 3u8);
-    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 34u64);
+    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 11u64);
     write_u8_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 0u8);
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 517u64, 15u64, scalar_u64_type(), 1u64);
     let end_operand_offset: u64 = fixture.writer.offset;
@@ -3436,9 +3468,19 @@ public machine test_atomics_element_views_and_f16_simd(
     let sub_ids: [u64; 4] = [15u64, 16u64, 14u64, 980u64];
     write_ids_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], @sub_ids[..]);
     write_collection_length_op(@mutable fixture.writer, @mutable bufs.semantic[..], 520u64, 17u64, 112u8, 5u64, |tags|::ACCESS_SHARED_BORROW);
-    write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 521u64, 18u64, scalar_f32_type());
-    let view_read_ids: [u64; 4] = [5u64, 15u64, 17u64, 981u64];
-    write_tag_ids_op(@mutable fixture.writer, @mutable bufs.semantic[..], 81u8, @view_read_ids[..]);
+    let empty_segs: [|places|::StructuralPathSeg; 0] = [];
+    write_element_view_read_op(
+        @mutable fixture.writer,
+        @mutable bufs.semantic[..],
+        521u64,
+        18u64,
+        scalar_f32_type(),
+        5u64,
+        15u64,
+        17u64,
+        981u64,
+        @empty_segs[..]
+    );
     write_f32_const_op(@mutable fixture.writer, @mutable bufs.semantic[..], 522u64, 19u64, 0x41200000u32);
     let view_write_ids: [u64; 4] = [15u64, 19u64, 17u64, 982u64];
     write_place_ids_unit_op(@mutable fixture.writer, @mutable bufs.semantic[..], 523u64, 97u8, 5u64, true, @view_write_ids[..]);
@@ -3447,6 +3489,9 @@ public machine test_atomics_element_views_and_f16_simd(
     require_ok(end_offset <= 4096u64);
     register_entry_machine(bufs, fixture.empty_params_offset, fixture.blocks_start, end_offset);
 
+    // Both array declarations must be present before the conversion can run.
+    require_ok(is_malformed(run_module(bufs, end_offset, 0u64, 0u64)));
+    require_ok(!|storage|::frame_get_place(@bufs.vm, 3u64).found);
     require_ok(is_complete_unit(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)));
     require_ok(vm_scalar(@bufs.vm, 4u64).lo == 10u64 && vm_scalar(@bufs.vm, 5u64).lo == 15u64 && vm_scalar(@bufs.vm, 6u64).lo == 20u64 && vm_scalar(
         @bufs.vm,
@@ -3933,7 +3978,7 @@ public machine test_scalar_stores_through_captured_reference(
         |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_REFERENT, value: 0 }
     ];
     mutable writer: |wire|::WireWriter = closed_writer();
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 8, @path[..], 82) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 8, @path[..], 82) == 0);
     // Dispatch has consumed the opcode before calling the field reader.
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
     let result: |callable|::ScalarDeclaration = |callable|::ScalarDeclaration { identity: 2, scalar_type: scalar_u64_type(), .. };
@@ -4095,14 +4140,17 @@ machine run_stored_reference(
     write_const_u64(@mutable writer, @mutable bufs.semantic[..], 2, 2, scalar_u64_type(), offset);
     write_establish_primitive_local_op(@mutable writer, @mutable bufs.semantic[..], 3, 1, 34, 1);
     write_structural_result(@mutable writer, @mutable bufs.semantic[..], 4, 2, 36, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 111);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 69);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], true);
     write_id_u8(@mutable writer, @mutable bufs.semantic[..], 2, 1);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], stored);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     let segs: [|places|::StructuralPathSeg; 1] = [|places|::StructuralPathSeg { tag: segment, field_index: 1,.. }];
     write_proj_scalar_read_op(@mutable writer, @mutable bufs.semantic[..], 5, 3, result, 0u64, 2, @segs[..]);
-    write_scalar_id_op(@mutable writer, @mutable bufs.semantic[..], 6, 4, scalar_i64_type(), 62, 1);
+    write_op_scalar_tag(@mutable writer, @mutable bufs.semantic[..], 6, 4, scalar_i64_type(), 62);
+    write_id_u32(@mutable writer, @mutable bufs.semantic[..], 1, 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     _ = finish_unit_entry_machine(bufs, @mutable writer, 0, blocks, 9);
     run_module_with_types(bufs, writer.offset, 0, 0, 3)
 }
@@ -4154,8 +4202,9 @@ machine run_byte_record_loan(
     write_const_u64(@mutable writer, @mutable bufs.semantic[..], 3, 3, scalar_u64_type(), offset);
     write_word_pair(@mutable writer, @mutable bufs.semantic[..], 4, 1, 1, 2, false);
     write_structural_result(@mutable writer, @mutable bufs.semantic[..], 5, 2, 38, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 111);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 69);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], true);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
     write_u8_trailer(@mutable writer, @mutable bufs.semantic[..], 0);
     let segs: [|places|::StructuralPathSeg; 2] = [
@@ -4487,17 +4536,38 @@ machine run_scalar_representation(
         },
         false -> {}
     };
-    write_op_scalar_tag(@mutable fixture.writer, @mutable bufs.semantic[..], 610u64, 7u64, result_type, pick_u8(projected, 92u8, 81u8));
-    let read_ids: [u64; 4] = [4u64, 5u64, 6u64, 983u64];
-    write_ids_loop(@mutable fixture.writer, @mutable bufs.semantic[..], @read_ids[..], 0u64);
     match source {
         WordSource::Projected { array, member,.. } -> {
             let member_seg: [|places|::StructuralPathSeg; 1] = [match array { true -> |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: member as u64,.. }, false -> |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: member,.. } }];
-            write_path_segs(@mutable fixture.writer, @mutable bufs.semantic[..], @member_seg[..]);
+            write_element_view_read_op(
+                @mutable fixture.writer,
+                @mutable bufs.semantic[..],
+                610u64,
+                7u64,
+                result_type,
+                4u64,
+                5u64,
+                6u64,
+                983u64,
+                @member_seg[..]
+            );
         },
-        _ -> {}
+        _ -> {
+            let empty_segs: [|places|::StructuralPathSeg; 0] = [];
+            write_element_view_read_op(
+                @mutable fixture.writer,
+                @mutable bufs.semantic[..],
+                610u64,
+                7u64,
+                result_type,
+                4u64,
+                5u64,
+                6u64,
+                983u64,
+                @empty_segs[..]
+            );
+        }
     };
-    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
     finish_and_run_entry(
         bufs,
         @mutable fixture,
@@ -4747,9 +4817,19 @@ machine run_element_access(
             write_place_ids_unit_op(@mutable fixture.writer, @mutable bufs.semantic[..], 564u64, 97u8, 2u64, true, @view_write_ids[..]);
         },
         false -> {
-            write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 564u64, 5u64, scalar_u64_type());
-            let view_read_ids: [u64; 4] = [2u64, 2u64, 3u64, 985u64];
-            write_tag_ids_op(@mutable fixture.writer, @mutable bufs.semantic[..], 81u8, @view_read_ids[..]);
+            let empty_segs: [|places|::StructuralPathSeg; 0] = [];
+            write_element_view_read_op(
+                @mutable fixture.writer,
+                @mutable bufs.semantic[..],
+                564u64,
+                5u64,
+                scalar_u64_type(),
+                2u64,
+                2u64,
+                3u64,
+                985u64,
+                @empty_segs[..]
+            );
         }
     };
     finish_and_run_entry(bufs, @mutable fixture, 932u64, 0u64)
@@ -4890,9 +4970,8 @@ machine run_unaligned_words(
     let range_ids: [u64; 3] = [3u64, 4u64, 981u64];
     write_ids_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], @range_ids[..]);
     write_collection_length_op(@mutable fixture.writer, @mutable bufs.semantic[..], 607u64, 5u64, 112u8, 2u64, 2u8);
-    write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 608u64, 6u64, scalar_u16_type());
-    let view_read_ids: [u64; 4] = [2u64, 3u64, 5u64, 982u64];
-    write_tag_ids_op(@mutable fixture.writer, @mutable bufs.semantic[..], 81u8, @view_read_ids[..]);
+    let empty_segs: [|places|::StructuralPathSeg; 0] = [];
+    write_element_view_read_op(@mutable fixture.writer, @mutable bufs.semantic[..], 608u64, 6u64, scalar_u16_type(), 2u64, 3u64, 5u64, 982u64, @empty_segs[..]);
     match writing {
         false -> {},
         true -> {
@@ -4943,6 +5022,7 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
     mutable fixture: EntryFixture = begin_entry_fixture(bufs, 1u32);
     let op_start: u64 = fixture.writer.offset;
     write_op_unit_tag(@mutable fixture.writer, @mutable bufs.semantic[..], 101u64, 33u8);
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 1u8);
     _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 2u64);
     write_zero_u32s(@mutable fixture.writer, @mutable bufs.semantic[..], 4u64);
     _ = |wire|::write_u32(@mutable fixture.writer, @mutable bufs.semantic[..], 0u32);
@@ -4978,7 +5058,8 @@ machine write_record_call(
     access: u8,
     segment: |places|::StructuralPathSeg
 ) {
-    write_op_unit_tag(writer, bytes, operation, 34);
+    write_op_unit_tag(writer, bytes, operation, 33);
+    _ = |wire|::write_u8(writer, bytes, 2u8);
     _ = |wire|::write_id(writer, bytes, callee);
     write_zero_u32s(writer, bytes, 3u64);
     _ = |wire|::write_u32(writer, bytes, 1);
@@ -5197,7 +5278,9 @@ machine check_record_call(
     write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 202, 46u8);
     write_id_u32(@mutable writer, @mutable bufs.semantic[..], 8, 0u32);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 77);
-    write_id_trailer(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     let length: u64 = writer.offset;
     register_callee_machine(bufs, 2, 3, callee, length, mutable_params, 1);
@@ -5484,23 +5567,23 @@ public machine test_canonical_nested_field_reads(
     mutable path: [|fields|::CanonicalStructuralSegment; 1] = [|fields|::CanonicalStructuralSegment { tag: |fields|::SEG_FIELD, value: 84 }];
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 105, 3, scalar_u32_type());
     let read_offset: u64 = writer.offset;
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 91) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 2, @path[..], 91) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 106, 4, scalar_bool_type());
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], true, 2, @path[..], 77) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 2, @path[..], 77) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     let end_offset: u64 = finish_unit_entry_machine(bufs, @mutable writer, 0, blocks, 901);
     require_ok(is_complete_unit(run_module_with_types(bufs, end_offset, 0, 0, 2)) && vm_scalar(@bufs.vm, 2).lo == 17 && vm_scalar(@bufs.vm, 3).lo == 1);
     writer.offset = read_offset;
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 77) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 2, @path[..], 77) == 0);
     require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0, 0, 2)));
     writer.offset = read_offset;
     path[0].value = 91;
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 91) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 2, @path[..], 91) == 0);
     require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0, 0, 2)));
     writer.offset = read_offset;
     path[0].value = 5;
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 91) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 2, @path[..], 91) == 0);
     require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0, 0, 2)));
 }
 
@@ -5786,7 +5869,9 @@ public machine test_record_entry_owns_the_returned_storage(
     write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 202, 46u8);
     write_id_u32(@mutable writer, @mutable bufs.semantic[..], 8, 0u32);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 77);
-    write_id_trailer(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     let length: u64 = finish_unit_entry_machine(bufs, @mutable writer, 0, blocks, 902);
     set_entry_single_struct_param(bufs, order_start, params_start);
     require_ok(length <= bufs.semantic.length);
@@ -6284,7 +6369,13 @@ machine product_assignment(
         result == |tags|::CALL_RESULT_STRUCTURAL -> write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 104, 5, 31),
         _ -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 104)
     };
-    write_u8_id(@mutable writer, @mutable bufs.semantic[..], tag, 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 78u8);
+    let store_mode: u8 = match tag {
+        78u8 -> 0u8,
+        157u8 -> 2u8,
+        _ -> 1u8
+    };
+    write_u8_id(@mutable writer, @mutable bufs.semantic[..], store_mode, 1);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
     match projected {
@@ -6350,10 +6441,12 @@ machine run_reference_store(
             write_structural_result(@mutable writer, @mutable bufs.semantic[..], 9, 7, 38, |tags|::MULTIPLICITY_AFFINE);
             write_u8_trailer(@mutable writer, @mutable bufs.semantic[..], 103);
             write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 10, 78);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
             write_id_u32(@mutable writer, @mutable bufs.semantic[..], 7, 0);
             _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0);
             write_whole_struct_arg_trailer(@mutable writer, @mutable bufs.semantic[..], 6, |tags|::ACCESS_OWNED);
-            write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 11, operation);
+            write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 11, 78);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], pick_u8(operation == 78, 0u8, 1u8));
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7);
             let deref_segs: [|places|::StructuralPathSeg; 2] = [
                 |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. },
@@ -6363,7 +6456,8 @@ machine run_reference_store(
             _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0);
         },
         false -> {
-            write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 8, operation);
+            write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 8, 78);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], pick_u8(operation == 78, 0u8, 1u8));
             write_id_u32(@mutable writer, @mutable bufs.semantic[..], 5, 0);
             _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
         }
@@ -7125,11 +7219,11 @@ public machine test_mixed_scalar_payload_preserves_common_word(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     mutable path: [|fields|::CanonicalStructuralSegment; 1] = [|fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 5017 }];
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 104, 3, scalar_u32_type());
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 7, @path[..0], 80) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 7, @path[..0], 80) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 105, 4, scalar_u32_type());
     let read_offset: u64 = writer.offset;
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 7, @path[..], 81) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 7, @path[..], 81) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_const_u64(@mutable writer, @mutable bufs.semantic[..], 106, 5, scalar_u32_type(), 41);
     write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 107, 46);
@@ -7137,7 +7231,9 @@ public machine test_mixed_scalar_payload_preserves_common_word(
     let store_case: u64 = writer.offset;
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 7, u64_a: 5017,.. });
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 81);
-    write_id_trailer(@mutable writer, @mutable bufs.semantic[..], 5);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_value_return(@mutable writer, @mutable bufs.semantic[..], true);
     let end_offset: u64 = writer.offset;
     register_entry_machine(bufs, 0, blocks, end_offset);
@@ -7156,7 +7252,7 @@ public machine test_mixed_scalar_payload_preserves_common_word(
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 7, u64_a: 5017,.. });
     writer.offset = read_offset;
     path[0].value = 5018;
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 7, @path[..], 81) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 7, @path[..], 81) == 0);
     require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0, 0, 1)));
 }
 
@@ -7183,7 +7279,7 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     let path: [|fields|::CanonicalStructuralSegment; 1] = [|fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 5017 }];
     write_scalar_result(@mutable writer, @mutable bufs.semantic[..], 103, 2, scalar_u32_type(), 1);
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 7, @path[..], 81) == 0);
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], 7, @path[..], 81) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     let proj_segs: [|places|::StructuralPathSeg; 2] = [
         |places|::StructuralPathSeg { tag: |places|::SEG_CASE, u64_a: 5017, .. },
@@ -7427,12 +7523,14 @@ machine run_atomic_once_case(
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 602u64, 3u64, scalar_u32_type(), 42u64);
     write_establish_primitive_local_op(@mutable fixture.writer, @mutable bufs.semantic[..], 603u64, 1u64, 30u64, 1u64);
     write_structural_result(@mutable fixture.writer, @mutable bufs.semantic[..], 604u64, 2u64, 88u64, spec.multiplicity);
-    write_atomic_prefix(@mutable fixture.writer, @mutable bufs.semantic[..], 93u8, 0u64, 1u64, 6u8);
+    write_atomic_prefix(@mutable fixture.writer, @mutable bufs.semantic[..], 1u64, 6u8);
     _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], spec.attempt_tag);
     _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], spec.observation_tag);
     write_u8_id(@mutable fixture.writer, @mutable bufs.semantic[..], spec.outcome_tag, 2u64);
     write_id_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 3u64, 5u8);
-    write_u8_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 2u8);
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 2u8);
+    _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
     mutable options: FixtureRunOptions = default_run_options(1u64);
     options.require_init_malformed = spec.require_init_malformed;
     finish_and_run_entry_opts(bufs, @mutable fixture, 910u64, options)
@@ -7527,6 +7625,7 @@ public machine test_atomic_access_direct_restricted_and_u128(
     write_id_u32(@mutable atomic_writer, @mutable bufs.semantic[..], 1u64, 0u32);
     _ = |wire|::write_u8(@mutable atomic_writer, @mutable bufs.semantic[..], 1u8);
     _ = |wire|::write_u8(@mutable atomic_writer, @mutable bufs.semantic[..], 2u8);
+    _ = |wire|::write_optional_id(@mutable atomic_writer, @mutable bufs.semantic[..], false, 0u64);
     require_ok(atomic_writer.offset <= 4096u64);
     mutable atomic_reader: |wire|::WireReader = |wire|::WireReader { offset: write_only_end };
     let write_only_outcome: |engine|::OpOutcome = |scalar_and_atomic_ops|::exec_atomic_access_op(
@@ -7534,7 +7633,6 @@ public machine test_atomic_access_direct_restricted_and_u128(
         @bufs.semantic[..atomic_writer.offset],
         |storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 0u64),
         @mutable bufs.vm,
-        false,
         true,
         2u64,
         scalar_u64_type(),
@@ -8110,14 +8208,16 @@ public machine test_compact_index_uses_the_value_after_the_obligation(
 {
     mutable writer: |wire|::WireWriter = closed_writer();
     let index_seg: |places|::StructuralPathSeg = |places|::StructuralPathSeg { tag: |places|::SEG_RUNTIME_INDEX, u64_a: 7, u64_b: 2, .. };
-    write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 71, 90);
+    write_op_unit_tag(@mutable writer, @mutable bufs.semantic[..], 71, 43);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
     let write_segs: [|places|::StructuralPathSeg; 2] = [
         |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. },
         index_seg
     ];
     write_path_segs(@mutable writer, @mutable bufs.semantic[..], @write_segs[..]);
-    write_id_trailer(@mutable writer, @mutable bufs.semantic[..], 20);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     let read_segs: [|places|::StructuralPathSeg; 1] = [index_seg];
     write_proj_scalar_read_op(@mutable writer, @mutable bufs.semantic[..], 72, 21, scalar_u8_type(), 0u64, 3, @read_segs[..]);
     require_ok(writer.offset <= 4096);
@@ -9244,24 +9344,33 @@ public machine test_packed_float_unary(
     crashes? Trap
 {
     let sq_in: [u32; 4] = [0x41100000u32, 0xbf800000u32, 0x7fc00000u32, 0x7f800000u32];
-    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 2u8, @sq_in[..], false, false)));
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 2u8, @sq_in[..], 4u64, false, false)));
     require_ok((read_simd_lane(@bufs.vm, 1u64, 0u64).lo & 0xffffffffu64) == 0x40400000u64 && (read_simd_lane(@bufs.vm, 1u64, 1u64).lo & 0xffffffffu64) == 0x7fc00000u64);
 
     let sat_in: [u32; 4] = [0x7fc00000u32, 0x7f800000u32, 0xff800000u32, 0x40400000u32];
-    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 5u8, @sat_in[..], true, false)));
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 5u8, @sat_in[..], 4u64, true, false)));
     assert_simd_lane_pair(@bufs.vm, 1u64, 0u64, 0u64, 1u64, 0x7fffffffu64);
     assert_simd_lane_pair(@bufs.vm, 1u64, 2u64, 0xffffffff80000000u64, 3u64, 3u64);
 
     let neg_in: [u32; 4] = [0x00000000u32, 0x7fc01234u32, 0x40000000u32, 0xc0000000u32];
-    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 6u8, @neg_in[..], false, false)));
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 6u8, @neg_in[..], 4u64, false, false)));
     require_ok((read_simd_lane(@bufs.vm, 1u64, 0u64).lo & 0xffffffffu64) == 0x80000000u64 && (read_simd_lane(@bufs.vm, 1u64, 1u64).lo & 0xffffffffu64) == 0xffc01234u64);
-    require_ok(is_malformed(run_f32x4_un_case(bufs, 30u8, @neg_in[..], false, true)));
+    require_ok(is_malformed(run_f32x4_un_case(bufs, 30u8, @neg_in[..], 4u64, false, true)));
 
-    require_ok(is_complete_unit(run_f32x4_reduce_case(bufs, 12u8)));
+    let zeros: [u32; 4] = [0x7fc00000u32, 0x80000000u32, 0u32, 0x7fc00000u32];
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 12u8, @zeros[..], 1u64, false, false)));
+    assert_simd_lane(@bufs.vm, 1u64, 0u64, 0x80000000u64);
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 13u8, @zeros[..], 1u64, false, false)));
+    assert_simd_lane(@bufs.vm, 1u64, 0u64, 0u64);
+    require_ok(is_malformed(run_f32x4_un_case(bufs, 12u8, @zeros[..], 1u64, true, false)));
+    require_ok(is_malformed(run_f32x4_un_case(bufs, 21u8, @zeros[..], 4u64, false, false)));
+
+    let extrema: [u32; 4] = [0x7fc00000u32, 0xc0000000u32, 0x40000000u32, 0x00000000u32];
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 12u8, @extrema[..], 1u64, false, false)));
     assert_simd_lane(@bufs.vm, 1u64, 0u64, 0xc0000000u64);
-    require_ok(is_complete_unit(run_f32x4_reduce_case(bufs, 13u8)));
+    require_ok(is_complete_unit(run_f32x4_un_case(bufs, 13u8, @extrema[..], 1u64, false, false)));
     assert_simd_lane(@bufs.vm, 1u64, 0u64, 0x40000000u64);
-    require_ok(is_malformed(run_f32x4_un_case(bufs, 12u8, @neg_in[..], false, false)));
+    require_ok(is_malformed(run_f32x4_un_case(bufs, 12u8, @neg_in[..], 4u64, false, false)));
 
     check_half_round_trip(bufs, 4u64, 21u8, 22u8);
     check_half_round_trip(bufs, 8u64, 23u8, 24u8);
@@ -9316,37 +9425,21 @@ machine run_f32x4_un_case(
     case_bufs: @mutable EngineTestBufs,
     selector: u8,
     in_bits: @[u32],
+    result_lanes: u64,
     out_i32: bool8,
     expect_init_malformed: bool8
 ) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable fixture: EntryFixture = begin_simd_pair_fixture(case_bufs, scalar_f32_type(), scalar_i32_type(), 4u64, 4u64, 6u32);
+    let result_type: |places|::ScalarTypeWire = pick::<|places|::ScalarTypeWire>(out_i32, scalar_i32_type(), scalar_f32_type());
+    mutable fixture: EntryFixture = begin_simd_pair_fixture(case_bufs, scalar_f32_type(), result_type, 4u64, result_lanes, 6u32);
     write_simd_f32_seq(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64, 1u64, in_bits);
     let in_ids: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let source_places: [u64; 1] = [1u64];
     write_fixed_array_init_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 120u64, 1u64, 20u64, @in_ids[..]);
-    let output_array_type: u64 = pick_u64(out_i32, 21u64, 20u64);
-    write_simd_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u64, 2u64, output_array_type, 153u8, selector, @source_places[..]);
+    write_simd_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u64, 2u64, 21u64, 153u8, selector, @source_places[..]);
     finish_simd_fixture(case_bufs, @mutable fixture, 4u64, expect_init_malformed)
-}
-
-machine run_f32x4_reduce_case(
-    bufs: @mutable EngineTestBufs,
-    selector: u8
-) -> |engine|::RunEvent
-    terminates?
-    crashes? Trap
-{
-    mutable fixture: EntryFixture = begin_simd_pair_fixture(bufs, scalar_f32_type(), scalar_f32_type(), 4u64, 1u64, 6u32);
-    let bits: [u32; 4] = [0x7fc00000u32, 0xc0000000u32, 0x40000000u32, 0x00000000u32];
-    write_simd_f32_seq(@mutable fixture.writer, @mutable bufs.semantic[..], 100u64, 1u64, @bits[..]);
-    let ids: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
-    write_fixed_array_init_op(@mutable fixture.writer, @mutable bufs.semantic[..], 120u64, 1u64, 20u64, @ids[..]);
-    let source: [u64; 1] = [1u64];
-    write_simd_op(@mutable fixture.writer, @mutable bufs.semantic[..], 121u64, 2u64, 21u64, 153u8, selector, @source[..]);
-    finish_simd_fixture(bufs, @mutable fixture, 4u64, false)
 }
 
 machine check_half_round_trip(
@@ -9515,7 +9608,10 @@ public machine test_linear_sum_inactive_payload_moves(
             1u8 -> {
                 write_establish_structural_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 30u64, 103u8);
                 write_op_header_unit(@mutable fixture.writer, @mutable case_bufs.semantic[..], 102u64);
-                write_byte_field_target(@mutable fixture.writer, @mutable case_bufs.semantic[..], 78u8, 10u64);
+                _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], 78u8);
+                write_u8_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], 0u8, 2u64);
+                _ = |wire|::write_u32(@mutable fixture.writer, @mutable case_bufs.semantic[..], 0u32);
+                _ = |wire|::write_u64(@mutable fixture.writer, @mutable case_bufs.semantic[..], 10u64);
                 write_whole_struct_arg_trailer(@mutable fixture.writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
                 write_structural_result(@mutable fixture.writer, @mutable case_bufs.semantic[..], 103u64, 3u64, 20u64, linear);
                 write_byte_field_target(@mutable fixture.writer, @mutable case_bufs.semantic[..], 77u8, 10u64);
@@ -9608,8 +9704,16 @@ public machine test_processor_state_and_register_ops(
             3u8 -> write_op_header_scalar(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type()),
             _ -> write_op_header_unit(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64)
         };
-        _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag);
-        write_opt_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag != 126u8, 1u64);
+        match op_tag == 121u8 || op_tag == 126u8 {
+            true -> {
+                _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u8);
+                _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag == 121u8, 1u64);
+            },
+            false -> {
+                _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], op_tag);
+                _ = |wire|::write_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], 1u64);
+            }
+        };
         match op_tag {
             135u8 -> {},
             137u8 -> {
@@ -9641,7 +9745,8 @@ public machine test_processor_state_and_register_ops(
             true -> write_establish_structural_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64, 103u8),
             false -> {}
         };
-        write_op_unit_tag(@mutable fixture.writer, @mutable case_bufs.semantic[..], 101u64, 126u8);
+        write_op_unit_tag(@mutable fixture.writer, @mutable case_bufs.semantic[..], 101u64, 121u8);
+        _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], false, 0u64);
         _ = |wire|::write_u16(@mutable fixture.writer, @mutable case_bufs.semantic[..], |call_wire|::TAG_PREFETCH_READ);
         write_id_trailer(@mutable fixture.writer, @mutable case_bufs.semantic[..], pick_u64(establish_place, 1u64, 9u64));
         finish_simd_fixture(case_bufs, @mutable fixture, 0u64, false)
@@ -9670,7 +9775,8 @@ public machine test_processor_state_and_register_ops(
                 write_op_header_scalar(@mutable fixture.writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u64_type());
             }
         };
-        write_u8_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u8, 1u64);
+        _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u8);
+        _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], true, 1u64);
         _ = |wire|::write_u16(
             @mutable fixture.writer,
             @mutable case_bufs.semantic[..],
@@ -11005,6 +11111,7 @@ machine run_borrow_at_case(
     };
     write_structural_result(@mutable fixture.writer, @mutable case_bufs.semantic[..], 101u64, 2u64, result_type, result_multiplicity);
     write_u8_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], 145u8, pick_u64(operand_kind == 2u8, 99u64, 1u64));
+    _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable case_bufs.semantic[..], false, 0u64);
     write_opt_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], trailing_byte, 171u8);
     write_op_trailer(@mutable fixture.writer, @mutable case_bufs.semantic[..]);
     assert_unavailable_or_malformed(finish_content_access_fixture(case_bufs, @mutable fixture, 2u64, 0u64, !expect_unavailable), expect_unavailable);

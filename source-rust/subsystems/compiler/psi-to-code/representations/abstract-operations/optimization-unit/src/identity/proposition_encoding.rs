@@ -449,6 +449,7 @@ pub(super) fn encode_scalar_term(bytes: &mut CanonicalBytes, term: &ScalarTerm) 
             version,
             root,
             path,
+            width,
         } => {
             bytes.u8(match version {
                 semantic_vocabulary::ContentPlaceVersion::Current => 4,
@@ -456,6 +457,7 @@ pub(super) fn encode_scalar_term(bytes: &mut CanonicalBytes, term: &ScalarTerm) 
             });
             bytes.id(*root);
             encode_canonical_path(bytes, path);
+            bytes.u16(width.bits());
         }
         S::IntegerField {
             version,

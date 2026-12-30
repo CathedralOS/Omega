@@ -274,7 +274,7 @@ machine resolve_sum_cases_loop(
 machine is_primitive(
     tag: u8
 ) -> bool8 {
-    tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED
+    tag == |stype|::TAG_PRIMITIVE_SCALAR
 }
 
 machine read_primitive(
@@ -434,7 +434,7 @@ machine compute_type_shape_tag(
                 _ -> |geometry|::Shape { .. }
             }
         },
-        tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> {
+        tag == |stype|::TAG_SUM -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
             let case_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
             match case_count.status == |codec|::CODEC_OK && case_count.value > 0u64 {

@@ -14,7 +14,6 @@ pub struct TerminalImportSignature {
     pub scalar_parameters: Vec<ScalarType>,
     pub structural_parameters: Vec<TerminalImportStructuralParameter>,
     pub result: BoundaryMachineResult,
-    pub result_reference_regions: Vec<terminal_psi::TerminalDynamicReferenceRegion>,
     pub result_lifetimes: Option<Vec<terminal_psi::DeclaredResultLifetime>>, // None when the declaration omits an explicit lifetime frontier.
     pub normal_qualifications: Vec<terminal_psi::StructuralDomainRequirement>,
 }
@@ -45,7 +44,6 @@ impl From<&BoundaryMachineDeclaration> for TerminalImportSignature {
                 })
                 .collect(),
             result: declaration.result.clone(),
-            result_reference_regions: declaration.result_reference_regions.clone(),
             result_lifetimes: declaration.result_lifetimes.clone(),
             normal_qualifications: declaration.normal_qualifications.clone(),
         }

@@ -1215,7 +1215,6 @@ impl<'a> Storage<'a> {
             | OperationKind::StructuralByteSequenceFieldLength { .. }
             | OperationKind::StructuralByteSequenceFieldRead { .. }
             | OperationKind::ScalarStructuralField { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::StructuralCaseMembership { .. }
             | OperationKind::SelectMachine { .. }
             | OperationKind::CpuSupports { .. }

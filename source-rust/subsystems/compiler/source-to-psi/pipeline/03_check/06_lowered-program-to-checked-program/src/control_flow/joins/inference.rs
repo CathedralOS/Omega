@@ -361,7 +361,6 @@ fn visit_scalar_uses(kind: &terminal_psi::OperationKind, visit: &mut impl FnMut(
         | Kind::EstablishStructuralArray { .. }
         | Kind::EstablishZeroedStructural { .. }
         | Kind::EstablishStructuralLocal { .. }
-        | Kind::BooleanStructuralField { .. }
         | Kind::ScalarStructuralField { .. } => {}
     }
 }
@@ -1859,7 +1858,7 @@ mod cascade_tests {
     fn trimmed_arms_keep_only_positional_hints() {
         let flag = ScalarTerm::value(
             ValueId::new(1).unwrap(),
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ScalarType::boolean_storage_type(13).unwrap(),
         );
         let arm = |truth| Proposition::Equal(flag.clone(), ScalarTerm::Boolean(truth));
         let nested = Proposition::Disjunction(vec![arm(true); 4096]);

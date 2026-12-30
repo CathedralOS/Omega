@@ -229,14 +229,12 @@ machine write_structural_types(
                             false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                         }
                 };
-                // A record wraps the storage tag. A sum replaces its tag.
-                // Both carry the ordered list after the entire shape.
+                // Ordinary records and sums carry their `requires` clause list
+                // unconditionally after the shape payload (`0u32` when empty).
+                let carries_requires: bool8 = |stype|::carries_requires_tail(spec.shape_tag);
                 let s1: u8 = match {
                     s0 != |decl_err|::CODEC_OK -> s0,
-                    gated && spec.shape_tag != |stype|::TAG_SUM && !|stype|::is_ordinary_record_storage_tag(spec.shape_tag) ->
-                        |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                    gated && spec.shape_tag != |stype|::TAG_SUM && |decl_wire|::write_u8(writer, @mutable scratch.encode_arena[..], |stype|::TAG_RECORD_WITH_REQUIRES) != |decl_err|::CODEC_OK ->
-                        |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                    gated && !carries_requires -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ ->
                         match spec.shape_tag {
                             |stype|::TAG_RECORD_PACKED -> write_record(input, scratch, writer, spec, 0),
@@ -246,11 +244,7 @@ machine write_structural_types(
                                 match spec.first_case <= input.structural_case_count && spec.case_count <= input.structural_case_count - spec.first_case {
                                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                     _ -> {
-                                        let tag: u8 = match gated {
-                                            true -> |stype|::TAG_SUM_WITH_REQUIRES,
-                                            false -> |stype|::TAG_SUM
-                                        };
-                                        let tag_write_status: u8 = |decl_wire|::write_u8(writer, @mutable scratch.encode_arena[..], tag);
+                                        let tag_write_status: u8 = |decl_wire|::write_u8(writer, @mutable scratch.encode_arena[..], |stype|::TAG_SUM);
                                         let case_count_write_status: u8 = match tag_write_status == |decl_err|::CODEC_OK {
                                             true -> |decl_wire|::write_len(writer, @mutable scratch.encode_arena[..], spec.case_count),
                                             false -> tag_write_status
@@ -290,14 +284,21 @@ machine write_structural_types(
                 };
                 match {
                     s1 != |decl_err|::CODEC_OK -> s1,
-                    !gated -> walk_types(input, scratch, writer, type_index + 1, list),
-                    _ -> {
+                    gated -> {
                         let tail: u8 = write_requirements(input, scratch, writer, list);
                         match tail == |decl_err|::CODEC_OK {
                             true -> walk_types(input, scratch, writer, type_index + 1, list + 1),
                             false -> tail
                         }
-                    }
+                    },
+                    carries_requires -> {
+                        let empty_tail: u8 = |decl_wire|::write_u32(writer, @mutable scratch.encode_arena[..], 0u32);
+                        match empty_tail == |decl_err|::CODEC_OK {
+                            true -> walk_types(input, scratch, writer, type_index + 1, list),
+                            false -> empty_tail
+                        }
+                    },
+                    _ -> walk_types(input, scratch, writer, type_index + 1, list)
                 }
             }
         };

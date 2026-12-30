@@ -139,7 +139,6 @@ impl TerminalExecution<'_> {
             | OperationKind::BoundaryCall { .. }
             | OperationKind::PortWrite { .. }
             | OperationKind::RegisterAccess { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::AtomicAccess { .. } => {}
         }

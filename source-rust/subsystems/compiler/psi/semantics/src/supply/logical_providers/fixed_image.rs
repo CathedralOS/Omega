@@ -272,7 +272,6 @@ fn no_additional_obligations(boundary: &terminal_psi::BoundaryMachineDeclaration
         && boundary.numeric_intrinsic.is_none()
         && boundary.attachment.is_none()
         && boundary.result_lifetimes.as_deref() == Some(&[])
-        && boundary.result_reference_regions.is_empty()
         && boundary.scalar_ensures.is_empty()
         && boundary.normal_qualifications.is_empty()
         && boundary.scalar_domain_requirements.is_empty()
@@ -488,7 +487,6 @@ mod tests {
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: Some(Vec::new()),
             requires: Vec::new(),
             normal_qualifications: Vec::new(),
