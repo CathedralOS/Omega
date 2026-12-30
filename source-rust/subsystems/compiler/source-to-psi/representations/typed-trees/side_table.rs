@@ -965,6 +965,56 @@ impl TypePool {
         }
     }
 
+    /// The owner and the complete ordered argument slice form the application key.
+    /// Return its existing ID or the vacant bucket and hash for insertion.
+    fn probe_application(
+        &self,
+        owner: u32,
+        args: &[u32],
+        count: u32,
+    ) -> Result<TypeId, (usize, u32)> {
+        let hash = hash_type_words_u32(
+            hash_row_header(TypeKind::GenericInstance, owner, count),
+            args,
+        );
+        let mask = self.intern_index.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
+            if entry_id == 0 {
+                return Err((bucket, hash));
+            }
+            if entry_hash == hash {
+                let slot = (entry_id - 1) as usize;
+                if self.matches_application(self.rows[slot], owner, args, count) {
+                    return Ok(TypeId::from_zero_based(slot));
+                }
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
+    fn matches_application(&self, row: TypeRow, owner: u32, args: &[u32], count: u32) -> bool {
+        row.kind == TypeKind::GenericInstance
+            && row.data_first == owner
+            && row.data_third == count
+            && self.arguments_slice(row.data_second, count) == args
+    }
+
+    /// Resolve a specialization against frozen, possibly deserialized type rows.
+    pub fn generic_instance(&self, owner: u32, args: &[u32]) -> Option<TypeId> {
+        let count = u32::try_from(args.len()).ok()?;
+        if self.intern_index.indexed_rows != self.rows.len() || self.intern_index.buckets.is_empty()
+        {
+            return self
+                .rows
+                .iter()
+                .position(|&row| self.matches_application(row, owner, args, count))
+                .map(TypeId::from_zero_based);
+        }
+        self.probe_application(owner, args, count).ok()
+    }
+
     /// Interns a generic type application (`Owner<Arg0, Arg1, ...>`).
     pub fn intern_generic_instance(
         &mut self,
@@ -974,42 +1024,24 @@ impl TypePool {
         let argument_count =
             u32::try_from(type_arguments.len()).expect("type argument count exceeds u32");
         self.ensure_intern_index_capacity();
-        let hash = hash_type_words_u32(
-            hash_row_header(TypeKind::GenericInstance, owner_symbol_id, argument_count),
-            type_arguments,
-        );
-        let mask = self.intern_index.buckets.len() - 1;
-        let mut bucket = (hash as usize) & mask;
-        loop {
-            let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
-            if entry_id == 0 {
-                let start_offset =
-                    u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
-                self.arguments.extend_from_slice(type_arguments);
-                let slot_index = self.rows.len();
-                self.rows.push(TypeRow {
-                    kind: TypeKind::GenericInstance,
-                    data_first: owner_symbol_id,
-                    data_second: start_offset,
-                    data_third: argument_count,
-                });
-                self.intern_index.indexed_rows = self.rows.len();
-                self.intern_index.buckets[bucket] = (hash, (slot_index as u32) + 1);
-                return TypeId::from_zero_based(slot_index);
-            }
-            if entry_hash == hash {
-                let slot_index = (entry_id - 1) as usize;
-                let existing = self.rows[slot_index];
-                if existing.kind == TypeKind::GenericInstance
-                    && existing.data_first == owner_symbol_id
-                    && existing.data_third == argument_count
-                    && self.arguments_slice(existing.data_second, argument_count) == type_arguments
-                {
-                    return TypeId::from_zero_based(slot_index);
-                }
-            }
-            bucket = (bucket + 1) & mask;
-        }
+        let (bucket, hash) =
+            match self.probe_application(owner_symbol_id, type_arguments, argument_count) {
+                Ok(id) => return id,
+                Err(vacancy) => vacancy,
+            };
+        let start_offset =
+            u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
+        self.arguments.extend_from_slice(type_arguments);
+        let id = TypeId::from_zero_based(self.rows.len());
+        self.rows.push(TypeRow {
+            kind: TypeKind::GenericInstance,
+            data_first: owner_symbol_id,
+            data_second: start_offset,
+            data_third: argument_count,
+        });
+        self.intern_index.indexed_rows = self.rows.len();
+        self.intern_index.buckets[bucket] = (hash, id.raw());
+        id
     }
 
     /// Interns a machine signature type `(Param0, Param1, ...) -> ReturnType`.
@@ -2423,6 +2455,19 @@ mod intern_index_tests {
             intern_index: TypeRowIndex::default(),
             extent_index: ArrayExtentIndex::default(),
         };
+        for types in [&pool, &decoded] {
+            let args = [TypeId::U64.raw(), tuple.raw()];
+            assert_eq!(
+                types.generic_instance(77, &args),
+                Some(generic_instance_type)
+            );
+            assert_eq!(types.generic_instance(78, &args), None);
+            assert_eq!(
+                types.generic_instance(77, &[tuple.raw(), TypeId::U64.raw()]),
+                None
+            );
+            assert_eq!(types.generic_instance(77, &args[..1]), None);
+        }
         assert_eq!(
             decoded.intern_tuple(&[TypeId::U32, TypeId::BOOL, TypeId::STR]),
             tuple
