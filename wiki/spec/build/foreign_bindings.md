@@ -187,10 +187,13 @@ names nor special lifecycle rules on operation names.
 An admitted physical entry, handoff, or foreign export contract may establish
 provenance for a borrowed table: the caller supplies a live table with the
 agreed layout and guarantees that the chosen field implements the named boundary
-requirement under its calling plan and contract. Likewise, a checked table
-view produced by `|access|::view_backing` over a `Backed` region whose
-issuing route is itself an admitted external, entry, or firmware table supplier
-establishes provenance for `FunctionFieldBinding` under
+requirement under its calling plan and contract. An admitted
+`FunctionFieldBinding` whose own table carries verified provenance likewise
+establishes provenance for any child table or `Backed` region it issues along an
+acyclic chain (such as COM interface queries or CLAP plugin factories).
+Likewise, a checked table view produced by `|access|::view_backing` over a
+`Backed` region whose issuing route is itself an admitted external, entry, or
+table supplier establishes provenance for `FunctionFieldBinding` under
 [freestanding table views](foreign_storage.md#freestanding-table-views). Omega
 may rely on that guarantee across the borrow's lifetime—including through
 helpers that forward it—while an independent table or unrelated backing with

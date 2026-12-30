@@ -529,6 +529,57 @@ fn project_root<Publisher>(
         });
         add_component_calling(program, profile, export.provider_boundary(), &mut calling)?;
     }
+    if matches!(
+        root,
+        target_bound_proposal::NativeRootNomination::SharedLibrary { .. }
+    ) && let Some(shared) = settings.application.foreign_shared_library.as_ref()
+    {
+        let module = artifact.semantic_module();
+        let mut exported_machines: Vec<semantic_vocabulary::MachineId> = Vec::new();
+        for export in &shared.exports {
+            match &export.target {
+                target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
+                    if let Some(machine) = semantic_vocabulary::MachineId::new(*machine_id) {
+                        exported_machines.push(machine);
+                    }
+                }
+                target::ForeignSharedLibraryExportTarget::Data { relocations, .. } => {
+                    for relocation in relocations {
+                        if let Some(machine) =
+                            semantic_vocabulary::MachineId::new(relocation.target_machine_id)
+                        {
+                            exported_machines.push(machine);
+                        }
+                    }
+                }
+                target::ForeignSharedLibraryExportTarget::Unresolved => {}
+            }
+        }
+        if exported_machines.len() > 1 {
+            exported_machines.sort_unstable();
+            exported_machines.dedup();
+        }
+        let mut export_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+        for candidate in &module.interfaces.provider_candidates {
+            if exported_machines
+                .binary_search(&candidate.candidate)
+                .is_ok()
+                && module.boundary_calling_abi(candidate.boundary).is_ok()
+            {
+                export_boundaries.push(candidate.boundary);
+            }
+        }
+        if export_boundaries.len() > 1 {
+            export_boundaries.sort_unstable();
+            export_boundaries.dedup();
+        }
+        for boundary in export_boundaries {
+            let program = calling_program.get_or_insert_with(|| {
+                crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact))
+            });
+            add_component_calling(program, profile, boundary, &mut calling)?;
+        }
+    }
     for import in &imports {
         for selected in import.calls() {
             let program = calling_program.get_or_insert_with(|| {

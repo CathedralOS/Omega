@@ -366,7 +366,7 @@ struct TableProvenanceIndex {
             semantic_vocabulary::MachineId,
         )>,
     >,
-    native_rows_by_identity: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
+    native_rows_by_decl_id: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
 }
 
 impl TableProvenanceIndex {
@@ -620,33 +620,42 @@ impl TableProvenanceIndex {
         pairs.binary_search(&(boundary, machine)).is_ok()
     }
 
-    fn native_row_indices_by_identity(
+    fn native_row_indices_by_decl_id(
         &mut self,
         module: &TerminalModule,
         retained: &super::RetainedNativeBindings,
-        requirement_identity: terminal_psi::TerminalIdentityIndex,
+        decl_id: terminal_psi::TerminalIdentityIndex,
     ) -> &[(terminal_psi::TerminalIdentityIndex, usize)] {
-        let entries = self.native_rows_by_identity.get_or_insert_with(|| {
-            let mut rows = Vec::new();
+        let entries = self.native_rows_by_decl_id.get_or_insert_with(|| {
+            let mut rows = Vec::with_capacity(retained.rows.len());
             for (index, row) in retained.rows.iter().enumerate() {
-                if !matches!(
-                    row.binding,
+                match &row.binding {
                     build_providers::plans::EvaluatedNativeBinding::Import(_)
-                        | build_providers::plans::EvaluatedNativeBinding::Syscall(_)
-                ) {
+                    | build_providers::plans::EvaluatedNativeBinding::Syscall(_)
+                    | build_providers::plans::EvaluatedNativeBinding::FunctionField(_) => {}
+                }
+                let Some(issuer) = module.boundary_machine(row.boundary) else {
                     continue;
-                }
-                if let Some(issuer) = module.boundary_machine(row.boundary) {
-                    rows.push((issuer.identity, index));
+                };
+                let Some(contract) = issuer.declaration.as_ref() else {
+                    continue;
+                };
+                let state_id = contract.source.state.identity();
+                rows.push((state_id, index));
+                if let Some(specialization) = contract.source.specialization.as_ref()
+                    && specialization.template_semantic_declaration != state_id
+                {
+                    rows.push((specialization.template_semantic_declaration, index));
                 }
             }
-            if !rows.is_sorted_by_key(|(key, _)| *key) {
-                rows.sort_unstable_by_key(|(key, _)| *key);
+            if !rows.is_sorted() {
+                rows.sort_unstable();
             }
+            rows.dedup();
             rows
         });
-        let start = entries.partition_point(|(key, _)| *key < requirement_identity);
-        let end = entries[start..].partition_point(|(key, _)| *key == requirement_identity) + start;
+        let start = entries.partition_point(|(key, _)| *key < decl_id);
+        let end = entries[start..].partition_point(|(key, _)| *key == decl_id) + start;
         &entries[start..end]
     }
 }
@@ -654,8 +663,10 @@ impl TableProvenanceIndex {
 /// Trace the table's protection to an external supplier in this Product. An
 /// arbitrary source record can contain exactly the same `address` bits.
 /// A checked helper may preserve an issued domain while forwarding its table,
-/// and `|access|::view_extent` may project a checked `@T` view from an
-/// `Extent in Granted` whose own provenance traces back to an admitted
+/// an admitted `FunctionFieldBinding` on a parent table may issue a child table
+/// (forming an acyclic foreign provenance chain such as COM or CLAP factories),
+/// and `|access|::view_backing` may project a checked `@T` view from a
+/// `BackedRange in Granted` whose own provenance traces back to an admitted
 /// external, entry, or firmware table supplier.
 pub(super) fn check_table_issuers(
     module: &TerminalModule,
@@ -665,31 +676,64 @@ pub(super) fn check_table_issuers(
     profile: target::TargetProfile,
 ) -> Result<(), String> {
     let (_, table) = selected_table(module, boundary, evaluated)?;
+    let mut visited = Vec::new();
+    let mut index = TableProvenanceIndex::default();
+    if admits_table_parameter_provenance(module, table, retained, profile, &mut visited, &mut index)
+    {
+        return Ok(());
+    }
+    Err(MISSING_TABLE_ISSUER.into())
+}
+
+fn admits_table_parameter_provenance(
+    module: &TerminalModule,
+    table: &terminal_psi::StructuralParameterDeclaration,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
+) -> bool {
     let required = table
         .additional_input_qualifications
         .iter()
         .filter(|qualification| qualification.path.is_empty())
         .map(|qualification| qualification.domain);
-    let mut visited = Vec::new();
-    let mut index = TableProvenanceIndex::default();
     for id in table.qualifications.iter().copied().chain(required) {
-        visited.clear();
         if admits_table_domain(
             module,
             retained,
             profile,
             table.structural_type,
             id,
-            &mut visited,
-            &mut index,
+            visited,
+            index,
         ) {
-            return Ok(());
+            return true;
         }
     }
-    if admits_access_view_table(module, retained, profile, table.structural_type, &mut index) {
-        return Ok(());
-    }
-    Err(MISSING_TABLE_ISSUER.into())
+    admits_access_view_table(
+        module,
+        retained,
+        profile,
+        table.structural_type,
+        visited,
+        index,
+    )
+}
+
+fn admits_selected_table_provenance(
+    module: &TerminalModule,
+    boundary: &BoundaryMachineDeclaration,
+    evaluated: &EvaluatedFunctionField,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
+) -> bool {
+    let Ok((_, table)) = selected_table(module, boundary, evaluated) else {
+        return false;
+    };
+    admits_table_parameter_provenance(module, table, retained, profile, visited, index)
 }
 
 /// Evaluate the exact sealed establishment routes governing `domain`, whether
@@ -777,6 +821,7 @@ fn admits_table_issuer(
                 domain,
                 declaration,
                 *requirement_identity,
+                visited,
                 index,
             ) {
                 return true;
@@ -1509,32 +1554,46 @@ fn admits_native_binding_route(
     domain: semantic_vocabulary::StructuralDomainId,
     declaration: &terminal_psi::NominalDeclarationIdentity,
     requirement_identity: terminal_psi::TerminalIdentityIndex,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
     index: &mut TableProvenanceIndex,
 ) -> bool {
-    index
-        .native_row_indices_by_identity(module, retained, requirement_identity)
+    let matching_rows: Vec<usize> = index
+        .native_row_indices_by_decl_id(module, retained, declaration.identity())
         .iter()
-        .any(|&(_, row_index)| {
+        .filter_map(|&(_, row_index)| {
             let row = &retained.rows[row_index];
-            let Some(issuer) = module.boundary_machine(row.boundary) else {
-                return false;
-            };
-            if issuer
-                .declaration
-                .as_ref()
-                .is_none_or(|contract| contract.source.state != *declaration)
-            {
-                return false;
-            }
-            boundary_returns_or_qualifies_domain(issuer, domain)
-                && super::CheckedNativeBinding::admit_requirement(
-                    row,
-                    &retained.identities,
-                    module,
-                    profile,
-                )
-                .is_ok()
+            let issuer = module.boundary_machine(row.boundary)?;
+            (boundary_matches_route(module, issuer, declaration, requirement_identity)
+                && boundary_returns_or_qualifies_domain(issuer, domain))
+            .then_some(row_index)
         })
+        .collect();
+    matching_rows.into_iter().any(|row_index| {
+        let row = &retained.rows[row_index];
+        let Some(issuer) = module.boundary_machine(row.boundary) else {
+            return false;
+        };
+        if super::CheckedNativeBinding::admit_requirement(
+            row,
+            &retained.identities,
+            module,
+            profile,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        match &row.binding {
+            build_providers::plans::EvaluatedNativeBinding::Import(_)
+            | build_providers::plans::EvaluatedNativeBinding::Syscall(_) => true,
+            build_providers::plans::EvaluatedNativeBinding::FunctionField(evaluated) => {
+                resolve_function_field(module, issuer, evaluated).is_ok()
+                    && admits_selected_table_provenance(
+                        module, issuer, evaluated, retained, profile, visited, index,
+                    )
+            }
+        }
+    })
 }
 
 fn boundary_returns_or_qualifies_domain(
@@ -1577,6 +1636,7 @@ fn admits_access_view_table(
     retained: &super::RetainedNativeBindings,
     profile: target::TargetProfile,
     carrier: semantic_vocabulary::StructuralTypeId,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
     index: &mut TableProvenanceIndex,
 ) -> bool {
     if !is_access_view_carrier(module, carrier)
@@ -1584,7 +1644,6 @@ fn admits_access_view_table(
     {
         return false;
     }
-    let mut visited = Vec::new();
     let mut saw_matching_plan = false;
     for plan in &module.access.access_lifecycle_plans {
         if !plan
@@ -1599,8 +1658,7 @@ fn admits_access_view_table(
         let Some(issuer) = module.boundary_machine(plan.boundary) else {
             return false;
         };
-        visited.clear();
-        if !admits_view_extent_plan(module, retained, profile, issuer, plan, &mut visited, index) {
+        if !admits_view_extent_plan(module, retained, profile, issuer, plan, visited, index) {
             return false;
         }
     }
@@ -1771,6 +1829,7 @@ fn admits_extent_issuer(
                 domain,
                 declaration,
                 *requirement_identity,
+                visited,
                 index,
             ) || admits_handoff_entry_route(
                 module,

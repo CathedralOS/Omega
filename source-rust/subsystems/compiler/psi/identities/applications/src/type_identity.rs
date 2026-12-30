@@ -122,9 +122,11 @@ mod framing;
 mod grammar;
 mod index;
 mod lifetime_partition;
+mod result_dispatch;
 pub mod vocabulary;
 pub use callable_display::{callable_display_path, callable_display_signature, display_type};
 pub use lifetime_partition::normalize_requirement_lifetime_partition;
+pub use result_dispatch::{normalized_result_dispatch, result_dispatch_matches_result_type};
 
 /// Formats a package declaration identity from its package digest and path.
 pub fn package_declaration_identity(

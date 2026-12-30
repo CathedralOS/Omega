@@ -172,3 +172,115 @@ pub(crate) fn validate_entry_transport(
         &private.entry_effects,
     )
 }
+
+/// Verify and attach inbound ABI transports for foreign shared-library exports
+/// (`Build::export_native` functions and exported data `PrivateCallbackSlot`
+/// callbacks). Each entry's target ABI, parameter permutation, bridge bytes,
+/// and machine-state effects are verified against the published `ObjectArtifact`.
+pub fn bind_foreign_export_entries(
+    body: &mut ObjectArtifact,
+    entries: &[published_object::CallableEntryTransport],
+) -> Result<(), Error> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if body.installed_entry_execution().is_some() {
+        return Err(Error::Mismatch(
+            "a privileged installed body cannot bind foreign shared-library exports",
+        ));
+    }
+    let mut validated: Vec<published_object::CallableEntryTransport> =
+        Vec::with_capacity(entries.len());
+    for transport in entries {
+        let context = transport.context();
+        if context.psi != body.psi() {
+            return Err(Error::Mismatch(
+                "foreign export entry transport belongs to another program",
+            ));
+        }
+        let machine = context.entry;
+        if !body
+            .functions
+            .iter()
+            .any(|function| function.machine == machine)
+        {
+            return Err(Error::Mismatch(
+                "foreign export entry transport names a machine absent from the object",
+            ));
+        }
+        let abi = body
+            .physical_facts()
+            .contracts
+            .function_abi(machine)
+            .ok_or(Error::Mismatch("foreign export entry ABI missing"))?;
+        let footprint = match transport.bridge() {
+            Some(bridge) => bridge
+                .request()
+                .body_footprint
+                .clone()
+                .ok_or(Error::Mismatch("foreign export bridge lost its footprint"))?,
+            None => context.effects.clone(),
+        };
+        let CallableEntryPlan {
+            request,
+            is_identity_transport,
+        } = plan_callable_entry(
+            body.target,
+            abi,
+            footprint,
+            &context.inbound,
+            context.ordinals.iter().copied(),
+        )
+        .map_err(|error| match error {
+            physical_recipes::callable_entry::EntryRequestError::Mismatch(reason) => {
+                Error::Mismatch(reason)
+            }
+            physical_recipes::callable_entry::EntryRequestError::Unsupported(reason) => {
+                Error::Unsupported(reason)
+            }
+            physical_recipes::callable_entry::EntryRequestError::Overflow => Error::Overflow,
+        })?;
+        match transport.bridge() {
+            Some(bridge) => {
+                if bridge.installed_interrupt().is_some()
+                    || bridge.complete_effects() != &context.effects
+                    || bridge.request() != &request
+                {
+                    return Err(Error::Mismatch(
+                        "foreign export entry bridge belongs to another body, ABI, or state promise",
+                    ));
+                }
+                crate::published_entry_bytes::verify_entry_bridge_bytes(bridge, bridge.bytes())
+                    .map_err(Error::NativeEntryBridge)?;
+            }
+            None => {
+                if !is_identity_transport
+                    || request
+                        .checked_complete_effects(
+                            &calling_conventions::StateEffectsEvidence::empty(),
+                        )
+                        .map_err(Error::NativeEntryBridge)?
+                        != context.effects
+                {
+                    return Err(Error::Mismatch(
+                        "foreign export entry transport requires an ABI adapter bridge",
+                    ));
+                }
+            }
+        }
+        validated.push(transport.clone());
+    }
+    if validated.len() > 1 {
+        validated.sort_by_key(|transport| transport.context().entry);
+        if validated
+            .windows(2)
+            .any(|pair| pair[0].context().entry == pair[1].context().entry)
+        {
+            return Err(Error::Mismatch(
+                "foreign export entry transports duplicate an exported machine",
+            ));
+        }
+    }
+    body.foreign_export_entries = validated.into();
+    Ok(())
+}

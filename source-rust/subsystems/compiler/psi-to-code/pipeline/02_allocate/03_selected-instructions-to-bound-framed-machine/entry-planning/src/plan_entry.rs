@@ -181,6 +181,29 @@ impl sealed::PlanningRequestSealed for CallableEntryTransportPlanning<'_> {
 
 impl PlanningRequest for CallableEntryTransportPlanning<'_> {}
 
+/// Plan inbound ABI transport for one foreign shared-library export inside a streamed body.
+pub struct ForeignExportEntryPlanning<'a> {
+    pub body: &'a crate::streaming::StreamedPreparedBody,
+    pub machine: semantic_vocabulary::MachineId,
+    pub inbound: &'a calling_conventions::BoundaryEntryPlan,
+    pub inbound_ordinals: &'a [u32],
+}
+
+impl sealed::PlanningRequestSealed for ForeignExportEntryPlanning<'_> {
+    type Output = Result<PlannedCallableEntryTransport, CallableEntryError>;
+
+    fn execute(self) -> Self::Output {
+        callable_entry::plan_streamed_foreign_export_entry(
+            self.body,
+            self.machine,
+            self.inbound,
+            self.inbound_ordinals,
+        )
+    }
+}
+
+impl PlanningRequest for ForeignExportEntryPlanning<'_> {}
+
 /// Plan inbound ABI transport for one compiler-private callback or handler entry.
 pub struct PrivateFunctionEntryPlanning<'a> {
     pub identity: function_identity::MachineFunctionIdentity,

@@ -43,6 +43,18 @@ use published_object_verification::RetainedStageInputs;
 
 use self::object_emission::emit_realization_object;
 
+pub(super) enum ForeignExportInboundSpec {
+    Boundary {
+        machine: semantic_vocabulary::MachineId,
+        inbound: calling_conventions::BoundaryEntryPlan,
+        inbound_ordinals: Box<[u32]>,
+    },
+    Plain {
+        machine: semantic_vocabulary::MachineId,
+        parameter_order: Box<[terminal_psi::BoundaryParameterKind]>,
+    },
+}
+
 pub(super) struct PlannedProgramImage<'proposal> {
     retain_object_readback: bool,
     pcc_psi_index: native_pcc_verifier::PsiVerificationIndex,
@@ -53,6 +65,198 @@ pub(super) struct PlannedProgramImage<'proposal> {
         >,
     >,
     image_request: target::ExecutableImageEmissionRequest,
+    foreign_export_specs: Box<[ForeignExportInboundSpec]>,
+}
+
+fn foreign_export_boundary_ordinals(
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    body: &terminal_psi::TerminalMachine,
+    application: &calling_conventions::BoundaryCallingApplication,
+) -> Result<Box<[u32]>, Vec<Diagnostic>> {
+    if !boundary.has_valid_parameter_order()
+        || boundary.scalar_parameters.len() != body.parameters.len()
+        || boundary.structural_parameters.len() != body.structural_parameters.len()
+    {
+        return Err(realization_error(
+            "foreign export entry ABI",
+            "export body and requirement formal lanes differ",
+        ));
+    }
+    let projection = application
+        .call_projection()
+        .map_err(|reason| realization_error("foreign export entry ABI", reason))?;
+    const UNASSIGNED_ORDINAL: u32 = u32::MAX;
+    let mut ordinals = vec![UNASSIGNED_ORDINAL; boundary.parameter_order.len()];
+    let mut populated = 0usize;
+    for parameter in projection.parameters() {
+        let calling_conventions::BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } =
+            parameter.origin
+        else {
+            return Err(realization_error(
+                "foreign export entry ABI",
+                "private callback formals cannot be materialized on a direct foreign export",
+            ));
+        };
+        if parameter.native_ordinal == UNASSIGNED_ORDINAL {
+            return Err(realization_error(
+                "foreign export entry ABI",
+                "native parameter ordinal exceeds compact u32 table capacity",
+            ));
+        }
+        let slot = ordinals.get_mut(formal_ordinal as usize).ok_or_else(|| {
+            realization_error(
+                "foreign export entry ABI",
+                "export formal roster differs from its calling application",
+            )
+        })?;
+        if *slot == UNASSIGNED_ORDINAL {
+            populated += 1;
+        }
+        *slot = parameter.native_ordinal;
+    }
+    if populated != boundary.parameter_order.len() {
+        return Err(realization_error(
+            "foreign export entry ABI",
+            "export formal roster differs from its calling application",
+        ));
+    }
+    let mapped = boundary
+        .parameter_positions(terminal_psi::BoundaryParameterKind::Scalar)
+        .chain(boundary.parameter_positions(terminal_psi::BoundaryParameterKind::Structural))
+        .map(|formal| {
+            ordinals
+                .get(formal)
+                .copied()
+                .filter(|&ordinal| ordinal != UNASSIGNED_ORDINAL)
+                .ok_or_else(|| {
+                    realization_error(
+                        "foreign export entry ABI",
+                        "export formal has no native parameter",
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(mapped.into_boxed_slice())
+}
+
+fn collect_foreign_export_specs(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_, '_>,
+    image_request: &target::ExecutableImageEmissionRequest,
+) -> Result<Box<[ForeignExportInboundSpec]>, Vec<Diagnostic>> {
+    let target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) = image_request else {
+        return Ok(Box::from([]));
+    };
+    let module = artifact.semantic_module();
+    let target = planning.admission.providers.target();
+    let settled_calling = &planning.proposal.boundary_applications().calling;
+    let mut exported_machines = Vec::new();
+    for export in &shared.exports {
+        match &export.target {
+            target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
+                let machine =
+                    semantic_vocabulary::MachineId::new(*machine_id).ok_or_else(|| {
+                        realization_error(
+                            "foreign export entry ABI",
+                            "exported function has invalid machine identifier",
+                        )
+                    })?;
+                exported_machines.push(machine);
+            }
+            target::ForeignSharedLibraryExportTarget::Data { relocations, .. } => {
+                for relocation in relocations {
+                    let machine = semantic_vocabulary::MachineId::new(relocation.target_machine_id)
+                        .ok_or_else(|| {
+                            realization_error(
+                                "foreign export entry ABI",
+                                "exported callback relocation has invalid machine identifier",
+                            )
+                        })?;
+                    exported_machines.push(machine);
+                }
+            }
+            target::ForeignSharedLibraryExportTarget::Unresolved => {
+                return Err(realization_error(
+                    "foreign export entry ABI",
+                    "foreign shared library export lost its resolved target",
+                ));
+            }
+        }
+    }
+    if exported_machines.len() > 1 {
+        exported_machines.sort_unstable();
+        exported_machines.dedup();
+    }
+    let mut specs = Vec::with_capacity(exported_machines.len());
+    for machine in exported_machines {
+        let body = module.machine(machine).ok_or_else(|| {
+            realization_error(
+                "foreign export entry ABI",
+                "exported machine is absent from the Terminal module",
+            )
+        })?;
+        let mut resolved_boundary: Option<(calling_conventions::BoundaryEntryPlan, Box<[u32]>)> =
+            None;
+        for candidate in &module.interfaces.provider_candidates {
+            if candidate.candidate != machine {
+                continue;
+            }
+            let Ok(declaration) = module.boundary_calling_abi(candidate.boundary) else {
+                continue;
+            };
+            let key = declaration
+                .identity(&module.identities)
+                .map_err(|reason| realization_error("foreign export entry ABI", reason))?;
+            let mut matching_apps = settled_calling
+                .iter()
+                .filter(|application| application.abi == key && application.target == target);
+            let application = matching_apps.next().ok_or_else(|| {
+                realization_error(
+                    "foreign export entry ABI",
+                    "exported boundary machine lost its settled calling application",
+                )
+            })?;
+            if matching_apps.next().is_some() {
+                return Err(realization_error(
+                    "foreign export entry ABI",
+                    "exported boundary machine has competing calling applications",
+                ));
+            }
+            let boundary = module.boundary_machine(candidate.boundary).ok_or_else(|| {
+                realization_error(
+                    "foreign export entry ABI",
+                    "exported boundary candidate lost its requirement declaration",
+                )
+            })?;
+            let ordinals = foreign_export_boundary_ordinals(boundary, body, application)?;
+            let inbound = application.plan.plan().clone();
+            if let Some((existing_inbound, existing_ordinals)) = &resolved_boundary {
+                if *existing_inbound != inbound || *existing_ordinals != ordinals {
+                    return Err(realization_error(
+                        "foreign export entry ABI",
+                        "exported machine satisfies boundaries with competing inbound calling plans",
+                    ));
+                }
+            } else {
+                resolved_boundary = Some((inbound, ordinals));
+            }
+        }
+        if let Some((inbound, inbound_ordinals)) = resolved_boundary {
+            specs.push(ForeignExportInboundSpec::Boundary {
+                machine,
+                inbound,
+                inbound_ordinals,
+            });
+        } else {
+            body.validate_parameter_order()
+                .map_err(|reason| realization_error("foreign export entry ABI", reason))?;
+            specs.push(ForeignExportInboundSpec::Plain {
+                machine,
+                parameter_order: body.parameter_order.clone().into_boxed_slice(),
+            });
+        }
+    }
+    Ok(specs.into_boxed_slice())
 }
 
 // Use the same admitted scope as lowering for both program and component bodies.
@@ -127,6 +331,7 @@ pub(super) fn plan_program_image<'proposal>(
             .retain_program_entry(&entry)
             .map_err(|reason| realization_error("ProgramEntry access-view custody", reason))?;
     }
+    let foreign_export_specs = collect_foreign_export_specs(artifact, planning, &image_request)?;
     let (bodies, pcc_psi_index) = plan_verified_bodies(artifact, admitted, planning, observation)?;
     Ok(PlannedProgramImage {
         retain_object_readback: planning.retain_object_readback,
@@ -134,6 +339,7 @@ pub(super) fn plan_program_image<'proposal>(
         bodies,
         runtime_provisions,
         image_request,
+        foreign_export_specs,
     })
 }
 
@@ -148,6 +354,7 @@ pub(super) fn emit_program_image(
         bodies,
         runtime_provisions,
         image_request,
+        foreign_export_specs,
     } = planned;
     let is_shared_library = matches!(
         image_request,
@@ -159,6 +366,7 @@ pub(super) fn emit_program_image(
         bodies,
         runtime_provisions,
         is_shared_library,
+        &foreign_export_specs,
         observation,
     )?;
     let stage_inputs = emitted.stage_inputs;
@@ -218,6 +426,7 @@ pub(super) fn plan_cohort_program_image<'proposal>(
         bodies,
         runtime_provisions,
         image_request,
+        foreign_export_specs: Box::from([]),
     })
 }
 
@@ -239,6 +448,7 @@ pub(super) fn emit_cohort_program_image(
         bodies,
         runtime_provisions,
         image_request,
+        foreign_export_specs: _,
     } = planned;
     let emitted = self::object_emission::emit_cohort_realization_object(
         &pcc_psi_index,

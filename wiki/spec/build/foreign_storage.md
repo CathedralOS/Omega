@@ -130,10 +130,12 @@ ledgers. See [component publication](component_publication.md).
 Freestanding programs such as `uefi_x86_64::PhysicalEntry` images arrive with
 borrowed firmware tables whose embedded pointer fields (`boot_services`,
 `console_out`, `runtime_services`, `configuration_table`, or ACPI and PCI table
-pointers) are inert `address` or `Ptr<Value>` values. Omega does not add a
-`PointerFieldBinding` native locator, target-specific compiler builtins for
-table pointer fields, or `Unsafe` in `system` to turn those fields into checked
-views (ratified 2026-12-03).
+pointers) are inert `address` or `Ptr<Value>` values. Hosted foreign boundaries
+(such as COM vtables or dynamically loaded plugin data tables) face the same
+projection from foreign pointer fields into checked `@Value` views. Omega does
+not add a `PointerFieldBinding` native locator, target-specific compiler
+builtins for table pointer fields, or `Unsafe` in `system` to turn those fields
+into checked views (ratified 2026-12-03).
 
 Instead, projecting an embedded foreign data-pointer field into a checked `@Value`
 view routes through Omega's existing storage-view path:

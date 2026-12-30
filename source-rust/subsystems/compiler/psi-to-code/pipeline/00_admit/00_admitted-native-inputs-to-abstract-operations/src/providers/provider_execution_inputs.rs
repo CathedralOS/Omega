@@ -230,12 +230,53 @@ pub(crate) fn plan_inputs_and_review(
         .filter(|choice| choice.target.as_ref() == profile.target_name())
         .map(|choice| (choice.schema_declaration, choice.schema_application))
         .collect::<Vec<_>>();
-    // Admitted inbound callbacks and reached installed interrupt handlers can
-    // carry custom `Calling` policies (such as `InterruptEntry`). Include their
-    // declaring schemas and requirements so `SelectedPolicies::plan` evaluates
-    // them alongside outbound provider and native-binding boundaries.
+    // Admitted inbound callbacks, reached installed interrupt handlers, and
+    // foreign shared-library exports (functions and `PrivateCallbackSlot`
+    // data-table callbacks) can carry custom `Calling` policies (such as
+    // `InterruptEntry` or `WindowsX86_64CCalling`). Include their declaring
+    // schemas and requirements so `SelectedPolicies::plan` evaluates them
+    // alongside outbound provider and native-binding boundaries.
+    let mut foreign_export_boundaries: Vec<BoundaryMachineId> = Vec::new();
+    if let Some(publication) = artifact.publication_metadata()
+        && !module.interfaces.provider_candidates.is_empty()
+    {
+        let target_name = profile.target_name();
+        let mut exported_machines: Vec<semantic_vocabulary::MachineId> = Vec::new();
+        for exported in publication.exported_machines() {
+            if exported.target.as_ref() == target_name {
+                exported_machines.push(exported.machine);
+            }
+        }
+        for exported in publication.exported_data() {
+            if exported.target.as_ref() == target_name {
+                for relocation in &exported.relocations {
+                    exported_machines.push(relocation.target_machine);
+                }
+            }
+        }
+        if !exported_machines.is_empty() {
+            if exported_machines.len() > 1 {
+                exported_machines.sort_unstable();
+                exported_machines.dedup();
+            }
+            for candidate in &module.interfaces.provider_candidates {
+                if exported_machines
+                    .binary_search(&candidate.candidate)
+                    .is_ok()
+                    && module.boundary_calling_abi(candidate.boundary).is_ok()
+                {
+                    foreign_export_boundaries.push(candidate.boundary);
+                }
+            }
+            if foreign_export_boundaries.len() > 1 {
+                foreign_export_boundaries.sort_unstable();
+                foreign_export_boundaries.dedup();
+            }
+        }
+    }
     let mut requirements_extended = false;
     if !module.interfaces.callback_applications.is_empty()
+        || !foreign_export_boundaries.is_empty()
         || module
             .interfaces
             .installed_interrupt_registrations
@@ -264,6 +305,26 @@ pub(crate) fn plan_inputs_and_review(
             .collect::<Vec<_>>();
         if !schemas_by_name.is_sorted() {
             schemas_by_name.sort_unstable();
+        }
+        for boundary in foreign_export_boundaries {
+            let abi = module.boundary_calling_abi(boundary).map_err(refuse)?;
+            let requirement = module
+                .identities
+                .text(abi.requirement_identity)
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| {
+                    refuse("foreign export boundary lost its requirement identity".into())
+                })?;
+            requirements.push(requirement);
+            requirements_extended = true;
+            let first = schemas_by_application
+                .partition_point(|(candidate, _)| *candidate < abi.declaring_application);
+            for (app, decl) in schemas_by_application[first..]
+                .iter()
+                .take_while(|(candidate, _)| *candidate == abi.declaring_application)
+            {
+                provider_schemas.push((*decl, *app));
+            }
         }
         for callback in module.interfaces.callback_applications.iter().chain(
             module

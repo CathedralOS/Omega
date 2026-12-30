@@ -344,10 +344,17 @@ fn emit_foreign_shared_library_image(
         text_bytes: artifact.text_bytes(),
         data_bytes: artifact.data_bytes(),
     });
-    let resolve_text_symbol = |image: &image::FinalImage,
-                               machine_id: u64,
-                               label: &str|
+    let mut emitted_bridges: Vec<(u64, image::FinalImageSymbolHandle)> = Vec::new();
+    let mut resolve_export_symbol = |image: &mut image::FinalImage,
+                                     machine_id: u64,
+                                     label: &str|
      -> Result<image::FinalImageSymbolHandle, Diagnostic> {
+        if let Some(&(_, handle)) = emitted_bridges
+            .iter()
+            .find(|&&(cached_machine, _)| cached_machine == machine_id)
+        {
+            return Ok(handle);
+        }
         let function = artifact
             .functions
             .iter()
@@ -359,7 +366,7 @@ fn emit_foreign_shared_library_image(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
             })?;
         let expected_name = native_object::object_symbol_name(artifact.object(), function.symbol);
-        image
+        let body_handle = image
             .symbol_table
             .symbols
             .iter()
@@ -375,7 +382,104 @@ fn emit_foreign_shared_library_image(
                     "foreign shared library export `{label}` has no final image symbol"
                 ))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
-            })
+            })?;
+        let export_handle = match artifact
+            .foreign_export_entries
+            .binary_search_by_key(&machine_id, |entry| entry.context().entry.get())
+            .ok()
+            .map(|index| &artifact.foreign_export_entries[index])
+        {
+            Some(transport) => match transport.bridge() {
+                Some(bridge) => {
+                    if bridge.request().target != artifact.target() {
+                        return Err(Diagnostic::error(format!(
+                            "foreign shared library export `{label}` entry bridge target differs from image target"
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+                    }
+                    crate::published_entry_bytes::verify_entry_bridge_bytes(bridge, bridge.bytes())
+                        .map_err(|error| {
+                            Diagnostic::error(format!(
+                                "foreign shared library export `{label}` entry bridge verification failed: {error}"
+                            ))
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+                        })?;
+                    let bridge_offset = image
+                        .memory
+                        .text
+                        .len()
+                        .checked_add(15)
+                        .ok_or_else(|| {
+                            Diagnostic::error(format!(
+                                "foreign shared library export `{label}` entry bridge offset overflows"
+                            ))
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+                        })?
+                        & !15;
+                    image.memory.text.resize(bridge_offset, 0);
+                    image.memory.text.extend_from_slice(bridge.bytes());
+                    let bridge_name: std::sync::Arc<str> =
+                        format!("omega_foreign_export_entry_{machine_id}").into();
+                    let bridge_handle =
+                        image.symbol_table.symbols.insert(image::FinalImageSymbol {
+                            name: std::sync::Arc::clone(&bridge_name),
+                            section: image::FinalImageSection::Text,
+                            offset: bridge_offset,
+                            size: bridge.bytes().len(),
+                            kind: native_object::SymbolKind::Function,
+                        });
+                    let relocation_offset = bridge_offset
+                        .checked_add(bridge.call_relocation().offset)
+                        .ok_or_else(|| {
+                            Diagnostic::error(format!(
+                                "foreign shared library export `{label}` entry bridge call offset overflows"
+                            ))
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+                        })?;
+                    image
+                        .relocation_table
+                        .relocations
+                        .insert(image::FinalImageRelocation {
+                            section: image::FinalImageSection::Text,
+                            offset: relocation_offset,
+                            byte_width: 4,
+                            symbol_handle: body_handle,
+                            addend: 0,
+                            kind: bridge.call_relocation().kind,
+                        });
+                    image.executable_regions.push(image::FinalExecutableRegion {
+                        origin: image::FinalExecutableRegionOrigin::CompilerFunction,
+                        section_offset: bridge_offset,
+                        byte_count: bridge.bytes().len(),
+                        symbol: bridge_name,
+                        footprint: Some(bridge.adapter_effects().footprint().clone()),
+                        entry_effects: Some(transport.context().effects.clone()),
+                    });
+                    bridge_handle
+                }
+                None => {
+                    if let Some(region_index) =
+                        crate::object::component_object::find_executable_region(
+                            &image.executable_regions,
+                            function.text_offset,
+                            function.byte_count,
+                        )
+                    {
+                        image.executable_regions[region_index].entry_effects =
+                            Some(transport.context().effects.clone());
+                    }
+                    body_handle
+                }
+            },
+            None => {
+                return Err(Diagnostic::error(format!(
+                    "foreign shared library export `{label}` (machine {machine_id}) has no planned inbound ABI transport"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+            }
+        };
+        emitted_bridges.push((machine_id, export_handle));
+        Ok(export_handle)
     };
     let mut exports = Vec::with_capacity(shared.exports.len());
     for (index, export) in shared.exports.iter().enumerate() {
@@ -395,7 +499,8 @@ fn emit_foreign_shared_library_image(
                     false,
                     &export.declaration_path,
                 )?;
-                let handle = resolve_text_symbol(&image, *machine_id, &export.declaration_path)?;
+                let handle =
+                    resolve_export_symbol(&mut image, *machine_id, &export.declaration_path)?;
                 exports.push(image::SharedLibraryExport {
                     symbol: handle,
                     name: export.export_name.clone(),
@@ -484,8 +589,8 @@ fn emit_foreign_shared_library_image(
                         ))
                         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
                     }
-                    let callback_handle = resolve_text_symbol(
-                        &image,
+                    let callback_handle = resolve_export_symbol(
+                        &mut image,
                         reloc.target_machine_id,
                         &export.declaration_path,
                     )?;

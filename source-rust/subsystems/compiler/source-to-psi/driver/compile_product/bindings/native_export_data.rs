@@ -614,7 +614,6 @@ fn validate_private_callback_implementation(
         .items
         .type_parameters(machine.type_parameters)
         .is_empty()
-        || !machine.lifetime_parameters.is_empty()
     {
         return Err(Diagnostic::error(format!(
             "private callback `{implementation_path}` bound to `{slot_path}` must be a closed non-generic machine"

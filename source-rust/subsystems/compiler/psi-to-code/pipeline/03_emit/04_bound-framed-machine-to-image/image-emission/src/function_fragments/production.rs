@@ -288,6 +288,7 @@ pub fn prepare_streamed_object_for_image(
         hosted_entry: None,
         cohort_dispatch: None,
         physical_entry: None,
+        foreign_export_entries: std::sync::Arc::from([]),
         retained_entry_storage,
         fragment_replay: None,
         composition_source: None,

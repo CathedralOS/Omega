@@ -295,6 +295,24 @@ fn interrupt_body_footprint(
     Ok(footprint)
 }
 
+fn result_value_transport(
+    source: &ValuePlacement,
+    destination: &ValuePlacement,
+) -> Result<ValueTransport, Error> {
+    if source.shape.class == ValueClass::BorrowedReference
+        && destination.shape == ValueShape::integer(8, 8)
+    {
+        return Ok(ValueTransport {
+            source: value_storage(source, 8)?,
+            destination: value_storage(destination, 8)?,
+            byte_size: 8,
+            alignment: 8,
+            scalar_codec: 0,
+        });
+    }
+    value_transport(source, destination, 0)
+}
+
 fn value_transport(
     source: &ValuePlacement,
     destination: &ValuePlacement,
@@ -435,7 +453,7 @@ pub fn plan_native_entry_bridge(
     let result = match (&internal.result, &inbound.result) {
         (None, None) => None,
         (Some(source), Some(destination)) => {
-            let transport = value_transport(source, destination, 0)?;
+            let transport = result_value_transport(source, destination)?;
             if transport
                 .source
                 .pieces()
