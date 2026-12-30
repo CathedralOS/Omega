@@ -198,7 +198,7 @@ public machine test_wired_all_foundation_entrypoints()
     require_true(|foundation|::fe_hash_span_key(@sample_bytes[..], 0u64, 4u64, 1u32) != 0u64);
 
     // 5. measurements/compile_timings.omg
-    mutable timings: |compile_timings|::CompileTimings = zero_value::<|compile_timings|::CompileTimings>();
+    mutable timings: |compile_timings|::CompileTimingsSliceState = zero_value::<|compile_timings|::CompileTimingsSliceState>();
     |foundation|::fe_timings_init_disabled(@mutable timings);
     require_true(!|foundation|::fe_timings_is_enabled(@timings));
 
@@ -329,9 +329,23 @@ public machine test_wired_remaining_foundation_entrypoints()
     let empty_steps: [|ibnd|::IntegerBoundStep; 0] = [];
     let empty_pres: [bool8; 0] = [];
     let empty_values: [i64; 0] = [];
-    let ib_ok: |ibnd|::BoundsEvalResult = |foundation|::fe_evaluate_integer_bounds(@ok_steps[..], @empty_pres[..], @empty_values[..]);
+    mutable low: [i64; 1];
+    mutable high: [i64; 1];
+    let ib_ok: |ibnd|::BoundsEvalResult = |foundation|::fe_evaluate_integer_bounds_with_scratch(
+        @ok_steps[..],
+        @empty_pres[..],
+        @empty_values[..],
+        @mutable low[..],
+        @mutable high[..]
+    );
     require_true(ib_ok.status == 0u8 && ib_ok.low == 1i64 && ib_ok.high == 5i64);
-    let ib_bad: |ibnd|::BoundsEvalResult = |foundation|::fe_evaluate_integer_bounds(@empty_steps[..], @empty_pres[..], @empty_values[..]);
+    let ib_bad: |ibnd|::BoundsEvalResult = |foundation|::fe_evaluate_integer_bounds_with_scratch(
+        @empty_steps[..],
+        @empty_pres[..],
+        @empty_values[..],
+        @mutable low[..],
+        @mutable high[..]
+    );
     require_true(ib_bad.status != 0u8);
 
     // 29. semantic-records/proofs/float_meaning_clauses.omg

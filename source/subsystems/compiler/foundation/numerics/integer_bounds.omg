@@ -24,11 +24,6 @@ public const BOUNDS_ERR_ARITY: u8 = 7u8;
 public const BOUNDS_ERR_OVERFLOW: u8 = 8u8;
 public const BOUNDS_ERR_MISSING_OBSERVATION: u8 = 9u8;
 
-// Single inline stack fast path (`256 * 8 * 2 = 4096` bytes) for
-// `evaluate_integer_bounds`. Callers evaluating deeper recipes pass unbounded
-// scratch slices to `evaluate_integer_bounds_with_scratch`.
-const INLINE_BOUNDS_STACK_SLOTS: u64 = 256u64;
-
 public data IntegerBoundStep [copy] {
     low: i64;
     high: i64;
@@ -314,64 +309,5 @@ public machine evaluate_integer_bounds_with_scratch(
                 }
         };
         selected_outcome
-    }
-}
-
-public machine evaluate_integer_bounds(
-    steps: @[IntegerBoundStep],
-    obs_present: @[bool8],
-    obs_values: @[i64]
-) -> BoundsEvalResult
-    requires obs_present.length == obs_values.length
-{
-    transition steps.length {
-        0u64 -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 },
-        1u64 -> eval_single_step(steps[0u64], obs_present, obs_values),
-        _ -> eval_multi_step(steps, obs_present, obs_values)
-    }
-
-    machine eval_single_step(
-        state: IntegerBoundStep,
-        obs_present: @[bool8],
-        obs_values: @[i64]
-    ) -> BoundsEvalResult
-        requires obs_present.length == obs_values.length
-    {
-        let outcome: BoundsEvalResult = match state.kind {
-            0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
-            1u8 ->
-                match state.low > state.high {
-                    true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CAPTURED, low: 0i64, high: 0i64 },
-                    false -> BoundsEvalResult { status: BOUNDS_OK, low: state.low, high: state.high }
-                },
-            2u8 -> {
-                let oi: u64 = state.obs_index as u64;
-                match oi < obs_present.length && obs_present[oi] {
-                    true -> {
-                        let value: i64 = obs_values[oi];
-                        BoundsEvalResult { status: BOUNDS_OK, low: value, high: value }
-                    },
-                    false -> BoundsEvalResult {
-                            status: BOUNDS_ERR_MISSING_OBSERVATION,
-                            low: 0i64,
-                            high: 0i64
-                        }
-                }
-            },
-            _ -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_OPERAND, low: 0i64, high: 0i64 }
-        };
-        outcome
-    }
-
-    machine eval_multi_step(
-        steps: @[IntegerBoundStep],
-        obs_present: @[bool8],
-        obs_values: @[i64]
-    ) -> BoundsEvalResult
-        requires obs_present.length == obs_values.length
-    {
-        mutable st_low: [i64; INLINE_BOUNDS_STACK_SLOTS];
-        mutable st_high: [i64; INLINE_BOUNDS_STACK_SLOTS];
-        evaluate_integer_bounds_with_scratch(steps, obs_present, obs_values, @mutable st_low[..], @mutable st_high[..])
     }
 }

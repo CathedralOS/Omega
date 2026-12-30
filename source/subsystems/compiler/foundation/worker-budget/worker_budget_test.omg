@@ -16,8 +16,10 @@ public data BudgetTestBufs {
     output_values: [u64; 8];
     keyed_items: [|parallel|::KeyedItemU64; 5];
     report_state: |worker_budget|::EventReportState;
-    captured_events: |worker_budget|::EventCountTable;
-    drained_events: |worker_budget|::EventCountTable;
+    tasks: [u64; 73];
+    events: [|worker_budget|::EventCountRow; 75];
+    trial: [|worker_budget|::EventCountRow; 75];
+    merged: [|worker_budget|::EventCountRow; 75];
     join_slot: |worker_budget|::JoinSlotState;
 }
 
@@ -79,20 +81,20 @@ public machine test_host_workers_and_pool_deque_order(
     require_ok(buffers.pool.active_workers == 2u64);
 
     // FIFO pop_front for idle workers vs LIFO pop_back for cooperative helping.
-    require_ok(|worker_budget|::deque_push_back(@mutable buffers.pool.deque, 10u64));
-    require_ok(|worker_budget|::deque_push_back(@mutable buffers.pool.deque, 20u64));
-    require_ok(|worker_budget|::deque_push_back(@mutable buffers.pool.deque, 30u64));
+    require_ok(|worker_budget|::deque_state_push_back(@mutable buffers.pool.deque, @mutable buffers.tasks[..], 10u64));
+    require_ok(|worker_budget|::deque_state_push_back(@mutable buffers.pool.deque, @mutable buffers.tasks[..], 20u64));
+    require_ok(|worker_budget|::deque_state_push_back(@mutable buffers.pool.deque, @mutable buffers.tasks[..], 30u64));
 
-    let help: |worker_budget|::PopTaskResult = |worker_budget|::pool_try_pop_help(@mutable buffers.pool);
+    let help: |worker_budget|::PopTaskResult = |worker_budget|::pool_try_pop_help(@mutable buffers.pool, @buffers.tasks[..]);
     require_ok(help.found && help.task_id == 30u64);
 
-    let idle1: |worker_budget|::PopTaskResult = |worker_budget|::pool_pop_or_stop(@mutable buffers.pool);
+    let idle1: |worker_budget|::PopTaskResult = |worker_budget|::pool_pop_or_stop(@mutable buffers.pool, @buffers.tasks[..]);
     require_ok(idle1.found && idle1.task_id == 10u64);
 
-    let idle2: |worker_budget|::PopTaskResult = |worker_budget|::pool_pop_or_stop(@mutable buffers.pool);
+    let idle2: |worker_budget|::PopTaskResult = |worker_budget|::pool_pop_or_stop(@mutable buffers.pool, @buffers.tasks[..]);
     require_ok(idle2.found && idle2.task_id == 20u64);
 
-    let empty: |worker_budget|::PopTaskResult = |worker_budget|::pool_try_pop_help(@mutable buffers.pool);
+    let empty: |worker_budget|::PopTaskResult = |worker_budget|::pool_try_pop_help(@mutable buffers.pool, @buffers.tasks[..]);
     require_ok(!empty.found);
     |worker_budget|::pool_shutdown(@mutable buffers.pool);
     require_ok(buffers.pool.shutdown);
@@ -348,8 +350,8 @@ public machine test_experiment_and_event_report_counts(
     |worker_budget|::event_report_init(@mutable buffers.report_state);
     require_ok(!|worker_budget|::event_report_enabled(@buffers.report_state));
     // Recording while reporting is disabled is a no-op.
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
-    require_ok(buffers.report_state.events.len == 0u64);
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 1u64, 10u64));
+    require_ok(buffers.report_state.event_count == 0u64);
 
     // Begin event report; double begin fails closed.
     require_ok(|worker_budget|::begin_event_report(@mutable buffers.report_state));
@@ -357,23 +359,37 @@ public machine test_experiment_and_event_report_counts(
     require_ok(|worker_budget|::event_report_enabled(@buffers.report_state));
 
     // Mirror `only_accepted_trial_events_join_existing_counts`.
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 1u64, 10u64));
     require_ok(|worker_budget|::begin_experiment(@mutable buffers.report_state, 1u32, 42u64));
     require_ok(|worker_budget|::capture_events_begin(@mutable buffers.report_state));
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
-    |worker_budget|::capture_events_finish(@mutable buffers.report_state, @mutable buffers.captured_events);
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 1u64, 10u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 1u64, 10u64));
+    let captured: u64 = |worker_budget|::capture_events_finish(@mutable buffers.report_state);
+    require_ok(captured == 1u64);
 
     // Uncaptured probe event while still probing is excluded.
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 20u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 2u64, 20u64));
     |worker_budget|::publish_experiment(@mutable buffers.report_state);
-    require_ok(|worker_budget|::publish_events(@mutable buffers.report_state, @buffers.captured_events));
+    require_ok(!|worker_budget|::publish_events(
+        @mutable buffers.report_state,
+        @mutable buffers.events[..],
+        @buffers.trial[..],
+        captured,
+        @mutable buffers.merged[0u64..0u64]
+    ));
+    require_ok(buffers.report_state.event_count == 1u64 && buffers.events[0].count == 1u64);
+    require_ok(|worker_budget|::publish_events(
+        @mutable buffers.report_state,
+        @mutable buffers.events[..],
+        @buffers.trial[..],
+        captured,
+        @mutable buffers.merged[..]
+    ));
     |worker_budget|::end_experiment(@mutable buffers.report_state);
 
-    |worker_budget|::take_event_counts(@mutable buffers.report_state, @mutable buffers.drained_events);
-    require_ok(buffers.drained_events.len == 1u64);
-    require_ok(|worker_budget|::event_table_get_count(@buffers.drained_events, 1u64, 10u64) == 3u64);
-    require_ok(|worker_budget|::event_table_get_count(@buffers.drained_events, 2u64, 20u64) == 0u64);
+    require_ok(|worker_budget|::take_event_counts(@mutable buffers.report_state) == 1u64);
+    require_ok(|worker_budget|::event_table_get_count_slice(@buffers.events[..], 1u64, 1u64, 10u64) == 3u64);
+    require_ok(|worker_budget|::event_table_get_count_slice(@buffers.events[..], 1u64, 2u64, 20u64) == 0u64);
     |worker_budget|::end_event_report(@mutable buffers.report_state);
     require_ok(!|worker_budget|::event_report_enabled(@buffers.report_state));
 
@@ -396,22 +412,21 @@ public machine test_experiment_and_event_report_counts(
     require_ok(!m_lookup.found);
 
     // Probe event dropped; published events inserted out-of-order remain strictly sorted.
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 99u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 1u64, 99u64));
     |worker_budget|::publish_experiment(@mutable buffers.report_state);
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 5u64, 20u64));
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 30u64));
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 10u64));
-    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 30u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 5u64, 20u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 2u64, 30u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 2u64, 10u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 2u64, 30u64));
     |worker_budget|::end_experiment(@mutable buffers.report_state);
 
     require_ok(!|worker_budget|::lookup_experiment_value(@buffers.report_state, 1u32).found);
     require_ok(!|worker_budget|::lookup_experiment_value(@buffers.report_state, 2u32).found);
 
-    |worker_budget|::take_event_counts(@mutable buffers.report_state, @mutable buffers.drained_events);
-    require_ok(buffers.drained_events.len == 3u64);
-    require_ok(buffers.drained_events.rows[0u64].machine_id == 2u64 && buffers.drained_events.rows[0u64].event_tag == 10u64 && buffers.drained_events.rows[0u64].count == 1u64);
-    require_ok(buffers.drained_events.rows[1u64].machine_id == 2u64 && buffers.drained_events.rows[1u64].event_tag == 30u64 && buffers.drained_events.rows[1u64].count == 2u64);
-    require_ok(buffers.drained_events.rows[2u64].machine_id == 5u64 && buffers.drained_events.rows[2u64].event_tag == 20u64 && buffers.drained_events.rows[2u64].count == 1u64);
+    require_ok(|worker_budget|::take_event_counts(@mutable buffers.report_state) == 3u64);
+    require_ok(buffers.events[0u64].machine_id == 2u64 && buffers.events[0u64].event_tag == 10u64 && buffers.events[0u64].count == 1u64);
+    require_ok(buffers.events[1u64].machine_id == 2u64 && buffers.events[1u64].event_tag == 30u64 && buffers.events[1u64].count == 2u64);
+    require_ok(buffers.events[2u64].machine_id == 5u64 && buffers.events[2u64].event_tag == 20u64 && buffers.events[2u64].count == 1u64);
     |worker_budget|::end_event_report(@mutable buffers.report_state);
 }
 
@@ -758,4 +773,40 @@ public machine test_worker_budget_unbounded_slices_over_64(
 
     let front: |worker_budget|::PopLineageTaskResult = |foundation|::fe_lineage_queue_pop_front_slice(@mutable q_state, @mutable q_entries[..]);
     require_ok(front.found && front.task_id == 1000u64 && q_state.len == 77u64);
+}
+
+public machine test_pool_and_report_cross_former_limit(
+    buffers: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+{
+    |worker_budget|::pool_init(@mutable buffers.pool, 1u64);
+    |worker_budget|::event_report_init(@mutable buffers.report_state);
+    require_ok(|worker_budget|::begin_event_report(@mutable buffers.report_state));
+    fill(buffers, 0u64);
+    require_ok(!|worker_budget|::deque_state_push_back(@mutable buffers.pool.deque, @mutable buffers.tasks[..], 73u64));
+    require_ok(|worker_budget|::pool_pop_or_stop(@mutable buffers.pool, @buffers.tasks[..]).task_id == 0u64);
+    require_ok(|worker_budget|::deque_state_push_back(@mutable buffers.pool.deque, @mutable buffers.tasks[..], 73u64));
+    require_ok(|worker_budget|::pool_try_pop_help(@mutable buffers.pool, @buffers.tasks[..]).task_id == 73u64);
+    require_ok(|worker_budget|::take_event_counts(@mutable buffers.report_state) == 73u64);
+    require_ok(buffers.events[72].event_tag == 72u64 && buffers.events[72].count == 1u64);
+
+    machine fill(
+        buffers: @mutable BudgetTestBufs,
+        index: u64
+    )
+        requires index <= 73u64
+        crashes? Trap
+        terminates by 73u64 - index
+    {
+        match index < 73u64 {
+            true -> {
+                require_ok(|worker_budget|::deque_state_push_back(@mutable buffers.pool.deque, @mutable buffers.tasks[..], index));
+                require_ok(|worker_budget|::record_event(@mutable buffers.events[..], @mutable buffers.trial[..], @mutable buffers.report_state, 1u64, index));
+                fill(buffers, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }

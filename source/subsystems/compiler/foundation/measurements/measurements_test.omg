@@ -16,10 +16,17 @@ const LABEL_CHECKED_TARGET: [u8; 61] = "native preparation: PublishedTargetProgr
 const LABEL_PUBLISH: [u8; 58] = "Psi 07: CheckedPublicationModule -> TerminalProgramProduct";
 const LABEL_EMIT_TARGET: [u8; 42] = "Native/emit: NativeProgram -> EmittedImage";
 
+public data TimingBuffers {
+    state: |compile_timings|::CompileTimingsSliceState;
+    phases: [|compile_timings|::PhaseTiming; 3];
+    labels: [u8; 128];
+    kinds: [u8; 32];
+}
+
 public data MeasurementsTestBufs {
-    a: |compile_timings|::CompileTimings;
-    b: |compile_timings|::CompileTimings;
-    c: |compile_timings|::CompileTimings;
+    a: TimingBuffers;
+    b: TimingBuffers;
+    c: TimingBuffers;
     scratch: [u8; 256];
 }
 
@@ -107,16 +114,37 @@ public machine test_repeated_phase_measurements_aggregate_without_reordering(
     satisfies MeasurementsTests::run
     crashes? Trap
 {
-    |compile_timings|::timings_init_enabled(@mutable buffers.a);
-    |compile_timings|::timings_add_completed(@mutable buffers.a, |ms|::STAGE_PARSE_FILES, 7u64);
-    |compile_timings|::timings_add_completed(@mutable buffers.a, |ms|::STAGE_LOAD_FILES, 13u64);
-    |compile_timings|::timings_add_completed(@mutable buffers.a, |ms|::STAGE_PARSE_FILES, 17u64);
+    |compile_timings|::timings_slice_init(@mutable buffers.a.state, true);
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_PARSE_FILES,
+        7u64
+    ));
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_LOAD_FILES,
+        13u64
+    ));
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_PARSE_FILES,
+        17u64
+    ));
 
-    require_true(|compile_timings|::timings_phase_count(@buffers.a) == 2u64);
-    require_true(|compile_timings|::timings_phase_label_eq(@buffers.a, 0u64, @LABEL_PARSE[..]));
+    require_true(|compile_timings|::timings_phase_count(@buffers.a.state) == 2u64);
+    require_true(|compile_timings|::timings_phase_label_eq(@buffers.a.state, @buffers.a.phases[..], @buffers.a.labels[..], 0u64, @LABEL_PARSE[..]));
     require_true(buffers.a.phases[0].microseconds == 24u64);
     require_true(buffers.a.phases[0].measurements == 2u64);
-    require_true(|compile_timings|::timings_phase_label_eq(@buffers.a, 1u64, @LABEL_LOAD[..]));
+    require_true(|compile_timings|::timings_phase_label_eq(@buffers.a.state, @buffers.a.phases[..], @buffers.a.labels[..], 1u64, @LABEL_LOAD[..]));
     require_true(buffers.a.phases[1].microseconds == 13u64);
     require_true(buffers.a.phases[1].measurements == 1u64);
 }
@@ -127,11 +155,21 @@ public machine test_disabled_collection_retains_nothing(
     satisfies MeasurementsTests::run
     crashes? Trap
 {
-    |compile_timings|::timings_init_disabled(@mutable buffers.a);
-    require_true(!|compile_timings|::timings_is_enabled(@buffers.a));
-    |compile_timings|::timings_add_completed(@mutable buffers.a, |ms|::STAGE_LOAD_FILES, 3u64);
-    |compile_timings|::timings_add_completed_with_counts(
-        @mutable buffers.a,
+    |compile_timings|::timings_slice_init(@mutable buffers.a.state, false);
+    require_true(!|compile_timings|::timings_is_enabled(@buffers.a.state));
+    require_true(!|compile_timings|::timings_add_completed(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_LOAD_FILES,
+        3u64
+    ));
+    require_true(!|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
         |ms|::STAGE_LEX_FILES,
         9u64,
         true,
@@ -140,8 +178,8 @@ public machine test_disabled_collection_retains_nothing(
         true,
         25u64,
         @KIND_TOKENS[..]
-    );
-    require_true(|compile_timings|::timings_phase_count(@buffers.a) == 0u64);
+    ));
+    require_true(|compile_timings|::timings_phase_count(@buffers.a.state) == 0u64);
 }
 
 public machine test_shared_work_extends_local_without_enabling_disabled(
@@ -150,9 +188,12 @@ public machine test_shared_work_extends_local_without_enabling_disabled(
     satisfies MeasurementsTests::run
     crashes? Trap
 {
-    |compile_timings|::timings_init_enabled(@mutable buffers.a);
-    |compile_timings|::timings_add_completed_with_counts(
-        @mutable buffers.a,
+    |compile_timings|::timings_slice_init(@mutable buffers.a.state, true);
+    require_true(|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
         |ms|::STAGE_LOAD_FILES,
         7u64,
         true,
@@ -161,9 +202,12 @@ public machine test_shared_work_extends_local_without_enabling_disabled(
         true,
         120u64,
         @KIND_BYTES[..]
-    );
-    |compile_timings|::timings_add_completed_with_counts(
-        @mutable buffers.a,
+    ));
+    require_true(|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
         |ms|::STAGE_LOAD_FILES,
         3u64,
         true,
@@ -172,11 +216,14 @@ public machine test_shared_work_extends_local_without_enabling_disabled(
         true,
         80u64,
         @KIND_BYTES[..]
-    );
+    ));
 
-    |compile_timings|::timings_init_enabled(@mutable buffers.b);
-    |compile_timings|::timings_add_completed_with_counts(
-        @mutable buffers.b,
+    |compile_timings|::timings_slice_init(@mutable buffers.b.state, true);
+    require_true(|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.b.state,
+        @mutable buffers.b.phases[..],
+        @mutable buffers.b.labels[..],
+        @mutable buffers.b.kinds[..],
         |ms|::STAGE_LOAD_FILES,
         3u64,
         true,
@@ -185,43 +232,97 @@ public machine test_shared_work_extends_local_without_enabling_disabled(
         true,
         300u64,
         @KIND_BYTES[..]
-    );
-    |compile_timings|::timings_extend(@mutable buffers.b, @buffers.a);
+    ));
+    require_true(|compile_timings|::timings_extend(
+        @mutable buffers.b.state,
+        @mutable buffers.b.phases[..],
+        @mutable buffers.b.labels[..],
+        @mutable buffers.b.kinds[..],
+        @buffers.a.state,
+        @buffers.a.phases[..],
+        @buffers.a.labels[..],
+        @buffers.a.kinds[..],
+        0u64
+    ) == buffers.a.state.phase_count);
 
     require_true(buffers.b.phases[0].microseconds == 13u64);
     require_true(buffers.b.phases[0].measurements == 3u64);
     require_true(buffers.b.phases[0].has_input);
     require_true(buffers.b.phases[0].input_units == 6u64);
-    require_true(|compile_timings|::timings_phase_input_kind_eq(@buffers.b, 0u64, @KIND_FILES[..]));
+    require_true(|compile_timings|::timings_phase_input_kind_eq(@buffers.b.state, @buffers.b.phases[..], @buffers.b.kinds[..], 0u64, @KIND_FILES[..]));
     require_true(buffers.b.phases[0].has_output);
     require_true(buffers.b.phases[0].output_units == 500u64);
-    require_true(|compile_timings|::timings_phase_output_kind_eq(@buffers.b, 0u64, @KIND_BYTES[..]));
+    require_true(|compile_timings|::timings_phase_output_kind_eq(@buffers.b.state, @buffers.b.phases[..], @buffers.b.kinds[..], 0u64, @KIND_BYTES[..]));
 
     require_true(buffers.a.phases[0].microseconds == 10u64);
     require_true(buffers.a.phases[0].input_units == 3u64);
     require_true(buffers.a.phases[0].output_units == 200u64);
 
-    |compile_timings|::timings_init_disabled(@mutable buffers.c);
-    |compile_timings|::timings_extend(@mutable buffers.c, @buffers.a);
-    require_true(|compile_timings|::timings_phase_count(@buffers.c) == 0u64);
+    |compile_timings|::timings_slice_init(@mutable buffers.c.state, false);
+    require_true(|compile_timings|::timings_extend(
+        @mutable buffers.c.state,
+        @mutable buffers.c.phases[..],
+        @mutable buffers.c.labels[..],
+        @mutable buffers.c.kinds[..],
+        @buffers.a.state,
+        @buffers.a.phases[..],
+        @buffers.a.labels[..],
+        @buffers.a.kinds[..],
+        0u64
+    ) == 0u64);
+    require_true(|compile_timings|::timings_phase_count(@buffers.c.state) == 0u64);
 
     // Extending an empty enabled collector preserves stage_id and counts, and
     // subsequent stage updates merge in place without duplicating the phase.
-    |compile_timings|::timings_init_enabled(@mutable buffers.c);
-    |compile_timings|::timings_extend(@mutable buffers.c, @buffers.a);
-    require_true(|compile_timings|::timings_phase_count(@buffers.c) == 1u64);
+    |compile_timings|::timings_slice_init(@mutable buffers.c.state, true);
+    require_true(|compile_timings|::timings_extend(
+        @mutable buffers.c.state,
+        @mutable buffers.c.phases[..],
+        @mutable buffers.c.labels[..],
+        @mutable buffers.c.kinds[..],
+        @buffers.a.state,
+        @buffers.a.phases[..],
+        @buffers.a.labels[..],
+        @buffers.a.kinds[..],
+        0u64
+    ) == buffers.a.state.phase_count);
+    require_true(|compile_timings|::timings_phase_count(@buffers.c.state) == 1u64);
     require_true(buffers.c.phases[0].stage_id == |ms|::STAGE_LOAD_FILES);
     require_true(buffers.c.phases[0].microseconds == 10u64);
-    |compile_timings|::timings_add_completed(@mutable buffers.c, |ms|::STAGE_LOAD_FILES, 5u64);
-    require_true(|compile_timings|::timings_phase_count(@buffers.c) == 1u64);
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.c.state,
+        @mutable buffers.c.phases[..],
+        @mutable buffers.c.labels[..],
+        @mutable buffers.c.kinds[..],
+        |ms|::STAGE_LOAD_FILES,
+        5u64
+    ));
+    require_true(|compile_timings|::timings_phase_count(@buffers.c.state) == 1u64);
     require_true(buffers.c.phases[0].microseconds == 15u64);
     require_true(buffers.c.phases[0].measurements == 3u64);
 
     // Extending a non-empty collector with mixed overlapping and disjoint stages
     // preserves first-seen order and aggregates shared phases.
-    |compile_timings|::timings_add_completed(@mutable buffers.a, |ms|::STAGE_PARSE_FILES, 11u64);
-    |compile_timings|::timings_extend(@mutable buffers.c, @buffers.a);
-    require_true(|compile_timings|::timings_phase_count(@buffers.c) == 2u64);
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_PARSE_FILES,
+        11u64
+    ));
+    require_true(|compile_timings|::timings_extend(
+        @mutable buffers.c.state,
+        @mutable buffers.c.phases[..],
+        @mutable buffers.c.labels[..],
+        @mutable buffers.c.kinds[..],
+        @buffers.a.state,
+        @buffers.a.phases[..],
+        @buffers.a.labels[..],
+        @buffers.a.kinds[..],
+        0u64
+    ) == buffers.a.state.phase_count);
+    require_true(|compile_timings|::timings_phase_count(@buffers.c.state) == 2u64);
     require_true(buffers.c.phases[0].stage_id == |ms|::STAGE_LOAD_FILES);
     require_true(buffers.c.phases[0].microseconds == 25u64);
     require_true(buffers.c.phases[1].stage_id == |ms|::STAGE_PARSE_FILES);
@@ -229,27 +330,31 @@ public machine test_shared_work_extends_local_without_enabling_disabled(
 
     // A phase initially added via raw label slice still merges with stage_id updates.
     let empty: [u8; 1] = [0u8];
-    |compile_timings|::timings_init_enabled(@mutable buffers.c);
-    |foundation|::fe_timings_add_phase_slice(
-        @mutable buffers.c,
+    |compile_timings|::timings_slice_init(@mutable buffers.c.state, true);
+    require_true(|foundation|::fe_timings_add_phase_slice(
+        @mutable buffers.c.state,
+        @mutable buffers.c.phases[..],
+        @mutable buffers.c.labels[..],
+        @mutable buffers.c.kinds[..],
         @LABEL_PARSE[..],
-        0u64,
-        35u64,
         4u64,
         1u64,
         false,
         0u64,
         @empty[..],
-        0u64,
-        0u64,
         false,
         0u64,
-        @empty[..],
-        0u64,
-        0u64
-    );
-    |compile_timings|::timings_add_completed(@mutable buffers.c, |ms|::STAGE_PARSE_FILES, 6u64);
-    require_true(|compile_timings|::timings_phase_count(@buffers.c) == 1u64);
+        @empty[..]
+    ));
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.c.state,
+        @mutable buffers.c.phases[..],
+        @mutable buffers.c.labels[..],
+        @mutable buffers.c.kinds[..],
+        |ms|::STAGE_PARSE_FILES,
+        6u64
+    ));
+    require_true(|compile_timings|::timings_phase_count(@buffers.c.state) == 1u64);
     require_true(buffers.c.phases[0].microseconds == 10u64);
     require_true(buffers.c.phases[0].measurements == 2u64);
 }
@@ -261,9 +366,12 @@ public machine test_boundary_counts_preserve_partial_updates_and_drop_mismatched
     crashes? Trap
 {
     let empty: [u8; 1] = [0u8];
-    |compile_timings|::timings_init_enabled(@mutable buffers.a);
-    |compile_timings|::timings_add_completed_with_counts(
-        @mutable buffers.a,
+    |compile_timings|::timings_slice_init(@mutable buffers.a.state, true);
+    require_true(|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
         |ms|::STAGE_LEX_FILES,
         10u64,
         true,
@@ -272,17 +380,27 @@ public machine test_boundary_counts_preserve_partial_updates_and_drop_mismatched
         true,
         25u64,
         @KIND_TOKENS[..]
-    );
+    ));
     // Uncounted update preserves existing counts.
-    |compile_timings|::timings_add_completed(@mutable buffers.a, |ms|::STAGE_LEX_FILES, 5u64);
+    require_true(|compile_timings|::timings_add_completed(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_LEX_FILES,
+        5u64
+    ));
     require_true(buffers.a.phases[0].has_input);
     require_true(buffers.a.phases[0].input_units == 100u64);
     require_true(buffers.a.phases[0].has_output);
     require_true(buffers.a.phases[0].output_units == 25u64);
 
     // Partial output-only update sums output without disturbing input.
-    |compile_timings|::timings_add_completed_with_counts(
-        @mutable buffers.a,
+    require_true(|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
         |ms|::STAGE_LEX_FILES,
         4u64,
         false,
@@ -291,18 +409,31 @@ public machine test_boundary_counts_preserve_partial_updates_and_drop_mismatched
         true,
         15u64,
         @KIND_TOKENS[..]
-    );
+    ));
     require_true(buffers.a.phases[0].has_input);
     require_true(buffers.a.phases[0].input_units == 100u64);
     require_true(buffers.a.phases[0].has_output);
     require_true(buffers.a.phases[0].output_units == 40u64);
 
     // Mismatched kind clears only that side rather than adding incompatible units.
-    |compile_timings|::timings_add_completed_with_counts(@mutable buffers.a, |ms|::STAGE_LEX_FILES, 1u64, true, 2u64, @KIND_FILES[..], false, 0u64, @empty[..]);
+    require_true(|compile_timings|::timings_add_completed_with_counts(
+        @mutable buffers.a.state,
+        @mutable buffers.a.phases[..],
+        @mutable buffers.a.labels[..],
+        @mutable buffers.a.kinds[..],
+        |ms|::STAGE_LEX_FILES,
+        1u64,
+        true,
+        2u64,
+        @KIND_FILES[..],
+        false,
+        0u64,
+        @empty[..]
+    ));
     require_true(!buffers.a.phases[0].has_input);
     require_true(buffers.a.phases[0].has_output);
     require_true(buffers.a.phases[0].output_units == 40u64);
-    require_true(|compile_timings|::timings_phase_output_kind_eq(@buffers.a, 0u64, @KIND_TOKENS[..]));
+    require_true(|compile_timings|::timings_phase_output_kind_eq(@buffers.a.state, @buffers.a.phases[..], @buffers.a.kinds[..], 0u64, @KIND_TOKENS[..]));
 }
 
 public machine test_stage_labels_and_work_counters(
@@ -393,5 +524,94 @@ public machine test_product_stages_describe_the_live_judgments(
             true -> round_trip(scratch, id + 1u16),
             _ -> {}
         }
+    }
+}
+
+public machine test_grow_timing_slices_and_retry(
+    buffers: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap
+{
+    mutable phases: [|compile_timings|::PhaseTiming; 65];
+    mutable labels: [u8; 4225];
+    mutable kinds: [u8; 1040];
+    |compile_timings|::timings_slice_init(@mutable buffers.a.state, true);
+    fill(@mutable buffers.a.state, @mutable phases[..], @mutable labels[..], @mutable kinds[..], 0u64);
+    require_true(buffers.a.state.phase_count == 65u64 && buffers.a.state.label_len == 4225u64 && buffers.a.state.kind_len == 1040u64);
+    require_true(phases[64].input_units == 1u64 && phases[64].measurements == 1u64);
+    let first: [u8; 65] = zero_value::<[u8; 65]>();
+    require_true(|foundation|::fe_timings_add_phase_slice(
+        @mutable buffers.a.state,
+        @mutable phases[..],
+        @mutable labels[..],
+        @mutable kinds[..],
+        @first[..],
+        1u64,
+        1u64,
+        false,
+        0u64,
+        "",
+        false,
+        0u64,
+        ""
+    ));
+    require_true(phases[0].microseconds == 18446744073709551615u64 && phases[0].measurements == 2u64);
+
+    machine fill(
+        state: @mutable |compile_timings|::CompileTimingsSliceState,
+        phases: @mutable [|compile_timings|::PhaseTiming],
+        labels: @mutable [u8],
+        kinds: @mutable [u8],
+        index: u64
+    )
+        requires index <= 65u64
+        crashes? Trap
+        terminates by 65u64 - index
+    {
+        match index < 65u64 {
+            false -> {},
+            true -> {
+                mutable label: [u8; 65] = zero_value::<[u8; 65]>();
+                label[0] = index as u8;
+                match index == 64u64 && kinds.length >= 1024u64 {
+                    true -> {
+                        require_true(!|foundation|::fe_timings_add_phase_slice(
+                            state,
+                            phases,
+                            labels,
+                            @mutable kinds[0u64..1024u64],
+                            @label[..],
+                            1u64,
+                            1u64,
+                            true,
+                            1u64,
+                            "0123456789abcdef",
+                            false,
+                            0u64,
+                            ""
+                        ));
+                        require_true(state.phase_count == 64u64 && state.label_len == 4160u64);
+                    },
+                    false -> {}
+                };
+                require_true(|foundation|::fe_timings_add_phase_slice(
+                    state,
+                    phases,
+                    labels,
+                    kinds,
+                    @label[..],
+                    18446744073709551615u64,
+                    1u64,
+                    true,
+                    1u64,
+                    "0123456789abcdef",
+                    false,
+                    0u64,
+                    ""
+                ));
+                fill(state, phases, labels, kinds, index + 1u64)
+            }
+        };
     }
 }
