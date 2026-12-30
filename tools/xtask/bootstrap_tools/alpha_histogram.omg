@@ -209,6 +209,10 @@ public machine phase_name(
         6u32 -> "unit_bodies",
         7u32 -> "machine_bodies",
         8u32 -> "mono_machines",
+        9u32 -> "demand_discovery",
+        10u32 -> "type_aliases",
+        11u32 -> "generic_templates",
+        12u32 -> "consts",
         _ -> "unknown_phase"
     }
 }
@@ -1457,7 +1461,9 @@ machine write_summary_report(
     |stdout_console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@header));
     |byte_buffer|::buffer_release(move header);
 
-    mutable phase_counts: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable phase_counts: [u64; 13] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
     count_phases(@decoded.records, 0u64, @mutable phase_counts[..]);
     |stdout_console|::Console::write_line("\nBy phase:");
     print_phase_counts(@phase_counts[..], 0u64);

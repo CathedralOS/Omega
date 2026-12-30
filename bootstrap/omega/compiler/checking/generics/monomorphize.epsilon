@@ -486,14 +486,24 @@ machine OmegaScalarCompiler::capture_all_generic_data_templates(@mutable self, s
     machine load_unit(index: i32) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
             1 -> capture(index)
-            _ -> 0
+            _ -> capture_fail(index)
         }
     }
     machine capture(index: i32) {
         transition self.capture_generic_data_template(source, index) {
             1 -> scan(index + 1)
+            _ -> capture_fail(index)
+        }
+    }
+    machine capture_fail(index: i32) {
+        transition self.audit_mode {
+            1 -> capture_audit_continue(index)
             _ -> 0
         }
+    }
+    machine capture_audit_continue(index: i32) {
+        self.record_audit_current();
+        transition true { true -> scan(index + 1) }
     }
 }
 

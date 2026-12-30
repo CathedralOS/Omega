@@ -550,6 +550,7 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
         transition true { true -> reset(index + 1) }
     }
     machine names(index: i32) {
+        self.audit_cursor = index;
         transition index < self.parser.const_count {
             true -> name_demanded(index)
             _ -> evaluate(0, self.parser.unit_index)
@@ -584,7 +585,10 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
             _ -> unsupported_member(name.start)
         }
     }
-    machine unsupported_member(start: i32) { self.record_incomplete(4, start); return 0; }
+    machine unsupported_member(start: i32) {
+        self.record_incomplete(4, start);
+        transition true { true -> name_fail(self.audit_cursor) }
+    }
     machine check_name(index: i32, name: OmegaRelativeSpan) {
         transition self.parser.reserved_namespace(source, name.start, name.end) {
             1 -> rejected(-1, name.start)
@@ -618,8 +622,35 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
     machine eval_one(index: i32, resume_unit: i32) {
         transition self.eval_const_decl(source, index, -1) {
             1 -> evaluate(index + 1, resume_unit)
+            _ -> eval_fail(index, resume_unit)
+        }
+    }
+    machine eval_fail(index: i32, resume_unit: i32) {
+        transition self.audit_mode {
+            1 -> eval_audit_continue(index, resume_unit)
             _ -> 0
         }
+    }
+    machine eval_audit_continue(index: i32, resume_unit: i32) {
+        self.record_audit_current();
+        transition self.const_states[index] == 1 {
+            true -> eval_reset_state(index, resume_unit)
+            _ -> evaluate(index + 1, resume_unit)
+        }
+    }
+    machine eval_reset_state(index: i32, resume_unit: i32) {
+        self.const_states[index] = 0;
+        transition true { true -> evaluate(index + 1, resume_unit) }
+    }
+    machine name_fail(index: i32) {
+        transition self.audit_mode {
+            1 -> name_audit_continue(index)
+            _ -> 0
+        }
+    }
+    machine name_audit_continue(index: i32) {
+        self.record_audit_current();
+        transition true { true -> names(index + 1) }
     }
     machine finish(resume_unit: i32) {
         transition (self.construction.active == 1) && (resume_unit >= 0) {
@@ -627,7 +658,10 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
             _ -> 1
         }
     }
-    machine rejected(code: i32, offset: i32) { self.record_reject(code, 4, offset); return 0; }
+    machine rejected(code: i32, offset: i32) {
+        self.record_reject(code, 4, offset);
+        transition true { true -> name_fail(self.audit_cursor) }
+    }
 }
 
 machine OmegaScalarCompiler::eval_const_decl(

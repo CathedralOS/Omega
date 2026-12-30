@@ -628,6 +628,7 @@ data OmegaScalarCompiler {
     audit_phases: [i32; 1024];
     audit_codes: [i32; 1024];
     audit_coords: [i32; 1024];
+    audit_failed_units: [i32; 16384];
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -732,6 +733,24 @@ machine OmegaScalarCompiler::record_internal(@mutable self) {
     self.outcome_limit = 0;
     self.outcome_requested = 0;
     return;
+}
+
+// Clear per-unit full-parse failure cache at the start of a v3 audit run.
+machine OmegaScalarCompiler::clear_audit_failed_units(@mutable self) {
+    transition self.audit_mode {
+        1 -> clear(0)
+        _ -> {}
+    }
+    machine clear(unit: i32) {
+        transition (unit < self.parser.sources.unit_count) && (unit < 16384) {
+            true -> zero(unit)
+            _ -> {}
+        }
+    }
+    machine zero(unit: i32) {
+        self.audit_failed_units[unit] = 0;
+        transition true { true -> clear(unit + 1) }
+    }
 }
 
 // Record the current refusal into the v3 audit buffer and reset transient
