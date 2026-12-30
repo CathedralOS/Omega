@@ -266,8 +266,7 @@ pub(crate) struct MachineOrderPass<'a> {
 }
 
 /// Stream planning and application in bounded bottom-up call-graph waves so
-/// at most `crate::MACHINE_WAVE` `Plan`s, `ClaimsPlan`s, and adapted
-/// `DescriptorMachine` rows are resident at once while preserving exact
+/// each stale-tail scan covers at most `crate::PLAN_WAVE` plans while preserving
 /// callees-first ordering and stale-dependency re-planning.
 pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     pass: MachineOrderPass<'_>,
@@ -331,7 +330,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             std::collections::BinaryHeap::new();
         let mut emitted: Vec<bool> = Vec::new();
         while !pending.is_empty() {
-            let waves = if evict_between_waves {
+            let waves = if pending.len() > crate::PLAN_WAVE || (parallel && carried.is_some()) {
                 carried
                     .as_ref()
                     .map(|bundle| bundle.tiles())
@@ -523,7 +522,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     }
 
     let all_slots: Vec<usize> = (0..count).collect();
-    let waves = if evict_between_waves {
+    let waves = if count > crate::PLAN_WAVE || (parallel && carried.is_some()) {
         carried
             .as_ref()
             .map(|bundle| bundle.tiles())
@@ -532,11 +531,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     } else {
         vec![all_slots]
     };
-    let initial_wave_capacity = if evict_between_waves {
-        crate::PLAN_WAVE
-    } else {
-        count
-    };
+    let initial_wave_capacity = count.min(crate::PLAN_WAVE);
     let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_mutated = false;
     let mut local_dirty = local_only_dirty.to_vec();
