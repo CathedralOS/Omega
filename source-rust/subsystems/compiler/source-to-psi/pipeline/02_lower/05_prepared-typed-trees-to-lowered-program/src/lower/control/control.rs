@@ -1935,7 +1935,8 @@ impl Lowering<'_> {
                 // A scalar leaf carries no structural obligation.
                 continue;
             };
-            if self.record_type(record)?.multiplicity
+            // A borrowed scalar has a primitive home, not a record-table row.
+            if self.records.multiplicity(record, self.id)?
                 == terminal_psi::StructuralMultiplicity::Linear
             {
                 // An ancestor already transfers all its descendants. Keep

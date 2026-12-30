@@ -1,0 +1,21 @@
+use {system}/calling/calling.omg;
+use {system}/calling/platforms/linux/x86_64/calling.omg as abi;
+
+public boundary trait LocalState {}
+boundary trait Local: |calling|::Calling<|abi|::LinuxX86_64CCalling> {
+    machine step(
+        seed: @mutable u32
+    ) -> i32
+        reaches LocalState;
+}
+
+machine entry_start()
+    reaches LocalState
+{
+    mutable seed: u32 = 42;
+    let first: i32 = Local::step(@mutable seed);
+    let result: i32 = match {
+        first == 0 -> 0,
+        _ -> Local::step(@mutable seed)
+    };
+}

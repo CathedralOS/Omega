@@ -1342,6 +1342,24 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
 }
 
 #[test]
+fn a_conditional_native_call_can_reborrow_a_mutable_scalar() {
+    project::stage_and_assert_omega_succeeds(
+        "mutable-scalar-join",
+        &[
+            (
+                "main.omg",
+                include_str!("../../fixtures/foreign_calls/mutable_scalar_join/main.omg"),
+            ),
+            (
+                "build.omg",
+                include_str!("../../fixtures/foreign_calls/mutable_scalar_join/build.omg"),
+            ),
+        ],
+        &["build", "--target", "linux_x86_64", "build.omg"],
+    );
+}
+
+#[test]
 fn linux_syscalls_require_the_declared_target_supervisor_call() {
     let build = include_str!("../../fixtures/calling_policy/linux/syscall/build.omg");
     let source = include_str!("../../fixtures/calling_policy/linux/syscall/main.omg");
