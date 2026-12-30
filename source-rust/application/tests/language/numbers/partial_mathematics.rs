@@ -79,12 +79,14 @@ fn proof_definitions_check_unused_bodies_against_the_declared_result() {
         for (name, valid, invalid) in [
             ("retain", "): Premise = witness", "): Other = witness"),
             ("compose", "finish(step(initial))", "finish(initial)"),
+            ("via_helper", "retain(P, Q, p)", "retain(Q, P, p)"),
         ] {
             let (output, report) = invoke(&IMPLICATION.replace(valid, invalid), arguments);
             assert_eq!(output.status.code(), Some(1), "{report}");
             assert!(
-                report.contains(&format!("mathematical declaration `{name}` is not well formed"))
-                    && report.contains("TypeMismatch"),
+                report.contains(&format!(
+                    "mathematical declaration `{name}` is not well formed"
+                )) && report.contains("TypeMismatch"),
                 "{report}"
             );
         }

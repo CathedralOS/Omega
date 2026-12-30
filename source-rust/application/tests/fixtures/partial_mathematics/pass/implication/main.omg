@@ -9,3 +9,7 @@ public let compose(
     First: |proof|::Strict<0>, Middle: |proof|::Strict<0>, Last: |proof|::Strict<0>,
     step: First -> Middle, finish: Middle -> Last, initial: First
 ): Last = finish(step(initial));
+
+public let via_helper(
+    P: |proof|::Strict<0>, Q: |proof|::Strict<0>, p: P
+): P = retain(P, Q, p);

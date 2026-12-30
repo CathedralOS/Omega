@@ -1,6 +1,7 @@
 // Named implications are transparent definitions. Preserve the written result
 // separately from the body so Stage 06 must check the latter against the former.
 use super::*;
+use std::collections::BTreeMap;
 use symbol_resolved_trees::side_table::{IntrinsicDeclaration, SymbolId};
 use syntax_trees::item::{
     MathematicalDefinitionBody, MathematicalParameterHandle, MathematicalTypeHandle,
@@ -15,6 +16,7 @@ pub(in crate::side_table_lowering) fn append(
     collect_mathematics: bool,
 ) -> Checked<()> {
     let syntax = context.syntax;
+    let mut definitions = BTreeMap::new();
     for &(symbol, handle) in &context.resolved.mathematical_definitions {
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
@@ -47,6 +49,7 @@ pub(in crate::side_table_lowering) fn append(
         let mut binders = Vec::with_capacity(parameters.len() + inner.len());
         let mut reader = Reader {
             context,
+            definitions: &definitions,
             arena: &mut signature.arena,
         };
         let domains = reader.domains(&mut binders, parameters).ok_or_else(|| {
@@ -77,6 +80,9 @@ pub(in crate::side_table_lowering) fn append(
                 body: proof,
             });
         }
+        let index = u32::try_from(signature.declarations.len())
+            .map_err(|_| Unserved::Type("named implication declaration index").at_machine(entry))?;
+        definitions.insert(symbol, index);
         signature
             .declarations
             .push(Declaration::definition(0, result, proof));
@@ -92,6 +98,7 @@ pub(in crate::side_table_lowering) fn append(
 }
 
 struct Reader<'scope, 'syntax> {
+    definitions: &'scope BTreeMap<SymbolId, u32>,
     context: &'scope SideTableContext<'syntax>,
     arena: &'scope mut mathematical_kernel::TermArena,
 }
@@ -117,6 +124,14 @@ impl Reader<'_, '_> {
     }
 
     fn variable(&mut self, binders: &[Option<SymbolId>], symbol: SymbolId) -> Option<TermHandle> {
+        // A reference to an earlier definition is a kernel constant. Do not
+        // make recursive or forward references available before their proof.
+        if let Some(&declaration) = self.definitions.get(&symbol) {
+            return Some(self.arena.insert(Term::Constant {
+                declaration,
+                levels: Vec::new(),
+            }));
+        }
         let distance = binders
             .iter()
             .rev()
