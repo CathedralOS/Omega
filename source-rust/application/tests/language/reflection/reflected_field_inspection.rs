@@ -341,3 +341,15 @@ fn final_expressions_run_all_five_reflection_visitors() {
     );
     assert!(report.contains("native/Psi comparison agrees"), "{report}");
 }
+
+#[test]
+fn active_visitors_resolve_generic_subjects() {
+    let build = include_str!("../../fixtures/reflection/run/generic_active_visitation/build.omg");
+    let tests = include_str!("../../fixtures/reflection/run/generic_active_visitation/tests.omg");
+    let (_scratch, report) = project::stage_and_assert_omega_succeeds(
+        "generic-active-visitation",
+        &[("build.omg", build), ("tests.omg", tests)],
+        &["build", "--compare-tests", "build.omg"],
+    );
+    assert!(report.contains("native/Psi comparison agrees"), "{report}");
+}

@@ -1,0 +1,81 @@
+use {omega}/language/core/types/reflect.omg;
+
+data Message [copy] {
+    # 4 case Empty;
+    # 19 case Value(# 7 amount: u64);
+}
+
+data Envelope<Payload> [copy] {
+    # 31 case Ready(# 5 item: Payload);
+}
+
+public trait Visits {
+    machine run()
+        crashes? Trap;
+}
+
+machine selected(
+    total: @mutable u64,
+    info: @|reflect|::CaseInfo
+) {
+    $total = $total +% info.stable_number;
+}
+
+machine read<Kind>(
+    total: @mutable u64,
+    info: @|reflect|::FieldInfo,
+    value: @Kind
+) {
+    $total = $total +% info.stable_number;
+}
+
+machine count<Choice>(
+    choice: Choice
+) -> u64 {
+    mutable total: u64;
+    |reflect|::visit_active_fields::<Choice, selected, read>(@choice, @mutable total);
+    total
+}
+
+machine increment<Kind>(
+    total: @mutable u64,
+    info: @|reflect|::FieldInfo,
+    value: @mutable Kind
+)
+    requires Kind == u64
+{
+    $total = $total +% info.stable_number;
+    $value = $value +% 1;
+}
+
+machine edit<Choice>(
+    choice: @mutable Choice,
+    total: @mutable u64
+) {
+    |reflect|::visit_active_fields_mut::<Choice, selected, increment>(choice, total)
+}
+
+machine visit()
+    satisfies Visits::run
+    crashes? Trap
+{
+    let empty: u64 = count(Message::Empty);
+    let value: u64 = count(Message::Value { amount: 7 });
+    mutable envelope: Envelope<u64> = Envelope::<u64>::Ready { item: 10 };
+    let applied: u64 = count(envelope);
+    mutable total: u64;
+    edit(@mutable envelope, @mutable total);
+    let valid: bool8 = match envelope {
+        Envelope::Ready { item } -> item == 11 && total == 36 && applied == 36 && empty == 4 && value == 26
+    };
+    transition valid {
+        true -> {},
+        false -> wrong()
+    }
+
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
