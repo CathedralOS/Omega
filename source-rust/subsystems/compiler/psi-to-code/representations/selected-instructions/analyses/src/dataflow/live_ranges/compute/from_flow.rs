@@ -291,17 +291,12 @@ impl FromFlowScratch {
             },
         );
 
-        let entry_block_index = selected
-            .block_index(selected.entry_block)
-            .or_else(|| {
-                selected
-                    .blocks
-                    .iter()
-                    .position(|block| block.id == selected.entry_block)
-            })
-            .ok_or(LiveRangeError::FunctionMismatch {
-                function: function_index,
-            })?;
+        let entry_block_index =
+            selected
+                .block_index(selected.entry_block)
+                .ok_or(LiveRangeError::FunctionMismatch {
+                    function: function_index,
+                })?;
 
         let mut observed_definitions: Vec<Option<selected_instructions::SelectedInstructionId>> =
             if assembly_view.is_some() {

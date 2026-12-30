@@ -33,7 +33,7 @@ pub struct AbstractOperationPlan {
     pub provider_candidates: Vec<ProviderCandidateConformance>, // Verifier-approved checked provider catalog.
     pub callables: terminal_psi::TerminalCallableCatalog,
     pub identities: terminal_psi::TerminalIdentityTable, // Sealed identity table every `TerminalIdentityIndex` on this plan resolves against.
-    pub functions: Vec<AbstractFunction>, // Dense 1-based `MachineId` lookup fast path with linear fallback.
+    pub functions: Vec<AbstractFunction>, // Strictly increasing MachineId, with gaps outside the execution closure.
     pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges, // Source-proved scalar ranges carried forward for lowering.
 }
 
@@ -47,21 +47,10 @@ impl AbstractOperationPlan {
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&AbstractFunction> {
-        let index = (machine.get() as usize).checked_sub(1);
-        if let Some(function) = index.and_then(|slot_index| self.functions.get(slot_index))
-            && function.machine == machine
-        {
-            return Some(function);
-        }
-        if let Ok(position) = self
-            .functions
-            .binary_search_by_key(&machine, |function| function.machine)
-        {
-            return Some(&self.functions[position]);
-        }
         self.functions
-            .iter()
-            .find(|function| function.machine == machine)
+            .binary_search_by_key(&machine, |function| function.machine)
+            .ok()
+            .map(|index| &self.functions[index])
     }
 
     pub fn operations(&self) -> impl Iterator<Item = &AbstractOperation> + '_ {

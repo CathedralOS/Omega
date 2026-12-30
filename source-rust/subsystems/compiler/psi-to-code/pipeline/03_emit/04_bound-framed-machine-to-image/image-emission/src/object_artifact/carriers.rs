@@ -136,12 +136,10 @@ impl ObjectArtifact {
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
         };
         let functions = &self.emission_facts().program.functions;
-        let function = usize::try_from(machine.get().saturating_sub(1))
-            .ok()
-            .and_then(|index| functions.get(index))
-            .filter(|row| row.machine == machine)
-            .or_else(|| functions.iter().find(|row| row.machine == machine))
-            .ok_or_else(absent)?;
+        let index = functions
+            .binary_search_by_key(&machine, |row| row.machine)
+            .map_err(|_| absent())?;
+        let function = &functions[index];
         let abi = self
             .physical_facts()
             .contracts

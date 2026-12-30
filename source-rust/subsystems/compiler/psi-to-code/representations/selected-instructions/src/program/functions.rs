@@ -310,17 +310,12 @@ impl SelectedFunctions {
         if self.entry(probe).is_some_and(|row| row.machine == machine) {
             return Some(probe);
         }
-        if self.len <= FUNCTION_PAGE_SIZE {
-            return self.iter().position(|row| row.machine == machine);
-        }
         let positions = self.machine_positions.get_or_init(|| {
             let mut positions: Vec<_> = self
                 .iter()
                 .enumerate()
                 .map(|(position, row)| (row.machine, position))
                 .collect();
-            // Sorting by position within equal IDs preserves the first match
-            // of the linear fallback even before uniqueness is verified.
             if !positions.is_sorted() {
                 positions.sort_unstable();
             }

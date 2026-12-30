@@ -1315,21 +1315,14 @@ pub(crate) fn finalize_witness(
     let function_count = count(placed_functions.len())?;
     let mut totals = [0u32; 3];
     let mut functions = Vec::with_capacity(placed_functions.len());
-    // Streamed witnesses are produced in the same order as placed_functions.
-    // Match by index first in O(1), with linear fallback if reordered.
-    for (index, placed) in placed_functions.iter().enumerate() {
-        let witness = if streamed
-            .get(index)
-            .is_some_and(|candidate| candidate.machine == placed.machine)
+    if streamed.len() != placed_functions.len() {
+        return Err(WitnessCodecError::TableRangeMismatch);
+    }
+    for (index, (placed, witness)) in placed_functions.iter().zip(streamed).enumerate() {
+        if placed.source_function_index != index as u64
+            || witness.machine != placed.machine
+            || u64::from(witness.code_byte_count) > placed.byte_count
         {
-            &streamed[index]
-        } else {
-            streamed
-                .iter()
-                .find(|candidate| candidate.machine == placed.machine)
-                .ok_or(WitnessCodecError::TableRangeMismatch)?
-        };
-        if u64::from(witness.code_byte_count) > placed.byte_count {
             return Err(WitnessCodecError::TableRangeMismatch);
         }
         let offset =
@@ -1673,6 +1666,16 @@ mod tests {
                 .unwrap();
         }
 
+        streamed.swap(0, 1);
+        assert!(matches!(
+            finalize_witness(psi, target, &text, &placed, &streamed),
+            Err(WitnessCodecError::TableRangeMismatch)
+        ));
+        streamed.swap(0, 1);
+        assert!(matches!(
+            finalize_witness(psi, target, &text, &placed[1..], &streamed),
+            Err(WitnessCodecError::TableRangeMismatch)
+        ));
         let serial = builder.finish(&text).unwrap();
         let digest = native_pcc_witness::compute_text_digest(&text);
         for workers in [1, 4, 16] {

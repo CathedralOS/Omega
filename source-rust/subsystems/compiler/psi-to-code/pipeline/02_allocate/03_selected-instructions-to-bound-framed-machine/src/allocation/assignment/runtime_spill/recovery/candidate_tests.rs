@@ -155,19 +155,30 @@ fn push_virtual_range(
     fragments: Vec<selected_instructions::LiveRangeFragment>,
     edge_connectors: Vec<selected_instructions::LiveRangeEdgeConnector>,
 ) {
+    // Unused register IDs retain their empty rows, as in the live-range producer.
+    let rows = &mut ranges.virtual_registers;
+    for index in rows.len()..virtual_register.0 as usize {
+        rows.push(selected_instructions::VirtualLiveRange {
+            virtual_register: VirtualRegisterId(index as u32),
+            class,
+            occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::EMPTY,
+            edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
+        });
+    }
+    assert_eq!(rows.len(), virtual_register.0 as usize);
     let occurrences = append_slice(&mut ranges.virtual_occurrences, occurrences);
     let fragments = append_slice(&mut ranges.virtual_fragments, fragments);
     let edge_connectors = append_slice(&mut ranges.virtual_edge_connectors, edge_connectors);
-    ranges
-        .virtual_registers
-        .push(selected_instructions::VirtualLiveRange {
-            virtual_register,
-            class,
-            occurrences,
-            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
-            fragments,
-            edge_connectors,
-        });
+    rows.push(selected_instructions::VirtualLiveRange {
+        virtual_register,
+        class,
+        occurrences,
+        fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+        fragments,
+        edge_connectors,
+    });
 }
 
 fn split_ranges(
@@ -814,7 +825,7 @@ fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
         Vec::new(),
     );
     // Reg 3 & Reg 4: tied outer-loop values (both 1 use in block 4, same live points).
-    for register in [4u32, 3u32] {
+    for register in [3u32, 4u32] {
         push_virtual_range(
             &mut ranges,
             VirtualRegisterId(register),

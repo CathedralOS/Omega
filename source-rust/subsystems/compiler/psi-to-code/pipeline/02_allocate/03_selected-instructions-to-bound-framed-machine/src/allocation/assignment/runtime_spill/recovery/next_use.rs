@@ -384,16 +384,7 @@ pub(super) fn range_for(
     ranges: &FunctionLiveRanges,
     virtual_register_id: VirtualRegisterId,
 ) -> Option<&VirtualLiveRange> {
-    ranges
-        .virtual_registers
-        .get(virtual_register_id.0 as usize)
-        .filter(|range| range.virtual_register == virtual_register_id)
-        .or_else(|| {
-            ranges
-                .virtual_registers
-                .iter()
-                .find(|range| range.virtual_register == virtual_register_id)
-        })
+    ranges.range_for(virtual_register_id)
 }
 
 #[cfg(test)]

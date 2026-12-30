@@ -1389,6 +1389,7 @@ addition requires both operands and the result to share an integer carrier.
 | 79 | EstablishElementView | destination place id + source structural argument + element type id + element-view region |
 | 98 | EstablishMutableElementView | destination place id + source structural argument + element type id + element-view region |
 | 80 | retired | rejected; old whole-place element-length payload |
+| 81 | retired | former whole-element ElementViewRead rejected (use tag 160 with an empty path) |
 | 82 | retired | whole-place ElementViewSubslice payload is rejected |
 | 83 | EstablishStructuralCase | structural case id + counted fields (field id + [record field operand](#record-field-operands)) |
 | 84 | StructuralLeafCopy | source place id + structural path |
@@ -1397,6 +1398,7 @@ addition requires both operands and the result to share an integer carrier.
 | 89 | retired | former projected PrimitiveScalarRead; rejected (tag 62 carries structural path) |
 | 90 | retired | former projected WriteOnlyPrimitiveStore; rejected (tag 43 carries structural path) |
 | 91 | TrappingInteger | `u8` primitive (1 add, 2 subtract, 3 multiply, 4 divide, 5 remainder, 6 shift left, 7 shift right, 8 convert; others reject) + its operand value ids: left + right, value + count, or the one conversion operand. No cause, guard, or frontier follows: the operation is its own `Trap` site |
+| 92 | retired | former projected ElementViewRead rejected (use tag 160 with a path to the scalar leaf) |
 | 93 | AtomicAccess | place id + structural path + `u8` event (1 load + ordering; 2 store + value id + ordering; 3 read-modify-write + `u8` operation (1 add, 2 subtract, 3 and, 4 or, 5 xor) + operand value id + ordering; 4 swap + value id + ordering; 5 compare-exchange + expected value id + replacement value id + success ordering + failure ordering, whose scalar result is the observed resident; 6 single-attempt compare-exchange + custody + the same four fields, whose result is the canonical structural outcome, including Uncommitted, with no scalar observed prior; others reject) + optional resident obligation id. Each ordering is a `u8` (1 NoOrdering, 2 Receive, 3 Publish, 4 ReceivePublish, 5 GlobalOrder; others reject). Ordering legality, the static carrier path, field type, and root authority are verification's judgments |
 | 94 | EstablishZeroedStructural | none; the result declaration names the whole type whose every runtime leaf begins zero (recursively all-scalar-leaf records and their fixed arrays) |
 | 95 | EstablishByteSequenceConcatenation | left byte-sequence operand + right byte-sequence operand + capacity obligation id (the sum of the two observed lengths fits the result declaration) |

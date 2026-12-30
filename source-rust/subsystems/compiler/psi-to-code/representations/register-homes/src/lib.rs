@@ -192,16 +192,10 @@ impl PartialEq for RegisterHomePlan {
 
 impl RegisterHomePlan {
     pub fn function(&self, machine: MachineId) -> Option<&FunctionRegisterHomes> {
-        // Machine IDs are 1-based and dense in the common case; probe directly before scanning.
-        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
-            && let Some(function) = self.functions.get(index)
-            && function.machine == machine
-        {
-            return Some(function);
-        }
+        let index = self.selected.functions.function_index(machine)?;
         self.functions
-            .iter()
-            .find(|function| function.machine == machine)
+            .get(index)
+            .filter(|row| row.machine == machine)
     }
 }
 
@@ -425,13 +419,35 @@ mod tests {
 
     #[test]
     fn register_home_plan_function_lookup_handles_dense_sparse_and_missing() {
-        let selected = placeholder_plan(1);
+        let mut selected = placeholder_plan(1);
         let machine_1 = MachineId::new(1).unwrap();
         let machine_2 = MachineId::new(2).unwrap();
         let machine_9 = MachineId::new(9).unwrap();
         let machine_99 = MachineId::new(99).unwrap();
-        let plan = RegisterHomePlan {
-            selected: Arc::clone(&selected),
+        Arc::make_mut(&mut selected).functions = [machine_1, machine_2, machine_9]
+            .into_iter()
+            .map(|machine| selected_instructions::SelectedFunction {
+                contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine,
+                    payloads: Default::default(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    structural_block_parameters: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: Default::default(),
+            })
+            .collect();
+        let mut plan = RegisterHomePlan {
+            selected,
             register_environment: TargetRegisterEnvironmentIdentity::from_bytes([1; 32]),
             allocator_availability: AllocatorAvailabilityIdentity::from_bytes([2; 32]),
             functions: vec![
@@ -476,22 +492,13 @@ mod tests {
         );
         assert!(plan.function(machine_99).is_none());
 
-        // Out-of-order machine IDs still resolve cleanly via fallback scan.
-        let reversed = RegisterHomePlan {
-            selected,
-            register_environment: plan.register_environment,
-            allocator_availability: plan.allocator_availability,
-            functions: vec![plan.functions[2].clone(), plan.functions[0].clone()],
-        };
+        plan.functions.swap(0, 2);
+        assert!(plan.function(machine_1).is_none());
+        assert!(plan.function(machine_9).is_none());
         assert_eq!(
-            reversed.function(machine_1).unwrap().assignments[0].view,
-            RegisterViewId(1)
+            plan.function(machine_2).unwrap().assignments[0].view,
+            RegisterViewId(2)
         );
-        assert_eq!(
-            reversed.function(machine_9).unwrap().assignments[0].view,
-            RegisterViewId(3)
-        );
-        assert!(reversed.function(machine_2).is_none());
     }
 
     #[test]

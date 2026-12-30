@@ -977,18 +977,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
     }
 
     if !rehomed_origins.is_empty() {
-        let vregs = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
         for (destination, inst_id, new_operand) in rehomed_origins {
-            let virtual_register_index = vregs
-                .get(destination.0 as usize)
-                .is_some_and(|register| register.id == destination)
-                .then_some(destination.0 as usize)
-                .or_else(|| vregs.iter().position(|register| register.id == destination));
-            if let Some(register_index) = virtual_register_index
+            if let Some(register_index) = contracts.vreg_index(destination)
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
-                } = &mut vregs[register_index].origin
+                } = &mut contracts.virtual_registers[register_index].origin
                 && *instruction == inst_id
             {
                 *operand = new_operand;

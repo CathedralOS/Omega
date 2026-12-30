@@ -1225,9 +1225,9 @@ fn validate_frame_layout_plan(
         {
             return Err(Error::NonCanonicalLayout);
         }
-        if row.local_storage_slots.len() != source.local_storage_slots.len() {
-            return Err(Error::NonCanonicalLayout);
-        }
+        let position = row
+            .local_storage_positions(&source.local_storage_slots)
+            .ok_or(Error::NonCanonicalLayout)?;
         let preservation_alignment = storage
             .slots
             .iter()
@@ -1287,37 +1287,26 @@ fn validate_frame_layout_plan(
         };
         let mut local_extent = low_preservation.map_or(outgoing, |(_, locals)| locals);
         let mut padding = LocalFramePadding::default();
-        for (index, (local, placed)) in source
-            .local_storage_slots
-            .iter()
-            .zip(&row.local_storage_slots)
-            .enumerate()
-        {
-            if local.byte_size == 0
-                || !local.alignment.is_power_of_two()
-                || source.local_storage_slots[..index]
-                    .iter()
-                    .any(|earlier| earlier.id == local.id)
-                || placed.id != local.id
-                || placed.size_bytes != local.byte_size
-                || placed.alignment_bytes != local.alignment
-            {
+        for (index, local) in source.local_storage_slots.iter().enumerate() {
+            let placed =
+                &row.local_storage_slots[position(index).ok_or(Error::NonCanonicalLayout)?];
+            if local.byte_size == 0 || !local.alignment.is_power_of_two() {
                 return Err(Error::NonCanonicalLayout);
             }
             if let Some(&backing) = source.local_overlays.get(index)
                 && backing != machine_code::frame_demands::NO_LOCAL_OVERLAY
             {
                 let backing = backing as usize;
-                if backing >= row.local_storage_slots.len()
-                    || source
-                        .local_overlays
-                        .get(backing)
-                        .copied()
-                        .is_some_and(|owner| owner != machine_code::frame_demands::NO_LOCAL_OVERLAY)
-                    || row.local_storage_slots[backing].size_bytes < placed.size_bytes
-                    || row.local_storage_slots[backing].alignment_bytes < placed.alignment_bytes
-                    || placed.frame_offset_bytes
-                        != row.local_storage_slots[backing].frame_offset_bytes
+                let home =
+                    &row.local_storage_slots[position(backing).ok_or(Error::NonCanonicalLayout)?];
+                if source
+                    .local_overlays
+                    .get(backing)
+                    .copied()
+                    .is_some_and(|owner| owner != machine_code::frame_demands::NO_LOCAL_OVERLAY)
+                    || home.size_bytes < placed.size_bytes
+                    || home.alignment_bytes < placed.alignment_bytes
+                    || placed.frame_offset_bytes != home.frame_offset_bytes
                 {
                     return Err(Error::NonCanonicalLayout);
                 }
@@ -1351,26 +1340,11 @@ fn validate_frame_layout_plan(
         if &row.stable_address_loans != loans {
             return Err(Error::NonCanonicalLayout);
         }
-        if !loans.is_empty() {
-            if row.local_storage_slots.is_sorted_by_key(|slot| slot.id) {
-                if loans.iter().any(|loan| {
-                    row.local_storage_slots
-                        .binary_search_by_key(loan, |slot| slot.id)
-                        .is_err()
-                }) {
-                    return Err(Error::NonCanonicalLayout);
-                }
-            } else {
-                let mut local_ids: Vec<_> =
-                    row.local_storage_slots.iter().map(|slot| slot.id).collect();
-                local_ids.sort_unstable();
-                if loans
-                    .iter()
-                    .any(|loan| local_ids.binary_search(loan).is_err())
-                {
-                    return Err(Error::NonCanonicalLayout);
-                }
-            }
+        if loans
+            .iter()
+            .any(|loan| row.local_storage_slot(*loan).is_none())
+        {
+            return Err(Error::NonCanonicalLayout);
         }
         let preservation_offset = if let Some((offset, _)) = low_preservation {
             offset

@@ -173,7 +173,6 @@ fn function_preservation(
         .functions
         .get(index)
         .filter(|row| row.machine == machine)
-        .or_else(|| demands.functions.iter().find(|row| row.machine == machine))
         .ok_or(WholeFunctionExitContractError::FunctionRosterMismatch(
             machine,
         ))?;

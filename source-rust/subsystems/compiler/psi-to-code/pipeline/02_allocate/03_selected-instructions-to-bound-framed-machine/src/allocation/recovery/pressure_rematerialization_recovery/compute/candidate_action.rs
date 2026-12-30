@@ -102,19 +102,11 @@ pub(crate) fn derive(
             function: function_index,
         });
     }
-    let range = ranges
-        .virtual_registers
-        .get(candidate.victim.0 as usize)
-        .filter(|range| range.virtual_register == candidate.victim)
-        .or_else(|| {
-            ranges
-                .virtual_registers
-                .iter()
-                .find(|range| range.virtual_register == candidate.victim)
-        })
-        .ok_or(PressureRematerializationError::MaterializeMismatch {
+    let range = ranges.range_for(candidate.victim).ok_or(
+        PressureRematerializationError::MaterializeMismatch {
             function: function_index,
-        })?;
+        },
+    )?;
     if !ranges.occurrences(range).iter().any(|occurrence| {
         occurrence.instruction == *defining_instruction
             && occurrence.access == register_model::RegisterOperandAccess::Def

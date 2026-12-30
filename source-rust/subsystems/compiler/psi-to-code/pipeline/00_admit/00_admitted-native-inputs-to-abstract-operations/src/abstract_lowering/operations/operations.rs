@@ -312,11 +312,21 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             )
         })?,
     };
-    let machines: Vec<_> = module
+    let mut machines: Vec<_> = module
         .machines
         .iter()
         .filter(|machine| !matches!(scope,Some(scope) if !scope.contains_machine(machine.id)))
         .collect();
+    // Order the admitted references before partitioning so operations and
+    // value ranges share the same sparse MachineId roster.
+    if !machines.is_sorted_by_key(|machine| machine.id) {
+        machines.sort_unstable_by_key(|machine| machine.id);
+    }
+    if machines.windows(2).any(|pair| pair[0].id == pair[1].id) {
+        return Err(LoweringError::SemanticIdentity(
+            terminal_codec::CodecError::MalformedStructuralFoundation("duplicate admitted machine"),
+        ));
+    }
     let worker_count = Workers::workers();
     let ranges: Vec<std::ops::Range<usize>> = if worker_count <= 1 || machines.len() <= 1 {
         std::iter::once(0..machines.len()).collect()

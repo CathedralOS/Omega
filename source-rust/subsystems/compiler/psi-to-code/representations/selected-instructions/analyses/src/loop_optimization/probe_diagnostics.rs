@@ -52,7 +52,7 @@ pub fn diagnose_function_loop_feature_probes(
     function: &SelectedFunction,
 ) -> Vec<LoopFeatureProbeDiagnostic> {
     let block_count = function.blocks.len();
-    let Some(entry) = block_position(function, function.entry_block) else {
+    let Some(entry) = function.block_index(function.entry_block) else {
         return Vec::new();
     };
     let successors: Vec<Vec<usize>> = function
@@ -61,7 +61,7 @@ pub fn diagnose_function_loop_feature_probes(
         .map(|block| {
             terminator_successors(&block.terminator)
                 .into_iter()
-                .filter_map(|successor| block_position(function, successor.block))
+                .filter_map(|successor| function.block_index(successor.block))
                 .collect()
         })
         .collect();
@@ -147,12 +147,6 @@ pub fn diagnose_function_loop_feature_probes(
         }
     }
     diagnostics
-}
-
-fn block_position(function: &SelectedFunction, id: SelectedBlockId) -> Option<usize> {
-    function
-        .block_index(id)
-        .or_else(|| function.blocks.iter().position(|block| block.id == id))
 }
 
 fn reverse_postorder(successors: &[Vec<usize>], entry: usize) -> Vec<usize> {

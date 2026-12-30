@@ -202,6 +202,12 @@ impl PartialEq for FunctionLiveRanges {
 impl Eq for FunctionLiveRanges {}
 
 impl FunctionLiveRanges {
+    pub fn range_for(&self, register: VirtualRegisterId) -> Option<&VirtualLiveRange> {
+        self.virtual_registers
+            .get(register.0 as usize)
+            .filter(|range| range.virtual_register == register)
+    }
+
     #[inline]
     pub fn occurrences(&self, range: &VirtualLiveRange) -> &[VirtualOccurrence] {
         &self.virtual_occurrences[range.occurrences.as_range()]

@@ -237,19 +237,10 @@ impl ResolvedMachineLayout {
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&ResolvedSelectedFunctionLayout> {
-        // :DenseMachineLookup
-        // MachineId values are 1-based and normally stored in dense roster order,
-        // so probe `machine - 1` in O(1) and fall back to a linear scan for sparse
-        // or reordered fixtures.
-        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
-            && let Some(function) = self.functions.get(index)
-            && function.machine == machine
-        {
-            return Some(function);
-        }
         self.functions
-            .iter()
-            .find(|function| function.machine == machine)
+            .binary_search_by_key(&machine, |function| function.machine)
+            .ok()
+            .map(|index| &self.functions[index])
     }
 
     pub fn blocks(&self) -> impl Iterator<Item = &ResolvedSelectedBlockLayout> + '_ {

@@ -579,7 +579,11 @@ fn compute_from_source(
         alt_rows_buf = machine_rows.into_inner();
         functions.push(resolved);
     }
-    if !remaining.is_empty() {
+    if !remaining.is_empty()
+        || functions
+            .windows(2)
+            .any(|pair| pair[0].machine >= pair[1].machine)
+    {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
 
@@ -645,7 +649,11 @@ fn compute(
             &mut branch_reads,
         )?);
     }
-    if !remaining.is_empty() {
+    if !remaining.is_empty()
+        || functions
+            .windows(2)
+            .any(|pair| pair[0].machine >= pair[1].machine)
+    {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
     Ok(ResolvedMachineLayout {

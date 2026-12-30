@@ -531,18 +531,7 @@ pub(crate) fn fuse_multiply_add(
 
     if any_fused {
         for (instruction_id, destination_register) in rehomed_scratch_defs {
-            let virtual_register_index = function
-                .virtual_registers
-                .get(destination_register.0 as usize)
-                .filter(|vreg| vreg.id == destination_register)
-                .map(|_| destination_register.0 as usize)
-                .or_else(|| {
-                    function
-                        .virtual_registers
-                        .iter()
-                        .position(|vreg| vreg.id == destination_register)
-                });
-            if let Some(register_index) = virtual_register_index
+            if let Some(register_index) = function.vreg_index(destination_register)
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
@@ -1886,18 +1875,7 @@ pub(crate) fn fuse_rotate_right(
 
     if any_fused {
         for (instruction_id, destination_register) in rehomed_scratch_defs {
-            let vreg_idx = function
-                .virtual_registers
-                .get(destination_register.0 as usize)
-                .filter(|vreg| vreg.id == destination_register)
-                .map(|_| destination_register.0 as usize)
-                .or_else(|| {
-                    function
-                        .virtual_registers
-                        .iter()
-                        .position(|vreg| vreg.id == destination_register)
-                });
-            if let Some(register_index) = vreg_idx
+            if let Some(register_index) = function.vreg_index(destination_register)
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
