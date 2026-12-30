@@ -845,13 +845,7 @@ impl<'artifact> TerminalProgram<'artifact> {
             }
             _ => false,
         };
-        let geometry_match = match (&self.program.scalar_geometry, geometry) {
-            (None, None) => true,
-            (Some(existing), Some(requested)) => {
-                std::sync::Arc::ptr_eq(existing, requested) || existing == requested
-            }
-            _ => false,
-        };
+        let geometry_match = self.program.matches_scalar_geometry(geometry);
         if layouts_match && geometry_match {
             return std::sync::Arc::clone(&self.program);
         }

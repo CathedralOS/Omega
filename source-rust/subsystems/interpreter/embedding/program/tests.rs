@@ -738,3 +738,97 @@ mod private_entry_target_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod merged_structural_overlay_tests {
+    use crate::engine::calls::frames::tests::{empty_program, publish_fixture};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    fn make_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+        }
+    }
+
+    #[test]
+    fn with_context_materializes_one_frozen_merged_structural_slice() {
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let mut fixture = empty_program();
+        {
+            let module = std::sync::Arc::get_mut(&mut fixture)
+                .unwrap()
+                .fixture_module_mut();
+            module.types.structural_types = vec![
+                make_type(1, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+                make_type(
+                    2,
+                    StructuralTypeShape::FixedArray {
+                        element: StructuralTypeId::new(1).unwrap(),
+                        length: ArrayExtent::Literal(4),
+                    },
+                ),
+            ];
+        }
+        let published = publish_fixture(&fixture);
+        let base_program = &published.program;
+        assert_eq!(
+            base_program.structural_types().values().len(),
+            2,
+            "base module exposes both declarations"
+        );
+
+        let geometry: std::sync::Arc<[StructuralTypeDeclaration]> = vec![
+            make_type(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: StructuralTypeId::new(1).unwrap(),
+                    length: ArrayExtent::Literal(16),
+                },
+            ),
+            // Unmatched ID must never appear in the merged frozen slice.
+            make_type(99, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+        ]
+        .into();
+
+        let overlaid = base_program.with_context(None, Some(std::sync::Arc::clone(&geometry)));
+        assert!(overlaid.matches_scalar_geometry(Some(&geometry)));
+        assert!(!overlaid.matches_scalar_geometry(None));
+        assert_eq!(overlaid.structural_types().values().len(), 2);
+        assert!(
+            overlaid
+                .structural_types()
+                .get(&StructuralTypeId::new(99).unwrap())
+                .is_none()
+        );
+        assert_eq!(
+            overlaid
+                .structural_types()
+                .scalar_array_leaf_shape(StructuralTypeId::new(2).unwrap()),
+            Some((u8_scalar, 16))
+        );
+        // Base program remains untouched.
+        assert_eq!(
+            base_program
+                .structural_types()
+                .scalar_array_leaf_shape(StructuralTypeId::new(2).unwrap()),
+            Some((u8_scalar, 4))
+        );
+    }
+}

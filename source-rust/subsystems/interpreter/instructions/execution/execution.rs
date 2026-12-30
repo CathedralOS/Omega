@@ -6,16 +6,15 @@
 // `TerminalExecution`. On the first resume it closes entry storage and
 // captures entry reference backings; on any error it wraps the failure in
 // `ExecutionSite` and latches it into `self.failure` so subsequent resumes
-// cannot step past a broken invariant. Inside `resume_operations` we resolve
-// `(current_machine, current)` once into a `DispatchBlock` and loop over
-// operations under the sponsor's `ExecutionMeter`. When a compiled translation
-// is present and no accounting lease, pending effect, owned-step control,
-// observer, or dirty retired storage interferes, we execute directly through
-// `try_execute_compiled_op` and `CompiledTerminator` fast edges without
-// re-resolving or projecting runtime indices. Otherwise we collect retired
-// descriptor storage, resolve any runtime index projections, verify via
-// `projected::validate` that projection did not alter the operation identity
-// or call/atomic target, and dispatch through `dispatch_operations!`.
+// cannot step past a broken invariant. Inside `resume_operations`, every
+// admitted program executes through ONE flat compiled bytecode loop
+// (`resume_compiled_operations`): hot straight-line scalar and flat
+// record/array opcodes run inline (with block-level deferred metering when
+// headroom suffices) and complete without bailing out, while cold compiled
+// opcodes, `CompiledOp::Cold` operations (custody, atomics, effects, views,
+// capabilities, waits), and cold terminators dispatch directly to outlined
+// `#[cold] #[inline(never)]` handlers from the same loop. Uncompiled mutable
+// `ProgramStorage::Fixture` tests are strictly `#[cfg(test)]`-gated.
 
 // Scope boundary: this module owns the step loop, block/terminator dispatch,
 // and direct operation execution. Call-frame suspension, argument binding, and
@@ -37,8 +36,16 @@ pub(crate) mod native_code_layouts;
 #[path = "scalar_operations/scalar_operations.rs"]
 pub(crate) mod scalar_operations;
 
+#[cfg(test)]
 #[path = "runtime/cursor.rs"]
 mod cursor;
+
+pub(crate) fn validate_projected_operation(
+    original: &terminal_psi::Operation,
+    selected: &terminal_psi::Operation,
+) -> Result<(), TerminalInterpretError> {
+    projected::validate(original, selected)
+}
 #[path = "runtime/dispatch.rs"]
 mod dispatch;
 #[path = "runtime/processor_state.rs"]
@@ -242,541 +249,101 @@ impl<'artifact> TerminalExecution<'artifact> {
             }
         }
 
-        let program = std::sync::Arc::clone(&self.program);
-        let resolve_block = |execution: &Self| {
-            dispatch::DispatchBlock::resolve(&program, execution.current_machine, execution.current)
-        };
         if let Some(finished_slot) = self.draining_tail_returns {
             if let Some(status) = self.drain_tail_return_edges(finished_slot, meter)? {
                 return Ok(status);
             }
             self.draining_tail_returns = None;
         }
-        let mut block = resolve_block(self)?;
-        let mut needs_resolve = false;
-        let mut needs_settle = false;
-        'block_loop: loop {
-            if let Some(finished_slot) = self.draining_tail_returns {
-                if let Some(status) = self.drain_tail_return_edges(finished_slot, meter)? {
-                    return Ok(status);
-                }
-                self.draining_tail_returns = None;
-            }
-            if needs_resolve {
-                if needs_settle {
-                    self.settle_storage_transfers();
-                    needs_settle = false;
-                }
-                block = resolve_block(self)?;
-                needs_resolve = false;
-            }
-            // Tight register-resident compiled-block loop: stays in registers
-            // across `FastJump`, `FastConditional`, tail calls, and fast calls
-            // without reconstructing `DispatchBlock` or re-checking cold flags.
-            if let Some((mut machine_code, _)) = block.compiled_parts()
-                && !self.retired_storage_dirty
-                && self.awaiting_effect.is_none()
-                && self.owned_step.is_none()
-                && self.call_observations.is_none()
-                && self.entry_results.is_none()
-                && self.scalar_entry_checks.is_none()
-                && self.current_machine == block.machine_id()
-                && self.current == block.block_id()
-            {
-                const MAX_DEFERRED_BLOCKS: usize = STRAIGHT_LINE_DEFERRED_BLOCKS;
-                #[cold]
-                #[inline(never)]
-                fn flush_deferred_work(
-                    meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
-                    machine_code: &crate::instructions::vm::CompiledMachine,
-                    deferred_blocks: &mut [u32; MAX_DEFERRED_BLOCKS],
-                    deferred_edges: &mut [u32; MAX_DEFERRED_BLOCKS * 2],
-                    deferred_total: &mut u64,
-                ) {
-                    if *deferred_total == 0 {
-                        return;
-                    }
-                    meter.commit_deferred_total(*deferred_total);
-                    *deferred_total = 0;
-                    let block_len = machine_code.blocks.len().min(MAX_DEFERRED_BLOCKS);
-                    for (bidx, count) in deferred_blocks[..block_len].iter_mut().enumerate() {
-                        if *count != 0 {
-                            let executions = u64::from(*count);
-                            *count = 0;
-                            let blk = &machine_code.blocks[bidx];
-                            for &(op_id, op_units) in
-                                blk.ops.slice(&machine_code.pools.op_charge_sites)
-                            {
-                                meter.attribute_deferred_operation(op_id, op_units, executions);
-                            }
-                        }
-                    }
-                    for (bidx, pair) in deferred_edges[..block_len * 2]
-                        .as_chunks_mut::<2>()
-                        .0
-                        .iter_mut()
-                        .enumerate()
-                    {
-                        let first_count = pair[0];
-                        let second_count = pair[1];
-                        if first_count != 0 || second_count != 0 {
-                            pair[0] = 0;
-                            pair[1] = 0;
-                            match &machine_code.blocks[bidx].terminator {
-                                crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
-                                    if first_count != 0 {
-                                        meter.attribute_deferred_edge(
-                                            edge.edge,
-                                            edge.edge_units,
-                                            u64::from(first_count),
-                                        );
-                                    }
-                                }
-                                crate::instructions::vm::CompiledTerminator::FastConditional {
-                                    when_true,
-                                    when_false,
-                                    ..
-                                } => {
-                                    if first_count != 0 {
-                                        meter.attribute_deferred_edge(
-                                            when_true.edge,
-                                            when_true.edge_units,
-                                            u64::from(first_count),
-                                        );
-                                    }
-                                    if second_count != 0 {
-                                        meter.attribute_deferred_edge(
-                                            when_false.edge,
-                                            when_false.edge_units,
-                                            u64::from(second_count),
-                                        );
-                                    }
-                                }
-                                crate::instructions::vm::CompiledTerminator::FastReturnUnit {
-                                    ..
-                                }
-                                | crate::instructions::vm::CompiledTerminator::FastReturnScalar {
-                                    ..
-                                }
-                                | crate::instructions::vm::CompiledTerminator::FastReturnStructural {
-                                    ..
-                                }
-                                | crate::instructions::vm::CompiledTerminator::Generic => {}
-                            }
-                        }
-                    }
-                }
-                #[cold]
-                #[inline(never)]
-                fn charge_prefix_ops(
-                    meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
-                    charge_sites: &[(semantic_vocabulary::OperationId, u64)],
-                    up_to_inclusive: usize,
-                ) -> Result<(), terminal_work::WorkMeterError> {
-                    for &(op_id, op_units) in &charge_sites[..=up_to_inclusive] {
-                        meter.charge_verified_operation(op_id, op_units)?;
-                    }
-                    Ok(())
-                }
 
-                let mut cur_machine = block.machine();
-                let mut block_idx = block.block_index();
-                let mut pc = self.next_operation;
-                let mut plain_env_clean = self.is_plain_fast_env();
-                let mut transfers_clean = !self.has_pending_storage_transfers();
-                let mut verified_place: Option<(
-                    semantic_vocabulary::PlaceId,
-                    semantic_vocabulary::StructuralTypeId,
-                    u64,
-                )> = None;
-                let mut deferred_blocks = [0u32; MAX_DEFERRED_BLOCKS];
-                let mut deferred_edges = [0u32; MAX_DEFERRED_BLOCKS * 2];
-                let mut deferred_total: u64 = 0;
-                let mut deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
-                    meter.deferred_work_headroom()
-                } else {
-                    None
-                };
-                'compiled_block: loop {
-                    let compiled_block = &machine_code.blocks[block_idx];
-                    let op_count = compiled_block.ops.len as usize;
-                    if pc > op_count {
-                        if deferred_total != 0 {
-                            flush_deferred_work(
-                                meter,
-                                machine_code,
-                                &mut deferred_blocks,
-                                &mut deferred_edges,
-                                &mut deferred_total,
-                            );
-                        }
-                        block = dispatch::DispatchBlock::from_compiled_index(
-                            cur_machine,
-                            machine_code,
-                            block_idx,
-                        )?;
-                        break 'compiled_block;
+        let program = std::sync::Arc::clone(&self.program);
+        #[cfg(test)]
+        if program.compiled().is_none() {
+            return self.resume_fixture_operations(&program, meter, handler, components);
+        }
+        self.resume_compiled_operations(&program, meter, handler, components)
+    }
+
+    /// Single flat compiled bytecode execution loop for every admitted program.
+    ///
+    /// Executes hot straight-line scalar and flat record/array opcodes inline
+    /// (batching block/edge work charges when deferred headroom suffices), and
+    /// dispatches all cold compiled opcodes, `CompiledOp::Cold` general
+    /// operations, returns, and cold terminators to outlined `#[cold]` handlers
+    /// directly from this loop with zero mid-block fallback shuttles.
+    fn resume_compiled_operations(
+        &mut self,
+        program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'artifact>>,
+        meter: &mut (impl ExecutionMeter + ?Sized),
+        handler: &mut impl TerminalEffectHandler,
+        components: &mut ComponentBindings<'_, 'artifact>,
+    ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
+        const MAX_DEFERRED_BLOCKS: usize = 128;
+
+        #[cold]
+        #[inline(never)]
+        fn flush_deferred_work(
+            meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+            machine_code: &crate::instructions::vm::CompiledMachine,
+            deferred_blocks: &mut [u32; MAX_DEFERRED_BLOCKS],
+            deferred_edges: &mut [u32; MAX_DEFERRED_BLOCKS * 2],
+            deferred_total: &mut u64,
+        ) {
+            if *deferred_total == 0 {
+                return;
+            }
+            meter.commit_deferred_total(*deferred_total);
+            *deferred_total = 0;
+            let block_len = machine_code.blocks.len().min(MAX_DEFERRED_BLOCKS);
+            for (bidx, count) in deferred_blocks[..block_len].iter_mut().enumerate() {
+                if *count != 0 {
+                    let executions = u64::from(*count);
+                    *count = 0;
+                    let blk = &machine_code.blocks[bidx];
+                    for &(op_id, op_units) in blk.ops.slice(&machine_code.pools.op_charge_sites) {
+                        meter.attribute_deferred_operation(op_id, op_units, executions);
                     }
-                    let mut fell_back = false;
-                    let mut op_already_charged_for_fallback = false;
-                    // Dedicated register-tight inner loop for consecutive
-                    // straight-line blocks connected by plain deferred fast edges.
-                    // Keeping it outlined eliminates stack spills caused by the
-                    // enclosing general-interpreter / call-dispatch frame.
-                    if pc == 0
-                        && compiled_block.straight_line_op_units.is_some()
-                        && let Some(mut rem) = deferred_headroom
-                    {
-                        match self.run_compiled_straight_line_loop(
-                            machine_code,
-                            &mut block_idx,
-                            &mut plain_env_clean,
-                            &mut transfers_clean,
-                            &mut verified_place,
-                            &mut deferred_blocks,
-                            &mut deferred_edges,
-                            &mut deferred_total,
-                            &mut rem,
-                        ) {
-                            Ok(StraightLineExit::AtBlockEntry) => {
-                                deferred_headroom = Some(rem);
-                                pc = 0;
-                            }
-                            Ok(StraightLineExit::AtTerminator { op_count: done_ops }) => {
-                                deferred_headroom = Some(rem);
-                                pc = done_ops;
-                            }
-                            Ok(StraightLineExit::OpFallback { pc: fail_pc }) => {
-                                if deferred_total != 0 {
-                                    flush_deferred_work(
-                                        meter,
-                                        machine_code,
-                                        &mut deferred_blocks,
-                                        &mut deferred_edges,
-                                        &mut deferred_total,
-                                    );
-                                }
-                                let fail_block = &machine_code.blocks[block_idx];
-                                let fail_charge_sites =
-                                    fail_block.ops.slice(&machine_code.pools.op_charge_sites);
-                                if let Err(error) =
-                                    charge_prefix_ops(meter, fail_charge_sites, fail_pc)
-                                {
-                                    self.next_operation = fail_pc;
-                                    return meter_status(error);
-                                }
-                                deferred_headroom =
-                                    if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
-                                        meter.deferred_work_headroom()
-                                    } else {
-                                        None
-                                    };
-                                pc = fail_pc;
-                                op_already_charged_for_fallback = true;
-                            }
-                            Err(StraightLineError::Op { pc: fail_pc, error }) => {
-                                if deferred_total != 0 {
-                                    flush_deferred_work(
-                                        meter,
-                                        machine_code,
-                                        &mut deferred_blocks,
-                                        &mut deferred_edges,
-                                        &mut deferred_total,
-                                    );
-                                }
-                                let fail_block = &machine_code.blocks[block_idx];
-                                let fail_charge_sites =
-                                    fail_block.ops.slice(&machine_code.pools.op_charge_sites);
-                                let _ = charge_prefix_ops(meter, fail_charge_sites, fail_pc);
-                                self.next_operation = fail_pc;
-                                return Err(error);
-                            }
-                            Err(StraightLineError::Edge { edge, units, error }) => {
-                                if deferred_total != 0 {
-                                    flush_deferred_work(
-                                        meter,
-                                        machine_code,
-                                        &mut deferred_blocks,
-                                        &mut deferred_edges,
-                                        &mut deferred_total,
-                                    );
-                                }
-                                let _ = meter.charge_verified_edge(edge, units);
-                                return Err(error);
-                            }
-                        }
-                    }
-                    let compiled_block = &machine_code.blocks[block_idx];
-                    let pools = &machine_code.pools;
-                    let compiled_ops = compiled_block.ops.slice(&pools.ops);
-                    let charge_sites = compiled_block.ops.slice(&pools.op_charge_sites);
-                    let op_count = compiled_ops.len();
-                    if pc < op_count {
-                        if deferred_total != 0 {
-                            flush_deferred_work(
-                                meter,
-                                machine_code,
-                                &mut deferred_blocks,
-                                &mut deferred_edges,
-                                &mut deferred_total,
-                            );
-                        }
-                        while pc < op_count {
-                            let compiled_op = &compiled_ops[pc];
-                            if !op_already_charged_for_fallback {
-                                if matches!(
-                                    compiled_op,
-                                    crate::instructions::vm::CompiledOp::Generic
-                                ) {
-                                    self.next_operation = pc;
-                                    fell_back = true;
-                                    break;
-                                }
-                                let (op_id, op_units) = charge_sites[pc];
-                                if let Err(error) = meter.charge_verified_operation(op_id, op_units)
-                                {
-                                    self.next_operation = pc;
-                                    return meter_status(error);
-                                }
-                                let hot_outcome = match self.try_execute_hot_compiled_op(
-                                    compiled_op,
-                                    &mut plain_env_clean,
-                                    &mut verified_place,
-                                ) {
-                                    Ok(outcome) => outcome,
-                                    Err(error) => {
-                                        self.next_operation = pc;
-                                        return Err(error);
-                                    }
-                                };
-                                match hot_outcome {
-                                    crate::instructions::vm::HotOpOutcome::Advance => {
-                                        pc += 1;
-                                        continue;
-                                    }
-                                    crate::instructions::vm::HotOpOutcome::Cold => {
-                                        plain_env_clean = false;
-                                        transfers_clean = false;
-                                        verified_place = None;
-                                        let call_target = if let crate::instructions::vm::CompiledOp::FastBorrowedCall {
-                                            callee_idx,
-                                            scalar_args,
-                                            structural_args,
-                                            dst,
-                                        } = compiled_op
-                                        {
-                                            if pc + 1 == op_count
-                                                && matches!(
-                                                    dst,
-                                                    crate::instructions::vm::FastCallDestination::Unit
-                                                )
-                                                && let crate::instructions::vm::CompiledTerminator::FastReturnUnit {
-                                                    edge: return_edge,
-                                                    edge_units: return_units,
-                                                    has_primitive_locals: false,
-                                                    cleanup_actions,
-                                                } = &compiled_block.terminator
-                                                && cleanup_actions.len == 0
-                                                && self.try_execute_tail_borrowed_call(
-                                                    *callee_idx,
-                                                    scalar_args.slice(&pools.slot_indices),
-                                                    structural_args.slice(&pools.structural_args),
-                                                    *return_edge,
-                                                    *return_units,
-                                                    &program,
-                                                )?
-                                            {
-                                                cur_machine = program
-                                                    .catalogs
-                                                    .machines
-                                                    .get(*callee_idx)
-                                                    .ok_or(malformed())?;
-                                                machine_code =
-                                                    program.compiled_machine(*callee_idx)?;
-                                                block_idx = machine_code.entry_block_idx;
-                                                pc = 0;
-                                                plain_env_clean = self.is_plain_fast_env();
-                                                transfers_clean =
-                                                    !self.has_pending_storage_transfers();
-                                                deferred_headroom = if machine_code.blocks.len()
-                                                    <= MAX_DEFERRED_BLOCKS
-                                                {
-                                                    meter.deferred_work_headroom()
-                                                } else {
-                                                    None
-                                                };
-                                                continue 'compiled_block;
-                                            }
-                                            self.next_operation = pc;
-                                            Some(*callee_idx)
-                                        } else if let crate::instructions::vm::CompiledOp::PureScalarCall {
-                                            callee_idx,
-                                            ..
-                                        } = compiled_op
-                                        {
-                                            self.next_operation = pc;
-                                            Some(*callee_idx)
-                                        } else {
-                                            None
-                                        };
-                                        match self.try_execute_cold_compiled_op(
-                                            compiled_op,
-                                            pools,
-                                            &program,
-                                        ) {
-                                            Ok(Some(OperationFlow::Advance)) => {
-                                                pc += 1;
-                                                continue;
-                                            }
-                                            Ok(Some(OperationFlow::Redispatch)) => {
-                                                plain_env_clean = self.is_plain_fast_env();
-                                                transfers_clean =
-                                                    !self.has_pending_storage_transfers();
-                                                if let Some(callee_idx) = call_target {
-                                                    cur_machine = program
-                                                        .catalogs
-                                                        .machines
-                                                        .get(callee_idx)
-                                                        .ok_or(malformed())?;
-                                                    machine_code =
-                                                        program.compiled_machine(callee_idx)?;
-                                                    block_idx = machine_code.entry_block_idx;
-                                                    pc = 0;
-                                                    deferred_headroom = if machine_code.blocks.len()
-                                                        <= MAX_DEFERRED_BLOCKS
-                                                    {
-                                                        meter.deferred_work_headroom()
-                                                    } else {
-                                                        None
-                                                    };
-                                                    continue 'compiled_block;
-                                                }
-                                                block = resolve_block(self)?;
-                                                continue 'block_loop;
-                                            }
-                                            Ok(Some(OperationFlow::Yield(status))) => {
-                                                self.next_operation = pc;
-                                                if matches!(
-                                                    status,
-                                                    TerminalExecutionStatus::Complete(_)
-                                                ) {
-                                                    self.retire_access_view_occurrences();
-                                                }
-                                                return Ok(status);
-                                            }
-                                            Ok(None) => {}
-                                            Err(error) => {
-                                                self.next_operation = pc;
-                                                return Err(error);
-                                            }
-                                        }
-                                    }
-                                    crate::instructions::vm::HotOpOutcome::Fallback => {}
-                                }
-                            }
-                            op_already_charged_for_fallback = false;
-                            plain_env_clean = false;
-                            transfers_clean = false;
-                            verified_place = None;
-                            self.next_operation = pc;
-                            if self.retired_storage_dirty {
-                                self.end_binding_lifetimes(None);
-                            }
-                            block = dispatch::DispatchBlock::from_compiled_index(
-                                cur_machine,
-                                machine_code,
-                                block_idx,
-                            )?;
-                            let Some(dispatch::DispatchOperation {
-                                original: operation,
-                                ..
-                            }) = block.operation(self)?
-                            else {
-                                return Err(malformed());
-                            };
-                            let selected = self.select_operation_projections(operation)?;
-                            projected::validate(operation, selected.as_ref())?;
-                            let operation = selected.as_ref();
-                            if Self::scalar_trace_enabled() {
-                                self.trace_scalar_state(format_args!(
-                                    "before operation {:?}",
-                                    operation.kind
-                                ));
-                            }
-                            let flow = self.execute_general_operation(
-                                operation, &program, meter, handler, components,
-                            )?;
-                            if matches!(
-                                operation.kind,
-                                OperationKind::MoveStructuralField { .. }
-                                    | OperationKind::MoveStructuralValue { .. }
-                                    | OperationKind::TransformContent { .. }
-                                    | OperationKind::DecomposeStructuralValue { .. }
-                                    | OperationKind::StoreStructuralField { .. }
-                            ) {
-                                self.mark_retired_storage_dirty_if_needed();
-                            }
-                            match flow {
-                                OperationFlow::Advance => {
-                                    pc += 1;
-                                    self.next_operation = pc;
-                                    if self.retired_storage_dirty
-                                        || self.awaiting_effect.is_some()
-                                        || self.owned_step.is_some()
-                                    {
-                                        fell_back = true;
-                                        break;
-                                    }
-                                }
-                                OperationFlow::Redispatch => {
-                                    block = resolve_block(self)?;
-                                    continue 'block_loop;
-                                }
-                                OperationFlow::Yield(status) => {
-                                    if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                        self.retire_access_view_occurrences();
-                                    }
-                                    return Ok(status);
-                                }
-                            }
-                        }
-                        deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
-                            meter.deferred_work_headroom()
-                        } else {
-                            None
-                        };
-                    }
-                    if fell_back {
-                        block = dispatch::DispatchBlock::from_compiled_index(
-                            cur_machine,
-                            machine_code,
-                            block_idx,
-                        )?;
-                        break 'compiled_block;
-                    }
-                    self.next_operation = pc;
-                    if self.retired_storage_dirty {
-                        self.end_binding_lifetimes(None);
-                    }
-                    let selected_edge = match &compiled_block.terminator {
+                }
+            }
+            for (bidx, pair) in deferred_edges[..block_len * 2]
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let first_count = pair[0];
+                let second_count = pair[1];
+                if first_count != 0 || second_count != 0 {
+                    pair[0] = 0;
+                    pair[1] = 0;
+                    match &machine_code.blocks[bidx].terminator {
                         crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
-                            Some((edge, block_idx * 2))
+                            if first_count != 0 {
+                                meter.attribute_deferred_edge(
+                                    edge.edge,
+                                    edge.edge_units,
+                                    u64::from(first_count),
+                                );
+                            }
                         }
                         crate::instructions::vm::CompiledTerminator::FastConditional {
-                            cond_slot,
                             when_true,
                             when_false,
+                            ..
                         } => {
-                            if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
-                                self.values.get_dense(*cond_slot)
-                            {
-                                Some(if *cond {
-                                    (when_true, block_idx * 2)
-                                } else {
-                                    (when_false, block_idx * 2 + 1)
-                                })
-                            } else {
-                                None
+                            if first_count != 0 {
+                                meter.attribute_deferred_edge(
+                                    when_true.edge,
+                                    when_true.edge_units,
+                                    u64::from(first_count),
+                                );
+                            }
+                            if second_count != 0 {
+                                meter.attribute_deferred_edge(
+                                    when_false.edge,
+                                    when_false.edge_units,
+                                    u64::from(second_count),
+                                );
                             }
                         }
                         crate::instructions::vm::CompiledTerminator::FastReturnUnit { .. }
@@ -786,46 +353,90 @@ impl<'artifact> TerminalExecution<'artifact> {
                         | crate::instructions::vm::CompiledTerminator::FastReturnStructural {
                             ..
                         }
-                        | crate::instructions::vm::CompiledTerminator::Generic => None,
-                    };
-                    if let Some((edge, edge_slot)) = selected_edge {
-                        if let Some(rem) = deferred_headroom
-                            && edge.edge_units >= 1
-                            && rem >= edge.edge_units
-                            && edge_slot < MAX_DEFERRED_BLOCKS * 2
-                            && deferred_edges[edge_slot] < u32::MAX
-                        {
-                            match self.try_execute_plain_fast_edge_deferred(
-                                edge,
-                                pools,
-                                plain_env_clean,
-                                &mut transfers_clean,
-                                &mut verified_place,
-                            ) {
-                                Ok(true) => {
-                                    deferred_headroom = Some(rem - edge.edge_units);
-                                    deferred_total += edge.edge_units;
-                                    deferred_edges[edge_slot] += 1;
-                                    block_idx = edge.target_block_idx;
-                                    pc = 0;
-                                    continue 'compiled_block;
-                                }
-                                Ok(false) => {}
-                                Err(error) => {
-                                    if deferred_total != 0 {
-                                        flush_deferred_work(
-                                            meter,
-                                            machine_code,
-                                            &mut deferred_blocks,
-                                            &mut deferred_edges,
-                                            &mut deferred_total,
-                                        );
-                                    }
-                                    let _ = meter.charge_verified_edge(edge.edge, edge.edge_units);
-                                    return Err(error);
-                                }
-                            }
-                        }
+                        | crate::instructions::vm::CompiledTerminator::Cold => {}
+                    }
+                }
+            }
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn charge_prefix_ops(
+            meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+            charge_sites: &[(semantic_vocabulary::OperationId, u64)],
+            up_to_inclusive: usize,
+        ) -> Result<(), terminal_work::WorkMeterError> {
+            for &(op_id, op_units) in &charge_sites[..=up_to_inclusive] {
+                meter.charge_verified_operation(op_id, op_units)?;
+            }
+            Ok(())
+        }
+
+        let (mut cur_machine, mut machine_code, mut block_idx) =
+            dispatch::resolve_compiled_block(program, self.current_machine, self.current)?;
+        let mut pc = self.next_operation;
+        let mut plain_env_clean = self.is_plain_fast_env();
+        let mut transfers_clean = !self.has_pending_storage_transfers();
+        let mut verified_place: Option<(
+            semantic_vocabulary::PlaceId,
+            semantic_vocabulary::StructuralTypeId,
+            u64,
+        )> = None;
+        let mut deferred_blocks = [0u32; MAX_DEFERRED_BLOCKS];
+        let mut deferred_edges = [0u32; MAX_DEFERRED_BLOCKS * 2];
+        let mut deferred_total: u64 = 0;
+        let mut deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
+            meter.deferred_work_headroom()
+        } else {
+            None
+        };
+
+        'block_loop: loop {
+            let compiled_block = &machine_code.blocks[block_idx];
+            let pools = &machine_code.pools;
+            let compiled_ops = compiled_block.ops.slice(&pools.ops);
+            let charge_sites = compiled_block.ops.slice(&pools.op_charge_sites);
+            let source_ops = cur_machine.blocks[block_idx].operations.as_slice();
+            let op_count = compiled_ops.len();
+
+            if pc > op_count {
+                if deferred_total != 0 {
+                    flush_deferred_work(
+                        meter,
+                        machine_code,
+                        &mut deferred_blocks,
+                        &mut deferred_edges,
+                        &mut deferred_total,
+                    );
+                }
+                return Err(malformed());
+            }
+
+            let mut cold_hooks = self.awaiting_effect.is_some()
+                || self.owned_step.is_some()
+                || self.call_observations.is_some()
+                || self.entry_results.is_some()
+                || self.scalar_entry_checks.is_some();
+
+            // Straight-line deferred-metering fast path: every op in the block
+            // is a hot opcode that completes without bailing out, so one headroom
+            // check covers the entire block.
+            if pc == 0
+                && !cold_hooks
+                && !self.retired_storage_dirty
+                && let Some(block_units) = compiled_block.straight_line_op_units
+                && let Some(rem) = deferred_headroom
+                && rem >= block_units
+                && block_idx < MAX_DEFERRED_BLOCKS
+                && deferred_blocks[block_idx] < u32::MAX
+            {
+                for op_pc in 0..op_count {
+                    if let Err(error) = self.execute_hot_compiled_op(
+                        &compiled_ops[op_pc],
+                        &source_ops[op_pc],
+                        &mut plain_env_clean,
+                        &mut verified_place,
+                    ) {
                         if deferred_total != 0 {
                             flush_deferred_work(
                                 meter,
@@ -835,37 +446,214 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 &mut deferred_total,
                             );
                         }
-                        verified_place = None;
-                        if let Some(flow) = self.try_execute_fast_edge_with_hints(
+                        let _ = charge_prefix_ops(meter, charge_sites, op_pc);
+                        self.next_operation = op_pc;
+                        return Err(error);
+                    }
+                }
+                if block_units != 0 {
+                    deferred_headroom = Some(rem - block_units);
+                    deferred_total += block_units;
+                    deferred_blocks[block_idx] += 1;
+                }
+                pc = op_count;
+            } else if pc < op_count {
+                if deferred_total != 0 {
+                    flush_deferred_work(
+                        meter,
+                        machine_code,
+                        &mut deferred_blocks,
+                        &mut deferred_edges,
+                        &mut deferred_total,
+                    );
+                }
+                while pc < op_count {
+                    let compiled_op = &compiled_ops[pc];
+                    if !cold_hooks
+                        && !self.retired_storage_dirty
+                        && compiled_op.is_hot_straight_line()
+                    {
+                        let (op_id, op_units) = charge_sites[pc];
+                        if let Err(error) = meter.charge_verified_operation(op_id, op_units) {
+                            self.next_operation = pc;
+                            return meter_status(error);
+                        }
+                        if let Err(error) = self.execute_hot_compiled_op(
+                            compiled_op,
+                            &source_ops[pc],
+                            &mut plain_env_clean,
+                            &mut verified_place,
+                        ) {
+                            self.next_operation = pc;
+                            return Err(error);
+                        }
+                        pc += 1;
+                        continue;
+                    }
+                    plain_env_clean = false;
+                    transfers_clean = false;
+                    verified_place = None;
+                    match self.execute_cold_compiled_step(
+                        compiled_block,
+                        compiled_op,
+                        &source_ops[pc],
+                        pools,
+                        pc,
+                        op_count,
+                        program,
+                        meter,
+                        handler,
+                        components,
+                    )? {
+                        ColdStepOutcome::Advance => {
+                            pc += 1;
+                            self.next_operation = pc;
+                            cold_hooks = self.awaiting_effect.is_some()
+                                || self.owned_step.is_some()
+                                || self.call_observations.is_some()
+                                || self.entry_results.is_some()
+                                || self.scalar_entry_checks.is_some();
+                        }
+                        ColdStepOutcome::EnterMachine { callee_idx } => {
+                            cur_machine = program
+                                .catalogs
+                                .machines
+                                .get(callee_idx)
+                                .ok_or(malformed())?;
+                            machine_code = program.compiled_machine(callee_idx)?;
+                            block_idx = machine_code.entry_block_idx;
+                            pc = 0;
+                            plain_env_clean = self.is_plain_fast_env();
+                            transfers_clean = !self.has_pending_storage_transfers();
+                            deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS
+                            {
+                                meter.deferred_work_headroom()
+                            } else {
+                                None
+                            };
+                            continue 'block_loop;
+                        }
+                        ColdStepOutcome::Redispatch => {
+                            let (next_machine, next_code, next_block_idx) =
+                                dispatch::resolve_compiled_block(
+                                    program,
+                                    self.current_machine,
+                                    self.current,
+                                )?;
+                            cur_machine = next_machine;
+                            machine_code = next_code;
+                            block_idx = next_block_idx;
+                            pc = self.next_operation;
+                            plain_env_clean = self.is_plain_fast_env();
+                            transfers_clean = !self.has_pending_storage_transfers();
+                            deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS
+                            {
+                                meter.deferred_work_headroom()
+                            } else {
+                                None
+                            };
+                            continue 'block_loop;
+                        }
+                        ColdStepOutcome::Yield(status) => {
+                            return Ok(status);
+                        }
+                    }
+                }
+                deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
+                    meter.deferred_work_headroom()
+                } else {
+                    None
+                };
+            }
+
+            if self.awaiting_effect.is_some()
+                || self
+                    .owned_step
+                    .as_ref()
+                    .and_then(|control| control.stopped_at())
+                    .is_some()
+            {
+                if deferred_total != 0 {
+                    flush_deferred_work(
+                        meter,
+                        machine_code,
+                        &mut deferred_blocks,
+                        &mut deferred_edges,
+                        &mut deferred_total,
+                    );
+                }
+                return Err(malformed());
+            }
+
+            self.next_operation = pc;
+            if self.retired_storage_dirty {
+                self.end_binding_lifetimes(None);
+            }
+
+            if !cold_hooks {
+                let selected_edge = match &compiled_block.terminator {
+                    crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
+                        Some((edge, block_idx * 2))
+                    }
+                    crate::instructions::vm::CompiledTerminator::FastConditional {
+                        cond_slot,
+                        when_true,
+                        when_false,
+                    } => {
+                        if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
+                            self.values.get_dense(*cond_slot)
+                        {
+                            Some(if *cond {
+                                (when_true, block_idx * 2)
+                            } else {
+                                (when_false, block_idx * 2 + 1)
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                    crate::instructions::vm::CompiledTerminator::FastReturnUnit { .. }
+                    | crate::instructions::vm::CompiledTerminator::FastReturnScalar { .. }
+                    | crate::instructions::vm::CompiledTerminator::FastReturnStructural {
+                        ..
+                    }
+                    | crate::instructions::vm::CompiledTerminator::Cold => None,
+                };
+                if let Some((edge, edge_slot)) = selected_edge {
+                    if let Some(rem) = deferred_headroom
+                        && edge.edge_units >= 1
+                        && rem >= edge.edge_units
+                        && edge_slot < MAX_DEFERRED_BLOCKS * 2
+                        && deferred_edges[edge_slot] < u32::MAX
+                    {
+                        match self.try_execute_plain_fast_edge_deferred(
                             edge,
                             pools,
-                            meter,
-                            &mut plain_env_clean,
+                            plain_env_clean,
                             &mut transfers_clean,
-                        )? {
-                            match flow {
-                                TerminatorFlow::Continue => {
-                                    deferred_headroom =
-                                        if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
-                                            meter.deferred_work_headroom()
-                                        } else {
-                                            None
-                                        };
-                                    block_idx = edge.target_block_idx;
-                                    pc = 0;
-                                    continue 'compiled_block;
+                            &mut verified_place,
+                        ) {
+                            Ok(true) => {
+                                deferred_headroom = Some(rem - edge.edge_units);
+                                deferred_total += edge.edge_units;
+                                deferred_edges[edge_slot] += 1;
+                                block_idx = edge.target_block_idx;
+                                pc = 0;
+                                continue 'block_loop;
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                if deferred_total != 0 {
+                                    flush_deferred_work(
+                                        meter,
+                                        machine_code,
+                                        &mut deferred_blocks,
+                                        &mut deferred_edges,
+                                        &mut deferred_total,
+                                    );
                                 }
-                                TerminatorFlow::ContinueNoSettle => {
-                                    needs_resolve = true;
-                                    needs_settle = false;
-                                    continue 'block_loop;
-                                }
-                                TerminatorFlow::Yield(status) => {
-                                    if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                        self.retire_access_view_occurrences();
-                                    }
-                                    return Ok(status);
-                                }
+                                let _ = meter.charge_verified_edge(edge.edge, edge.edge_units);
+                                return Err(error);
                             }
                         }
                     }
@@ -878,292 +666,558 @@ impl<'artifact> TerminalExecution<'artifact> {
                             &mut deferred_total,
                         );
                     }
-                    block = dispatch::DispatchBlock::from_compiled_index(
-                        cur_machine,
-                        machine_code,
-                        block_idx,
-                    )?;
-                    break 'compiled_block;
+                    verified_place = None;
+                    if let Some(flow) = self.try_execute_fast_edge_with_hints(
+                        edge,
+                        pools,
+                        meter,
+                        &mut plain_env_clean,
+                        &mut transfers_clean,
+                    )? {
+                        match flow {
+                            TerminatorFlow::Continue => {
+                                deferred_headroom =
+                                    if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
+                                        meter.deferred_work_headroom()
+                                    } else {
+                                        None
+                                    };
+                                block_idx = edge.target_block_idx;
+                                pc = 0;
+                                continue 'block_loop;
+                            }
+                            TerminatorFlow::ContinueNoSettle => {
+                                if let Some(finished_slot) = self.draining_tail_returns {
+                                    if let Some(status) =
+                                        self.drain_tail_return_edges(finished_slot, meter)?
+                                    {
+                                        return Ok(status);
+                                    }
+                                    self.draining_tail_returns = None;
+                                }
+                                let (next_machine, next_code, next_block_idx) =
+                                    dispatch::resolve_compiled_block(
+                                        program,
+                                        self.current_machine,
+                                        self.current,
+                                    )?;
+                                cur_machine = next_machine;
+                                machine_code = next_code;
+                                block_idx = next_block_idx;
+                                pc = self.next_operation;
+                                plain_env_clean = self.is_plain_fast_env();
+                                transfers_clean = !self.has_pending_storage_transfers();
+                                deferred_headroom =
+                                    if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
+                                        meter.deferred_work_headroom()
+                                    } else {
+                                        None
+                                    };
+                                continue 'block_loop;
+                            }
+                            TerminatorFlow::Yield(status) => {
+                                if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                    self.retire_access_view_occurrences();
+                                }
+                                return Ok(status);
+                            }
+                        }
+                    }
                 }
             }
-            if self.next_operation != block.operation_count()
-                || self.awaiting_effect.is_some()
-                || self.owned_step.is_some()
-            {
-                while let Some(dispatch::DispatchOperation {
-                    original: operation,
-                    compiled,
-                }) = block.operation(self)?
-                {
-                    // Generic always falls through. Exclude it from both charge routes
-                    // so it never enters the compiled dispatch table.
-                    let compiled = compiled.filter(|(_, operation)| {
-                        !matches!(operation, crate::instructions::vm::CompiledOp::Generic)
-                    });
-                    let direct_charge = compiled.is_some()
-                        && !self.retired_storage_dirty
-                        && self.awaiting_effect.is_none()
-                        && self.owned_step.is_none()
-                        && self.call_observations.is_none()
-                        && self.entry_results.is_none();
-                    if direct_charge {
-                        if let Err(error) = meter.charge_operation(operation) {
-                            return meter_status(error);
-                        }
+
+            if deferred_total != 0 {
+                flush_deferred_work(
+                    meter,
+                    machine_code,
+                    &mut deferred_blocks,
+                    &mut deferred_edges,
+                    &mut deferred_total,
+                );
+            }
+            verified_place = None;
+            match self.execute_compiled_terminator(cur_machine, machine_code, block_idx, meter)? {
+                CompiledTerminatorOutcome::SameMachineBlock(target_idx) => {
+                    block_idx = target_idx;
+                    pc = 0;
+                    plain_env_clean = self.is_plain_fast_env();
+                    transfers_clean = !self.has_pending_storage_transfers();
+                    deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
+                        meter.deferred_work_headroom()
                     } else {
-                        if self.retired_storage_dirty {
-                            self.end_binding_lifetimes(None);
+                        None
+                    };
+                }
+                CompiledTerminatorOutcome::Resolve { settle } => {
+                    if let Some(finished_slot) = self.draining_tail_returns {
+                        if let Some(status) = self.drain_tail_return_edges(finished_slot, meter)? {
+                            return Ok(status);
                         }
-                        let pending_component = matches!(
-                            &operation.kind,
-                            terminal_psi::OperationKind::BoundaryCall { boundary, .. }
-                                if components
-                                    .get(boundary)
-                                    .is_some_and(|binding| binding.pending_at(operation.id))
-                        );
-                        // The block fetch validated both pending sites before any charge.
-                        if self
-                            .owned_step
-                            .as_ref()
-                            .and_then(|control| control.stopped_at())
-                            .is_none()
-                            && !pending_component
-                            && self.awaiting_effect.is_none()
-                            && let Err(error) = meter.charge_operation(operation)
-                        {
-                            return meter_status(error);
-                        }
+                        self.draining_tail_returns = None;
                     }
-                    if let Some((pools, compiled_op)) = compiled
-                        && self.call_observations.is_none()
-                        && self.awaiting_effect.is_none()
-                        && self.owned_step.is_none()
+                    if settle {
+                        self.settle_storage_transfers();
+                    }
+                    let (next_machine, next_code, next_block_idx) =
+                        dispatch::resolve_compiled_block(
+                            program,
+                            self.current_machine,
+                            self.current,
+                        )?;
+                    cur_machine = next_machine;
+                    machine_code = next_code;
+                    block_idx = next_block_idx;
+                    pc = self.next_operation;
+                    plain_env_clean = self.is_plain_fast_env();
+                    transfers_clean = !self.has_pending_storage_transfers();
+                    deferred_headroom = if machine_code.blocks.len() <= MAX_DEFERRED_BLOCKS {
+                        meter.deferred_work_headroom()
+                    } else {
+                        None
+                    };
+                }
+                CompiledTerminatorOutcome::Yield(status) => {
+                    return Ok(status);
+                }
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn execute_cold_compiled_step(
+        &mut self,
+        compiled_block: &crate::instructions::vm::CompiledBlock,
+        compiled_op: &crate::instructions::vm::CompiledOp,
+        original_op: &terminal_psi::Operation,
+        pools: &crate::instructions::vm::CompiledMachinePools,
+        pc: usize,
+        op_count: usize,
+        program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'artifact>>,
+        meter: &mut (impl ExecutionMeter + ?Sized),
+        handler: &mut impl TerminalEffectHandler,
+        components: &mut ComponentBindings<'_, 'artifact>,
+    ) -> Result<ColdStepOutcome, TerminalInterpretError> {
+        self.next_operation = pc;
+        if let Some(effect) = &self.awaiting_effect {
+            dispatch::validate_wait(self, original_op, effect.site()?)?;
+        }
+        if let Some(site) = self
+            .owned_step
+            .as_ref()
+            .and_then(|control| control.stopped_at())
+        {
+            dispatch::validate_wait(self, original_op, site)?;
+        }
+        if self.retired_storage_dirty {
+            self.end_binding_lifetimes(None);
+        }
+        let pending_component = matches!(
+            &original_op.kind,
+            terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                if components
+                    .get(boundary)
+                    .is_some_and(|binding| binding.pending_at(original_op.id))
+        );
+        let skip_charge = self.awaiting_effect.is_some()
+            || self
+                .owned_step
+                .as_ref()
+                .and_then(|control| control.stopped_at())
+                .is_some()
+            || pending_component;
+        if !skip_charge && let Err(error) = meter.charge_operation(original_op) {
+            return Ok(ColdStepOutcome::Yield(meter_status(error)?));
+        }
+
+        if self.call_observations.is_none()
+            && self.awaiting_effect.is_none()
+            && self.owned_step.is_none()
+        {
+            if compiled_op.is_hot_straight_line() {
+                let mut plain_env_clean = false;
+                let mut verified_place = None;
+                self.execute_hot_compiled_op(
+                    compiled_op,
+                    original_op,
+                    &mut plain_env_clean,
+                    &mut verified_place,
+                )?;
+                if self.entry_results.is_some()
+                    && let Some(result) = original_op.result.scalar()
+                {
+                    self.observe_completed_entry_result(result.id)?;
+                }
+                return Ok(ColdStepOutcome::Advance);
+            }
+            if !matches!(compiled_op, crate::instructions::vm::CompiledOp::Cold) {
+                let call_target = if let crate::instructions::vm::CompiledOp::FastBorrowedCall {
+                    callee_idx,
+                    scalar_args,
+                    structural_args,
+                    dst,
+                } = compiled_op
+                {
+                    if self.entry_results.is_none()
+                        && self.scalar_entry_checks.is_none()
+                        && pc + 1 == op_count
+                        && matches!(dst, crate::instructions::vm::FastCallDestination::Unit)
+                        && let crate::instructions::vm::CompiledTerminator::FastReturnUnit {
+                            edge: return_edge,
+                            edge_units: return_units,
+                            has_primitive_locals: false,
+                            cleanup_actions,
+                        } = &compiled_block.terminator
+                        && cleanup_actions.len == 0
+                        && self.try_execute_tail_borrowed_call(
+                            *callee_idx,
+                            scalar_args.slice(&pools.slot_indices),
+                            structural_args.slice(&pools.structural_args),
+                            *return_edge,
+                            *return_units,
+                            program,
+                        )?
                     {
-                        let fast_result =
-                            self.try_execute_compiled_op(compiled_op, pools, &program)?;
-                        if let Some(flow) = fast_result {
-                            match flow {
-                                OperationFlow::Advance => {
-                                    if !direct_charge
-                                        && self.entry_results.is_some()
-                                        && let Some(result) = operation.result.scalar()
-                                    {
-                                        self.observe_completed_entry_result(result.id)?;
-                                    }
-                                }
-                                OperationFlow::Redispatch => {
-                                    block = resolve_block(self)?;
-                                    continue;
-                                }
-                                OperationFlow::Yield(status) => {
-                                    if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                        self.retire_access_view_occurrences();
-                                    }
-                                    return Ok(status);
-                                }
-                            }
-                            self.next_operation += 1;
-                            continue;
-                        }
+                        return Ok(ColdStepOutcome::EnterMachine {
+                            callee_idx: *callee_idx,
+                        });
                     }
-                    // A directly charged operation can still decline the compiled path.
-                    if direct_charge && self.retired_storage_dirty {
-                        self.end_binding_lifetimes(None);
-                    }
-                    let selected = self.select_operation_projections(operation)?;
-                    projected::validate(operation, selected.as_ref())?;
-                    let operation = selected.as_ref();
-                    if self.call_observations.is_some()
-                        && let Some(call) = terminal_psi::direct_call_parts(&operation.kind)
-                    {
-                        self.observe_direct_call(operation.id, call)?;
-                    }
-                    if Self::scalar_trace_enabled() {
-                        self.trace_scalar_state(format_args!(
-                            "before operation {:?}",
-                            operation.kind
-                        ));
-                    }
-                    let flow = self.execute_general_operation(
-                        operation, &program, meter, handler, components,
-                    )?;
-                    if matches!(
-                        operation.kind,
-                        OperationKind::MoveStructuralField { .. }
-                            | OperationKind::MoveStructuralValue { .. }
-                            | OperationKind::TransformContent { .. }
-                            | OperationKind::DecomposeStructuralValue { .. }
-                            | OperationKind::StoreStructuralField { .. }
-                    ) {
-                        self.mark_retired_storage_dirty_if_needed();
-                    }
-                    match flow {
+                    Some(*callee_idx)
+                } else if let crate::instructions::vm::CompiledOp::PureScalarCall {
+                    callee_idx,
+                    ..
+                } = compiled_op
+                {
+                    Some(*callee_idx)
+                } else {
+                    None
+                };
+                if let Some(flow) =
+                    self.try_execute_cold_compiled_op(compiled_op, pools, program)?
+                {
+                    return match flow {
                         OperationFlow::Advance => {
                             if self.entry_results.is_some()
-                                && let Some(result) = operation.result.scalar()
+                                && let Some(result) = original_op.result.scalar()
                             {
                                 self.observe_completed_entry_result(result.id)?;
                             }
+                            Ok(ColdStepOutcome::Advance)
                         }
                         OperationFlow::Redispatch => {
-                            block = resolve_block(self)?;
-                            continue;
+                            if let Some(callee_idx) = call_target {
+                                Ok(ColdStepOutcome::EnterMachine { callee_idx })
+                            } else {
+                                Ok(ColdStepOutcome::Redispatch)
+                            }
                         }
                         OperationFlow::Yield(status) => {
                             if matches!(status, TerminalExecutionStatus::Complete(_)) {
                                 self.retire_access_view_occurrences();
                             }
-                            return Ok(status);
+                            Ok(ColdStepOutcome::Yield(status))
+                        }
+                    };
+                }
+            }
+        }
+
+        let selected = self.select_operation_projections(original_op)?;
+        projected::validate(original_op, selected.as_ref())?;
+        let operation = selected.as_ref();
+        if self.call_observations.is_some()
+            && let Some(call) = terminal_psi::direct_call_parts(&operation.kind)
+        {
+            self.observe_direct_call(operation.id, call)?;
+        }
+        if Self::scalar_trace_enabled() {
+            self.trace_scalar_state(format_args!("before operation {:?}", operation.kind));
+        }
+        let flow =
+            self.execute_general_operation(operation, program, meter, handler, components)?;
+        if matches!(
+            operation.kind,
+            OperationKind::MoveStructuralField { .. }
+                | OperationKind::MoveStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::StoreStructuralField { .. }
+        ) {
+            self.mark_retired_storage_dirty_if_needed();
+        }
+        match flow {
+            OperationFlow::Advance => {
+                if self.entry_results.is_some()
+                    && let Some(result) = operation.result.scalar()
+                {
+                    self.observe_completed_entry_result(result.id)?;
+                }
+                Ok(ColdStepOutcome::Advance)
+            }
+            OperationFlow::Redispatch => Ok(ColdStepOutcome::Redispatch),
+            OperationFlow::Yield(status) => {
+                if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                    self.retire_access_view_occurrences();
+                }
+                Ok(ColdStepOutcome::Yield(status))
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn execute_compiled_terminator(
+        &mut self,
+        cur_machine: &terminal_psi::TerminalMachine,
+        machine_code: &crate::instructions::vm::CompiledMachine,
+        block_idx: usize,
+        meter: &mut (impl ExecutionMeter + ?Sized),
+    ) -> Result<CompiledTerminatorOutcome, TerminalInterpretError> {
+        let compiled_block = &machine_code.blocks[block_idx];
+        let pools = &machine_code.pools;
+        let mut fast_target = None;
+        let fast_flow = match &compiled_block.terminator {
+            crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
+                fast_target = Some(edge.target_block_idx);
+                self.try_execute_fast_edge(edge, pools, meter)?
+            }
+            crate::instructions::vm::CompiledTerminator::FastConditional {
+                cond_slot,
+                when_true,
+                when_false,
+            } => {
+                if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
+                    self.values.get_dense(*cond_slot)
+                {
+                    let selected = if *cond { when_true } else { when_false };
+                    fast_target = Some(selected.target_block_idx);
+                    self.try_execute_fast_edge(selected, pools, meter)?
+                } else {
+                    None
+                }
+            }
+            crate::instructions::vm::CompiledTerminator::FastReturnScalar {
+                edge,
+                edge_units,
+                value_slot,
+                expected_type,
+                has_primitive_locals,
+                cleanup_actions,
+            } => self.try_execute_fast_return(
+                *edge,
+                *edge_units,
+                Some((*value_slot, *expected_type)),
+                *has_primitive_locals,
+                machine_code.primitive_local_places.slice(&pools.places),
+                cleanup_actions.slice(&pools.cleanups),
+                meter,
+            )?,
+            crate::instructions::vm::CompiledTerminator::FastReturnUnit {
+                edge,
+                edge_units,
+                has_primitive_locals,
+                cleanup_actions,
+            } => self.try_execute_fast_return(
+                *edge,
+                *edge_units,
+                None,
+                *has_primitive_locals,
+                machine_code.primitive_local_places.slice(&pools.places),
+                cleanup_actions.slice(&pools.cleanups),
+                meter,
+            )?,
+            crate::instructions::vm::CompiledTerminator::FastReturnStructural {
+                edge,
+                edge_units,
+                source,
+                expected_type,
+                expected_qualifications,
+                multiplicity,
+                has_primitive_locals,
+                cleanup_actions,
+            } => self.try_execute_fast_return_structural(
+                *edge,
+                *edge_units,
+                *source,
+                *expected_type,
+                expected_qualifications.slice(&pools.domains),
+                *multiplicity,
+                *has_primitive_locals,
+                cleanup_actions.slice(&pools.cleanups),
+                meter,
+            )?,
+            crate::instructions::vm::CompiledTerminator::Cold => None,
+        };
+        if let Some(flow) = fast_flow {
+            return Ok(match flow {
+                TerminatorFlow::Continue => match fast_target {
+                    Some(target_idx) => CompiledTerminatorOutcome::SameMachineBlock(target_idx),
+                    None => CompiledTerminatorOutcome::Resolve { settle: true },
+                },
+                TerminatorFlow::ContinueNoSettle => {
+                    CompiledTerminatorOutcome::Resolve { settle: false }
+                }
+                TerminatorFlow::Yield(status) => {
+                    if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                        self.retire_access_view_occurrences();
+                    }
+                    CompiledTerminatorOutcome::Yield(status)
+                }
+            });
+        }
+        let flow =
+            self.execute_general_terminator(&cur_machine.blocks[block_idx].terminator, meter)?;
+        Ok(match flow {
+            TerminatorFlow::Continue => CompiledTerminatorOutcome::Resolve { settle: true },
+            TerminatorFlow::ContinueNoSettle => {
+                CompiledTerminatorOutcome::Resolve { settle: false }
+            }
+            TerminatorFlow::Yield(status) => {
+                if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                    self.retire_access_view_occurrences();
+                }
+                CompiledTerminatorOutcome::Yield(status)
+            }
+        })
+    }
+
+    fn execute_general_terminator(
+        &mut self,
+        terminator: &Terminator,
+        meter: &mut (impl ExecutionMeter + ?Sized),
+    ) -> Result<TerminatorFlow, TerminalInterpretError> {
+        if Self::scalar_trace_enabled() {
+            self.trace_scalar_state(format_args!("before terminator {terminator:?}"));
+        }
+        match terminator {
+            // The checked actual storage path has no admitted value.
+            // Reaching it signals an invalid runtime input or engine
+            // invariant; it is neither a language crash nor a return.
+            Terminator::EliminateEmpty { .. } => Err(malformed()),
+            Terminator::InvokeNoNormal { .. } => self.settle_invoke_no_normal(terminator, meter),
+            Terminator::Jump { .. } => self.settle_jump(terminator, meter),
+            Terminator::Conditional { .. } => self.settle_conditional(terminator, meter),
+            Terminator::StructuralCase { .. } => self.settle_structural_case(terminator, meter),
+            Terminator::Return { .. } | Terminator::ReturnUnit { .. } => {
+                self.settle_return(terminator, meter)
+            }
+            Terminator::ReturnStructural { .. } => self.settle_return_structural(terminator, meter),
+            Terminator::Crash { .. } => self.settle_crash(terminator, meter),
+            Terminator::PrivilegeExit { kind, .. } => {
+                Err(TerminalInterpretError::UnsupportedCapability(
+                    crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::PrivilegeExit(*kind),
+                    },
+                ))
+            }
+            Terminator::ExternalCompletion { .. } => {
+                self.settle_external_completion(terminator, meter)
+            }
+        }
+    }
+
+    /// Test-only uncompiled stepping loop for mutable `ProgramStorage::Fixture`
+    /// modules that bypass `CompiledProgram`. Compiled out in non-test builds.
+    #[cfg(test)]
+    fn resume_fixture_operations(
+        &mut self,
+        program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'artifact>>,
+        meter: &mut (impl ExecutionMeter + ?Sized),
+        handler: &mut impl TerminalEffectHandler,
+        components: &mut ComponentBindings<'_, 'artifact>,
+    ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
+        let mut block =
+            dispatch::DispatchBlock::resolve(program, self.current_machine, self.current)?;
+        loop {
+            while let Some(operation) = block.operation(self)? {
+                if self.retired_storage_dirty {
+                    self.end_binding_lifetimes(None);
+                }
+                let pending_component = matches!(
+                    &operation.kind,
+                    terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                        if components
+                            .get(boundary)
+                            .is_some_and(|binding| binding.pending_at(operation.id))
+                );
+                if self
+                    .owned_step
+                    .as_ref()
+                    .and_then(|control| control.stopped_at())
+                    .is_none()
+                    && !pending_component
+                    && self.awaiting_effect.is_none()
+                    && let Err(error) = meter.charge_operation(operation)
+                {
+                    return meter_status(error);
+                }
+                let selected = self.select_operation_projections(operation)?;
+                projected::validate(operation, selected.as_ref())?;
+                let operation = selected.as_ref();
+                if self.call_observations.is_some()
+                    && let Some(call) = terminal_psi::direct_call_parts(&operation.kind)
+                {
+                    self.observe_direct_call(operation.id, call)?;
+                }
+                if Self::scalar_trace_enabled() {
+                    self.trace_scalar_state(format_args!("before operation {:?}", operation.kind));
+                }
+                let flow =
+                    self.execute_general_operation(operation, program, meter, handler, components)?;
+                if matches!(
+                    operation.kind,
+                    OperationKind::MoveStructuralField { .. }
+                        | OperationKind::MoveStructuralValue { .. }
+                        | OperationKind::TransformContent { .. }
+                        | OperationKind::DecomposeStructuralValue { .. }
+                        | OperationKind::StoreStructuralField { .. }
+                ) {
+                    self.mark_retired_storage_dirty_if_needed();
+                }
+                match flow {
+                    OperationFlow::Advance => {
+                        if self.entry_results.is_some()
+                            && let Some(result) = operation.result.scalar()
+                        {
+                            self.observe_completed_entry_result(result.id)?;
                         }
                     }
-                    self.next_operation += 1;
+                    OperationFlow::Redispatch => {
+                        block = dispatch::DispatchBlock::resolve(
+                            program,
+                            self.current_machine,
+                            self.current,
+                        )?;
+                        continue;
+                    }
+                    OperationFlow::Yield(status) => {
+                        if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                            self.retire_access_view_occurrences();
+                        }
+                        return Ok(status);
+                    }
                 }
+                self.next_operation += 1;
             }
             if self.retired_storage_dirty {
                 self.end_binding_lifetimes(None);
             }
-            let (terminator, compiled) = block.terminator();
-            if let Some((pools, compiled)) = compiled {
-                let mut successor = None;
-                let fast_flow = match compiled {
-                    crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
-                        successor = Some(block.successor(edge)?);
-                        self.try_execute_fast_edge(edge, pools, meter)?
-                    }
-                    crate::instructions::vm::CompiledTerminator::FastConditional {
-                        cond_slot,
-                        when_true,
-                        when_false,
-                    } => {
-                        if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
-                            self.values.get_dense(*cond_slot)
-                        {
-                            let selected = if *cond { when_true } else { when_false };
-                            successor = Some(block.successor(selected)?);
-                            self.try_execute_fast_edge(selected, pools, meter)?
-                        } else {
-                            None
-                        }
-                    }
-                    crate::instructions::vm::CompiledTerminator::FastReturnScalar {
-                        edge,
-                        edge_units,
-                        value_slot,
-                        expected_type,
-                        has_primitive_locals,
-                        cleanup_actions,
-                    } => self.try_execute_fast_return(
-                        *edge,
-                        *edge_units,
-                        Some((*value_slot, *expected_type)),
-                        *has_primitive_locals,
-                        block.primitive_local_places(),
-                        cleanup_actions.slice(&pools.cleanups),
-                        meter,
-                    )?,
-                    crate::instructions::vm::CompiledTerminator::FastReturnUnit {
-                        edge,
-                        edge_units,
-                        has_primitive_locals,
-                        cleanup_actions,
-                    } => self.try_execute_fast_return(
-                        *edge,
-                        *edge_units,
-                        None,
-                        *has_primitive_locals,
-                        block.primitive_local_places(),
-                        cleanup_actions.slice(&pools.cleanups),
-                        meter,
-                    )?,
-                    crate::instructions::vm::CompiledTerminator::FastReturnStructural {
-                        edge,
-                        edge_units,
-                        source,
-                        expected_type,
-                        expected_qualifications,
-                        multiplicity,
-                        has_primitive_locals,
-                        cleanup_actions,
-                    } => self.try_execute_fast_return_structural(
-                        *edge,
-                        *edge_units,
-                        *source,
-                        *expected_type,
-                        expected_qualifications.slice(&pools.domains),
-                        *multiplicity,
-                        *has_primitive_locals,
-                        cleanup_actions.slice(&pools.cleanups),
-                        meter,
-                    )?,
-                    crate::instructions::vm::CompiledTerminator::Generic => None,
-                };
-                if let Some(flow) = fast_flow {
-                    match flow {
-                        TerminatorFlow::Continue => {
-                            if let Some(target) = successor {
-                                block = target;
-                            } else {
-                                needs_resolve = true;
-                                needs_settle = true;
-                            }
-                            continue;
-                        }
-                        TerminatorFlow::ContinueNoSettle => {
-                            needs_resolve = true;
-                            needs_settle = false;
-                            continue;
-                        }
-                        TerminatorFlow::Yield(status) => {
-                            if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                self.retire_access_view_occurrences();
-                            }
-                            return Ok(status);
-                        }
-                    }
-                }
-            }
-            if Self::scalar_trace_enabled() {
-                self.trace_scalar_state(format_args!("before terminator {terminator:?}"));
-            }
-            let flow = match &terminator {
-                // The checked actual storage path has no admitted value.
-                // Reaching it signals an invalid runtime input or engine
-                // invariant; it is neither a language crash nor a return.
-                Terminator::EliminateEmpty { .. } => return Err(malformed()),
-                Terminator::InvokeNoNormal { .. } => {
-                    self.settle_invoke_no_normal(terminator, meter)?
-                }
-                Terminator::Jump { .. } => self.settle_jump(terminator, meter)?,
-                Terminator::Conditional { .. } => self.settle_conditional(terminator, meter)?,
-                Terminator::StructuralCase { .. } => {
-                    self.settle_structural_case(terminator, meter)?
-                }
-                Terminator::Return { .. } | Terminator::ReturnUnit { .. } => {
-                    self.settle_return(terminator, meter)?
-                }
-                Terminator::ReturnStructural { .. } => {
-                    self.settle_return_structural(terminator, meter)?
-                }
-                Terminator::Crash { .. } => self.settle_crash(terminator, meter)?,
-                Terminator::PrivilegeExit { kind, .. } => {
-                    return Err(TerminalInterpretError::UnsupportedCapability(
-                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
-                            operation: terminal_psi::RegisterOperation::PrivilegeExit(*kind),
-                        },
-                    ));
-                }
-                Terminator::ExternalCompletion { .. } => {
-                    self.settle_external_completion(terminator, meter)?
-                }
-            };
-            match flow {
+            match self.execute_general_terminator(block.terminator(), meter)? {
                 TerminatorFlow::Continue => {
-                    needs_resolve = true;
-                    needs_settle = true;
+                    self.settle_storage_transfers();
+                    block = dispatch::DispatchBlock::resolve(
+                        program,
+                        self.current_machine,
+                        self.current,
+                    )?;
                 }
                 TerminatorFlow::ContinueNoSettle => {
-                    needs_resolve = true;
-                    needs_settle = false;
+                    block = dispatch::DispatchBlock::resolve(
+                        program,
+                        self.current_machine,
+                        self.current,
+                    )?;
                 }
                 TerminatorFlow::Yield(status) => {
                     if matches!(status, TerminalExecutionStatus::Complete(_)) {
@@ -1584,190 +1638,15 @@ impl<'artifact> TerminalExecution<'artifact> {
     }
 }
 
-const STRAIGHT_LINE_DEFERRED_BLOCKS: usize = 128;
-
-#[derive(Clone, Copy)]
-enum StraightLineExit {
-    AtBlockEntry,
-    AtTerminator { op_count: usize },
-    OpFallback { pc: usize },
+enum ColdStepOutcome {
+    Advance,
+    EnterMachine { callee_idx: usize },
+    Redispatch,
+    Yield(TerminalExecutionStatus),
 }
 
-enum StraightLineError {
-    Op {
-        pc: usize,
-        error: TerminalInterpretError,
-    },
-    Edge {
-        edge: semantic_vocabulary::EdgeId,
-        units: u64,
-        error: TerminalInterpretError,
-    },
-}
-
-impl TerminalExecution<'_> {
-    /// Dedicated register-tight inner loop for straight-line compiled blocks
-    /// linked by plain deferred fast edges. Outlined out of `run_machine` so
-    /// LLVM keeps the active bytecode slice, `pc`, `rem`, and `verified_place`
-    /// in registers with minimal stack frame and L1 instruction footprint.
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn run_compiled_straight_line_loop(
-        &mut self,
-        machine_code: &crate::instructions::vm::CompiledMachine,
-        block_idx: &mut usize,
-        plain_env_clean: &mut bool,
-        transfers_clean: &mut bool,
-        verified_place: &mut Option<(
-            semantic_vocabulary::PlaceId,
-            semantic_vocabulary::StructuralTypeId,
-            u64,
-        )>,
-        deferred_blocks: &mut [u32; STRAIGHT_LINE_DEFERRED_BLOCKS],
-        deferred_edges: &mut [u32; STRAIGHT_LINE_DEFERRED_BLOCKS * 2],
-        deferred_total: &mut u64,
-        deferred_headroom: &mut u64,
-    ) -> Result<StraightLineExit, StraightLineError> {
-        let blocks = &machine_code.blocks;
-        let pools = &machine_code.pools;
-        let mut cur_block = *block_idx;
-        let mut rem = *deferred_headroom;
-        let mut total = *deferred_total;
-        let mut env_clean = *plain_env_clean;
-        let mut xfer_clean = *transfers_clean;
-        let mut vplace = *verified_place;
-        loop {
-            let compiled_block = &blocks[cur_block];
-            let Some(block_units) = compiled_block.straight_line_op_units else {
-                *block_idx = cur_block;
-                *deferred_headroom = rem;
-                *deferred_total = total;
-                *plain_env_clean = env_clean;
-                *transfers_clean = xfer_clean;
-                *verified_place = vplace;
-                return Ok(StraightLineExit::AtBlockEntry);
-            };
-            if rem < block_units
-                || cur_block >= STRAIGHT_LINE_DEFERRED_BLOCKS
-                || deferred_blocks[cur_block] == u32::MAX
-            {
-                *block_idx = cur_block;
-                *deferred_headroom = rem;
-                *deferred_total = total;
-                *plain_env_clean = env_clean;
-                *transfers_clean = xfer_clean;
-                *verified_place = vplace;
-                return Ok(StraightLineExit::AtBlockEntry);
-            }
-            let compiled_ops = compiled_block.ops.slice(&pools.ops);
-            let op_count = compiled_ops.len();
-            let mut pc = 0usize;
-            while pc < op_count {
-                match self.try_execute_hot_compiled_op(
-                    &compiled_ops[pc],
-                    &mut env_clean,
-                    &mut vplace,
-                ) {
-                    Ok(crate::instructions::vm::HotOpOutcome::Advance) => {
-                        pc += 1;
-                    }
-                    Ok(
-                        crate::instructions::vm::HotOpOutcome::Fallback
-                        | crate::instructions::vm::HotOpOutcome::Cold,
-                    ) => {
-                        *block_idx = cur_block;
-                        *deferred_headroom = rem;
-                        *deferred_total = total;
-                        *plain_env_clean = env_clean;
-                        *transfers_clean = xfer_clean;
-                        *verified_place = vplace;
-                        return Ok(StraightLineExit::OpFallback { pc });
-                    }
-                    Err(error) => {
-                        *block_idx = cur_block;
-                        *deferred_headroom = rem;
-                        *deferred_total = total;
-                        *plain_env_clean = env_clean;
-                        *transfers_clean = xfer_clean;
-                        *verified_place = vplace;
-                        return Err(StraightLineError::Op { pc, error });
-                    }
-                }
-            }
-            if block_units != 0 {
-                rem -= block_units;
-                total += block_units;
-                deferred_blocks[cur_block] += 1;
-            }
-            let selected_edge = match &compiled_block.terminator {
-                crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
-                    Some((edge, cur_block * 2))
-                }
-                crate::instructions::vm::CompiledTerminator::FastConditional {
-                    cond_slot,
-                    when_true,
-                    when_false,
-                } => {
-                    if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
-                        self.values.get_dense(*cond_slot)
-                    {
-                        Some(if *cond {
-                            (when_true, cur_block * 2)
-                        } else {
-                            (when_false, cur_block * 2 + 1)
-                        })
-                    } else {
-                        None
-                    }
-                }
-                crate::instructions::vm::CompiledTerminator::FastReturnUnit { .. }
-                | crate::instructions::vm::CompiledTerminator::FastReturnScalar { .. }
-                | crate::instructions::vm::CompiledTerminator::FastReturnStructural { .. }
-                | crate::instructions::vm::CompiledTerminator::Generic => None,
-            };
-            if let Some((edge, edge_slot)) = selected_edge
-                && edge.edge_units >= 1
-                && rem >= edge.edge_units
-                && edge_slot < STRAIGHT_LINE_DEFERRED_BLOCKS * 2
-                && deferred_edges[edge_slot] < u32::MAX
-            {
-                match self.try_execute_plain_fast_edge_deferred(
-                    edge,
-                    pools,
-                    env_clean,
-                    &mut xfer_clean,
-                    &mut vplace,
-                ) {
-                    Ok(true) => {
-                        rem -= edge.edge_units;
-                        total += edge.edge_units;
-                        deferred_edges[edge_slot] += 1;
-                        cur_block = edge.target_block_idx;
-                        continue;
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        *block_idx = cur_block;
-                        *deferred_headroom = rem;
-                        *deferred_total = total;
-                        *plain_env_clean = env_clean;
-                        *transfers_clean = xfer_clean;
-                        *verified_place = vplace;
-                        return Err(StraightLineError::Edge {
-                            edge: edge.edge,
-                            units: edge.edge_units,
-                            error,
-                        });
-                    }
-                }
-            }
-            *block_idx = cur_block;
-            *deferred_headroom = rem;
-            *deferred_total = total;
-            *plain_env_clean = env_clean;
-            *transfers_clean = xfer_clean;
-            *verified_place = vplace;
-            return Ok(StraightLineExit::AtTerminator { op_count });
-        }
-    }
+enum CompiledTerminatorOutcome {
+    SameMachineBlock(usize),
+    Resolve { settle: bool },
+    Yield(TerminalExecutionStatus),
 }

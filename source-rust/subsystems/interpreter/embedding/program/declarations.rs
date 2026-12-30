@@ -1,4 +1,4 @@
-// Sorted declaration table views with optional target-layout or scalar-geometry replacement overlays.
+// Sorted single-slice declaration table views with admission-time overlay merging.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use terminal_psi::{BoundaryMachineDeclaration, StructuralTypeDeclaration, TerminalMachine};
@@ -10,6 +10,41 @@ pub(crate) trait ProgramDeclaration {
     fn dense_index(_identity: &Self::Identity) -> Option<usize> {
         None
     }
+}
+
+/// Materializes ONE frozen merged declaration slice when `replacements` overrides
+/// at least one identity in `base`. Both slices must be sorted by unique `Identity`.
+/// Unmatched replacement identities are excluded, preserving the exact base identity
+/// set and sort order. Returns `None` without retaining an allocation when
+/// `replacements` is empty or matches no base row.
+pub(crate) fn merge_declarations<Declaration: ProgramDeclaration + Clone>(
+    base: &[Declaration],
+    replacements: &[Declaration],
+) -> Option<std::sync::Arc<[Declaration]>> {
+    if base.is_empty() || replacements.is_empty() {
+        return None;
+    }
+    let mut remaining = replacements;
+    let mut replaced_any = false;
+    let mut merged = Vec::with_capacity(base.len());
+    for row in base {
+        let target = row.identity();
+        let mut chosen = row;
+        while let Some((candidate, tail)) = remaining.split_first() {
+            match candidate.identity().cmp(target) {
+                std::cmp::Ordering::Less => remaining = tail,
+                std::cmp::Ordering::Equal => {
+                    remaining = tail;
+                    chosen = candidate;
+                    replaced_any = true;
+                    break;
+                }
+                std::cmp::Ordering::Greater => break,
+            }
+        }
+        merged.push(chosen.clone());
+    }
+    replaced_any.then(|| merged.into())
 }
 
 // Bounds-check endpoints and try the 1-based `dense_index` slot before binary
@@ -53,8 +88,7 @@ fn lookup_sorted_declaration<'storage, Declaration: ProgramDeclaration>(
 }
 
 pub(crate) struct ProgramDeclarations<'storage, Declaration> {
-    declarations: &'storage [Declaration], // Canonical module slice, sorted by unique `Identity`.
-    replacements: &'storage [Declaration], // Sorted overlay slice; entries matching a base ID shadow it.
+    declarations: &'storage [Declaration], // Frozen canonical or pre-merged slice, sorted by unique `Identity`.
 }
 
 impl<Declaration> Clone for ProgramDeclarations<'_, Declaration> {
@@ -66,8 +100,8 @@ impl<Declaration> Clone for ProgramDeclarations<'_, Declaration> {
 impl<Declaration> Copy for ProgramDeclarations<'_, Declaration> {}
 
 // Each answer is the one a scan of `values()` gives: a canonical
-// module declares each identity once, in order, and a replacement
-// stands for the row with its identity.
+// module declares each identity once, in order, with any target-layout
+// or scalar-geometry replacements already merged at admission.
 impl<'storage> terminal_semantics::StructuralDeclarations<'storage>
     for ProgramDeclarations<'storage, StructuralTypeDeclaration>
 {
@@ -116,28 +150,11 @@ impl<'storage> terminal_semantics::StructuralDeclarations<'storage>
 
 impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, Declaration> {
     pub(crate) const fn new(declarations: &'storage [Declaration]) -> Self {
-        Self {
-            declarations,
-            replacements: &[],
-        }
+        Self { declarations }
     }
 
-    pub(crate) const fn with_replacements(
-        declarations: &'storage [Declaration],
-        replacements: &'storage [Declaration],
-    ) -> Self {
-        Self {
-            declarations,
-            replacements,
-        }
-    }
-
+    #[inline]
     pub(crate) fn get(&self, identity: &Declaration::Identity) -> Option<&'storage Declaration> {
-        if !self.replacements.is_empty()
-            && let Some(replacement) = lookup_sorted_declaration(self.replacements, identity)
-        {
-            return Some(replacement);
-        }
         lookup_sorted_declaration(self.declarations, identity)
     }
 
@@ -148,95 +165,13 @@ impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, De
         self.get(identity).ok_or(malformed())
     }
 
-    pub(crate) fn values(&self) -> ProgramDeclarationValues<'storage, Declaration> {
-        ProgramDeclarationValues {
-            declarations: self.declarations,
-            replacements: self.replacements,
-        }
+    #[inline]
+    pub(crate) fn values(&self) -> std::slice::Iter<'storage, Declaration> {
+        self.declarations.iter()
     }
 
     pub(crate) fn contains_key(&self, identity: &Declaration::Identity) -> bool {
         self.get(identity).is_some()
-    }
-}
-
-pub(crate) struct ProgramDeclarationValues<'storage, Declaration> {
-    declarations: &'storage [Declaration],
-    replacements: &'storage [Declaration],
-}
-
-impl<Declaration> Clone for ProgramDeclarationValues<'_, Declaration> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Declaration> Copy for ProgramDeclarationValues<'_, Declaration> {}
-
-impl<'storage, Declaration: ProgramDeclaration> Iterator
-    for ProgramDeclarationValues<'storage, Declaration>
-{
-    type Item = &'storage Declaration;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let (row, rest) = self.declarations.split_first()?;
-        self.declarations = rest;
-        if self.replacements.is_empty() {
-            return Some(row);
-        }
-        // Lockstep merge over sorted base and replacement slices: skip any
-        // replacement whose ID precedes `target` so unmatched overlay rows
-        // never appear in iteration.
-        let target = row.identity();
-        while let Some((replacement, remaining)) = self.replacements.split_first() {
-            match replacement.identity().cmp(target) {
-                std::cmp::Ordering::Less => self.replacements = remaining,
-                std::cmp::Ordering::Equal => {
-                    self.replacements = remaining;
-                    return Some(replacement);
-                }
-                std::cmp::Ordering::Greater => break,
-            }
-        }
-        Some(row)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.declarations.len();
-        (remaining, Some(remaining))
-    }
-}
-
-impl<'storage, Declaration: ProgramDeclaration> DoubleEndedIterator
-    for ProgramDeclarationValues<'storage, Declaration>
-{
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let (row, rest) = self.declarations.split_last()?;
-        self.declarations = rest;
-        if self.replacements.is_empty() {
-            return Some(row);
-        }
-        // Reverse lockstep merge: skip any replacement whose ID follows `target`.
-        let target = row.identity();
-        while let Some((replacement, remaining)) = self.replacements.split_last() {
-            match replacement.identity().cmp(target) {
-                std::cmp::Ordering::Greater => self.replacements = remaining,
-                std::cmp::Ordering::Equal => {
-                    self.replacements = remaining;
-                    return Some(replacement);
-                }
-                std::cmp::Ordering::Less => break,
-            }
-        }
-        Some(row)
-    }
-}
-
-impl<Declaration: ProgramDeclaration> ExactSizeIterator
-    for ProgramDeclarationValues<'_, Declaration>
-{
-    fn len(&self) -> usize {
-        self.declarations.len()
     }
 }
 
@@ -407,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_scalar_array_leaf_shape_matches_semantic_scan_and_overlays() {
+    fn indexed_scalar_array_leaf_shape_matches_semantic_scan_and_merged_overlays() {
         let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
         let base = vec![
             make_type(1, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
@@ -441,8 +376,9 @@ mod tests {
                 length: ArrayExtent::Literal(5),
             },
         )];
+        let merged = merge_declarations(&base, &replacements).expect("replacement matches base id");
         let plain = ProgramDeclarations::new(&base);
-        let overlaid = ProgramDeclarations::with_replacements(&base, &replacements);
+        let overlaid = ProgramDeclarations::new(&merged);
         for table in [plain, overlaid] {
             for raw_id in 1..=6 {
                 let id = StructuralTypeId::new(raw_id).unwrap();
@@ -468,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn lockstep_declaration_values_iterator_matches_lookup_both_ends() {
+    fn merged_declarations_exclude_unmatched_replacements_and_skip_disjoint_allocations() {
         let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
         let base = vec![
             make_type(2, StructuralTypeShape::Opaque),
@@ -476,7 +412,15 @@ mod tests {
             make_type(6, StructuralTypeShape::Opaque),
             make_type(8, StructuralTypeShape::Opaque),
         ];
-        // Includes unmatched replacements before, between, and after base IDs.
+        // Unmatched replacements before, between, and after base IDs never leak into the merged slice.
+        let disjoint = vec![
+            make_type(1, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(5, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(10, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+        ];
+        assert!(merge_declarations(&base, &[]).is_none());
+        assert!(merge_declarations(&base, &disjoint).is_none());
+
         let replacements = vec![
             make_type(1, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
             make_type(4, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
@@ -484,27 +428,49 @@ mod tests {
             make_type(8, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
             make_type(10, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
         ];
-        let overlaid = ProgramDeclarations::with_replacements(&base, &replacements);
+        let merged = merge_declarations(&base, &replacements).expect("matching ids merge");
+        let overlaid = ProgramDeclarations::new(&merged);
+        assert_eq!(overlaid.values().len(), 4);
+        assert!(overlaid.get(&StructuralTypeId::new(1).unwrap()).is_none());
+        assert!(overlaid.get(&StructuralTypeId::new(5).unwrap()).is_none());
+        assert!(overlaid.get(&StructuralTypeId::new(10).unwrap()).is_none());
+        assert_eq!(
+            overlaid
+                .get(&StructuralTypeId::new(2).unwrap())
+                .unwrap()
+                .shape,
+            StructuralTypeShape::Opaque
+        );
+        assert_eq!(
+            overlaid
+                .get(&StructuralTypeId::new(4).unwrap())
+                .unwrap()
+                .shape,
+            StructuralTypeShape::PrimitiveScalar(byte_scalar)
+        );
+        assert_eq!(
+            overlaid
+                .get(&StructuralTypeId::new(6).unwrap())
+                .unwrap()
+                .shape,
+            StructuralTypeShape::Opaque
+        );
+        assert_eq!(
+            overlaid
+                .get(&StructuralTypeId::new(8).unwrap())
+                .unwrap()
+                .shape,
+            StructuralTypeShape::PrimitiveScalar(byte_scalar)
+        );
+
         let expected: Vec<_> = base
             .iter()
             .map(|row| overlaid.get(&row.id).unwrap())
             .collect();
-
         let forward: Vec<_> = overlaid.values().collect();
         assert_eq!(forward, expected);
-
         let mut backward: Vec<_> = overlaid.values().rev().collect();
         backward.reverse();
         assert_eq!(backward, expected);
-
-        let mut interleaved = overlaid.values();
-        assert_eq!(interleaved.len(), 4);
-        assert_eq!(interleaved.next(), Some(expected[0]));
-        assert_eq!(interleaved.next_back(), Some(expected[3]));
-        assert_eq!(interleaved.len(), 2);
-        assert_eq!(interleaved.next_back(), Some(expected[2]));
-        assert_eq!(interleaved.next(), Some(expected[1]));
-        assert_eq!(interleaved.next(), None);
-        assert_eq!(interleaved.next_back(), None);
     }
 }
