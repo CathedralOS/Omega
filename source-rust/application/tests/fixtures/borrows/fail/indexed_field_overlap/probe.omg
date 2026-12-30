@@ -1,0 +1,38 @@
+use {omega}/language/core/collections/slice.omg;
+
+public trait Tests {
+    machine run()
+        crashes? Trap;
+}
+
+data Route [copy] {
+    address: [u8; 8];
+    length: u64;
+}
+
+data Table {
+    routes: [Route; 2];
+}
+
+machine overwrite(
+    table: @mutable Table,
+    route_index: u64
+) -> bool8 {
+    let valid: bool8 = match route_index < 2 {
+        false -> false,
+        true -> {
+            let route: @Route = @table.routes[route_index];
+            let selected: @[u8] = @route.address[..2];
+            table.routes[1].address[0] = 7;
+            |slice|::bytes_equal(selected, "ok")
+        }
+    };
+    valid
+}
+
+machine overlap()
+    satisfies Tests::run
+{
+    mutable table: Table;
+    _ = overwrite(@mutable table, 1);
+}

@@ -149,3 +149,30 @@ fn a_written_entry_contract_cannot_omit_the_store_bound() {
     );
     assert!(refused.contains("main.omg:6:21"), "{refused}");
 }
+
+#[test]
+fn a_view_through_a_selected_inline_record_keeps_its_source() {
+    let build = include_str!("../../../fixtures/ownership/run/indexed_field_reborrow/build.omg");
+    let probe = include_str!("../../../fixtures/ownership/run/indexed_field_reborrow/probe.omg");
+    let (_scratch, report) = project::stage_and_assert_omega_succeeds(
+        "indexed-field-reborrow",
+        &[("build.omg", build), ("probe.omg", probe)],
+        &["build", "--compare-tests", "build.omg"],
+    );
+    assert!(report.contains("native/Psi comparison agrees"), "{report}");
+}
+
+#[test]
+fn a_live_indexed_reborrow_prevents_an_overlapping_write() {
+    let project = project(
+        "source-rust/application/tests/fixtures/borrows/fail",
+        "indexed_field_overlap",
+    );
+    let output = omega(&project, &["--check", "--verify", "build.omg"]);
+    let refused = report(&output);
+    assert_eq!(output.status.code(), Some(1), "{refused}");
+    assert!(
+        refused.contains("conflicting loans") && refused.contains("probe.omg:26:36"),
+        "{refused}"
+    );
+}
