@@ -156,8 +156,8 @@ pub(super) fn record_provider_bindings(
         }
     }
 
-    for (_, &item_handle) in index.provider_roots.iter() {
-        let Some(item_symbol) = resolved.item_symbol(dense_index, item_handle) else {
+    for (_, &(item_handle, symbol)) in index.provider_roots.iter() {
+        let Some(item_symbol) = symbol else {
             continue;
         };
         let symbol_id = item_symbol.raw();
@@ -275,11 +275,11 @@ pub(super) fn validate_conformance_implementation_binders(
     prepared: &mut PreparedSideTable,
 ) {
     let syntax = traits.syntax;
-    for (_, &item) in traits.declarations.conformances.iter() {
+    for (_, &(item, symbol)) in traits.declarations.conformances.iter() {
         let Item::Conformance(implementation) = syntax.items.item(item) else {
             continue;
         };
-        let Some(symbol) = traits.resolved.item_symbol(traits.dense_index, item) else {
+        let Some(symbol) = symbol else {
             continue;
         };
         let Some(definition) = traits
@@ -663,8 +663,7 @@ pub(super) fn seed_reflection_visitor_specializations(
     expression_slot: u32,
     subject_type: Option<u32>,
     explicit_static_arguments: &[StaticMachineArgument],
-    prepared: &mut PreparedSideTable,
-    worklist: &mut SpecializationWorklist,
+    prepared: &mut CallTable<'_>,
     visitors: &mut Vec<SpecId>,
 ) -> bool {
     let IndexedPreparationInputs {
@@ -771,18 +770,9 @@ pub(super) fn seed_reflection_visitor_specializations(
             1 => Some(substitute_type_id(field_ty, typed, subject_arguments)),
             _ => return false,
         };
-        let before_count = prepared.specialization_count();
-        if let Some(visitor_spec_id) = prepared.register_specialization(
-            visitor_template.symbol_id,
-            visitor_template.declaration_index,
-            visitor_template.is_nested,
-            visitor_arguments.as_slice(),
-            0,
-            0,
-        ) {
-            if prepared.specialization_count() > before_count {
-                worklist.push(visitor_spec_id);
-            }
+        if let Some(visitor_spec_id) =
+            prepared.specialize(visitor_template, None, visitor_arguments.as_slice(), &[])
+        {
             if !active_case {
                 visitors.push(visitor_spec_id);
             }

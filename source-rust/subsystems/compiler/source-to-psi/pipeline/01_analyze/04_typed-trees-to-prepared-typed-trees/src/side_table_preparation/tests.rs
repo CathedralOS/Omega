@@ -2901,7 +2901,10 @@ fn inferred_fixed_array_const_extent_encodes_as_spec_const_value() {
     let encoded = unify_type_param_from_reference(
         &syntax,
         &typed,
-        &mut prepared,
+        &mut super::CallTable::Commit(
+            &mut prepared,
+            &mut super::SpecializationWorklist::with_capacity(0),
+        ),
         "N",
         array_ref,
         actual_array.raw(),
@@ -3212,6 +3215,16 @@ fn parallel_specialization_determinism_twins() {
         let parameters = push_type_parameters(&mut syntax, [type_parameter("Value")]);
         let value = integer(&mut syntax, 7);
         let generic = push_expression_machine(&mut syntax, "identity", parameters, "entry", value);
+        let parameters = push_type_parameters(&mut syntax, [type_parameter("Value")]);
+        let literal = integer(&mut syntax, 9);
+        let second =
+            push_expression_machine(&mut syntax, "other_identity", parameters, "entry", literal);
+        let boundary = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("clock"),
+            bodyless: true,
+            boundary: true,
+            ..Default::default()
+        }));
         let mut callers = Vec::new();
         for page in 2..=3 {
             syntax.begin_page(page);
@@ -3246,20 +3259,27 @@ fn parallel_specialization_determinism_twins() {
                         },
                     ),
                 );
-                let states = expression_body(&mut syntax, "entry", call);
+                let clock = insert_call(&mut syntax, bare_call(Identifier::generated("clock")));
+                let folded = integer(&mut syntax, ordinal as i64 + 11);
+                let states = expressions_body(&mut syntax, "entry", &[call, folded, clock]);
                 let item = syntax.push_root_item(Item::Machine(Machine {
                     name: identifier,
                     states,
                     ..Default::default()
                 }));
-                callers.push((item, call, argument));
+                callers.push((item, call, argument, clock, folded));
             }
         }
-        let mut fixture = PreparationFixture::from_syntax(syntax, callers.len() + 1);
+        let mut fixture = PreparationFixture::from_syntax(syntax, callers.len() + 3);
         let target = SymbolId::from_zero_based(0);
         fixture.bind_item(generic, target);
-        for (ordinal, (item, call, argument)) in callers.into_iter().enumerate() {
-            fixture.bind_item(item, SymbolId::from_zero_based(ordinal + 1));
+        let clock_symbol = SymbolId::from_zero_based(1);
+        let other = SymbolId::from_zero_based(2);
+        fixture.bind_item(boundary, clock_symbol);
+        fixture.bind_item(second, other);
+        for (ordinal, &(item, call, argument, clock, _)) in callers.iter().enumerate() {
+            fixture.bind_expression_symbol(clock, clock_symbol);
+            fixture.bind_item(item, SymbolId::from_zero_based(ordinal + 3));
             fixture.bind_expression_symbol(call, target);
             fixture.bind_type_ref(
                 argument,
@@ -3273,14 +3293,62 @@ fn parallel_specialization_determinism_twins() {
         let run = |workers| {
             worker_budget::ExecutionBudget::with_workers(workers)
                 .unwrap()
-                .run(|| fixture.prepare())
+                .run(|| {
+                    fixture.prepare_with(PreparationOptions {
+                        specialization_requests: &[target, other].map(|symbol| {
+                            SpecializationRequest {
+                                declaration_symbol_id: symbol.raw(),
+                                type_args: vec![TypeId::U32.raw()],
+                            }
+                        }),
+                        ..Default::default()
+                    })
+                })
         };
         let single = run(1);
         let parallel = run(16);
         assert_eq!(single.is_ok(), !invalid, "{:?}", single.prepare_refusals);
-        assert_eq!(single.metrics.generic_specializations_count, 2);
+        assert_eq!(single.metrics.generic_specializations_count, 3);
+        let seeded = single
+            .find_specialization(target.raw(), &[TypeId::U32.raw()])
+            .unwrap();
+        let discovered = single
+            .find_specialization(target.raw(), &[TypeId::U64.raw()])
+            .unwrap();
+        assert!(seeded.raw() < discovered.raw());
+        for (ordinal, &(_, call, _, clock, folded)) in callers.iter().enumerate() {
+            let caller = single
+                .find_monomorphic_specialization(SymbolId::from_zero_based(ordinal + 3).raw())
+                .unwrap();
+            assert_eq!(
+                closed_call_target_for(&single, &fixture.dense_index, caller, clock),
+                Some(PreparedCallTarget::Boundary {
+                    application_id: clock_symbol.raw()
+                })
+            );
+            let local = single
+                .local_expression_index(caller, fixture.expression_slot(folded))
+                .unwrap();
+            assert_eq!(
+                single.specialized_const_value(caller, local),
+                Some(PreparedConstValue::Uint((ordinal % 48) as u64 + 11))
+            );
+            if invalid && ordinal % 48 % 5 == 0 {
+                assert_eq!(
+                    closed_call_target_for(&single, &fixture.dense_index, caller, call),
+                    None
+                );
+            } else {
+                assert_eq!(
+                    closed_call_target_for(&single, &fixture.dense_index, caller, call),
+                    Some(PreparedCallTarget::Machine {
+                        spec_id: if ordinal % 2 == 0 { seeded } else { discovered }
+                    })
+                );
+            }
+        }
         if invalid {
-            assert!(single.prepare_refusals.len() > 1);
+            assert_eq!(single.prepare_refusals.len(), 20);
             assert!(
                 single
                     .prepare_refusals

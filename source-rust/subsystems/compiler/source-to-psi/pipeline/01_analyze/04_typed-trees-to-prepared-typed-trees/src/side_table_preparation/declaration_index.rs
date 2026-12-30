@@ -127,9 +127,9 @@ pub(super) struct DeclarationIndex {
     // roots, and some lookups select the first root of a particular kind.
     roots_by_symbol: Vec<(u32, u32)>,
     // Sparse source-order lanes for phases that depend on earlier preparation.
-    pub(super) provider_roots: arena::Arena<ItemHandle>,
-    pub(super) conformances: arena::Arena<ItemHandle>,
-    pub(super) domains: arena::Arena<ItemHandle>,
+    pub(super) provider_roots: arena::Arena<(ItemHandle, Option<SymbolId>)>,
+    pub(super) conformances: arena::Arena<(ItemHandle, Option<SymbolId>)>,
+    pub(super) domains: arena::Arena<(ItemHandle, Option<SymbolId>)>,
     pub(super) aliases: arena::Arena<ItemHandle>,
     // Source-local aliases in root order, including declarations without a symbol.
     aliases_by_source: Vec<(usize, u32)>,
@@ -215,9 +215,17 @@ impl DeclarationIndex {
             .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
         let has_trait_defaults = !typed.trait_default_calls.is_empty()
             || !typed.inherited_conformance_defaults.is_empty();
-        let mut added_default_symbols: Vec<u32> = Vec::new();
+        let mut occupied_methods = arena::FlatFnvMap::new();
         if has_trait_defaults {
-            index.rebuild_machine_index();
+            // Defaults occupy the synthesized method namespace. The final
+            // machine index is built only after all headers are present.
+            for machine in &index.machines {
+                if prepared_source::side_table::decode_conformance_method_symbol(machine.symbol_id)
+                    .is_some()
+                {
+                    occupied_methods.insert(machine.symbol_id, ());
+                }
+            }
         }
         for call in typed
             .trait_default_calls
@@ -230,8 +238,7 @@ impl DeclarationIndex {
             );
             if prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
                 != Some((call.conformance_symbol, call.member_index as usize))
-                || index.lookup_local_machine(symbol_id).is_some()
-                || added_default_symbols.contains(&symbol_id)
+                || occupied_methods.contains_key(symbol_id)
             {
                 continue;
             }
@@ -267,7 +274,7 @@ impl DeclarationIndex {
             });
             let trait_parameters = syntax.items.type_parameters(definition.type_parameters);
             let method_parameters = syntax.items.type_parameters(declaration.type_parameters);
-            added_default_symbols.push(symbol_id);
+            occupied_methods.insert(symbol_id, ());
             index.machines.push(MachineTemplateRecord {
                 symbol_id,
                 declaration_index,
@@ -456,24 +463,25 @@ impl DeclarationIndex {
             typed,
         } = inputs;
         let item = syntax.items.item(item_handle);
+        let symbol = resolved.item_symbol(dense_index, item_handle);
         if root_ordinal.is_some() {
             match item {
                 Item::Conformance(_) => {
-                    self.conformances.append(item_handle);
-                    self.provider_roots.append(item_handle);
+                    self.conformances.append((item_handle, symbol));
+                    self.provider_roots.append((item_handle, symbol));
                 }
                 Item::Domain(_) => {
-                    self.domains.append(item_handle);
-                    self.provider_roots.append(item_handle);
+                    self.domains.append((item_handle, symbol));
+                    self.provider_roots.append((item_handle, symbol));
                 }
                 Item::TypeAlias(_) => {
                     self.aliases.append(item_handle);
                 }
                 Item::Capability(_) | Item::Trait(_) => {
-                    self.provider_roots.append(item_handle);
+                    self.provider_roots.append((item_handle, symbol));
                 }
                 Item::Machine(machine) if machine.bodyless || machine.boundary => {
-                    self.provider_roots.append(item_handle);
+                    self.provider_roots.append((item_handle, symbol));
                 }
                 Item::Machine(_)
                 | Item::Data(_)
@@ -486,9 +494,7 @@ impl DeclarationIndex {
         let Some(item_slot) = dense_index.item_slot(item_handle) else {
             return;
         };
-        let symbol_id = resolved
-            .item_symbol(dense_index, item_handle)
-            .map_or(NONE_SENTINEL, |symbol| symbol.raw());
+        let symbol_id = symbol.map_or(NONE_SENTINEL, SymbolId::raw);
 
         if let Some(ordinal) = root_ordinal
             && symbol_id != NONE_SENTINEL
