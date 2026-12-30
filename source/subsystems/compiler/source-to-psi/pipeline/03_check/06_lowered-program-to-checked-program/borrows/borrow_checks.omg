@@ -1011,7 +1011,11 @@ machine call_args_safe_for_derived(
                                 0u64,
                                 count
                             );
-                            let safe: bool8 = |value_storage|::reference_free(program, @program.types, arg_ty) || is_shared_ref || ref_target_plain
+                            let safe: bool8 = |value_storage|::reference_free(program, @program.types, arg_ty) || is_shared_ref || |value_storage|::mutable_reference_free(
+                                program,
+                                @program.types,
+                                arg_ty
+                            ) || ref_target_plain || (!is_ref && formal_mut_referents_are_value_storage(program, @program.types, arg_ty, 6u32))
                                 || sole_ref_derived;
                             match safe {
                                 true -> call_args_safe_for_derived(program, call, derived, derived_count, offset + 1u64, count),
@@ -1063,14 +1067,14 @@ machine check_derived_use(
         @program.types,
         inst.type_id as u32
     ));
-    let call_args_safe: bool8 = (operation == |lowered_program|::OP_CALL || operation == |lowered_program|::OP_BOUNDARY_CALL) && call_args_safe_for_derived(
+    let call_args_safe: bool8 = (operation == |lowered_program|::OP_CALL || operation == |lowered_program|::OP_BOUNDARY_CALL) && (call_args_safe_for_derived(
         program,
         inst,
         derived,
         derived_count,
         0u64,
         inst.imm_u64
-    );
+    ) || (operation == |lowered_program|::OP_CALL && callee_preserves_stored_references(program, @program.types, inst)));
     let return_ref_free: bool8 = |value_storage|::reference_free(program, @program.types, inst.type_id as u32) || callee_return_independent_of_call_params(
         program,
         @program.types,
@@ -3726,17 +3730,66 @@ machine peel_single_call_arg(
         },
         |value_storage|::reference_free(program, facts, argument.type_id as u32) || |instruction_shapes|::literal_argument(program, facts, block_idx, arg_id, argument, argument.type_id as u32) || (argument.op == |lowered_program|::OP_CASE_INIT && argument.arg_b == 0) ->
             PeelCallStep { ok: true, next_active: active, safe: true },
-        (inner_formal_shared || inner_formal_mut_plain) && (argument.op == |lowered_program|::OP_LOAD_LOCAL || argument.op == |lowered_program|::OP_PARAM) ->
+        (inner_formal_shared || inner_formal_mut_plain) && (argument.op == |lowered_program|::OP_LOAD_LOCAL || argument.op == |lowered_program|::OP_PARAM || (argument.op == |lowered_program|::OP_CAST && argument.arg_a > 0u32 && ((argument.arg_a - 1u32) as u64) < program.insts.length && (|lowered_program|::insts_at(program, (argument.arg_a - 1u32) as u64).op == |lowered_program|::OP_LOAD_LOCAL || |lowered_program|::insts_at(program, (argument.arg_a - 1u32) as u64).op == |lowered_program|::OP_PARAM))) ->
             PeelCallStep { ok: true, next_active: active, safe: true },
         _ -> PeelCallStep { ok: false, next_active: active, safe: false }
     };
     outcome
 }
 
+data PeelResultLoans [copy] {
+    next_active: u64;
+    isolated: bool8;
+}
+
+// Peel any contiguous suffix of call-result borrow loans registered by
+// `register_call_result_borrows` for `inner_call_id` (`loan.instruction ==
+// inner_call_id`) before peeling `inner_call`'s own argument loans.
+machine peel_call_result_loans(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    inner_call_id: u32,
+    active: u64,
+    isolated: bool8
+) -> PeelResultLoans
+    terminates by active
+{
+    let outcome: PeelResultLoans = match active == 0u64 || active > workspace.loans.length {
+        true -> PeelResultLoans { next_active: active, isolated: isolated },
+        false -> {
+            let loan: |check_workspace|::ActiveLoan = |check_workspace|::loans_at(workspace, active - 1u64);
+            match loan.instruction == inner_call_id {
+                false -> PeelResultLoans { next_active: active, isolated: isolated },
+                true -> {
+                    let target_slot: u64 = (loan.target as u64) -| 1u64;
+                    let target_safe: bool8 = match loan.access == |lowered_types|::REF_ACCESS_SHARED {
+                        true -> true,
+                        false ->
+                            match loan.target > 0u32 && target_slot < program.insts.length {
+                                false -> false,
+                                true -> {
+                                    let target_type: u32 = |lowered_program|::insts_at(program, target_slot).type_id as u32;
+                                    match |lowered_types|::type_kind(@facts.pool, target_type) == |lowered_types|::TY_KIND_REFERENCE {
+                                        true -> referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, target_type)),
+                                        false -> formal_mut_referents_are_value_storage(program, facts, target_type, 6u32)
+                                    }
+                                }
+                            }
+                    };
+                    peel_call_result_loans(program, facts, workspace, inner_call_id, active - 1u64, isolated && target_safe)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Peel fresh loans owned by a single-use reference-returning call.
-// Only fresh borrow/window arguments at the top of the loan stack, nested
-// single-use helper calls, read-only/value-storage local references, and
-// reference-free value arguments are accepted; any other reference fails closed.
+// Only call-result loans registered for `inner_call_id`, fresh borrow/window
+// arguments at the top of the loan stack, nested single-use helper calls,
+// read-only/value-storage local references, and reference-free value arguments
+// are accepted; any other reference fails closed.
 machine peel_call_loans_flat(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -3750,7 +3803,21 @@ machine peel_call_loans_flat(
     isolated: bool8
 ) -> PeelCallLoans {
     let selected: u32 = peeled_call_selected_reference(program, facts, inner_call);
-    peel_flat_step(program, facts, workspace, inner_call, inner_call_id, block_idx, selected, remaining, active, start_active, isolated, 0u64)
+    let result_peeled: PeelResultLoans = peel_call_result_loans(program, facts, workspace, inner_call_id, active, isolated);
+    peel_flat_step(
+        program,
+        facts,
+        workspace,
+        inner_call,
+        inner_call_id,
+        block_idx,
+        selected,
+        remaining,
+        result_peeled.next_active,
+        start_active,
+        result_peeled.isolated,
+        0u64
+    )
 
     machine peel_flat_step(
         program: @|lowered_program|::LoweredProgram,
@@ -3860,7 +3927,21 @@ machine peel_call_loans(
     isolated: bool8
 ) -> PeelCallLoans {
     let selected: u32 = peeled_call_selected_reference(program, facts, inner_call);
-    peel_call_loans_step(program, facts, workspace, inner_call, inner_call_id, block_idx, selected, remaining, active, start_active, isolated, 0u64)
+    let result_peeled: PeelResultLoans = peel_call_result_loans(program, facts, workspace, inner_call_id, active, isolated);
+    peel_call_loans_step(
+        program,
+        facts,
+        workspace,
+        inner_call,
+        inner_call_id,
+        block_idx,
+        selected,
+        remaining,
+        result_peeled.next_active,
+        start_active,
+        result_peeled.isolated,
+        0u64
+    )
 
     machine peel_call_loans_step(
         program: @|lowered_program|::LoweredProgram,

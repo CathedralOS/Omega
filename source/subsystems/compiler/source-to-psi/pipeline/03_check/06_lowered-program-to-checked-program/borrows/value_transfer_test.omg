@@ -1215,3 +1215,174 @@ public machine test_wc_s06_hub_linear_and_decompose_twins()
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 }
+
+// Builds a `[linear]` container holding one `[linear]` field (`field 0`) and one
+// fixed-length array field (`field 1`) whose element type varies by `mode`:
+// - mode 0 (POS): `[u64; 4]` copy-scalar array field, linear field moved out -> admitted.
+// - mode 1 (POS): `[[CopyRecord; 2]; 2]` nested copy-record array field, linear field moved out -> admitted.
+// - mode 2 (NEG): `[LinearHandle; 2]` linear-element array field left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
+// - mode 3 (NEG): `[AffineRecord; 2]` affine-element array field left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
+// - mode 4 (NEG): `[u64; 4]` copy array field, but `[linear]` field 0 NOT moved out -> CHECK_REFUSAL_UNUSED_RESULT.
+machine build_linear_decompose_array_field_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let linear_handle_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let affine_record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    let copy_record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 3u32, 0u32, 0u32);
+    let container_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 4u32, 0u32, 0u32);
+
+    let copy_u64_array: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
+    );
+    let inner_copy_array: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        copy_record_type,
+        |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let nested_copy_array: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        inner_copy_array,
+        |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let linear_element_array: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        linear_handle_type,
+        |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let affine_element_array: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        affine_record_type,
+        |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let array_field_type: u32 = match mode {
+        1u8 -> nested_copy_array,
+        2u8 -> linear_element_array,
+        3u8 -> affine_element_array,
+        _ -> copy_u64_array
+    };
+
+    |lpir|::set_affine_record(program, 0u64, true);
+    |lpir|::set_affine_record(program, 1u64, true);
+    |lpir|::set_affine_record(program, 2u64, false);
+    |lpir|::set_affine_record(program, 3u64, true);
+
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(program, 1u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |lpir|::set_record_at(program, 2u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+    |lpir|::set_record_at(program, 3u64, |lpir|::SourceRecord::Fields { first: 3u32, count: 2u32 });
+
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 12u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 13u32, type_id: linear_handle_type,.. });
+    _ = |lpir|::set_fields_at(program, 4u64, |lpir|::SourceField { symbol: 14u32, type_id: array_field_type,.. });
+    program.field_count = 5u64;
+
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 24u64));
+    require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
+    program.types.symbol_count = 24u64;
+    program.types.publication.symbol_count = 24u32;
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0u64, linear_handle_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1u64, affine_record_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2u64, copy_record_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 3u64, container_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 9u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 10u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 11u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 12u64, linear_handle_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 13u64, array_field_type);
+
+    let multiplicity: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable program.types.publication);
+    match multiplicity.length >= 4u64 {
+        true -> {
+            multiplicity[0u64] = |semantics|::MULTIPLICITY_LINEAR;
+            multiplicity[1u64] = |semantics|::MULTIPLICITY_AFFINE;
+            multiplicity[2u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+            multiplicity[3u64] = |semantics|::MULTIPLICITY_LINEAR;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Machine 1 (spec 811): `release_prelude(prelude: Container) -> ()`
+    let prelude_param: u32 = |lpir|::append_local(program, 20u32, container_type, true, false);
+    // Machine 2 (spec 812): `consume_handle(handle: LinearHandle) -> ()`
+    let handle_param: u32 = |lpir|::append_local(program, 21u32, linear_handle_type, true, false);
+
+    let release_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, release_block);
+    let loaded_prelude: u32 = |lpir|::append_inst(program, release_block, |lpir|::OP_LOAD_LOCAL, container_type, prelude_param, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, release_block, |lpir|::OP_DECOMPOSE, container_type, loaded_prelude, 0u32, 0u64);
+    match mode == 4u8 {
+        true -> {},
+        false -> {
+            let reload_prelude: u32 = |lpir|::append_inst(program, release_block, |lpir|::OP_LOAD_LOCAL, container_type, prelude_param, 0u32, 0u64);
+            let moved_handle: u32 = |lpir|::append_inst(program, release_block, |lpir|::OP_FIELD_READ, linear_handle_type, reload_prelude, 0u32, 0u64);
+            let arg_base: u32 = program.arg_count;
+            _ = |lpir|::append_arg(program, moved_handle);
+            _ = |lpir|::append_inst(program, release_block, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 812u32, arg_base, 1u64);
+        }
+    };
+    |lpir|::set_block_terminator(program, release_block, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    let consume_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, consume_block);
+    let loaded_handle: u32 = |lpir|::append_inst(program, consume_block, |lpir|::OP_LOAD_LOCAL, linear_handle_type, handle_param, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, consume_block, |lpir|::OP_DECOMPOSE, linear_handle_type, loaded_handle, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, consume_block, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(811u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, release_block, 1u32))
+    );
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(812u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, consume_block, 1u32))
+    );
+}
+
+public machine test_s06_linear_decompose_array_field_twins()
+    satisfies ValueTransferTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Positive 1: [u64; 4] copy-array field discarded after moving [linear] sibling -> admitted.
+    build_linear_decompose_array_field_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Positive 2: [[CopyRecord; 2]; 2] nested copy-array field discarded -> admitted.
+    build_linear_decompose_array_field_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative 1: [LinearHandle; 2] unmoved array of linear elements -> CHECK_REFUSAL_UNUSED_RESULT.
+    build_linear_decompose_array_field_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
+
+    // Negative 2: [AffineRecord; 2] unmoved array of affine elements -> CHECK_REFUSAL_UNUSED_RESULT.
+    build_linear_decompose_array_field_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
+
+    // Negative 3: [u64; 4] copy array present, but [linear] sibling left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
+    build_linear_decompose_array_field_program(@mutable program, 4u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}

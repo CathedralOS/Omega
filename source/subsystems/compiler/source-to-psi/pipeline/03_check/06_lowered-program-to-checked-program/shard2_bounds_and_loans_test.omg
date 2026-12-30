@@ -5974,3 +5974,352 @@ public machine test_escaping_borrowed_store_and_call_result_handoff_loans()
     |support|::require_true(run_call_result_handoff_case(false, true) == |verdict|::CHECK_REFUSAL_NONE);
     |support|::require_true(run_call_result_handoff_case(true, false) == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
+
+// Mirrors `project_plan.omg::check_bound_member` (`bind_bound_member(..., product_view(pages, @scratch.sources), ..., @product.planning, ..., checked)`):
+// `make_view(pages: @Store, rows: @Scratch) -> View` registers a call-result loan on `pages` (`instruction == make_view_id`)
+// on top of the fresh `@scratch` borrow, then passes the resulting read-only `View` aggregate to an outer call alongside
+// `@mutable Checked` / `@mutable CheckedRef` and an optional sibling `@plan` borrow.
+// - mode 0 (POS): plain `@mutable Checked`, mutate `pages` + `scratch` after outer call -> CHECK_REFUSAL_NONE.
+// - mode 1 (POS): ref-carrying `@mutable CheckedRef` where outer callee preserves stored refs -> CHECK_REFUSAL_NONE.
+// - mode 2 (POS): sibling `@plan` borrow after `make_view` + plain `@mutable Checked`, mutate all 3 after -> CHECK_REFUSAL_NONE.
+// - mode 3 (NEG): outer call returns `View` (escaping), mutate `pages` while returned `View` still live -> CHECK_REFUSAL_LOAN_CONFLICT.
+// - mode 4 (NEG): outer call stores `v.ws` into `checked_ref.saved` (violating preserves-stored-refs), mutate `pages` -> CHECK_REFUSAL_LOAN_CONFLICT.
+// - mode 5 (NEG): outer call passes BOTH `make_view(pages, @scratch)` AND `pages` (`@mutable Store`) in same call -> CHECK_REFUSAL_LOAN_CONFLICT.
+machine run_nested_view_call_result_loan_case(
+    mode: u8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    // Symbol 1: Store { value: u64 }
+    // Symbol 2: Scratch { value: u64 }
+    // Symbol 3: View { ws: @Store, rows: @Scratch }
+    // Symbol 4: Checked { ok: u64 }
+    // Symbol 5: CheckedRef { ok: u64, saved: @Store }
+    // Symbol 6: Plan { value: u64 }
+    let store_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let scratch_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    let view_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 3u32, 0u32, 0u32);
+    let checked_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 4u32, 0u32, 0u32);
+    let checked_ref_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 5u32, 0u32, 0u32);
+    let plan_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 6u32, 0u32, 0u32);
+
+    let shared_store_ref: u32 = |support|::intern_shared_reference(@mutable program, store_ty);
+    let mut_store_ref: u32 = |support|::intern_mutable_reference(@mutable program, store_ty);
+    let shared_u64_ref: u32 = |support|::intern_shared_reference(@mutable program, |types|::TYPE_U64);
+    let mut_scratch_ref: u32 = |support|::intern_mutable_reference(@mutable program, scratch_ty);
+    let mut_checked_ref: u32 = |support|::intern_mutable_reference(@mutable program, checked_ty);
+    let mut_checked_with_ref: u32 = |support|::intern_mutable_reference(@mutable program, checked_ref_ty);
+    let mut_plan_ref: u32 = |support|::intern_mutable_reference(@mutable program, plan_ty);
+
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 1u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 2u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable program, 3u64, |lowered_program|::SourceRecord::Fields { first: 4u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 4u64, |lowered_program|::SourceRecord::Fields { first: 5u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable program, 5u64, |lowered_program|::SourceRecord::Fields { first: 7u32, count: 1u32 });
+
+    |support|::set_source_field(@mutable program, 0u64, 10u32, |types|::TYPE_U64);
+    |support|::set_source_field(@mutable program, 1u64, 11u32, |types|::TYPE_U64);
+    |support|::set_source_field(@mutable program, 2u64, 12u32, shared_store_ref);
+    |support|::set_source_field(@mutable program, 3u64, 13u32, shared_u64_ref);
+    |support|::set_source_field(@mutable program, 4u64, 14u32, |types|::TYPE_U64);
+    |support|::set_source_field(@mutable program, 5u64, 15u32, |types|::TYPE_U64);
+    |support|::set_source_field(@mutable program, 6u64, 16u32, shared_store_ref);
+    |support|::set_source_field(@mutable program, 7u64, 17u32, |types|::TYPE_U64);
+    program.field_count = 8u64;
+
+    _ = |support|::set_symbol_type_at(@mutable program, 0u64, store_ty);
+    _ = |support|::set_symbol_type_at(@mutable program, 1u64, scratch_ty);
+    _ = |support|::set_symbol_type_at(@mutable program, 2u64, view_ty);
+    _ = |support|::set_symbol_type_at(@mutable program, 3u64, checked_ty);
+    _ = |support|::set_symbol_type_at(@mutable program, 4u64, checked_ref_ty);
+    _ = |support|::set_symbol_type_at(@mutable program, 5u64, plan_ty);
+    _ = |support|::set_symbol_type_at(@mutable program, 9u64, |types|::TYPE_U64);
+    _ = |support|::set_symbol_type_at(@mutable program, 10u64, |types|::TYPE_U64);
+    _ = |support|::set_symbol_type_at(@mutable program, 11u64, shared_store_ref);
+    _ = |support|::set_symbol_type_at(@mutable program, 12u64, shared_u64_ref);
+    _ = |support|::set_symbol_type_at(@mutable program, 13u64, |types|::TYPE_U64);
+    _ = |support|::set_symbol_type_at(@mutable program, 14u64, |types|::TYPE_U64);
+    _ = |support|::set_symbol_type_at(@mutable program, 15u64, shared_store_ref);
+    _ = |support|::set_symbol_type_at(@mutable program, 16u64, |types|::TYPE_U64);
+
+    // Machine 1 (spec 1): `make_view(ws: @Store, rows: @u64) -> View { View { ws, rows } }`
+    let make_blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, make_blk);
+    let make_ws: u32 = |lowered_program|::append_local(@mutable program, 20u32, shared_store_ref, true, false);
+    let make_rows: u32 = |lowered_program|::append_local(@mutable program, 21u32, shared_u64_ref, true, false);
+    let load_ws: u32 = |support|::emit_load_local(@mutable program, make_blk, shared_store_ref, make_ws);
+    let load_rows: u32 = |support|::emit_load_local(@mutable program, make_blk, shared_u64_ref, make_rows);
+    let view_args_start: u32 = program.arg_count;
+    _ = |support|::push_call_argument(@mutable program, load_ws);
+    _ = |support|::push_call_argument(@mutable program, load_rows);
+    let built_view: u32 = |support|::emit_struct_init(@mutable program, make_blk, view_ty, view_args_start, 2u32);
+    |support|::terminate_return(@mutable program, make_blk, built_view);
+    let make_before: u32 = program.machine_count;
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 101u32,
+            spec_id: 101u32,
+            return_type: view_ty,
+            entry_block: make_blk,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    |lowered_program|::record_machine_result_lifetime(@mutable program, make_before, true, 3u64);
+
+    // Machine 2 (spec 102): outer consumer selected by `mode`.
+    let outer_blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, outer_blk);
+    let outer_local_start: u32 = program.local_count;
+    let outer_param_count: u32 = match mode == 2u8 {
+        true -> 3u32,
+        false -> 2u32
+    };
+    let outer_return_ty: u32 = match mode == 3u8 {
+        true -> view_ty,
+        false -> |types|::TYPE_UNIT
+    };
+    let outer_view_param: u32 = |lowered_program|::append_local(@mutable program, 30u32, view_ty, true, false);
+    match mode {
+        2u8 -> {
+            let outer_plan_param: u32 = |lowered_program|::append_local(@mutable program, 31u32, shared_u64_ref, true, false);
+            let outer_checked_param: u32 = |lowered_program|::append_local(@mutable program, 32u32, mut_checked_ref, true, false);
+            let loaded_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            let view_ws: u32 = |support|::emit_field_read(@mutable program, outer_blk, shared_store_ref, loaded_view, 0u32);
+            _ = |support|::emit_field_read(@mutable program, outer_blk, |types|::TYPE_U64, view_ws, 0u32);
+            let loaded_plan: u32 = |support|::emit_load_local(@mutable program, outer_blk, shared_u64_ref, outer_plan_param);
+            let plan_val: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                outer_blk,
+                |lowered_program|::OP_DEREF,
+                |types|::TYPE_U64,
+                loaded_plan,
+                0u32,
+                0u64
+            );
+            let loaded_checked: u32 = |support|::emit_load_local(@mutable program, outer_blk, mut_checked_ref, outer_checked_param);
+            _ = |support|::emit_field_write(@mutable program, outer_blk, |types|::TYPE_U64, loaded_checked, plan_val, 0u64);
+            |support|::terminate_return(@mutable program, outer_blk, 0u32);
+        },
+        1u8 -> {
+            let outer_checked_ref_param: u32 = |lowered_program|::append_local(@mutable program, 31u32, mut_checked_with_ref, true, false);
+            let loaded_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            let view_ws: u32 = |support|::emit_field_read(@mutable program, outer_blk, shared_store_ref, loaded_view, 0u32);
+            let store_val: u32 = |support|::emit_field_read(@mutable program, outer_blk, |types|::TYPE_U64, view_ws, 0u32);
+            let loaded_checked: u32 = |support|::emit_load_local(@mutable program, outer_blk, mut_checked_with_ref, outer_checked_ref_param);
+            _ = |support|::emit_field_write(@mutable program, outer_blk, |types|::TYPE_U64, loaded_checked, store_val, 0u64);
+            |support|::terminate_return(@mutable program, outer_blk, 0u32);
+        },
+        3u8 -> {
+            let outer_checked_param: u32 = |lowered_program|::append_local(@mutable program, 31u32, mut_checked_ref, true, false);
+            let loaded_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            let view_ws: u32 = |support|::emit_field_read(@mutable program, outer_blk, shared_store_ref, loaded_view, 0u32);
+            let store_val: u32 = |support|::emit_field_read(@mutable program, outer_blk, |types|::TYPE_U64, view_ws, 0u32);
+            let loaded_checked: u32 = |support|::emit_load_local(@mutable program, outer_blk, mut_checked_ref, outer_checked_param);
+            _ = |support|::emit_field_write(@mutable program, outer_blk, |types|::TYPE_U64, loaded_checked, store_val, 0u64);
+            let ret_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            |support|::terminate_return(@mutable program, outer_blk, ret_view);
+        },
+        4u8 -> {
+            let outer_checked_ref_param: u32 = |lowered_program|::append_local(@mutable program, 31u32, mut_checked_with_ref, true, false);
+            let loaded_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            let view_ws: u32 = |support|::emit_field_read(@mutable program, outer_blk, shared_store_ref, loaded_view, 0u32);
+            let loaded_checked: u32 = |support|::emit_load_local(@mutable program, outer_blk, mut_checked_with_ref, outer_checked_ref_param);
+            // Stores the borrowed `@Store` reference into caller storage `checked_ref.saved`.
+            _ = |support|::emit_field_write(@mutable program, outer_blk, shared_store_ref, loaded_checked, view_ws, 1u64);
+            |support|::terminate_return(@mutable program, outer_blk, 0u32);
+        },
+        5u8 -> {
+            let outer_store_param: u32 = |lowered_program|::append_local(@mutable program, 31u32, mut_store_ref, true, false);
+            let loaded_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            let view_ws: u32 = |support|::emit_field_read(@mutable program, outer_blk, shared_store_ref, loaded_view, 0u32);
+            let store_val: u32 = |support|::emit_field_read(@mutable program, outer_blk, |types|::TYPE_U64, view_ws, 0u32);
+            let loaded_store: u32 = |support|::emit_load_local(@mutable program, outer_blk, mut_store_ref, outer_store_param);
+            _ = |support|::emit_field_write(@mutable program, outer_blk, |types|::TYPE_U64, loaded_store, store_val, 0u64);
+            |support|::terminate_return(@mutable program, outer_blk, 0u32);
+        },
+        _ -> {
+            let outer_checked_param: u32 = |lowered_program|::append_local(@mutable program, 31u32, mut_checked_ref, true, false);
+            let loaded_view: u32 = |support|::emit_load_local(@mutable program, outer_blk, view_ty, outer_view_param);
+            let view_ws: u32 = |support|::emit_field_read(@mutable program, outer_blk, shared_store_ref, loaded_view, 0u32);
+            let store_val: u32 = |support|::emit_field_read(@mutable program, outer_blk, |types|::TYPE_U64, view_ws, 0u32);
+            let loaded_checked: u32 = |support|::emit_load_local(@mutable program, outer_blk, mut_checked_ref, outer_checked_param);
+            _ = |support|::emit_field_write(@mutable program, outer_blk, |types|::TYPE_U64, loaded_checked, store_val, 0u64);
+            |support|::terminate_return(@mutable program, outer_blk, 0u32);
+        }
+    };
+    let outer_before: u32 = program.machine_count;
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 102u32,
+            spec_id: 102u32,
+            return_type: outer_return_ty,
+            entry_block: outer_blk,
+            param_start: outer_local_start,
+            param_count: outer_param_count,
+            local_start: outer_local_start,
+            local_count: outer_param_count,
+            block_start: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    match mode == 3u8 {
+        true -> |lowered_program|::record_machine_result_lifetime(@mutable program, outer_before, true, 1u64),
+        false -> {}
+    };
+
+    // Machine 3 (spec 103): caller driving `outer(make_view(pages, @scratch), ...)` then mutating `pages` / `scratch` / `plan`.
+    let caller_blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, caller_blk);
+    let caller_local_start: u32 = program.local_count;
+    let pages_param: u32 = |lowered_program|::append_local(@mutable program, 40u32, mut_store_ref, true, false);
+    let scratch_param: u32 = |lowered_program|::append_local(@mutable program, 41u32, mut_scratch_ref, true, false);
+    let third_param_ty: u32 = match mode == 1u8 || mode == 4u8 {
+        true -> mut_checked_with_ref,
+        false -> mut_checked_ref
+    };
+    let checked_param: u32 = |lowered_program|::append_local(@mutable program, 42u32, third_param_ty, true, false);
+    let plan_param: u32 = |lowered_program|::append_local(@mutable program, 43u32, mut_plan_ref, true, false);
+
+    let load_pages_for_view: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_store_ref, pages_param);
+    let load_scratch_for_borrow: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_scratch_ref, scratch_param);
+    let scratch_field_val: u32 = |support|::emit_field_read(@mutable program, caller_blk, |types|::TYPE_U64, load_scratch_for_borrow, 0u32);
+    let borrow_scratch: u32 = |support|::emit_borrow(@mutable program, caller_blk, shared_u64_ref, scratch_field_val, |types|::REF_ACCESS_SHARED);
+    let mv_args: u32 = program.arg_count;
+    _ = |support|::push_call_argument(@mutable program, load_pages_for_view);
+    _ = |support|::push_call_argument(@mutable program, borrow_scratch);
+    let call_make_view: u32 = |support|::emit_call(@mutable program, caller_blk, view_ty, 101u32, mv_args, 2u64);
+
+    let call_outer: u32 = match mode {
+        2u8 -> {
+            let load_plan_for_borrow: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_plan_ref, plan_param);
+            let plan_field_val: u32 = |support|::emit_field_read(@mutable program, caller_blk, |types|::TYPE_U64, load_plan_for_borrow, 0u32);
+            let borrow_plan: u32 = |support|::emit_borrow(@mutable program, caller_blk, shared_u64_ref, plan_field_val, |types|::REF_ACCESS_SHARED);
+            let load_checked: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_checked_ref, checked_param);
+            let outer_args: u32 = program.arg_count;
+            _ = |support|::push_call_argument(@mutable program, call_make_view);
+            _ = |support|::push_call_argument(@mutable program, borrow_plan);
+            _ = |support|::push_call_argument(@mutable program, load_checked);
+            |support|::emit_call(@mutable program, caller_blk, outer_return_ty, 102u32, outer_args, 3u64)
+        },
+        5u8 -> {
+            let load_pages_alias: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_store_ref, pages_param);
+            let outer_args: u32 = program.arg_count;
+            _ = |support|::push_call_argument(@mutable program, call_make_view);
+            _ = |support|::push_call_argument(@mutable program, load_pages_alias);
+            |support|::emit_call(@mutable program, caller_blk, outer_return_ty, 102u32, outer_args, 2u64)
+        },
+        _ -> {
+            let load_checked: u32 = |support|::emit_load_local(@mutable program, caller_blk, third_param_ty, checked_param);
+            let outer_args: u32 = program.arg_count;
+            _ = |support|::push_call_argument(@mutable program, call_make_view);
+            _ = |support|::push_call_argument(@mutable program, load_checked);
+            |support|::emit_call(@mutable program, caller_blk, outer_return_ty, 102u32, outer_args, 2u64)
+        }
+    };
+
+    // Mutate `pages` and `scratch` (and `plan` in mode 2) immediately after the outer call.
+    let one_val: u32 = |support|::emit_u64_const(@mutable program, caller_blk, 1u64);
+    let load_pages_mut: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_store_ref, pages_param);
+    _ = |support|::emit_field_write(@mutable program, caller_blk, |types|::TYPE_U64, load_pages_mut, one_val, 0u64);
+    let load_scratch_mut: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_scratch_ref, scratch_param);
+    _ = |support|::emit_field_write(@mutable program, caller_blk, |types|::TYPE_U64, load_scratch_mut, one_val, 0u64);
+    match mode == 2u8 {
+        true -> {
+            let load_plan_mut: u32 = |support|::emit_load_local(@mutable program, caller_blk, mut_plan_ref, plan_param);
+            _ = |support|::emit_field_write(@mutable program, caller_blk, |types|::TYPE_U64, load_plan_mut, one_val, 0u64);
+        },
+        false -> {}
+    };
+    match mode == 3u8 {
+        true -> {
+            // Keep the returned view live across the mutation of `pages`.
+            let escaped_ws: u32 = |support|::emit_field_read(@mutable program, caller_blk, shared_store_ref, call_outer, 0u32);
+            let escaped_val: u32 = |support|::emit_field_read(@mutable program, caller_blk, |types|::TYPE_U64, escaped_ws, 0u32);
+            |support|::terminate_return(@mutable program, caller_blk, escaped_val);
+        },
+        false -> {
+            let zero_val: u32 = |support|::emit_u64_const(@mutable program, caller_blk, 0u64);
+            |support|::terminate_return(@mutable program, caller_blk, zero_val);
+        }
+    };
+
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 103u32,
+            spec_id: 103u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: caller_blk,
+            param_start: caller_local_start,
+            param_count: 4u32,
+            local_start: caller_local_start,
+            local_count: 4u32,
+            block_start: 2u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+public machine test_nested_view_call_result_loan_plain_pos()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |support|::require_true(run_nested_view_call_result_loan_case(0u8) == |verdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine test_nested_view_call_result_loan_preserved_ref_pos()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |support|::require_true(run_nested_view_call_result_loan_case(1u8) == |verdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine test_nested_view_call_result_loan_mixed_sibling_pos()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |support|::require_true(run_nested_view_call_result_loan_case(2u8) == |verdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine test_nested_view_call_result_loan_escape_return_neg()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |support|::require_true(run_nested_view_call_result_loan_case(3u8) == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_nested_view_call_result_loan_store_into_checked_neg()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |support|::require_true(run_nested_view_call_result_loan_case(4u8) == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_nested_view_call_result_loan_alias_mut_neg()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |support|::require_true(run_nested_view_call_result_loan_case(5u8) == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
