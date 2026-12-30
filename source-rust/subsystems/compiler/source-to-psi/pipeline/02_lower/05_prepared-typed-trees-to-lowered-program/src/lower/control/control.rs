@@ -33,7 +33,9 @@ use semantic_vocabulary::{
 use terminal_check_tables::edges::{Destination, Disposition, EdgeRow};
 use terminal_check_tables::obligations::{CrashSite, ObligationKind};
 use terminal_check_tables::values::ValueOrigin;
-use terminal_check_tables::{Checked, Construct, ProgramPoint, Refusal, RefusalReason};
+use terminal_check_tables::{
+    Checked, Construct, ExactPlaceId, ProgramPoint, Refusal, RefusalReason,
+};
 use terminal_psi::{
     CrashPredicateTerm, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
     Terminator,
@@ -1885,7 +1887,7 @@ impl Lowering<'_> {
         Ok(place)
     }
 
-    /// A whole linear owner returned by an exclusive call may carry a new
+    /// A linear owner returned by an exclusive call may carry a new
     /// obligation. Bind every arrival to the same destination-local name,
     /// then move the joined value back into its vacated home. The verifier
     /// still checks the exact claims at every arrival.
@@ -1895,40 +1897,81 @@ impl Lowering<'_> {
         outer_roots: usize,
         changes: std::ops::Range<usize>,
         arrivals: usize,
-    ) -> Checked<Vec<(PlaceId, PlaceId)>> {
+    ) -> Checked<Vec<JoinedOwner>> {
         use super::places::OwnerChange;
         let mut owners = Vec::new();
         if arrivals < 2 {
             return Ok(owners);
         }
-        let mut candidates = Vec::new();
+        let mut candidates: Vec<(ExactPlaceId, StructuralArgument, _)> = Vec::new();
+        let mut segments = Vec::new();
+        let mut path = Vec::new();
         for &change in &self.owner_changes[changes.clone()] {
-            let OwnerChange::Returned(home) = change else {
+            let OwnerChange::Returned(place) = change else {
                 continue;
             };
-            if home.get() > outer_roots as u64 || candidates.iter().any(|&(id, _)| id == home) {
+            let home = self.lineage_into(place, &mut segments)?;
+            if home.get() > outer_roots as u64 {
                 continue;
             }
-            let Some(&(_, record)) = self.roots.get(home) else {
+            let Some(&(_, root_type)) = self.roots.get(home) else {
                 return Err(self.internal("missing owner at match join"));
             };
-            if self.record_type(record)?.multiplicity
+            // A branch-local selector or active case cannot name a destination
+            // on every arrival. Only project paths shared by construction.
+            use terminal_check_tables::bindings::Segment;
+            if !segments
+                .iter()
+                .all(|step| matches!(step, Segment::Field(_) | Segment::FixedIndex(_)))
+            {
+                continue;
+            }
+            let Some(record) = super::places::contents::segment_path_to_structural_carrier_into(
+                self.structural_types,
+                root_type,
+                &segments,
+                &mut path,
+            ) else {
+                // A scalar leaf carries no structural obligation.
+                continue;
+            };
+            // A borrowed scalar has a primitive home, not a record-table row.
+            if self.records.multiplicity(record, self.id)?
                 == terminal_psi::StructuralMultiplicity::Linear
             {
-                candidates.push((home, record));
+                // An ancestor already transfers all its descendants. Keep
+                // disjoint siblings separate rather than vacating their parent.
+                if candidates
+                    .iter()
+                    .any(|(_, prior, _)| prior.place == home && path.starts_with(&prior.path))
+                {
+                    continue;
+                }
+                candidates
+                    .retain(|(_, prior, _)| prior.place != home || !prior.path.starts_with(&path));
+                let argument = StructuralArgument {
+                    place: home,
+                    path: path.as_slice().into(),
+                    access: StructuralAccess::Owned,
+                };
+                candidates.push((place, argument, record));
             }
         }
         // Each arm must still hold the whole owner. A move or a pattern
         // decomposition already transfers its obligation at the source.
-        for (home, record) in candidates {
+        for (place, argument, record) in candidates {
             if self.owner_changes[changes.clone()]
                 .iter()
-                .any(|change| matches!(change, OwnerChange::Consumed(id) if *id == home))
+                .any(|change| matches!(change, OwnerChange::Consumed(id) if *id == argument.place))
             {
                 continue;
             }
             let parameter = self.join_parameter(join, record, crate::body::Qualification::NONE)?;
-            owners.push((home, parameter));
+            owners.push(JoinedOwner {
+                place,
+                argument,
+                parameter,
+            });
         }
         Ok(owners)
     }
@@ -2017,11 +2060,16 @@ impl Lowering<'_> {
     fn enter_join(
         &mut self,
         join: BlockId,
-        owners: Vec<(PlaceId, PlaceId)>,
+        owners: Vec<JoinedOwner>,
         source: SourceOrigin,
     ) -> Checked<()> {
         self.enter(join);
-        for (home, parameter) in owners {
+        for JoinedOwner {
+            place,
+            argument,
+            parameter,
+        } in owners
+        {
             let operation = self.operation_identity(source);
             self.emit(
                 operation,
@@ -2029,13 +2077,13 @@ impl Lowering<'_> {
                 terminal_psi::OperationKind::StoreStructuralField {
                     streaming: false,
                     disposition: terminal_psi::StructuralStoreDisposition::Vacant,
-                    destination: home,
-                    path: Vec::new(),
+                    destination: argument.place,
+                    path: argument.path.to_vec(),
                     field: None,
                     value: StructuralArgument::whole(parameter, StructuralAccess::Owned),
                 },
             )?;
-            self.unknown_contents(self.exact_root(home)?, operation)?;
+            self.unknown_contents(place, operation)?;
         }
         Ok(())
     }
@@ -2324,10 +2372,14 @@ impl Lowering<'_> {
     }
 }
 
-fn owner_arguments(owners: &[(PlaceId, PlaceId)]) -> impl Iterator<Item = StructuralArgument> {
-    owners
-        .iter()
-        .map(|&(home, _)| StructuralArgument::whole(home, StructuralAccess::Owned))
+struct JoinedOwner {
+    place: ExactPlaceId,
+    argument: StructuralArgument,
+    parameter: PlaceId,
+}
+
+fn owner_arguments(owners: &[JoinedOwner]) -> impl Iterator<Item = StructuralArgument> {
+    owners.iter().map(|owner| owner.argument.clone())
 }
 
 /// Only normally completed operands contribute changes. The selected

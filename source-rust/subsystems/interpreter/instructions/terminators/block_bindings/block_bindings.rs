@@ -985,10 +985,12 @@ impl TerminalExecution<'_> {
                                 actual: view.structural_type,
                             });
                         }
-                        let source_matches = self.owned_source_for(
-                            argument.place,
-                            root.structural_type,
-                            StructuralMultiplicity::Affine,
+                        // The source owns the aggregate, while the parameter
+                        // receives only the selected subtree. A linear parent
+                        // can retain independent claims on sibling fields.
+                        let source_matches = matches!(
+                            self.owned_source_multiplicity(argument.place, root.structural_type),
+                            Some(StructuralMultiplicity::Affine | StructuralMultiplicity::Linear)
                         );
                         if !source_matches
                             || !matches!(
@@ -1387,14 +1389,18 @@ impl TerminalExecution<'_> {
         structural_type: StructuralTypeId,
         multiplicity: StructuralMultiplicity,
     ) -> bool {
-        let Some(machine) = self.program.machines().get(&self.current_machine) else {
-            return false;
-        };
-        terminal_semantics::structural_argument_source(machine, place, 0).is_some_and(|source| {
-            source.structural_type == structural_type
-                && source.access == StructuralAccess::Owned
-                && source.multiplicity == multiplicity
-        })
+        self.owned_source_multiplicity(place, structural_type) == Some(multiplicity)
+    }
+
+    fn owned_source_multiplicity(
+        &self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+    ) -> Option<StructuralMultiplicity> {
+        let machine = self.program.machines().get(&self.current_machine)?;
+        let source = terminal_semantics::structural_argument_source(machine, place, 0)?;
+        (source.structural_type == structural_type && source.access == StructuralAccess::Owned)
+            .then_some(source.multiplicity)
     }
 
     fn install_presented_descriptor(

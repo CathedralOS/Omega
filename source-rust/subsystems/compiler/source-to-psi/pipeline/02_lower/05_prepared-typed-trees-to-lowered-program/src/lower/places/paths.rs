@@ -204,7 +204,7 @@ impl<'a> Lowering<'a> {
 
     /// Writes the root-first segment path of `place` into `segments`, reusing
     /// its allocation, and returns the root `PlaceId`.
-    pub(super) fn lineage_into(
+    pub(in crate::lower) fn lineage_into(
         &self,
         mut place: ExactPlaceId,
         segments: &mut Vec<Segment>,

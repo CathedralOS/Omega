@@ -1111,12 +1111,9 @@ impl<'a> Lowering<'a> {
         for loan in loans {
             if loan.lent.is_exclusive() {
                 self.unknown_contents(loan.place, operation)?;
-                if matches!(loan.lender, Lender::Owner)
-                    && let Some(terminal_check_tables::bindings::PlaceOrigin::Root(home)) =
-                        self.tables.places.get(loan.place).map(|row| row.origin)
-                {
+                if matches!(loan.lender, Lender::Owner) {
                     self.owner_changes
-                        .push(super::places::OwnerChange::Returned(home));
+                        .push(super::places::OwnerChange::Returned(loan.place));
                 }
             }
         }

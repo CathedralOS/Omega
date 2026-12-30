@@ -1,0 +1,26 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "scalar_join" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    _ = |dependency|::add(builder, system, @services[..]);
+    Build::accept_boundary::<|app|::Local::step>(builder);
+    Build::bind_native::<|app|::Local::step>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "rand_r",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+}

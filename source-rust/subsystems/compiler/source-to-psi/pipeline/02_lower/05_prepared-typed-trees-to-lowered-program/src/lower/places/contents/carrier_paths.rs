@@ -231,7 +231,7 @@ pub(super) fn collect_roots_with_possible_defaults(
     may_default
 }
 
-pub(super) fn segment_path_to_structural_carrier_into(
+pub(in crate::lower) fn segment_path_to_structural_carrier_into(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
     segments: &[Segment],

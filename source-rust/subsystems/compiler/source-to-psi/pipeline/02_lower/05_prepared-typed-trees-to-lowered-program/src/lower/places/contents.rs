@@ -584,10 +584,10 @@ pub(crate) struct MachineScratch {
 }
 mod storage_snapshots;
 
+pub(in crate::lower) use carrier_paths::segment_path_to_structural_carrier_into;
 use carrier_paths::{
     collect_alias_edges, collect_roots_with_possible_defaults, find_type,
-    segment_path_to_structural_carrier, segment_path_to_structural_carrier_into,
-    translate_alias_tail,
+    segment_path_to_structural_carrier, translate_alias_tail,
 };
 pub(crate) use carrier_paths::{compute_type_tree_has_requires, structural_path_to_segments};
 #[cfg(test)]
