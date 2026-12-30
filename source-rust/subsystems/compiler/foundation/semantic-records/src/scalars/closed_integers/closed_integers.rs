@@ -15,7 +15,7 @@
 // semantics. The 128-bit host backing limit for compact `IntegerValue`s does
 // not cap the wider fixed-width family carried here.
 
-// Provenance: record-storage compatibility, hash-parity, rigid-parameter, and
+// Provenance: hash-parity, rigid-parameter, and
 // width-boundary tests live in `tests.rs`.
 
 use crate::{

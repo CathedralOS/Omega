@@ -107,7 +107,9 @@ public machine source_replacement_fingerprint(
     alias: @[u8],
     baseline_digest: @[u8; 32],
     candidate_digest: @[u8; 32]
-) -> [u8; 32] {
+) -> [u8; 32]
+    requires site_kind == SITE_ROOT || site_kind == SITE_DEPENDENCY
+{
     mutable empty_domain: [u8; 0];
     |digest_encoder|::dde_init(domain_digest_encoder, @empty_domain[..]);
     |digest_encoder|::dde_bytes(domain_digest_encoder, @DOMAIN_SOURCE_REPLACEMENT[..]);
@@ -115,7 +117,7 @@ public machine source_replacement_fingerprint(
     |digest_encoder|::dde_bytes(domain_digest_encoder, @context_fp[..]);
     match site_kind == SITE_ROOT {
         true -> |digest_encoder|::dde_byte(domain_digest_encoder, 0u8),
-        _ -> {
+        false -> {
             |digest_encoder|::dde_byte(domain_digest_encoder, 1u8);
             |digest_encoder|::dde_bytes(domain_digest_encoder, @requester_digest[..]);
             |digest_encoder|::dde_bool(domain_digest_encoder, purpose != |merge|::PURPOSE_PRODUCT);
@@ -158,6 +160,7 @@ public machine stamp_row_change_fingerprints(
                 |digest_encoder|::dde_u16(enc, ROW_CHANGE_VERSION);
                 |digest_encoder|::dde_bytes(enc, @package_fp[..]);
                 let delta: |merge|::PolicyRowChangeRecord = rows[index];
+                let valid_kind: bool8 = delta.change_kind == |merge|::CHANGE_ADDED || delta.change_kind == |merge|::CHANGE_REMOVED || delta.change_kind == |merge|::CHANGE_CHANGED;
                 let old_context_ok: bool8 = write_checked_context(text_pool, enc, @delta.baseline_context);
                 let new_context_ok: bool8 = write_checked_context(text_pool, enc, @delta.candidate_context);
                 |digest_encoder|::dde_byte(enc, delta.change_kind);
@@ -173,7 +176,7 @@ public machine stamp_row_change_fingerprints(
                     true -> write_acceptance_row(text_pool, enc, @delta.candidate),
                     false -> true
                 };
-                match old_context_ok && new_context_ok && baseline_ok && candidate_ok {
+                match valid_kind && old_context_ok && new_context_ok && baseline_ok && candidate_ok {
                     false -> false,
                     true -> {
                         rows[index].fingerprint = |digest_encoder|::dde_finish(enc);

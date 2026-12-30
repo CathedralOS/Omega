@@ -20,13 +20,13 @@ public machine encode_store_structural_field(
     bytes: @mutable [u8],
     store: @StructuralStore
 ) -> u8 {
-    let selected: |operations|::OpcodeSelection = |operations|::select_store_structural_field_opcode(store.disposition, store.streaming);
+    let status: u32 = |operations|::validate_store_structural_field(store.disposition, store.streaming);
     let mode: u8 = match {
         store.disposition == |operations|::DISPOSITION_VACANT -> 0u8,
         store.streaming -> 2u8,
         _ -> 1u8
     };
-    let outcome: u8 = match selected.code == |operations|::OK {
+    let outcome: u8 = match status == |operations|::OK {
         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         true -> {
             let tag: u8 = |wire|::write_u8(writer, bytes, |operations|::OP_STORE_STRUCTURAL_FIELD);

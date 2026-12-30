@@ -24,7 +24,9 @@ use register_model::{
     PreparedRegisterConstraintCatalog, RegisterClassId, RegisterOperandAccess, RegisterUnitList,
     RegisterWriteSemantics, TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
 };
-use selected_instruction_analyses::{MachineEffectDerivation, MachineEffectStageError};
+use selected_instruction_analyses::{
+    MachineEffectDerivation, MachineEffectStageError, PreparedFunctionEffects,
+};
 use selected_instructions::{
     MachineAlternative, MachineAlternativeApplicability, SelectedBlock, SelectedFunction,
     SelectedInstruction, SelectedInstructionPlan, VirtualRegisterId,
@@ -362,12 +364,13 @@ pub(crate) struct LoweringScratch {
 
 /// Lower one allocated function into its single-function `MachineRows` and run
 /// declared post-allocation form rules immediately while effects are hot.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_single_function_rows<'effects>(
     function_index: usize,
     function: &SelectedFunction,
     homes: &FunctionRegisterHomes,
     effects: &impl Fn() -> Result<
-        &'effects selected_instruction_analyses::PreparedFunctionEffects<'effects, 'effects>,
+        &'effects PreparedFunctionEffects<'effects, 'effects>,
         selected_instruction_analyses::MachineEffectError,
     >,
     preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
@@ -514,7 +517,7 @@ struct LoweringContext<'a> {
 #[inline]
 pub(crate) fn for_instruction_preverified<'effects, T>(
     effects: &impl Fn() -> Result<
-        &'effects selected_instruction_analyses::PreparedFunctionEffects<'effects, 'effects>,
+        &'effects PreparedFunctionEffects<'effects, 'effects>,
         selected_instruction_analyses::MachineEffectError,
     >,
     preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
@@ -546,7 +549,7 @@ impl LoweringContext<'_> {
         &self,
         function_index: usize,
         prepared_effects: &impl Fn() -> Result<
-            &'effects selected_instruction_analyses::PreparedFunctionEffects<'effects, 'effects>,
+            &'effects PreparedFunctionEffects<'effects, 'effects>,
             selected_instruction_analyses::MachineEffectError,
         >,
         preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,

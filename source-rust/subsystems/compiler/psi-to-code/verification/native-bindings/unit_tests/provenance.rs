@@ -42,10 +42,13 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     let boot_table_name = identities.intern("pkg::EfiBootServicesTable");
     let boot_domain_name = identities.intern("pkg::EfiBootServicesTable::Live");
     let apply_field = identities.intern("pkg::EfiBootServicesTable::allocate");
-    let extent_name = identities.intern("core::Extent");
-    let extent_base_name = identities.intern("core::Extent::base");
-    let extent_len_name = identities.intern("core::Extent::length");
-    let granted_name = identities.intern("core::Extent::Granted");
+    let extent_name = identities.intern("core::BackedRange");
+    let extent_base_name = identities.intern("core::BackedRange::base");
+    let extent_len_name = identities.intern("core::BackedRange::length");
+    let region_type_name = identities.intern("core::Region");
+    let region_field_name = identities.intern("core::BackedRange::region");
+    let granted_name = identities.intern("core::Region::Backed");
+    let forge_extent_domain_name = identities.intern("pkg::UnrelatedBackedRange");
     let boot_extent_domain_name = identities.intern("pkg::BootServicesExtent");
     let op_name = identities.intern("pkg::UefiBootServices::allocate");
     let view_req_name = identities.intern("core::access::view_from_profile");
@@ -65,15 +68,18 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     let extent_id = StructuralTypeId::new(3).unwrap();
     let plain_record_id = StructuralTypeId::new(4).unwrap();
     let ref_boot_id = StructuralTypeId::new(5).unwrap();
+    let region_type_id = StructuralTypeId::new(6).unwrap();
 
     let boot_field_id = StructuralFieldId::new(1).unwrap();
     let extent_base_field = StructuralFieldId::new(2).unwrap();
     let extent_len_field = StructuralFieldId::new(3).unwrap();
+    let region_field_id = StructuralFieldId::new(4).unwrap();
 
     let sys_domain_id = StructuralDomainId::new(1).unwrap();
     let boot_domain_id = StructuralDomainId::new(2).unwrap();
     let granted_domain_id = StructuralDomainId::new(3).unwrap();
     let boot_extent_domain_id = StructuralDomainId::new(4).unwrap();
+    let forge_extent_domain_id = StructuralDomainId::new(5).unwrap();
 
     let op_boundary_id = BoundaryMachineId::new(1).unwrap();
     let view_boundary_id = BoundaryMachineId::new(2).unwrap();
@@ -408,7 +414,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             quotient_carrier: None,
             id: extent_id,
             identity: extent_name,
-            owns_linear_claim: true,
+            owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Linear,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
@@ -437,6 +443,15 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
                             IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                                 .unwrap(),
                         )),
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: region_field_name,
+                        inline_carrier: None,
+                        id: region_field_id,
+                        identity: region_field_name,
+                        relevance: terminal_psi::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Structural(region_type_id),
                         storage: None,
                     },
                 ],
@@ -481,6 +496,24 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             scalar_restriction: None,
             requires: Vec::new(),
         },
+        StructuralTypeDeclaration {
+            declaration_identity: region_type_name,
+            quotient_carrier: None,
+            id: region_type_id,
+            identity: region_type_name,
+            owns_linear_claim: true,
+            multiplicity: StructuralMultiplicity::Linear,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
     ];
     base.types.structural_domains = vec![
         StructuralDomainDeclaration {
@@ -521,14 +554,11 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             id: granted_domain_id,
             semantic_domain: DomainSemanticId::new(3).unwrap(),
             identity: granted_name,
-            carrier: extent_id,
-            subject_identity: extent_name,
+            carrier: region_type_id,
+            subject_identity: region_type_name,
             content_projection: None,
             byte_predicate: None,
-            establishment_routes: Some(vec![StructuralEstablishmentRoute::ExactMachine {
-                declaration: NominalDeclarationIdentity::new(forge_machine_name),
-                machine_identity: forge_machine_name,
-            }]),
+            establishment_routes: None,
             access_policy: None,
         },
         StructuralDomainDeclaration {
@@ -548,7 +578,37 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             }]),
             access_policy: None,
         },
+        StructuralDomainDeclaration {
+            required_memberships: Some(Vec::new()),
+            complete_predicate_theory: true,
+            predicate: None,
+            id: forge_extent_domain_id,
+            semantic_domain: DomainSemanticId::new(5).unwrap(),
+            identity: forge_extent_domain_name,
+            carrier: extent_id,
+            subject_identity: extent_name,
+            content_projection: None,
+            byte_predicate: None,
+            establishment_routes: Some(vec![StructuralEstablishmentRoute::ExactMachine {
+                declaration: NominalDeclarationIdentity::new(forge_machine_name),
+                machine_identity: forge_machine_name,
+            }]),
+            access_policy: None,
+        },
     ];
+
+    let region_projection = terminal_psi::StructuralPathQualification {
+        path: [terminal_psi::StructuralPathSegment::Field(
+            region_field_name,
+        )]
+        .into(),
+        domain: granted_domain_id,
+    };
+    let make_backed_param = |qualifications: Vec<StructuralDomainId>| {
+        let mut param = make_param(extent_id, qualifications);
+        param.projected_qualifications = vec![region_projection.clone()].into();
+        param
+    };
 
     let op_boundary = make_boundary(
         op_boundary_id,
@@ -558,10 +618,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     let view_boundary = make_boundary(
         view_boundary_id,
         view_req_name,
-        vec![make_param(
-            extent_id,
-            vec![granted_domain_id, boot_extent_domain_id],
-        )],
+        vec![make_backed_param(vec![boot_extent_domain_id])],
     );
     base.interfaces.boundary_machines = vec![op_boundary.clone(), view_boundary];
     base.interfaces.service_schemas.push(TerminalServiceSchema {
@@ -626,11 +683,11 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         "{error}"
     );
 
-    // Negative 1: unrelated extent (dropping BootServicesExtent leaves only
-    // Extent::Granted, whose route is forge_unrelated_extent over PlainRecord).
+    // Negative 1: unrelated extent (replacing BootServicesExtent with a domain
+    // whose route is forge_unrelated_extent over PlainRecord) rejects.
     let mut unrelated_extent = base.clone();
     unrelated_extent.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
-        vec![granted_domain_id].into();
+        vec![forge_extent_domain_id].into();
     assert!(
         function_field::check_table_issuers(
             &unrelated_extent,
@@ -707,7 +764,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     );
 
     // Positive 2: AccessView table carrier produced solely by view_extent
-    // over a handoff-supplied Extent::Granted passes without a separate
+    // over a handoff-supplied BackedRange passes without a separate
     // table domain, and rejects if any machine locally establishes it.
     let mut access_view = base.clone();
     if let StructuralTypeShape::Record { storage, .. } =
@@ -719,8 +776,8 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         });
     }
     access_view.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
-        vec![granted_domain_id].into();
-    access_view.types.structural_domains[2].establishment_routes =
+        vec![boot_extent_domain_id].into();
+    access_view.types.structural_domains[3].establishment_routes =
         Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
             declaration: NominalDeclarationIdentity::new(handoff_extent_req),
             requirement_identity: handoff_extent_req,
@@ -728,10 +785,10 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     access_view.interfaces.boundary_machines.push(make_boundary(
         handoff_extent_boundary_id,
         handoff_extent_req,
-        vec![make_param(extent_id, vec![granted_domain_id])],
+        vec![make_backed_param(vec![boot_extent_domain_id])],
     ));
     access_view.machines[0].contract.structural_parameters =
-        vec![make_param(extent_id, vec![granted_domain_id])];
+        vec![make_backed_param(vec![boot_extent_domain_id])];
     function_field::check_table_issuers(
         &access_view,
         &unqualified_op,
@@ -1136,6 +1193,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
 
     let region_type_name = identities.intern("core::Region");
     let region_field_name = identities.intern("core::BackedRange::region");
+    let region_type_id = StructuralTypeId::new(100).unwrap();
+    let region_field_id = StructuralFieldId::new(100).unwrap();
     let mut module = TerminalModule::declarations();
     module.identities = identities.build();
     module.types.structural_types = vec![
@@ -1224,7 +1283,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             quotient_carrier: None,
             id: extent_id,
             identity: extent_name,
-            owns_linear_claim: true,
+            owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Linear,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
@@ -1255,6 +1314,15 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
                         )),
                         storage: None,
                     },
+                    StructuralFieldDeclaration {
+                        declaration_identity: region_field_name,
+                        inline_carrier: None,
+                        id: region_field_id,
+                        identity: region_field_name,
+                        relevance: terminal_psi::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Structural(region_type_id),
+                        storage: None,
+                    },
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
@@ -1275,6 +1343,48 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             shape: StructuralTypeShape::Reference {
                 referent: view_id,
                 access: StructuralAccess::SharedBorrow,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: region_type_name,
+            quotient_carrier: None,
+            id: region_type_id,
+            identity: region_type_name,
+            owns_linear_claim: true,
+            multiplicity: StructuralMultiplicity::Linear,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: extent_base_name,
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(101).unwrap(),
+                        identity: extent_base_name,
+                        relevance: terminal_psi::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                            IntegerType::address(64).unwrap(),
+                        )),
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: extent_len_name,
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(102).unwrap(),
+                        identity: extent_len_name,
+                        relevance: terminal_psi::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                                .unwrap(),
+                        )),
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
             },
             scalar_restriction: None,
             requires: Vec::new(),
@@ -1325,8 +1435,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             id: granted_domain_id,
             semantic_domain: DomainSemanticId::new(3).unwrap(),
             identity: granted_name,
-            carrier: extent_id,
-            subject_identity: extent_name,
+            carrier: region_type_id,
+            subject_identity: region_type_name,
             content_projection: None,
             byte_predicate: None,
             establishment_routes: None,
@@ -1354,6 +1464,24 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         },
     ];
 
+    let region_projection = terminal_psi::StructuralPathQualification {
+        path: [terminal_psi::StructuralPathSegment::Field(
+            region_field_name,
+        )]
+        .into(),
+        domain: granted_domain_id,
+    };
+    let make_backed_param = |position: u32, qualifications: Vec<StructuralDomainId>| {
+        let mut param = make_param(
+            position,
+            extent_id,
+            StructuralAccess::SharedBorrow,
+            qualifications,
+        );
+        param.projected_qualifications = vec![region_projection.clone()].into();
+        param
+    };
+
     let op_boundary = make_boundary(
         op_boundary_id,
         op_name,
@@ -1369,12 +1497,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     let view_boundary = make_boundary(
         view_boundary_id,
         view_req_name,
-        vec![make_param(
-            0,
-            extent_id,
-            StructuralAccess::SharedBorrow,
-            vec![granted_domain_id],
-        )],
+        vec![make_backed_param(0, Vec::new())],
         BoundaryMachineResult::Structural(terminal_psi::BoundaryStructuralResultDeclaration {
             structural_type: ref_view_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1471,12 +1594,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         make_machine(
             wrapper_machine_id,
             wrapper_machine_name,
-            vec![make_param(
-                0,
-                extent_id,
-                StructuralAccess::SharedBorrow,
-                vec![granted_domain_id, bs_extent_domain_id],
-            )],
+            vec![make_backed_param(0, vec![bs_extent_domain_id])],
             vec![wrapper_block],
         ),
     ];
@@ -1723,110 +1841,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         "unexpected non-readable AccessView field error: {ro_err}"
     );
 
-    // Positive + negative twins for Region-backed `BackedRange` carriers whose
-    // linear custody is held by an erased zero-byte `Region` field carrying
-    // `Region::Backed` in `projected_qualifications`.
-    let mut backed_module = module.clone();
-    let region_type_id = StructuralTypeId::new(100).unwrap();
-    let region_field_id = StructuralFieldId::new(100).unwrap();
-    backed_module
-        .types
-        .structural_types
-        .push(StructuralTypeDeclaration {
-            declaration_identity: region_type_name,
-            quotient_carrier: None,
-            id: region_type_id,
-            identity: region_type_name,
-            owns_linear_claim: true,
-            multiplicity: StructuralMultiplicity::Linear,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::Record {
-                fields: vec![
-                    StructuralFieldDeclaration {
-                        declaration_identity: extent_base_name,
-                        inline_carrier: None,
-                        id: StructuralFieldId::new(101).unwrap(),
-                        identity: extent_base_name,
-                        relevance: terminal_psi::BindingRelevance::Erased,
-                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
-                            IntegerType::address(64).unwrap(),
-                        )),
-                        storage: None,
-                    },
-                    StructuralFieldDeclaration {
-                        declaration_identity: extent_len_name,
-                        inline_carrier: None,
-                        id: StructuralFieldId::new(102).unwrap(),
-                        identity: extent_len_name,
-                        relevance: terminal_psi::BindingRelevance::Erased,
-                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
-                            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                                .unwrap(),
-                        )),
-                        storage: None,
-                    },
-                ],
-                storage: StructuralRecordStorage::Packed,
-            },
-            scalar_restriction: None,
-            requires: Vec::new(),
-        });
-    let backed_carrier = backed_module
-        .types
-        .structural_types
-        .iter_mut()
-        .find(|record| record.id == extent_id)
-        .unwrap();
-    backed_carrier.owns_linear_claim = false;
-    if let StructuralTypeShape::Record { fields, .. } = &mut backed_carrier.shape {
-        fields.push(StructuralFieldDeclaration {
-            declaration_identity: region_field_name,
-            inline_carrier: None,
-            id: region_field_id,
-            identity: region_field_name,
-            relevance: terminal_psi::BindingRelevance::Erased,
-            field_type: StructuralFieldType::Structural(region_type_id),
-            storage: None,
-        });
-    }
-    let granted_declaration = backed_module
-        .types
-        .structural_domains
-        .iter_mut()
-        .find(|domain| domain.id == granted_domain_id)
-        .unwrap();
-    granted_declaration.carrier = region_type_id;
-    let region_projection = terminal_psi::StructuralPathQualification {
-        path: [terminal_psi::StructuralPathSegment::Field(
-            region_field_name,
-        )]
-        .into(),
-        domain: granted_domain_id,
-    };
-    backed_module.machines[1].contract.structural_parameters[0].qualifications =
-        vec![bs_extent_domain_id].into();
-    backed_module.machines[1].contract.structural_parameters[0].projected_qualifications =
-        vec![region_projection.clone()].into();
-    backed_module.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
-        Vec::new().into();
-    backed_module.interfaces.boundary_machines[1].structural_parameters[0]
-        .projected_qualifications = vec![region_projection].into();
-
-    // Positive: BackedRange carrying admitted table backing domain + projected Region::Backed.
-    function_field::check_table_issuers(
-        &backed_module,
-        &op_boundary,
-        &evaluated,
-        &empty_retained,
-        profile,
-    )
-    .unwrap();
-
-    // Negative A: missing projected Region::Backed on the erased region field rejects.
-    let mut missing_region_backed = backed_module.clone();
+    // Negative 6: missing projected Region::Backed on the erased region field rejects.
+    let mut missing_region_backed = module.clone();
     missing_region_backed.machines[1]
         .contract
         .structural_parameters[0]
@@ -1843,8 +1859,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .is_err()
     );
 
-    // Negative B: projected Region::Backed without an admitted BackedRange domain rejects.
-    let mut unsealed_backed_range = backed_module.clone();
+    // Negative 7: projected Region::Backed without an admitted BackedRange domain rejects.
+    let mut unsealed_backed_range = module.clone();
     unsealed_backed_range.machines[1]
         .contract
         .structural_parameters[0]
@@ -1853,6 +1869,50 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     assert!(
         function_field::check_table_issuers(
             &unsealed_backed_range,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .is_err()
+    );
+
+    // Negative 8: legacy direct `owns_linear_claim` Extent without a `Region` field rejects.
+    let mut legacy_extent_module = module.clone();
+    let legacy_carrier = legacy_extent_module
+        .types
+        .structural_types
+        .iter_mut()
+        .find(|record| record.id == extent_id)
+        .unwrap();
+    legacy_carrier.owns_linear_claim = true;
+    if let StructuralTypeShape::Record { fields, .. } = &mut legacy_carrier.shape {
+        fields.retain(|field| field.id != region_field_id);
+    }
+    legacy_extent_module
+        .types
+        .structural_domains
+        .iter_mut()
+        .find(|domain| domain.id == granted_domain_id)
+        .unwrap()
+        .carrier = extent_id;
+    legacy_extent_module.machines[1]
+        .contract
+        .structural_parameters[0]
+        .qualifications = vec![granted_domain_id, bs_extent_domain_id].into();
+    legacy_extent_module.machines[1]
+        .contract
+        .structural_parameters[0]
+        .projected_qualifications
+        .clear();
+    legacy_extent_module.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
+        vec![granted_domain_id].into();
+    legacy_extent_module.interfaces.boundary_machines[1].structural_parameters[0]
+        .projected_qualifications
+        .clear();
+    assert!(
+        function_field::check_table_issuers(
+            &legacy_extent_module,
             &op_boundary,
             &evaluated,
             &empty_retained,

@@ -1910,14 +1910,30 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
 #[test]
 fn layout_of_a_boolean_constant_uses_the_carrier_row() {
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
-    let flag = typed.type_pool.intern_const_bool(true);
-    let geometry = super::layout_queries::primitive(
-        &typed,
-        flag,
-        layout_planning::standalone_integer_geometry,
-    )
-    .unwrap();
-    assert_eq!((geometry.byte_size, geometry.byte_alignment), (1, 1));
+    // Truth-only boolean constants have no storage width and must not invent a 1-byte layout.
+    let truth_only = typed.type_pool.intern_const_bool(true);
+    assert!(
+        super::layout_queries::primitive(
+            &typed,
+            truth_only,
+            layout_planning::standalone_integer_geometry,
+        )
+        .is_none()
+    );
+    // Constants with an explicit sized Boolean carrier unwrap to that carrier row's geometry.
+    for (width, expected) in [(8u64, (1u64, 1u64)), (24u64, (3u64, 4u64))] {
+        let carrier = typed.type_pool.intern_boolean(width).unwrap();
+        let sized_const = typed
+            .type_pool
+            .intern(TypeKind::ConstInteger, carrier.raw(), 1, 0);
+        let geometry = super::layout_queries::primitive(
+            &typed,
+            sized_const,
+            layout_planning::standalone_integer_geometry,
+        )
+        .unwrap();
+        assert_eq!((geometry.byte_size, geometry.byte_alignment), expected);
+    }
 }
 
 #[test]
