@@ -191,3 +191,38 @@ fn incompatible_result() {
         "TypeMismatch",
     );
 }
+
+const COMPOSED: &str = include_str!("../../fixtures/dispatch/run/composed/main.omg");
+
+#[test]
+fn composed_maps_keep_distinct_explicit_selections() {
+    compare(COMPOSED);
+}
+
+#[test]
+fn composed_maps_require_the_selected_implementation() {
+    reject(
+        COMPOSED,
+        "Layer<u8, Red>",
+        "Layer<u8>",
+        "does not satisfy `Paint`",
+    );
+}
+
+#[test]
+fn composed_maps_refuse_unrelated_or_differently_applied_selections() {
+    let other =
+        format!("trait Paper<T> {{ machine color(value: @T) -> u8 reaches none; }}\n{COMPOSED}");
+    reject(
+        &other,
+        "Blue satisfies Paint<u8>",
+        "Blue satisfies Paper<u8>",
+        "wrong number of static arguments",
+    );
+    reject(
+        COMPOSED,
+        "Blue satisfies Paint<u8> {\n    machine color(\n        value: @u8",
+        "Blue satisfies Paint<u16> {\n    machine color(\n        value: @u16",
+        "wrong number of static arguments",
+    );
+}

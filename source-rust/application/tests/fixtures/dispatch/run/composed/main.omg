@@ -1,0 +1,56 @@
+trait Paint<T> {
+    machine color(
+        value: @T
+    ) -> u8
+        reaches none;
+}
+Red satisfies Paint<u8> {
+    machine color(
+        value: @u8
+    ) -> u8
+        reaches none
+    {
+        1
+    }
+}
+Blue satisfies Paint<u8> {
+    machine color(
+        value: @u8
+    ) -> u8
+        reaches none
+    {
+        2
+    }
+}
+Layer<T, const Ink: Paint<T>> satisfies Paint<T> {
+    machine color(
+        value: @T
+    ) -> u8
+        reaches none
+    {
+        Ink::color(value)
+    }
+}
+
+machine paint<const Brush: Paint<u8>>(
+    value: @u8
+) -> u8 {
+    Brush::color(value)
+}
+
+machine main()
+    crashes? Trap
+{
+    let value: u8 = 5;
+    let valid: bool8 = paint::<Layer<u8, Red>>(@value) == 1 && paint::<Layer<u8, Blue>>(@value) == 2;
+    transition valid {
+        true -> {},
+        false -> wrong()
+    }
+
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
