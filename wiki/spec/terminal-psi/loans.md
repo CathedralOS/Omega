@@ -27,6 +27,8 @@ Logical place footprints, semantic `Measure<Owner, Algebra>` projections, and ph
 
 A direct reborrow names its immediate parent resource, exact formation event, and projection; multihop chains cannot skip intermediate parents. Availability right before formation is separate from continued parent activity and from completed restoration.
 
+Mutually exclusive recurring view-reborrow sites handing off the same recursive carrier close the previous dynamic activation at whichever sibling site executes next, preserving the same external lender across iterations. Each participating site must prove the exact immediate lender, sole final consumption of the old carrier (no competing live copies or post-formation exclusive uses of the old carrier), and no escape; mixing distinct external lenders, chaining nested child loans without naming the intermediate parent, or keeping a second live view remains rejected.
+
 In the access table below, `Read` means shared access:
 
 | Parent | Shared child | Mutable child | Write-only child |

@@ -240,10 +240,33 @@ impl AncestryVisited {
 }
 
 impl Formed {
+    /// Whether `self` and `other` are mutually exclusive recurring view-reborrow
+    /// siblings that close each other's dynamic activation on the same recursive
+    /// carrier while sharing the same external lender and access.
+    fn is_recurring_sibling_of(&self, other: &Self) -> bool {
+        self.invocation.is_none()
+            && other.invocation.is_none()
+            && self.lender == other.lender
+            && self.selected_parents == other.selected_parents
+            && self.access == other.access
+            && self
+                .lifetime
+                .as_ref()
+                .is_some_and(|life| life.is_recurring_sibling(other.at))
+            && other
+                .lifetime
+                .as_ref()
+                .is_some_and(|life| life.is_recurring_sibling(self.at))
+    }
+
     /// A joined descriptor can select loans formed on different arms against
     /// exactly the same backing. If neither loan survives at the other's
-    /// formation, they cannot govern the same execution of the joined use.
+    /// formation, or they are mutually exclusive recurring view-reborrow
+    /// siblings, they cannot govern the same execution of the joined use.
     fn can_govern_same_use(&self, storage: &Storage, parent: &Self) -> bool {
+        if self.is_recurring_sibling_of(parent) {
+            return false;
+        }
         if let (Some(self_storage), Some(parent_storage)) =
             (self.lineage.storage(), parent.lineage.storage())
             && !crate::places::overlap(&storage.field_overlaps, self_storage, parent_storage)
@@ -1249,6 +1272,18 @@ impl<'a> super::Storage<'a> {
                     }
                     if self.descends(loan, earlier, &formed, post_loans.by_obligation)?
                         || self.descends(earlier, loan, &formed, post_loans.by_obligation)?
+                        || self.descends_from_recurring_sibling(
+                            loan,
+                            earlier,
+                            &formed,
+                            post_loans.by_obligation,
+                        )?
+                        || self.descends_from_recurring_sibling(
+                            earlier,
+                            loan,
+                            &formed,
+                            post_loans.by_obligation,
+                        )?
                     {
                         continue;
                     }

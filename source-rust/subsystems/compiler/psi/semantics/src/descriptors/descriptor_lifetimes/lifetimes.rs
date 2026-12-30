@@ -30,6 +30,9 @@ pub struct DescriptorLifetime {
     /// At this formation the previous dynamic occurrence, when present,
     /// supplies the new one. The external lender still owns the lineage.
     pub(crate) recurring_authority: Option<std::sync::Arc<LocationsByPosition>>,
+    /// Sorted formation positions of other mutually exclusive recurring
+    /// view-reborrow siblings in this occurrence's cohort.
+    pub(crate) recurring_siblings: std::sync::Arc<[DescriptorPosition]>,
     pub live: FlatIdSet<DescriptorPosition>,
     /// Future demand of each actual carrier spelling. A dead copy can
     /// be released without rewalking the graph from every possible cut.
@@ -49,6 +52,7 @@ impl DescriptorLifetime {
         Self {
             returned_origin: None,
             recurring_authority: None,
+            recurring_siblings: std::sync::Arc::from([]),
             live,
             demanded: FlatIdMap::new(),
             authorized: FlatIdMap::new(),
@@ -59,6 +63,19 @@ impl DescriptorLifetime {
     /// Every returning path lends the next view its last copy of the previous one.
     pub fn reborrows_previous(&self) -> bool {
         self.recurring_authority.is_some()
+    }
+
+    /// Whether this recurring view reborrow participates in a multi-site
+    /// mutually exclusive sibling cohort.
+    pub fn has_recurring_siblings(&self) -> bool {
+        !self.recurring_siblings.is_empty()
+    }
+
+    /// Whether `other_birth` is a verified mutually exclusive recurring
+    /// view-reborrow sibling that closes this occurrence's dynamic activation
+    /// when it takes the next turn on the same recursive carrier.
+    pub fn is_recurring_sibling(&self, other_birth: DescriptorPosition) -> bool {
+        self.recurring_siblings.binary_search(&other_birth).is_ok()
     }
 
     /// Permission on every path from this occurrence to the queried position.
@@ -952,7 +969,7 @@ fn descriptor_lifetime_with_predecessors(
         include_demanded,
         &needs_contents,
     );
-    let recurring_authority = if start == DescriptorStart::AfterDefinition
+    let recurring = if start == DescriptorStart::AfterDefinition
         && demand.live.contains(&birth)
         && !demand.escaped
     {
@@ -965,9 +982,15 @@ fn descriptor_lifetime_with_predecessors(
             cutoff,
             &needs_contents,
         )
-        .map(std::sync::Arc::new)
     } else {
         None
+    };
+    let (recurring_authority, recurring_siblings) = match recurring {
+        Some(recurring) => (
+            Some(std::sync::Arc::new(recurring.authority)),
+            recurring.siblings,
+        ),
+        None => (None, std::sync::Arc::from([])),
     };
     let mut surviving = FlatIdMap::new();
     let authorized = if start == DescriptorStart::AfterDefinition
@@ -992,11 +1015,224 @@ fn descriptor_lifetime_with_predecessors(
     DescriptorLifetime {
         returned_origin: None,
         recurring_authority,
+        recurring_siblings,
         live: demand.live,
         demanded: demand.names,
         authorized,
         surviving,
     }
+}
+
+struct RecurringViewReborrow {
+    authority: LocationsByPosition,
+    siblings: std::sync::Arc<[DescriptorPosition]>,
+}
+
+#[derive(Clone, Copy)]
+struct ViewReborrowSite<'a> {
+    source: &'a DescriptorLocation,
+    result: &'a DescriptorLocation,
+    access: terminal_psi::StructuralAccess,
+    in_place: bool,
+}
+
+fn view_reborrow_site(step: &DescriptorFlowStep) -> Option<ViewReborrowSite<'_>> {
+    let [(source, result)] = step.derivations.as_slice() else {
+        return None;
+    };
+    let access = step.view_reborrow?;
+    let in_place = source == result;
+    if (!in_place && source.overlaps(result)) || !step.definitions.contains(result) {
+        return None;
+    }
+    Some(ViewReborrowSite {
+        source,
+        result,
+        access,
+        in_place,
+    })
+}
+
+fn sole_demanded_carrier(
+    demand: &DescriptorDemand,
+    position: DescriptorPosition,
+    expected_source: &DescriptorLocation,
+) -> bool {
+    demand
+        .names
+        .get(&position)
+        .is_some_and(|names| names.len() == 1 && names.contains(expected_source))
+}
+
+/// Like `sole_demanded_carrier`, but permits additional dead local slots
+/// whose only remaining observations reachable from `position` are
+/// `ReleaseReference` slot disposals (such as a sibling's affine result slot
+/// released on loop exit when that sibling dominates the return block).
+fn sole_active_demanded_carrier(
+    index: &FlowPredecessors<'_>,
+    demand: &DescriptorDemand,
+    position: DescriptorPosition,
+    expected_source: &DescriptorLocation,
+    cutoff: Option<&DeadTailCutoff>,
+    needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> bool {
+    let Some(names) = demand.names.get(&position) else {
+        return false;
+    };
+    if !names.contains(expected_source) {
+        return false;
+    }
+    if names.len() == 1 {
+        return true;
+    }
+    names.iter().all(|location| {
+        location == expected_source
+            || is_release_only_from(index, position, location, cutoff, needs_contents)
+    })
+}
+
+/// Returns `true` only when `location` (and anything derived from it) has no
+/// non-`ReleaseReference` observation, content need, or escape reachable from
+/// `start_position` onward.
+fn is_release_only_from(
+    index: &FlowPredecessors<'_>,
+    start_position: DescriptorPosition,
+    location: &DescriptorLocation,
+    cutoff: Option<&DeadTailCutoff>,
+    needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> bool {
+    let Some(start_idx) = index.position_index(start_position) else {
+        return false;
+    };
+    let is_stopped = |loc: &DescriptorLocation, at: DescriptorPosition| {
+        cutoff
+            .and_then(|dead_tail| dead_tail.stop_for(loc.root))
+            .is_some_and(|(stop_block, stop_ordinal)| at.0 == stop_block && at.1 >= stop_ordinal)
+    };
+    let mut visited: FlatIdMap<u32, FlatIdSet<DescriptorLocation>> = FlatIdMap::new();
+    let mut pending: Vec<(u32, DescriptorLocation)> = Vec::new();
+    visited.entry_or_default(start_idx).insert(location.clone());
+    pending.push((start_idx, location.clone()));
+
+    while let Some((position_index, current_loc)) = pending.pop() {
+        let pos = index.positions[position_index as usize];
+        let step = index.steps[position_index as usize];
+        let masks = index.root_masks[position_index as usize];
+        let loc_root_bit = root_bit(current_loc.root);
+        let observed = (masks.observed & loc_root_bit) != 0
+            && index.step_observes_location(position_index as usize, &current_loc);
+        if observed {
+            if !step.releases_reference {
+                return false;
+            }
+            if step.may_escape && !step.invocation_addresses.contains(&current_loc) {
+                return false;
+            }
+        } else if needs_contents(pos, &current_loc) {
+            return false;
+        }
+
+        let survives = (masks.definitions & loc_root_bit) == 0
+            || !index.step_any_def_contains(position_index as usize, &current_loc);
+        let mut outputs = Vec::new();
+        if survives {
+            outputs.push(current_loc.clone());
+        }
+        if (masks.derivations & loc_root_bit) != 0 {
+            index.step_for_each_deriv_from(
+                position_index as usize,
+                &current_loc,
+                |source, destination| {
+                    if let Some(derived) = current_loc.transported(source, destination) {
+                        outputs.push(derived);
+                    }
+                },
+            );
+        }
+        if outputs.is_empty() {
+            continue;
+        }
+        let targets = index.edge_targets_for(position_index as usize);
+        match step.flow_successors() {
+            super::FlowSuccessors::Fallthrough(_) => {
+                if let Some(&target_idx) = targets.first()
+                    && target_idx != u32::MAX
+                {
+                    for output in outputs {
+                        if !is_stopped(&output, pos)
+                            && visited.entry_or_default(target_idx).insert(output.clone())
+                        {
+                            pending.push((target_idx, output));
+                        }
+                    }
+                }
+            }
+            super::FlowSuccessors::Edges(edges) => {
+                for (edge, &target_idx) in edges.iter().zip(targets) {
+                    if target_idx == u32::MAX {
+                        continue;
+                    }
+                    for output in &outputs {
+                        if is_stopped(output, pos) {
+                            continue;
+                        }
+                        let mut destinations = edge.forward_authority(output);
+                        for binding in &edge.bindings {
+                            if let Some(source) = binding.indexed_borrow_source()
+                                && source.overlaps(output)
+                            {
+                                destinations.push(binding.parameter.clone());
+                            }
+                        }
+                        for next_loc in destinations {
+                            if visited
+                                .entry_or_default(target_idx)
+                                .insert(next_loc.clone())
+                            {
+                                pending.push((target_idx, next_loc));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn previous_carrier_live_after_formation(
+    steps: &impl DescriptorSteps,
+    predecessors: Option<&FlowPredecessors<'_>>,
+    birth: DescriptorPosition,
+    site: ViewReborrowSite<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> Option<Option<FlatIdSet<DescriptorPosition>>> {
+    if site.in_place {
+        return Some(None);
+    }
+    let previous = location_live_positions(
+        steps,
+        predecessors,
+        birth,
+        site.source,
+        DescriptorStart::AfterDefinition,
+        true,
+        cutoff,
+        false,
+        needs_contents,
+    );
+    // A shared child lets a later argument read the old view before the
+    // call transfers the child. The old carrier must die before the next
+    // formation. An exclusive child suspends its parent immediately.
+    if previous.escaped
+        || previous.live.contains(&birth)
+        || (site.access != terminal_psi::StructuralAccess::SharedBorrow
+            && !previous.live.is_empty())
+    {
+        return None;
+    }
+    Some(Some(previous.live))
 }
 
 /// A previous occurrence can hand its permission to the next only when
@@ -1010,7 +1246,7 @@ fn final_view_reborrow(
     demand: &DescriptorDemand,
     cutoff: Option<&DeadTailCutoff>,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
-) -> Option<LocationsByPosition> {
+) -> Option<RecurringViewReborrow> {
     let formation = predecessors
         .and_then(|index| {
             index
@@ -1018,59 +1254,101 @@ fn final_view_reborrow(
                 .map(|idx| index.steps[idx as usize])
         })
         .or_else(|| steps.get(&birth))?;
-    let [(source, child)] = formation.derivations.as_slice() else {
-        return None;
-    };
-    let access = formation.view_reborrow?;
-    let in_place_reborrow = source == result;
-    if child != result
-        || (!in_place_reborrow && source.overlaps(result))
-        || !formation.definitions.contains(result)
-        || !demand
-            .names
-            .get(&birth)
-            .is_some_and(|names| names.len() == 1 && names.contains(source))
-    {
+    let birth_site = view_reborrow_site(formation)?;
+    if birth_site.result != result {
         return None;
     }
-    if !in_place_reborrow {
-        let previous = location_live_positions(
-            steps,
-            predecessors,
+    if !sole_demanded_carrier(demand, birth, birth_site.source) {
+        let names = demand.names.get(&birth)?;
+        if !names.contains(birth_site.source) {
+            return None;
+        }
+        let owned_full;
+        let full_index = match predecessors {
+            Some(index) => index,
+            None => {
+                owned_full = FlowPredecessors::new(steps);
+                &owned_full
+            }
+        };
+        if !sole_active_demanded_carrier(
+            full_index,
+            demand,
             birth,
-            source,
-            DescriptorStart::AfterDefinition,
-            true,
+            birth_site.source,
             cutoff,
-            false,
-            needs_contents,
-        );
-        // A shared child lets a later argument read the old view before the
-        // call transfers the child. The old carrier must die before the next
-        // formation. An exclusive child suspends its parent immediately.
-        if previous.escaped
-            || previous.live.contains(&birth)
-            || (access != terminal_psi::StructuralAccess::SharedBorrow && !previous.live.is_empty())
-        {
+            &needs_contents,
+        ) {
             return None;
         }
     }
+    let birth_previous_live = previous_carrier_live_after_formation(
+        steps,
+        predecessors,
+        birth,
+        birth_site,
+        cutoff,
+        &needs_contents,
+    )?;
 
-    returns_with_previous_authority(steps, predecessors, birth, source, result, cutoff)
+    let returns = build_reachable_predecessors(steps, predecessors, birth)?;
+    if let Some(authority) = returns_with_single_site_authority(
+        steps,
+        &returns,
+        birth,
+        birth_site.source,
+        result,
+        cutoff,
+    ) {
+        if previous_overlaps_reestablished_source(
+            birth_previous_live.as_ref(),
+            &authority,
+            birth_site.source,
+        ) {
+            return None;
+        }
+        return Some(RecurringViewReborrow {
+            authority,
+            siblings: std::sync::Arc::from([]),
+        });
+    }
+
+    mutually_exclusive_recurring_reborrow(
+        steps,
+        predecessors,
+        &returns,
+        birth,
+        birth_site,
+        demand,
+        birth_previous_live,
+        cutoff,
+        &needs_contents,
+    )
 }
 
-/// Another reborrow can demand the same backing while holding a different
-/// immediate loan. Follow permission transfers from this result on every
-/// path back to its formation. Initial arrivals have no preceding result.
-fn returns_with_previous_authority(
-    steps: &impl DescriptorSteps,
-    predecessors: Option<&FlowPredecessors<'_>>,
-    birth: DescriptorPosition,
+/// The old carrier must die before the next iteration re-establishes `source`
+/// (not merely before control reaches `birth` again); otherwise two dynamic
+/// activations of the same recurring reborrow coexist at the loop header.
+fn previous_overlaps_reestablished_source(
+    previous_live: Option<&FlatIdSet<DescriptorPosition>>,
+    authority: &LocationsByPosition,
     source: &DescriptorLocation,
-    result: &DescriptorLocation,
-    cutoff: Option<&DeadTailCutoff>,
-) -> Option<LocationsByPosition> {
-    let returns = if let Some(index) = predecessors {
+) -> bool {
+    previous_live.is_some_and(|live| {
+        live.iter().any(|position| {
+            authority
+                .get(position)
+                .is_some_and(|names| names.contains(source))
+        })
+    })
+}
+
+fn build_reachable_predecessors<'a>(
+    steps: &'a impl DescriptorSteps,
+    predecessors: Option<&FlowPredecessors<'a>>,
+    birth: DescriptorPosition,
+) -> Option<FlowPredecessors<'a>> {
+    if let Some(index) = predecessors {
         let birth_global = index.position_index(birth)? as usize;
         let total = index.positions.len();
         let mut seen = vec![false; total];
@@ -1131,7 +1409,7 @@ fn returns_with_previous_authority(
             &edge_targets,
             &pred_edge_offsets,
         );
-        FlowPredecessors {
+        Some(FlowPredecessors {
             positions: std::sync::Arc::from(positions),
             steps: std::sync::Arc::from(step_refs),
             root_masks: std::sync::Arc::from(root_masks),
@@ -1143,10 +1421,23 @@ fn returns_with_previous_authority(
             pred_edges: std::sync::Arc::from(pred_edges),
             rpo_order: std::sync::Arc::from(rpo_order),
             rpo_rank: std::sync::Arc::from(rpo_rank),
-        }
+        })
     } else {
-        build_unindexed_reachable_predecessors(steps, birth)?
-    };
+        build_unindexed_reachable_predecessors(steps, birth)
+    }
+}
+
+/// Another reborrow can demand the same backing while holding a different
+/// immediate loan. Follow permission transfers from this result on every
+/// path back to its formation. Initial arrivals have no preceding result.
+fn returns_with_single_site_authority(
+    steps: &impl DescriptorSteps,
+    returns: &FlowPredecessors<'_>,
+    birth: DescriptorPosition,
+    source: &DescriptorLocation,
+    result: &DescriptorLocation,
+    cutoff: Option<&DeadTailCutoff>,
+) -> Option<LocationsByPosition> {
     let birth_index = returns.position_index(birth)? as usize;
     let arrivals = returns.pred_edges_for(birth_index);
     if arrivals.is_empty() {
@@ -1154,7 +1445,7 @@ fn returns_with_previous_authority(
     }
     let mut permissions = transported_locations_with_predecessors(
         steps,
-        Some(&returns),
+        Some(returns),
         cutoff,
         None,
         birth,
@@ -1184,6 +1475,509 @@ fn returns_with_previous_authority(
     }
     permissions.insert(birth, FlatIdSet::from([source.clone()]));
     Some(permissions)
+}
+
+struct CohortMember<'a> {
+    position: DescriptorPosition,
+    site: ViewReborrowSite<'a>,
+    demand: DescriptorDemand,
+    previous_live: Option<FlatIdSet<DescriptorPosition>>,
+}
+
+/// Mutually exclusive recurring view-reborrow sites handing off the same
+/// recursive carrier close the previous dynamic activation at whichever
+/// sibling site executes next while preserving the same external lender.
+/// Each participating site must prove sole final consumption of the old
+/// carrier, no escape, self-return without chaining through another sibling,
+/// non-domination from entry, and symmetric must-transport back to every
+/// cohort member.
+#[allow(clippy::too_many_arguments)]
+fn mutually_exclusive_recurring_reborrow<'a>(
+    steps: &'a impl DescriptorSteps,
+    predecessors: Option<&FlowPredecessors<'a>>,
+    birth_returns: &FlowPredecessors<'a>,
+    birth: DescriptorPosition,
+    birth_site: ViewReborrowSite<'a>,
+    birth_demand: &DescriptorDemand,
+    birth_previous_live: Option<FlatIdSet<DescriptorPosition>>,
+    cutoff: Option<&DeadTailCutoff>,
+    needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> Option<RecurringViewReborrow> {
+    let birth_index = birth_returns.position_index(birth)? as usize;
+    if birth_returns.pred_edges_for(birth_index).is_empty() {
+        return None;
+    }
+
+    let mut raw_candidates: Vec<(DescriptorPosition, ViewReborrowSite<'a>)> = Vec::new();
+    for (&candidate_pos, &candidate_step) in birth_returns
+        .positions
+        .iter()
+        .zip(birth_returns.steps.iter())
+    {
+        if candidate_pos == birth || !birth_demand.live.contains(&candidate_pos) {
+            continue;
+        }
+        if birth_previous_live
+            .as_ref()
+            .is_some_and(|live| live.contains(&candidate_pos))
+        {
+            continue;
+        }
+        let Some(candidate_site) = view_reborrow_site(candidate_step) else {
+            continue;
+        };
+        if candidate_site.access != birth_site.access {
+            continue;
+        }
+        raw_candidates.push((candidate_pos, candidate_site));
+    }
+    if raw_candidates.is_empty() {
+        return None;
+    }
+
+    let owned_full;
+    let full_index = match predecessors {
+        Some(index) => index,
+        None => {
+            owned_full = FlowPredecessors::new(steps);
+            &owned_full
+        }
+    };
+
+    let birth_full_demand = location_live_positions(
+        steps,
+        Some(full_index),
+        birth,
+        birth_site.result,
+        DescriptorStart::AfterDefinition,
+        true,
+        cutoff,
+        true,
+        needs_contents,
+    );
+    let birth_single_authorized = transported_locations_with_predecessors(
+        steps,
+        Some(full_index),
+        cutoff,
+        None,
+        birth,
+        birth_site.result,
+        DescriptorStart::AfterDefinition,
+        false,
+        false,
+        None,
+    );
+
+    let mut members = Vec::with_capacity(raw_candidates.len() + 1);
+    members.push(CohortMember {
+        position: birth,
+        site: birth_site,
+        demand: birth_full_demand,
+        previous_live: birth_previous_live,
+    });
+
+    for (candidate_pos, candidate_site) in raw_candidates {
+        if !sole_active_demanded_carrier(
+            full_index,
+            &members[0].demand,
+            candidate_pos,
+            candidate_site.source,
+            cutoff,
+            needs_contents,
+        ) {
+            continue;
+        }
+        if birth_single_authorized
+            .get(&candidate_pos)
+            .is_some_and(|names| names.contains(candidate_site.source))
+        {
+            continue;
+        }
+        let candidate_demand = location_live_positions(
+            steps,
+            Some(full_index),
+            candidate_pos,
+            candidate_site.result,
+            DescriptorStart::AfterDefinition,
+            true,
+            cutoff,
+            true,
+            needs_contents,
+        );
+        if candidate_demand.escaped
+            || !candidate_demand.live.contains(&candidate_pos)
+            || !candidate_demand.live.contains(&birth)
+            || !sole_active_demanded_carrier(
+                full_index,
+                &candidate_demand,
+                candidate_pos,
+                candidate_site.source,
+                cutoff,
+                needs_contents,
+            )
+            || !sole_active_demanded_carrier(
+                full_index,
+                &candidate_demand,
+                birth,
+                birth_site.source,
+                cutoff,
+                needs_contents,
+            )
+        {
+            continue;
+        }
+        let Some(candidate_previous_live) = previous_carrier_live_after_formation(
+            steps,
+            Some(full_index),
+            candidate_pos,
+            candidate_site,
+            cutoff,
+            needs_contents,
+        ) else {
+            continue;
+        };
+        if candidate_previous_live
+            .as_ref()
+            .is_some_and(|live| live.contains(&birth))
+        {
+            continue;
+        }
+        let candidate_single_authorized = transported_locations_with_predecessors(
+            steps,
+            Some(full_index),
+            cutoff,
+            None,
+            candidate_pos,
+            candidate_site.result,
+            DescriptorStart::AfterDefinition,
+            false,
+            false,
+            None,
+        );
+        if candidate_single_authorized
+            .get(&birth)
+            .is_some_and(|names| names.contains(birth_site.source))
+        {
+            continue;
+        }
+        members.push(CohortMember {
+            position: candidate_pos,
+            site: candidate_site,
+            demand: candidate_demand,
+            previous_live: candidate_previous_live,
+        });
+    }
+
+    if members.len() < 2 {
+        return None;
+    }
+
+    loop {
+        if members.len() < 2 {
+            return None;
+        }
+        let mut pruned_member = None;
+        for member_index in 0..members.len() {
+            let member = &members[member_index];
+            let pairwise_valid = members.iter().enumerate().all(|(peer_index, peer)| {
+                if peer_index == member_index {
+                    return true;
+                }
+                member.demand.live.contains(&peer.position)
+                    && sole_active_demanded_carrier(
+                        full_index,
+                        &member.demand,
+                        peer.position,
+                        peer.site.source,
+                        cutoff,
+                        needs_contents,
+                    )
+                    && !member
+                        .previous_live
+                        .as_ref()
+                        .is_some_and(|live| live.contains(&peer.position))
+            });
+            if !pairwise_valid {
+                pruned_member = Some(member_index);
+                break;
+            }
+            let blocked: Vec<DescriptorPosition> = members
+                .iter()
+                .enumerate()
+                .filter_map(|(peer_index, peer)| {
+                    (peer_index != member_index).then_some(peer.position)
+                })
+                .collect();
+            if !has_self_cycle_without(
+                full_index,
+                member.position,
+                member.site.source,
+                member.site.result,
+                &blocked,
+                cutoff,
+            ) {
+                pruned_member = Some(member_index);
+                break;
+            }
+        }
+        if let Some(failed_index) = pruned_member {
+            if failed_index == 0 {
+                return None;
+            }
+            members.remove(failed_index);
+            continue;
+        }
+
+        let authority = returns_with_cohort_authority(steps, birth_returns, &members, 0, cutoff)?;
+        if previous_overlaps_reestablished_source(
+            members[0].previous_live.as_ref(),
+            &authority,
+            members[0].site.source,
+        ) {
+            return None;
+        }
+
+        let mut failed_sibling = None;
+        for sibling_index in 1..members.len() {
+            let sibling_pos = members[sibling_index].position;
+            let Some(sibling_returns) =
+                build_reachable_predecessors(steps, Some(full_index), sibling_pos)
+            else {
+                failed_sibling = Some(sibling_index);
+                break;
+            };
+            let Some(sibling_authority) = returns_with_cohort_authority(
+                steps,
+                &sibling_returns,
+                &members,
+                sibling_index,
+                cutoff,
+            ) else {
+                failed_sibling = Some(sibling_index);
+                break;
+            };
+            if previous_overlaps_reestablished_source(
+                members[sibling_index].previous_live.as_ref(),
+                &sibling_authority,
+                members[sibling_index].site.source,
+            ) {
+                failed_sibling = Some(sibling_index);
+                break;
+            }
+        }
+        if let Some(failed_index) = failed_sibling {
+            members.remove(failed_index);
+            continue;
+        }
+
+        let mut siblings: Vec<DescriptorPosition> =
+            members[1..].iter().map(|member| member.position).collect();
+        siblings.sort_unstable();
+        return Some(RecurringViewReborrow {
+            authority,
+            siblings: std::sync::Arc::from(siblings),
+        });
+    }
+}
+
+/// Forward authority-transport check over `returns` for `members[focus_index]`,
+/// treating every other verified cohort member `other` as an atomic handoff
+/// consuming `other.site.source` and producing `other.site.result`.
+fn returns_with_cohort_authority(
+    steps: &impl DescriptorSteps,
+    returns: &FlowPredecessors<'_>,
+    members: &[CohortMember<'_>],
+    focus_index: usize,
+    cutoff: Option<&DeadTailCutoff>,
+) -> Option<LocationsByPosition> {
+    let focus = &members[focus_index];
+    let focus_local = returns.position_index(focus.position)? as usize;
+    let arrivals = returns.pred_edges_for(focus_local);
+    if arrivals.is_empty() {
+        return None;
+    }
+
+    let mut overlaid_steps: Vec<(usize, DescriptorFlowStep)> = Vec::new();
+    for (member_index, member) in members.iter().enumerate() {
+        if member_index == focus_index {
+            continue;
+        }
+        let Some(local_idx) = returns.position_index(member.position) else {
+            continue;
+        };
+        let mut cloned = returns.steps[local_idx as usize].clone();
+        if !member.site.in_place && !cloned.definitions.contains(member.site.source) {
+            cloned.definitions.push(member.site.source.clone());
+        }
+        let pair = (member.site.source.clone(), member.site.result.clone());
+        if !cloned.authority_derivations.contains(&pair) {
+            cloned.authority_derivations.push(pair);
+        }
+        overlaid_steps.push((local_idx as usize, cloned));
+    }
+
+    let mut step_refs: Vec<&DescriptorFlowStep> = returns.steps.to_vec();
+    let mut root_masks: Vec<StepRootMasks> = returns.root_masks.to_vec();
+    for (local_idx, overlaid) in &overlaid_steps {
+        step_refs[*local_idx] = overlaid;
+        root_masks[*local_idx] = StepRootMasks::for_step(overlaid);
+    }
+    let mut step_index_slots = Vec::with_capacity(step_refs.len());
+    let mut step_indices = Vec::new();
+    for &step in &step_refs {
+        if let Some(step_index) = StepIndex::build(step) {
+            step_index_slots.push(step_indices.len() as u32);
+            step_indices.push(step_index);
+        } else {
+            step_index_slots.push(u32::MAX);
+        }
+    }
+    let overlaid_predecessors = FlowPredecessors {
+        positions: std::sync::Arc::clone(&returns.positions),
+        steps: std::sync::Arc::from(step_refs),
+        root_masks: std::sync::Arc::from(root_masks),
+        step_index_slots: std::sync::Arc::from(step_index_slots),
+        step_indices: std::sync::Arc::from(step_indices),
+        edge_target_offsets: std::sync::Arc::clone(&returns.edge_target_offsets),
+        edge_targets: std::sync::Arc::clone(&returns.edge_targets),
+        pred_edge_offsets: std::sync::Arc::clone(&returns.pred_edge_offsets),
+        pred_edges: std::sync::Arc::clone(&returns.pred_edges),
+        rpo_order: std::sync::Arc::clone(&returns.rpo_order),
+        rpo_rank: std::sync::Arc::clone(&returns.rpo_rank),
+    };
+
+    let mut permissions = transported_locations_with_predecessors(
+        steps,
+        Some(&overlaid_predecessors),
+        cutoff,
+        None,
+        focus.position,
+        focus.site.result,
+        DescriptorStart::AfterDefinition,
+        false,
+        false,
+        None,
+    );
+    let empty = FlatIdSet::new();
+    let exact = arrivals.iter().all(|&(from_idx, edge)| {
+        let from = overlaid_predecessors.positions[from_idx as usize];
+        let before = permissions.get(&from).unwrap_or(&empty);
+        let mut after =
+            overlaid_predecessors.steps[from_idx as usize].transport_authority(before, false);
+        if from == focus.position {
+            after.insert(focus.site.result.clone());
+        }
+        match edge {
+            Some(edge) => edge
+                .transport_locations(&after, false, false)
+                .contains(focus.site.source),
+            None => after.contains(focus.site.source),
+        }
+    });
+    if !exact {
+        return None;
+    }
+    permissions.insert(focus.position, FlatIdSet::from([focus.site.source.clone()]));
+    Some(permissions)
+}
+
+/// Checks that `member_pos` can transport `member_result` back to itself as
+/// `member_source` without passing through any position in `blocked`, proving
+/// it is not a nested child chained behind another cohort member.
+fn has_self_cycle_without(
+    index: &FlowPredecessors<'_>,
+    member_pos: DescriptorPosition,
+    member_source: &DescriptorLocation,
+    member_result: &DescriptorLocation,
+    blocked: &[DescriptorPosition],
+    cutoff: Option<&DeadTailCutoff>,
+) -> bool {
+    let Some(start_idx) = index.position_index(member_pos) else {
+        return false;
+    };
+    let is_stopped = |loc: &DescriptorLocation, at: DescriptorPosition| {
+        cutoff
+            .and_then(|dead_tail| dead_tail.stop_for(loc.root))
+            .is_some_and(|(stop_block, stop_ordinal)| at.0 == stop_block && at.1 >= stop_ordinal)
+    };
+    let mut visited: FlatIdMap<u32, FlatIdSet<DescriptorLocation>> = FlatIdMap::new();
+    let mut pending: Vec<(u32, DescriptorLocation)> = Vec::new();
+    let enqueue_outgoing = |from_idx: u32,
+                            after: &FlatIdSet<DescriptorLocation>,
+                            visited: &mut FlatIdMap<u32, FlatIdSet<DescriptorLocation>>,
+                            pending: &mut Vec<(u32, DescriptorLocation)>|
+     -> bool {
+        let from_pos = index.positions[from_idx as usize];
+        let filtered: FlatIdSet<DescriptorLocation> = after
+            .iter()
+            .filter(|loc| !is_stopped(loc, from_pos))
+            .cloned()
+            .collect();
+        if filtered.is_empty() {
+            return false;
+        }
+        let step = index.steps[from_idx as usize];
+        let targets = index.edge_targets_for(from_idx as usize);
+        match step.flow_successors() {
+            super::FlowSuccessors::Fallthrough(_) => {
+                if let Some(&target_idx) = targets.first()
+                    && target_idx != u32::MAX
+                {
+                    if target_idx == start_idx && filtered.contains(member_source) {
+                        return true;
+                    }
+                    let target_pos = index.positions[target_idx as usize];
+                    if !blocked.contains(&target_pos) {
+                        for next_loc in filtered {
+                            if visited
+                                .entry_or_default(target_idx)
+                                .insert(next_loc.clone())
+                            {
+                                pending.push((target_idx, next_loc));
+                            }
+                        }
+                    }
+                }
+            }
+            super::FlowSuccessors::Edges(edges) => {
+                for (edge, &target_idx) in edges.iter().zip(targets) {
+                    if target_idx == u32::MAX {
+                        continue;
+                    }
+                    let moved = edge.transport_locations(&filtered, false, false);
+                    if target_idx == start_idx && moved.contains(member_source) {
+                        return true;
+                    }
+                    let target_pos = index.positions[target_idx as usize];
+                    if !blocked.contains(&target_pos) {
+                        for next_loc in moved {
+                            if visited
+                                .entry_or_default(target_idx)
+                                .insert(next_loc.clone())
+                            {
+                                pending.push((target_idx, next_loc));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    };
+
+    let seed = FlatIdSet::from([member_result.clone()]);
+    if enqueue_outgoing(start_idx, &seed, &mut visited, &mut pending) {
+        return true;
+    }
+    while let Some((current_idx, location)) = pending.pop() {
+        let step = index.steps[current_idx as usize];
+        let before = FlatIdSet::from([location]);
+        let after = step.transport_authority(&before, false);
+        if !after.is_empty() && enqueue_outgoing(current_idx, &after, &mut visited, &mut pending) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reachable subgraph construction when no prebuilt `FlowPredecessors` index

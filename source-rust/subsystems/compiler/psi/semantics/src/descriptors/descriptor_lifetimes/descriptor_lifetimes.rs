@@ -121,6 +121,9 @@ pub struct DescriptorFlowStep {
     pub view_reborrow: Option<terminal_psi::StructuralAccess>,
     pub inputs: Vec<DescriptorFlowInput>, // Observed loan reads and memory accesses at this step, in operand order.
     pub may_escape: bool, // True when this step can expose live descriptors beyond the machine.
+    /// True only for `OperationKind::ReleaseReference`, which disposes a dead
+    /// descriptor slot without reading, writing, or aliasing its referent.
+    pub releases_reference: bool,
     /// Actual outer borrows local to this invocation. All descriptor contents
     /// behind those addresses retain the call's ordinary escape account.
     pub invocation_addresses: Vec<DescriptorLocation>,

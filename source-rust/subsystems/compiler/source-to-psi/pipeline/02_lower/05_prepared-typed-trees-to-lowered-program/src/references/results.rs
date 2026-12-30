@@ -1875,7 +1875,7 @@ fn publish_parents(
                             .and_then(|origin| origin.span());
                         return Err(refused);
                     }
-                    parents.push((loan_id, lifetime));
+                    parents.push((loan_id, Some(at), lifetime));
                 }
                 let retained = if !call_may_retain(analyses, operation) {
                     Vec::new()
@@ -1965,7 +1965,7 @@ fn publish_parents(
                                 "returned reference lifetime has no borrowed call occurrence",
                             )
                         })?;
-                        parents.push((id, retained.lifetime));
+                        parents.push((id, None, retained.lifetime));
                     }
                 }
                 before = ProgramPoint::AfterOperation(operation.id);
@@ -1989,13 +1989,13 @@ fn publish_parents(
                         Unserved::Call("successor loan has no complete transported lifetime"),
                     )
                 })?;
-            parents.push((successor.obligation, lifetime));
+            parents.push((successor.obligation, None, lifetime));
         }
         let mut parent_positions: Vec<(
             terminal_semantics::descriptor_lifetimes::DescriptorPosition,
             usize,
         )> = Vec::new();
-        for (parent_index, (_, life)) in parents.iter().enumerate() {
+        for (parent_index, (_, _, life)) in parents.iter().enumerate() {
             if life.authorized.values().all(|set| set.is_empty()) {
                 continue;
             }
@@ -2021,6 +2021,11 @@ fn publish_parents(
                         "reference reborrow has no exact formation point",
                     )
                 })?;
+            let child_recurring = parents.iter().find_map(|(id, birth, life)| {
+                (*id == child && life.has_recurring_siblings())
+                    .then_some((*birth, life))
+                    .and_then(|(birth, life)| birth.map(|position| (position, life)))
+            });
             let start = parent_positions.partition_point(|(position, _)| *position < at);
             let end = parent_positions.partition_point(|(position, _)| *position <= at);
             use terminal_semantics::{BorrowedLoanSource, BorrowedLoanSources};
@@ -2033,8 +2038,20 @@ fn publish_parents(
                 parent_positions[start..end]
                     .iter()
                     .map(|&(_, parent_index)| &parents[parent_index])
-                    .filter(|(id, _)| *id != child)
-                    .map(|(id, life)| (*id, life)),
+                    .filter(|(id, other_birth, other_life)| {
+                        if *id == child {
+                            return false;
+                        }
+                        if let Some((child_birth, child_life)) = child_recurring
+                            && let Some(other_position) = *other_birth
+                            && child_life.is_recurring_sibling(other_position)
+                            && other_life.is_recurring_sibling(child_birth)
+                        {
+                            return false;
+                        }
+                        true
+                    })
+                    .map(|(id, _, life)| (*id, life)),
             )
             .and_then(|sources| match sources {
                 BorrowedLoanSources::Selected(_) => Ok(Lender::Selected),

@@ -253,6 +253,7 @@ fn retain_result_dependencies(
             crate::descriptor_lifetimes::DescriptorLifetime {
                 returned_origin: None,
                 recurring_authority: None,
+                recurring_siblings: std::sync::Arc::from([]),
                 live: lifetime.live.clone(),
                 demanded: lifetime.demanded.clone(),
                 surviving: lifetime.surviving.clone(),
@@ -432,6 +433,7 @@ fn retain_stored_effect_loans(
             let copy_lifetime = || crate::descriptor_lifetimes::DescriptorLifetime {
                 returned_origin: None,
                 recurring_authority: None,
+                recurring_siblings: std::sync::Arc::from([]),
                 live: lifetime.live.clone(),
                 demanded: lifetime.demanded.clone(),
                 surviving: lifetime.surviving.clone(),
