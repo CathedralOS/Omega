@@ -30,8 +30,8 @@
 (data EpsilonRuntimeView
   (EpsilonRuntimeViewAt EpsilonRuntimeViewBacking EpsilonType Int Int))
 
-; Field identity is the checked owner start/end and member start/end, not a
-; spelling or an instance identifier. The type supplies the unwritten default.
+; Field routes are local to the checked record owner. The type supplies
+; the unwritten default.
 (data EpsilonRuntimeProjection
   (EpsilonRuntimeField Int EpsilonType)
   (EpsilonRuntimeIndex Int))
@@ -42,16 +42,25 @@
   (EpsilonRuntimeIndexedChildren Int EpsilonRuntimeArrayTree))
 
 (data EpsilonRuntimeFieldChildren
-  (EpsilonRuntimeFieldNode Int Int EpsilonRuntimeValue
+  (EpsilonRuntimeFieldNode EpsilonRuntimeFieldChildren EpsilonRuntimeFieldChildren
     EpsilonRuntimeFieldChildren EpsilonRuntimeFieldChildren)
-  (EpsilonRuntimeFieldLeaf Int EpsilonRuntimeValue)
+  (EpsilonRuntimeFieldLeaf EpsilonRuntimeValue)
   (NoEpsilonRuntimeFieldChildren))
 
-; Array branches partition [0, extent) at canonical interval midpoints.
-; A leaf retains its exact index; untouched intervals have no allocated value.
+; Array branches partition the leaf index range at canonical midpoints.
+; Aggregates have individual leaves. A scalar leaf holds eight words, each
+; containing one signed i32 or seven bytes. No allocation for missing pages.
+(data EpsilonRuntimeScalarPage
+  (EpsilonRuntimeWords Int Int Int Int Int Int Int Int))
+
+(data EpsilonRuntimeArrayEdit
+  (EpsilonRuntimeElementEdit EpsilonRuntimeValue)
+  (EpsilonRuntimeWordEdit Int Int Int))
+
 (data EpsilonRuntimeArrayTree
   (BranchEpsilonRuntimeArrayTree Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayTree)
   (LeafEpsilonRuntimeArrayTree Int EpsilonRuntimeValue)
+  (PageEpsilonRuntimeArrayTree Int EpsilonRuntimeScalarPage)
   (WindowEpsilonRuntimeArrayTree Int Int EpsilonRuntimeArrayTree)
   (EmptyEpsilonRuntimeArrayTree))
 
@@ -89,8 +98,19 @@
 
 ; The one sealed Console owns one input position across every invocation.
 ; Output stays in the observation prefix rather than a mutable program root.
+(data EpsilonCompiledAlphabet
+  (ByteLeaves Bytes Bytes Bytes Bytes)
+  (ByteBranches EpsilonCompiledAlphabet EpsilonCompiledAlphabet
+    EpsilonCompiledAlphabet EpsilonCompiledAlphabet))
+
+(data EpsilonCompiledOutput
+  (SharedBytes EpsilonCompiledAlphabet)
+  (SharedPairs EpsilonCompiledAlphabet EpsilonCompiledAlphabet)
+  (LastByte EpsilonCompiledAlphabet EpsilonCompiledAlphabet Bytes Int))
+
 (data EpsilonRuntimeConsoleInput
-  (EpsilonRuntimeConsoleInputAt Bytes Int))
+  (EpsilonRuntimeConsoleInputAt Bytes Int)
+  (EpsilonCompiledConsole Bytes Int EpsilonCompiledOutput))
 
 (data EpsilonRuntimeRootCheckpoints
   (NoEpsilonRuntimeRootCheckpoints)

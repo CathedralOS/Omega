@@ -46,6 +46,8 @@
 
 (def e_push_imm ((s Int) (value Int)) Int
   (i_call (n_load_imm_a s value) 56))
+(def e_local_action ((s Int) (slot Int) (work Int) (functions Int) (parameters Int)) Int
+  (c_loop (e_load_local s slot) work functions parameters))
 (def e_load_local ((s Int) (slot Int)) Int
   (i_call (n_load_u32_a s (* slot 16)) 57))
 (def e_store_local ((s Int) (slot Int)) Int

@@ -3798,7 +3798,23 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine defer_body() {
         self.deferred_body.start = self.scan.token_start;
-        transition true { true -> body_token(1) }
+        transition self.indexed_body_end > self.indexed_body_first {
+            true -> indexed_body(self.indexed_body_first + self.machine_count)
+            _ -> body_token(1)
+        }
+    }
+    machine indexed_body(index: i32) {
+        transition index < self.indexed_body_end {
+            true -> body_span(self.indexed_bodies[index])
+            _ -> internal_failure()
+        }
+    }
+    machine body_span(span: OmegaRelativeSpan) {
+        transition (span.start == self.deferred_body.start) && (span.end > self.cursor) &&
+            (span.end <= source.len) && (source[span.end - 1] == '}') {
+            true -> scan_body_token(1, span.end - 1)
+            _ -> internal_failure()
+        }
     }
     machine body_token(depth: i32) {
         let cursor: i32 = omega_body_scan_start(source, self.cursor);

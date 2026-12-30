@@ -231,29 +231,49 @@
       (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place pool source catalog name typeValue))))))
 
 ; The member start is unique in this checked source. Only the private
-; function name uses that key. Its result keeps both full spans and the type.
+; function name uses that key. Its result carries the record route and type.
 (def epsilon_delta_field_name ((start Int)) Bytes
   (bytes_concat "fld_" (epsilon_emit_coordinate start)))
 
 (def epsilon_delta_field_call ((start Int)) Bytes
   (bytes_concat "(" (bytes_concat (epsilon_delta_field_name start) ")")))
 
-(def epsilon_delta_stored_fields ((context EpsilonDeltaContext) (low Int) (high Int)
-  (members EpsilonDataMemberList) (output Bytes)) EpsilonDeltaCompilation
+; Count declared fields once and use the smallest power of four that
+; covers the record. Every route in one record has the same depth.
+(def epsilon_delta_field_capacity ((members EpsilonDataMemberList)
+  (count Int) (capacity Int)) Int
+  (match members
+    (NoEpsilonDataMembers capacity)
+    ((MoreEpsilonDataMembers member rest)
+      (match member
+        ((EpsilonCaseMember start end name payload)
+          (epsilon_delta_field_capacity rest count capacity))
+        ((EpsilonFieldMember start end name fieldType)
+          (epsilon_delta_field_capacity rest (+ count 1)
+            (if (eq count capacity) (* capacity 4) capacity)))))))
+
+; Reverse the base-four digits so the root consumes the low digit.
+; The leading one preserves leading zeros. Even a field per source byte
+; needs at most 16 digits for a signed 32-bit source length.
+(def epsilon_delta_field_route ((ordinal Int) (capacity Int) (route Int)) Int
+  (if (eq capacity 1) route
+    (epsilon_delta_field_route (/ ordinal 4) (/ capacity 4) (+ (* route 4) (% ordinal 4)))))
+
+(def epsilon_delta_stored_fields ((context EpsilonDeltaContext)
+  (members EpsilonDataMemberList) (ordinal Int) (capacity Int) (output Bytes)) EpsilonDeltaCompilation
   (match members
     (NoEpsilonDataMembers (EpsilonDeltaCompiled output))
     ((MoreEpsilonDataMembers member rest)
       (match member
         ((EpsilonCaseMember start end name payload)
-          (epsilon_delta_stored_fields context low high rest output))
+          (epsilon_delta_stored_fields context rest ordinal capacity output))
         ((EpsilonFieldMember start end name fieldType)
           (match context
             ((EpsilonDeltaContextAt source catalog references declaration writes pool)
-              (let spans Bytes (epsilon_pool_spaced pool
-                (epsilon_pool_span pool low high) (epsilon_pool_span pool start end))
+              (let route Bytes (epsilon_pool_decimal pool (epsilon_delta_field_route ordinal capacity 1))
                 (let descriptor Bytes (epsilon_pool_call pool "FieldInfo"
-                  (epsilon_pool_spaced pool spans (epsilon_delta_type_descriptor pool source catalog fieldType)))
-                  (epsilon_delta_stored_fields context low high rest
+                  (epsilon_pool_spaced pool route (epsilon_delta_type_descriptor pool source catalog fieldType)))
+                  (epsilon_delta_stored_fields context rest (+ ordinal 1) capacity
                     (bytes_concat output (bytes_concat "(def " (bytes_concat (epsilon_delta_field_name start)
                       (bytes_concat " () EpsilonCompiledField " (bytes_concat descriptor ")\n")))))))))))))))
 

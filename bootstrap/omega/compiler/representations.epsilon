@@ -2128,6 +2128,11 @@ data OmegaParser {
     // completed top-level declaration and accumulates totals here.
     streaming: i32;
     defer_free_bodies: i32;
+    // A dependency header reload can use the matching braces from the
+    // initial parse of this immutable unit. An empty range starts a scan.
+    indexed_body_first: i32;
+    indexed_body_end: i32;
+    indexed_bodies: [OmegaRelativeSpan; 65536];
     skip_dependency_asm: i32;
     deferred_expr_mark: OmegaDeferredExpressionMark;
     deferred_impl_mark: OmegaDeferredImplementationMark;

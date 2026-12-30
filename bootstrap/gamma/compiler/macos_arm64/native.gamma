@@ -78,6 +78,8 @@
     (i_field (i_call s 72) 8 value)))
 ; The first 32 slots have direct load and store labels. Larger
 ; indices keep the full byte offset, including offsets wider than 16 bits.
+(def e_local_action ((s Int) (slot Int) (work Int) (functions Int) (parameters Int)) Int
+  (c_loop (e_load_local s slot) work functions parameters))
 (def e_load_local ((s Int) (slot Int)) Int
   (if (lt slot 32) (i_call s (- slot 64))
     (i_call (n_load_u32_a s (* slot 16)) 57)))

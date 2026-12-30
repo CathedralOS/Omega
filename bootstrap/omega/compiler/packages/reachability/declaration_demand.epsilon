@@ -155,7 +155,7 @@ machine OmegaScalarCompiler::demand_enqueue(
     self.demand.tail = slot + 1;
     transition (self.construction.active == 1) && (unit >= 0) && (unit < 16384) {
         true -> link_unit(slot)
-        _ -> {}
+        false -> {}
     }
     machine link_unit(slot: i32) {
         self.demand.next_in_unit[slot] = -1;
@@ -199,7 +199,7 @@ machine OmegaScalarCompiler::demand_enqueue(
     machine schedule_unit() {
         transition (unit != self.demand.active_unit) && (self.demand.unit_queued[unit] == 0) {
             true -> choose_priority()
-            _ -> {}
+            false -> {}
         }
     }
     machine choose_priority() {
@@ -217,7 +217,7 @@ machine OmegaScalarCompiler::demand_enqueue(
         self.demand.unit_list_head = unit;
         transition head < 0 {
             true -> set_tail_front()
-            _ -> {}
+            false -> {}
         }
     }
     machine set_tail_front() {

@@ -6,19 +6,84 @@
 (def epsilon_runtime_array_leaf_valid ((lower Int) (upper Int) (index Int)) Int
   (if (lt index lower) 0 (lt index upper)))
 
+; A page copy changes one word. A positive scale selects a byte within a
+; nonnegative 56-bit word. Delta signed arithmetic cannot overflow here:
+; the replaced byte is removed before adding the checked new byte.
+(def epsilon_runtime_byte_scale ((offset Int)) Int
+  (if (lt offset 3)
+    (if (eq offset 0) 1 (if (eq offset 1) 256 65536))
+    (if (lt offset 5) (if (eq offset 3) 16777216 4294967296)
+      (if (eq offset 5) 1099511627776 281474976710656))))
+
+(def epsilon_runtime_page_word ((page EpsilonRuntimeScalarPage) (slot Int)) Int
+  (match page
+    ((EpsilonRuntimeWords first second third fourth fifth sixth seventh eighth)
+      (if (eq slot 0) first
+      (if (eq slot 1) second
+      (if (eq slot 2) third
+      (if (eq slot 3) fourth
+      (if (eq slot 4) fifth
+      (if (eq slot 5) sixth
+      (if (eq slot 6) seventh
+      eighth))))))))))
+
+(def epsilon_runtime_page_replace ((page EpsilonRuntimeScalarPage) (slot Int)
+  (word Int)) EpsilonRuntimeScalarPage
+  (match page
+    ((EpsilonRuntimeWords first second third fourth fifth sixth seventh eighth)
+      (if (eq slot 0) (EpsilonRuntimeWords word second third fourth fifth sixth seventh eighth)
+      (if (eq slot 1) (EpsilonRuntimeWords first word third fourth fifth sixth seventh eighth)
+      (if (eq slot 2) (EpsilonRuntimeWords first second word fourth fifth sixth seventh eighth)
+      (if (eq slot 3) (EpsilonRuntimeWords first second third word fifth sixth seventh eighth)
+      (if (eq slot 4) (EpsilonRuntimeWords first second third fourth word sixth seventh eighth)
+      (if (eq slot 5) (EpsilonRuntimeWords first second third fourth fifth word seventh eighth)
+      (if (eq slot 6) (EpsilonRuntimeWords first second third fourth fifth sixth word eighth)
+      (EpsilonRuntimeWords first second third fourth fifth sixth seventh word)))))))))))
+
+(def epsilon_runtime_array_leaf ((index Int) (edit EpsilonRuntimeArrayEdit)
+  (page EpsilonRuntimeScalarPage)) EpsilonRuntimeArrayTree
+  (match edit
+    ((EpsilonRuntimeElementEdit value) (LeafEpsilonRuntimeArrayTree index value))
+    ((EpsilonRuntimeWordEdit slot scale scalar)
+      (let word Int
+        (if scale
+          (let previous Int (epsilon_runtime_page_word page slot)
+            (+ (- previous (* scale (% (/ previous scale) 256))) (* scale scalar)))
+          scalar)
+        (PageEpsilonRuntimeArrayTree index (epsilon_runtime_page_replace page slot word))))))
+
+(def epsilon_runtime_new_leaf ((index Int) (edit EpsilonRuntimeArrayEdit)) EpsilonRuntimeArrayTree
+  (epsilon_runtime_array_leaf index edit (EpsilonRuntimeWords 0 0 0 0 0 0 0 0)))
+
+(def epsilon_runtime_page_width ((element EpsilonType)) Int
+  (match element
+    ((EpsilonI32Type start end) 8)
+    ((EpsilonU8Type start end) 56)
+    ((EpsilonNeverType start end) 1)
+    ((EpsilonNamedType start end name) 1)
+    ((EpsilonArrayType start end child lengthValue) 1)
+    ((EpsilonViewType start end child) 1)))
+
 (def epsilon_runtime_array_lookup ((index Int) (tree EpsilonRuntimeArrayTree)
-  (element EpsilonType)) EpsilonRuntimeValue
+  (element EpsilonType) (offset Int) (width Int)) EpsilonRuntimeValue
   (match tree
     ((BranchEpsilonRuntimeArrayTree split left right)
       (if (lt index split)
-        (epsilon_runtime_array_lookup index left element)
-        (epsilon_runtime_array_lookup index right element)))
+        (epsilon_runtime_array_lookup index left element offset width)
+        (epsilon_runtime_array_lookup index right element offset width)))
     ((LeafEpsilonRuntimeArrayTree storedIndex value)
       (if (eq index storedIndex) value (epsilon_runtime_zero_value element)))
+    ((PageEpsilonRuntimeArrayTree storedIndex page)
+      (EpsilonRuntimeInteger
+        (if (eq index storedIndex)
+          (if (eq width 8) (epsilon_runtime_page_word page offset)
+            (% (/ (epsilon_runtime_page_word page (/ offset 7))
+              (epsilon_runtime_byte_scale (% offset 7))) 256))
+          0)))
     ((WindowEpsilonRuntimeArrayTree lo hi inner)
       (if (lt index lo) (epsilon_runtime_zero_value element)
         (if (lt index hi)
-          (epsilon_runtime_array_lookup index inner element)
+          (epsilon_runtime_array_lookup index inner element offset width)
           (epsilon_runtime_zero_value element))))
     (EmptyEpsilonRuntimeArrayTree (epsilon_runtime_zero_value element))))
 
@@ -28,6 +93,7 @@
     (match tree
       ((BranchEpsilonRuntimeArrayTree split left right) (WindowEpsilonRuntimeArrayTree lo hi tree))
       ((LeafEpsilonRuntimeArrayTree index value) tree)
+      ((PageEpsilonRuntimeArrayTree index page) tree)
       ((WindowEpsilonRuntimeArrayTree start end inner) tree)
       (EmptyEpsilonRuntimeArrayTree tree))))
 
@@ -47,35 +113,29 @@
             (epsilon_runtime_array_window start split lo hi tree) leaf))
         (epsilon_runtime_array_join lower upper split end index leaf lo hi tree)))))
 
-(def epsilon_runtime_array_insert ((index Int) (value EpsilonRuntimeValue)
+(def epsilon_runtime_array_insert ((index Int) (edit EpsilonRuntimeArrayEdit)
   (lower Int) (upper Int) (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
   (match tree
     ((BranchEpsilonRuntimeArrayTree split left right)
       (if (lt index split)
         (BranchEpsilonRuntimeArrayTree split
-          (epsilon_runtime_array_insert index value lower split left) right)
+          (epsilon_runtime_array_insert index edit lower split left) right)
         (BranchEpsilonRuntimeArrayTree split left
-          (epsilon_runtime_array_insert index value split upper right))))
+          (epsilon_runtime_array_insert index edit split upper right))))
     ((LeafEpsilonRuntimeArrayTree storedIndex previous)
-      (if (eq index storedIndex) (LeafEpsilonRuntimeArrayTree index value)
-        (epsilon_runtime_array_join lower upper lower upper index (LeafEpsilonRuntimeArrayTree index value)
+      (if (eq index storedIndex) (epsilon_runtime_new_leaf index edit)
+        (epsilon_runtime_array_join lower upper lower upper index (epsilon_runtime_new_leaf index edit)
+          storedIndex (+ storedIndex 1) tree)))
+    ((PageEpsilonRuntimeArrayTree storedIndex page)
+      (if (eq index storedIndex) (epsilon_runtime_array_leaf index edit page)
+        (epsilon_runtime_array_join lower upper lower upper index (epsilon_runtime_new_leaf index edit)
           storedIndex (+ storedIndex 1) tree)))
     ((WindowEpsilonRuntimeArrayTree lo hi inner)
       (if (epsilon_runtime_array_leaf_valid lo hi index)
-        (WindowEpsilonRuntimeArrayTree lo hi (epsilon_runtime_array_insert index value lo hi inner))
+        (WindowEpsilonRuntimeArrayTree lo hi (epsilon_runtime_array_insert index edit lo hi inner))
         (epsilon_runtime_array_join lower upper lower upper index
-          (LeafEpsilonRuntimeArrayTree index value) lo hi inner)))
-    (EmptyEpsilonRuntimeArrayTree (LeafEpsilonRuntimeArrayTree index value))))
-
-(def epsilon_runtime_array_extent ((typeValue EpsilonType)) Int
-  (match typeValue
-    ((EpsilonArrayType start end element lengthValue)
-      (epsilon_integer_literal_value lengthValue))
-    ((EpsilonI32Type start end) 0)
-    ((EpsilonU8Type start end) 0)
-    ((EpsilonNeverType start end) 0)
-    ((EpsilonNamedType start end name) 0)
-    ((EpsilonViewType start end element) 0)))
+          (epsilon_runtime_new_leaf index edit) lo hi inner)))
+    (EmptyEpsilonRuntimeArrayTree (epsilon_runtime_new_leaf index edit))))
 
 (def epsilon_runtime_read_array_child ((typeValue EpsilonType) (index Int)
   (children EpsilonRuntimeChildren)) EpsilonRuntimeValueLookup
@@ -86,7 +146,9 @@
           (match children
             ((EpsilonRuntimeIndexedChildren storedExtent tree)
               (if (eq extent storedExtent)
-                (SomeEpsilonRuntimeValue (epsilon_runtime_array_lookup index tree element))
+                (let width Int (epsilon_runtime_page_width element)
+                  (SomeEpsilonRuntimeValue
+                    (epsilon_runtime_array_lookup (/ index width) tree element (% index width) width)))
                 NoEpsilonRuntimeValue))
             (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
             ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue))
@@ -97,15 +159,45 @@
     ((EpsilonNamedType start end name) NoEpsilonRuntimeValue)
     ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))
 
+; The projection check has already validated the logical index, extent
+; and scalar range. Only the internal tree uses page coordinates.
+(def epsilon_runtime_edit_array ((typeValue EpsilonType) (index Int)
+  (extent Int) (width Int) (tree EpsilonRuntimeArrayTree) (edit EpsilonRuntimeArrayEdit))
+  EpsilonRuntimeValueLookup
+  (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
+    (EpsilonRuntimeIndexedChildren extent
+      (epsilon_runtime_array_insert (/ index width) edit 0
+        (+ 1 (/ (- extent 1) width)) tree)))))
+
+(def epsilon_runtime_edit_element ((typeValue EpsilonType) (index Int) (extent Int)
+  (element EpsilonType) (tree EpsilonRuntimeArrayTree) (value EpsilonRuntimeValue))
+  EpsilonRuntimeValueLookup
+  (let width Int (epsilon_runtime_page_width element)
+    (if (eq width 1)
+      (epsilon_runtime_edit_array typeValue index extent width tree (EpsilonRuntimeElementEdit value))
+      (match value
+        ((EpsilonRuntimeInteger scalar)
+          (epsilon_runtime_edit_array typeValue index extent width tree
+            (if (eq width 8) (EpsilonRuntimeWordEdit (% index 8) 0 scalar)
+              (EpsilonRuntimeWordEdit (% (/ index 7) 8)
+                (epsilon_runtime_byte_scale (% index 7)) scalar))))
+        ((EpsilonRuntimeAggregate storedType children) NoEpsilonRuntimeValue)
+        ((EpsilonRuntimeViewValue view) NoEpsilonRuntimeValue)
+        ((EpsilonRuntimeSumValue tag payloads) NoEpsilonRuntimeValue)))))
+
 (def epsilon_runtime_rebuild_array_child ((typeValue EpsilonType) (index Int)
   (value EpsilonRuntimeValue) (children EpsilonRuntimeChildren)) EpsilonRuntimeValueLookup
-  (match children
-    ((EpsilonRuntimeIndexedChildren extent tree)
-      (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
-        (EpsilonRuntimeIndexedChildren extent
-          (epsilon_runtime_array_insert index value 0 extent tree)))))
-    (NoEpsilonRuntimeChildren
-      (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
-        (EpsilonRuntimeIndexedChildren (epsilon_runtime_array_extent typeValue)
-          (LeafEpsilonRuntimeArrayTree index value)))))
-    ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue)))
+  (match typeValue
+    ((EpsilonArrayType start end element lengthValue)
+      (match children
+        ((EpsilonRuntimeIndexedChildren extent tree)
+          (epsilon_runtime_edit_element typeValue index extent element tree value))
+        (NoEpsilonRuntimeChildren
+          (epsilon_runtime_edit_element typeValue index (epsilon_integer_literal_value lengthValue)
+            element EmptyEpsilonRuntimeArrayTree value))
+        ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue)))
+    ((EpsilonI32Type start end) NoEpsilonRuntimeValue)
+    ((EpsilonU8Type start end) NoEpsilonRuntimeValue)
+    ((EpsilonNeverType start end) NoEpsilonRuntimeValue)
+    ((EpsilonNamedType start end name) NoEpsilonRuntimeValue)
+    ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))

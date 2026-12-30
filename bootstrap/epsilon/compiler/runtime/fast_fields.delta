@@ -1,17 +1,17 @@
-; Compiled Epsilon record fields are keyed directly by the checked member start
-; byte offset (unique per field in a checked program) in an AVL tree with
-; branch nodes at tag 0 and compact two-field leaves.
+; A checked field descriptor fixes the route from the record root. The
+; low two bits select a child. The leading one terminates the route.
+; Missing subtrees denote typed zeros, even in large sparse records.
 (def epsilon_runtime_read_field_key ((key Int) (tree EpsilonRuntimeFieldChildren)
   (fieldType EpsilonType)) EpsilonRuntimeValue
   (match tree
-    ((EpsilonRuntimeFieldNode height nodeKey value left right)
-      (if (lt key nodeKey)
-        (epsilon_runtime_read_field_key key left fieldType)
-        (if (lt nodeKey key)
-          (epsilon_runtime_read_field_key key right fieldType)
-          value)))
-    ((EpsilonRuntimeFieldLeaf nodeKey value)
-      (if (eq key nodeKey) value (epsilon_runtime_zero_value fieldType)))
+    ((EpsilonRuntimeFieldNode first second third fourth)
+      (let branch Int (% key 4)
+        (epsilon_runtime_read_field_key (/ key 4)
+          (if (lt branch 2)
+            (if branch second first)
+            (if (eq branch 2) third fourth))
+          fieldType)))
+    ((EpsilonRuntimeFieldLeaf value) value)
     (NoEpsilonRuntimeFieldChildren (epsilon_runtime_zero_value fieldType))))
 
 (def epsilon_runtime_read_field_child ((key Int)
@@ -23,92 +23,29 @@
     (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value fieldType)))
     ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)))
 
-(def epsilon_runtime_field_height ((tree EpsilonRuntimeFieldChildren)) Int
-  (match tree
-    ((EpsilonRuntimeFieldNode height key value left right) height)
-    ((EpsilonRuntimeFieldLeaf key value) 1)
-    (NoEpsilonRuntimeFieldChildren 0)))
-
-(def epsilon_runtime_field_node ((key Int) (value EpsilonRuntimeValue)
-  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (let left_height Int (epsilon_runtime_field_height left)
-    (let right_height Int (epsilon_runtime_field_height right)
-      (if (if (eq left_height 0) (eq right_height 0) 0)
-        (EpsilonRuntimeFieldLeaf key value)
-        (EpsilonRuntimeFieldNode (+ 1 (if (lt left_height right_height) right_height left_height)) key value left right)))))
-
-(def epsilon_runtime_rotate_field_right ((key Int) (value EpsilonRuntimeValue)
-  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (match left
-    ((EpsilonRuntimeFieldNode height pivot middle outer inner)
-      (epsilon_runtime_field_node pivot middle outer
-        (epsilon_runtime_field_node key value inner right)))
-    ((EpsilonRuntimeFieldLeaf pivot middle)
-      (epsilon_runtime_field_node pivot middle NoEpsilonRuntimeFieldChildren
-        (epsilon_runtime_field_node key value NoEpsilonRuntimeFieldChildren right)))
-    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))))
-
-(def epsilon_runtime_rotate_field_left ((key Int) (value EpsilonRuntimeValue)
-  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (match right
-    ((EpsilonRuntimeFieldNode height pivot middle inner outer)
-      (epsilon_runtime_field_node pivot middle
-        (epsilon_runtime_field_node key value left inner) outer))
-    ((EpsilonRuntimeFieldLeaf pivot middle)
-      (epsilon_runtime_field_node pivot middle
-        (epsilon_runtime_field_node key value left NoEpsilonRuntimeFieldChildren)
-        NoEpsilonRuntimeFieldChildren))
-    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))))
-
-(def epsilon_runtime_balance_fields ((key Int) (value EpsilonRuntimeValue)
-  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (let left_height Int (epsilon_runtime_field_height left)
-    (let right_height Int (epsilon_runtime_field_height right)
-      (if (lt (+ right_height 1) left_height)
-        (match left
-          ((EpsilonRuntimeFieldNode height pivot middle outer inner)
-            (epsilon_runtime_rotate_field_right key value
-              (if (lt (epsilon_runtime_field_height outer) (epsilon_runtime_field_height inner))
-                (epsilon_runtime_rotate_field_left pivot middle outer inner) left)
-              right))
-          ((EpsilonRuntimeFieldLeaf pivot middle)
-            (epsilon_runtime_field_node key value left right))
-          (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right)))
-        (if (lt (+ left_height 1) right_height)
-          (match right
-            ((EpsilonRuntimeFieldNode height pivot middle inner outer)
-              (epsilon_runtime_rotate_field_left key value left
-                (if (lt (epsilon_runtime_field_height outer) (epsilon_runtime_field_height inner))
-                  (epsilon_runtime_rotate_field_right pivot middle inner outer) right)))
-            ((EpsilonRuntimeFieldLeaf pivot middle)
-              (epsilon_runtime_field_node key value left right))
-            (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right)))
-          (EpsilonRuntimeFieldNode (+ 1 (if (lt left_height right_height) right_height left_height)) key value left right))))))
-
+; A write copies only the selected path. All other branches still belong
+; to the previous snapshot. An empty branch can share all four children.
 (def epsilon_runtime_put_field_key ((key Int) (value EpsilonRuntimeValue)
   (tree EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
   (match tree
-    ((EpsilonRuntimeFieldNode height current previous left right)
-      (if (lt key current)
-        (let changed EpsilonRuntimeFieldChildren (epsilon_runtime_put_field_key key value left)
-          (if (eq (epsilon_runtime_field_height changed) (epsilon_runtime_field_height left))
-            (EpsilonRuntimeFieldNode height current previous changed right)
-            (epsilon_runtime_balance_fields current previous changed right)))
-        (if (lt current key)
-          (let changed EpsilonRuntimeFieldChildren (epsilon_runtime_put_field_key key value right)
-            (if (eq (epsilon_runtime_field_height changed) (epsilon_runtime_field_height right))
-              (EpsilonRuntimeFieldNode height current previous left changed)
-              (epsilon_runtime_balance_fields current previous left changed)))
-          (EpsilonRuntimeFieldNode height current value left right))))
-    ((EpsilonRuntimeFieldLeaf current previous)
-      (if (lt key current)
-        (EpsilonRuntimeFieldNode 2 current previous
-          (EpsilonRuntimeFieldLeaf key value) NoEpsilonRuntimeFieldChildren)
-        (if (lt current key)
-          (EpsilonRuntimeFieldNode 2 current previous
-            NoEpsilonRuntimeFieldChildren (EpsilonRuntimeFieldLeaf key value))
-          (EpsilonRuntimeFieldLeaf current value))))
-    (NoEpsilonRuntimeFieldChildren (EpsilonRuntimeFieldLeaf key value))))
+    ((EpsilonRuntimeFieldNode first second third fourth)
+      (epsilon_runtime_put_branch (% key 4) (/ key 4) value first second third fourth))
+    ((EpsilonRuntimeFieldLeaf previous) (EpsilonRuntimeFieldLeaf value))
+    (NoEpsilonRuntimeFieldChildren
+      (if (eq key 1) (EpsilonRuntimeFieldLeaf value)
+        (epsilon_runtime_put_branch (% key 4) (/ key 4) value tree tree tree tree)))))
+
+(def epsilon_runtime_put_branch ((branch Int) (key Int) (value EpsilonRuntimeValue)
+  (first EpsilonRuntimeFieldChildren) (second EpsilonRuntimeFieldChildren)
+  (third EpsilonRuntimeFieldChildren) (fourth EpsilonRuntimeFieldChildren))
+  EpsilonRuntimeFieldChildren
+  (if (lt branch 2)
+    (if branch
+      (EpsilonRuntimeFieldNode first (epsilon_runtime_put_field_key key value second) third fourth)
+      (EpsilonRuntimeFieldNode (epsilon_runtime_put_field_key key value first) second third fourth))
+    (if (eq branch 2)
+      (EpsilonRuntimeFieldNode first second (epsilon_runtime_put_field_key key value third) fourth)
+      (EpsilonRuntimeFieldNode first second third (epsilon_runtime_put_field_key key value fourth)))))
 
 (def epsilon_runtime_write_field_child ((typeValue EpsilonType)
   (key Int) (value EpsilonRuntimeValue) (children EpsilonRuntimeChildren))
@@ -122,5 +59,6 @@
     (NoEpsilonRuntimeChildren
       (SomeEpsilonRuntimeValue
         (EpsilonRuntimeAggregate typeValue
-          (EpsilonRuntimeRecordChildren (EpsilonRuntimeFieldLeaf key value)))))
+          (EpsilonRuntimeRecordChildren
+            (epsilon_runtime_put_field_key key value NoEpsilonRuntimeFieldChildren)))))
     ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)))

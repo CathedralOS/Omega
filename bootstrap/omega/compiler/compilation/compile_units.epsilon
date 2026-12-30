@@ -530,6 +530,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine discover_demand_done() {
         self.audit_phase = 0;
+        self.construction.syntax.reload_phase = OmegaReloadPhase::Headers;
         transition true { true -> templates(0) }
     }
     machine discover_demand_failed() {
@@ -883,6 +884,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine record_consts() {
+        self.construction.syntax.reload_phase = OmegaReloadPhase::Ordinary;
         self.value_tail_expr = -1;
         self.value_transition_type = -1;
         self.value_transition_done = -1;
@@ -997,7 +999,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine declaration_unit(index: i32) {
-        transition self.select_construction_unit(source, self.construction.machines[index].unit) {
+        // A header-only reload may have restored the original state range.
+        // Signatures bind the expanded identities used by body checking.
+        transition self.select_construction_unit_full(source, self.construction.machines[index].unit) {
             1 -> machine_shape(index)
             _ -> audit_fail()
         }
@@ -1051,7 +1055,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine check_interfaces() {
         self.audit_phase = 0;
-        transition self.check_public_interfaces(source) {
+        let checked: i32 = self.check_interface_headers(source);
+        transition checked {
             1 -> signatures_ready()
             _ -> check_interfaces_failed()
         }
@@ -2258,10 +2263,11 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine load_mono_staged_parse(mono_id: i32, mono: OmegaMonoMachine) {
-        self.load_construction_unit(source, mono.unit, 1);
-        transition self.construction_parse_succeeded() == 1 {
-            true -> prepare_mono_staged(mono_id, mono)
-            false -> audit_fail()
+        // Consecutive specializations can share their owner's full syntax.
+        // The checked values and physical cells still belong to one instance.
+        transition self.select_construction_unit_full(source, mono.unit) {
+            1 -> prepare_mono_staged(mono_id, mono)
+            _ -> audit_fail()
         }
     }
     machine prepare_mono_staged(mono_id: i32, mono: OmegaMonoMachine) {

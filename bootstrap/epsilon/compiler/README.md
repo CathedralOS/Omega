@@ -64,9 +64,13 @@ including test files needed only while replaying supplier Builds.
 
 A stored record emits one private function per field. Its name starts with
 `fld_` and encodes the member's declaration start in base 62. It returns
-both checked spans (owner and member) and the declared type, including
-the canonical owner of a named type. Each access supplies its own base,
-storage and effects. A nested path binds its last descriptor to `e_t`
+the declared type and a path within the checked record. The emitter numbers
+fields in declaration order. Each base-four digit selects one of four
+children, starting with the least significant digit of the encoded path.
+For example, the fifth field of a five-field record follows child one,
+then child zero. Unwritten branches share a typed zero default. A write
+copies only that path. Each access supplies its own base, storage and
+effects. A nested path binds its last descriptor to `e_t`
 so the projected place and its last step share the same type.
 [Stored field tests](../../../tests/bootstrap/independent/epsilon/storage/stored_field_paths.epsilon)
 
@@ -99,6 +103,14 @@ the integer directly, immutable bindings keep their integer tag check, and
 other expressions run with the store and output left by the base. The index
 operation checks bounds and reads live storage after any index effects.
 [Stored indexing tests](../../../tests/bootstrap/independent/epsilon/storage/stored_index_operands.epsilon)
+
+The [stored array runtime](runtime/fast_arrays.delta) checks a subscript
+against the logical element count before mapping it to a sparse tree.
+An aggregate occupies one leaf. A scalar leaf holds eight signed 32-bit
+integers or 56 bytes. Each of its eight words can hold seven bytes without
+setting the sign bit. A write replaces the selected word and the path to
+its page. A saved array value still sees the previous page, while a view
+of a place reads the updated root. Unwritten elements read as typed zeros.
 
 ## Assemble and run a program
 
@@ -183,6 +195,17 @@ profile an empty receiver body compiles as a resultless function. Its entry
 invokes that function and encodes the outcome. Both profiles publish the same
 Epsilon exit and trap observations. [Stored entry generation](entry.delta) ·
 [Pure entry](runtime/pure_entry.delta) · [Delta process entry](runtime/main.delta)
+
+Compiled `Console.write_byte` appends a checked byte to the output rope.
+After 256 output bytes, the console shares the 256 possible singleton
+leaves. After 65,536 bytes it also shares the possible two-byte sequences.
+The first byte of each pair remains visible to an exit or trap. The next
+byte replaces that last append with a shared pair unless a line write has
+extended the output in between. This halves the number of concatenation
+nodes retained for long runs of byte writes. Advancing the input cursor
+preserves the tables and any unmatched byte. Existing views still refer
+to the sealed input at their original offsets.
+[Compiled console](runtime/console.delta)
 
 Compiled `Console.write_line` evaluates its argument, then reads the view
 from the resulting store. It uses the interpreter's byte loop for literal
