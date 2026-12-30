@@ -4,6 +4,7 @@ use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
 use {psi_layouts_geometry}/overlay.omg;
+use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 use validation.omg;
 
 public const OK: u8 = 0;
@@ -11,6 +12,9 @@ public const INVALID: u8 = 1;
 public const FULL: u8 = 2;
 
 public data BitSpan = |overlay|::FieldBits;
+public data TaggedByteRange = |tagged_geom|::ByteRange;
+public data TaggedFieldRegion = |tagged_geom|::FieldRegion;
+public data TaggedCaseLayoutSlice = |tagged_geom|::CaseLayoutSlice;
 
 public data Outcome [copy] {
     status: u8;
@@ -22,6 +26,76 @@ public data Outcome [copy] {
 // The language ABI returns an entire FieldEntry array, including the
 // inactive tail. Only header.entry_count entries describe storage. Keep
 // scratch and the validation result together until retention completes.
+// Caller-scratch record validation and retention with zero fixed-capacity local
+// scratch arrays. Callers supply dynamically sized slices covering the active
+// field and entry counts.
+public machine validate_and_retain_with_scratch(
+    plans: @mutable |layouts|::Plans,
+    application: |layouts|::Application,
+    target: |layouts|::Target,
+    header: |validation|::ReturnedRecordHeader,
+    size_is_dynamic: bool8,
+    expected_entries_len: u64,
+    entries: @[|validation|::ReturnedRecordEntry],
+    schema: @[|checked_schema|::CheckedSchemaField],
+    positions: @[u32],
+    declarations: @[|reflection|::ReflectedTypeRow],
+    retired: @[u64],
+    fields_scratch: @mutable [|validation|::RecordSchemaField],
+    index_scratch: @mutable [|validation|::KeyIndex],
+    grouped_scratch: @mutable [bool8],
+    groups_scratch: @mutable [u64],
+    placements_scratch: @mutable [|validation|::FieldEntryRow],
+    spans: @mutable [|overlay|::FieldBits],
+    offsets_scratch: @mutable [u64],
+    keys_scratch: @mutable [u64],
+    overlays_scratch: @mutable [u64]
+) -> Outcome {
+    let error: u8 = |validation|::validate_returned_plan_header_slice(
+        header.entry_count,
+        entries.length,
+        expected_entries_len,
+        size_is_dynamic,
+        header.size,
+        header.align
+    );
+    let facts: |reflection|::LayoutTargetFacts = target_facts(target);
+    let outcome: Outcome = match {
+        error != |validation|::VAL_ERR_NONE -> Outcome { status: INVALID, error: error, .. },
+        schema.length > fields_scratch.length -> Outcome { status: FULL, error: |validation|::VAL_ERR_CAPACITY, .. },
+        schema.length != positions.length || schema.length != declarations.length -> Outcome { status: INVALID, .. },
+        !describe(schema, positions, declarations, facts, fields_scratch, 0) -> Outcome { status: INVALID, .. },
+        _ -> {
+            let checked: |validation|::RecordPlanOutcome = |validation|::validate_record_plan_slice(
+                header,
+                entries,
+                @fields_scratch[..schema.length],
+                target.little_endian,
+                index_scratch,
+                grouped_scratch,
+                groups_scratch,
+                placements_scratch,
+                spans,
+                offsets_scratch,
+                keys_scratch,
+                overlays_scratch
+            );
+            let status: u8 = match checked.error {
+                |validation|::VAL_ERR_CAPACITY -> FULL,
+                |validation|::VAL_ERR_NONE -> retain(plans, application, target, header, checked, schema, positions, retired, @placements_scratch[..]),
+                _ -> INVALID
+            };
+            Outcome {
+                status: status,
+                error: checked.error,
+                first_key: checked.first_key,
+                second_key: checked.second_key
+            }
+        }
+    };
+    outcome
+}
+
 public machine validate_and_retain(
     plans: @mutable |layouts|::Plans,
     application: |layouts|::Application,
@@ -35,50 +109,36 @@ public machine validate_and_retain(
     retired: @[u64],
     spans: @mutable [|overlay|::FieldBits]
 ) -> Outcome {
-    let error: u8 = |validation|::validate_returned_plan_header_slice(header.entry_count, entries.length, 64u64, size_is_dynamic, header.size, header.align);
-    let facts: |reflection|::LayoutTargetFacts = target_facts(target);
     mutable fields: [|validation|::RecordSchemaField; 64];
-    let outcome: Outcome = match {
-        error != |validation|::VAL_ERR_NONE -> Outcome { status: INVALID, error: error, .. },
-        schema.length > fields.length -> Outcome { status: FULL, error: |validation|::VAL_ERR_CAPACITY, .. },
-        schema.length != positions.length || schema.length != declarations.length -> Outcome { status: INVALID, .. },
-        !describe(schema, positions, declarations, facts, @mutable fields[..], 0) -> Outcome { status: INVALID, .. },
-        _ -> {
-            mutable index: [|validation|::KeyIndex; 64];
-            mutable grouped: [bool8; 64];
-            mutable groups: [u64; 64];
-            mutable placements: [|validation|::FieldEntryRow; 64];
-            mutable offsets: [u64; 64];
-            mutable keys: [u64; 64];
-            mutable overlays: [u64; 64];
-            let checked: |validation|::RecordPlanOutcome = |validation|::validate_record_plan_slice(
-                header,
-                entries,
-                @fields[..schema.length],
-                target.little_endian,
-                @mutable index[..],
-                @mutable grouped[..],
-                @mutable groups[..],
-                @mutable placements[..],
-                spans,
-                @mutable offsets[..],
-                @mutable keys[..],
-                @mutable overlays[..]
-            );
-            let status: u8 = match checked.error {
-                |validation|::VAL_ERR_CAPACITY -> FULL,
-                |validation|::VAL_ERR_NONE -> retain(plans, application, target, header, checked, schema, positions, retired, @placements[..]),
-                _ -> INVALID
-            };
-            Outcome {
-                status: status,
-                error: checked.error,
-                first_key: checked.first_key,
-                second_key: checked.second_key
-            }
-        }
-    };
-    outcome
+    mutable index: [|validation|::KeyIndex; 64];
+    mutable grouped: [bool8; 64];
+    mutable groups: [u64; 64];
+    mutable placements: [|validation|::FieldEntryRow; 64];
+    mutable offsets: [u64; 64];
+    mutable keys: [u64; 64];
+    mutable overlays: [u64; 64];
+    validate_and_retain_with_scratch(
+        plans,
+        application,
+        target,
+        header,
+        size_is_dynamic,
+        64u64,
+        entries,
+        schema,
+        positions,
+        declarations,
+        retired,
+        @mutable fields[..],
+        @mutable index[..],
+        @mutable grouped[..],
+        @mutable groups[..],
+        @mutable placements[..],
+        spans,
+        @mutable offsets[..],
+        @mutable keys[..],
+        @mutable overlays[..]
+    )
 }
 
 // Numbered members can move in the checked schema. Read their types in
@@ -375,6 +435,24 @@ public machine begin_schema(
 public data ScalarMembers {
     count: u64;
     rows: [|reflection|::ReflectedMember; 64];
+}
+
+public data ScalarFieldGeometry [copy] {
+    valid: bool8;
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public machine scalar_field_geometry(
+    row: |reflection|::ReflectedTypeRow,
+    target: |layouts|::Target
+) -> ScalarFieldGeometry {
+    let geom: |reflection|::FieldGeometryOutcome = |reflection|::leaf_type_geometry(row, target_facts(target));
+    ScalarFieldGeometry {
+        valid: geom.error == |reflection|::REFL_OK && geom.geometry.byte_alignment >= 1u64 && geom.geometry.byte_alignment <= 16u64,
+        byte_size: geom.geometry.byte_size,
+        byte_alignment: geom.geometry.byte_alignment
+    }
 }
 
 public machine target_facts(

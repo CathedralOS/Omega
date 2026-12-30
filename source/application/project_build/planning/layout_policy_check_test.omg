@@ -1,0 +1,323 @@
+// Positive and fail-closed negative end-to-end tests for live `Layout<T>::plan`
+// specialization planning (`plan_layout_policy_specs`), Psi interpreter
+// activation (`verify_bound_layout_policies`), geometry validation, retention
+// into `prepared.record_plans` + `lowered.record_plans`, and diagnostics.
+
+use project_build/planning/layout_policy_check.omg as layout_policies;
+use {backend_target}/target_profile.omg as targets;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+
+public trait LayoutPolicyCheckTests {
+    machine run()
+        reaches |vmem|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine find_root_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    name: @[u8],
+    kind: u8
+) -> u32 {
+    |symbols|::find_child_by_name_and_kind(resolved, |symbols|::ROOT_SYMBOL, |symbols|::lookup_name_id(@resolved.names, name), kind)
+}
+
+machine mark_layout_storage(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let storage: u32 = find_root_symbol(@work.resolved, "LayoutStorage", |symbols|::KIND_DATA);
+    require_true(storage > 0u32 && (storage as u64) <= work.resolved.layout_types.length);
+    |symbols|::layout_types_set(@mutable work.resolved, (storage as u64) - 1u64, |symbols|::LAYOUT_STORAGE);
+}
+
+machine contains_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match {
+        needle.length == 0u64 -> true,
+        needle.length > haystack.length -> false,
+        _ -> scan(haystack, needle, 0u64, haystack.length - needle.length)
+    };
+    outcome
+
+    machine scan(
+        haystack: @[u8],
+        needle: @[u8],
+        start: u64,
+        last_start: u64
+    ) -> bool8
+        requires start <= last_start && last_start <= haystack.length && needle.length <= haystack.length - last_start
+        terminates by last_start - start
+    {
+        let found: bool8 = match eq_at(haystack, needle, start, 0u64) {
+            true -> true,
+            false ->
+                match start == last_start {
+                    true -> false,
+                    false -> scan(haystack, needle, start + 1u64, last_start)
+                }
+        };
+        found
+    }
+
+    machine eq_at(
+        haystack: @[u8],
+        needle: @[u8],
+        start: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= needle.length && start <= haystack.length && needle.length <= haystack.length - start
+        terminates by needle.length - idx
+    {
+        transition {
+            idx == needle.length -> true,
+            haystack[start + idx] != needle[idx] -> false,
+            _ -> eq_at(haystack, needle, start, idx + 1u64)
+        }
+    }
+}
+
+// 1. Plain-record positive + fail-closed negative E2E twins:
+//    - Valid custom reversed `Layout.plan` executes live on Psi, passes
+//      validation, retains in both `prepared.record_plans` & `lowered.record_plans`,
+//      and is idempotent on repeat verification.
+//    - Overlapping fields, unaligned offset, out-of-bounds size, missing field
+//      key, non-opaque `LayoutTarget`, trapping `Layout.plan`, and invalid
+//      target profile all fail closed with zero retained plans and formatted
+//      diagnostics.
+//    - Programs with zero user `LayoutStorage` types return `LAYOUT_CHECK_OK`
+//      via the zero-allocation fast path.
+public machine test_plain_record_zero_and_valid_layout_policy()
+    satisfies LayoutPolicyCheckTests::run
+    reaches |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_work } -> {
+            mutable work: |frontend|::Stage06Workspace = move owned_work;
+            mutable diag: [u8; 512];
+
+            // (a) Zero user layout policies -> fast-path OK + empty diagnostic.
+            let plain_source: @[u8] = "data Simple [copy] { value: u64; } machine main() {}";
+            require_true(|frontend|::parse_through_check_text(plain_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            require_true(|layout_policies|::plan_layout_policy_specs(@work.resolved, @work.typed, @mutable work.prepared) == |layout_policies|::LAYOUT_CHECK_OK);
+            let fast_res: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(
+                @mutable work,
+                |targets|::PROFILE_MACOS_ARM64
+            );
+            require_true(fast_res.status == |layout_policies|::LAYOUT_CHECK_OK);
+            require_true(|layout_policies|::format_layout_policy_check_error(fast_res, |targets|::PROFILE_MACOS_ARM64, @work.resolved, @mutable diag[..]) == 0u64);
+
+            // (b) Positive twin: reversed field placement (tag @ 8, count @ 0)
+            // proves live execution of user `Layout.plan` and retention into both
+            // `prepared.record_plans` and `lowered.record_plans`.
+            let valid_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } ReversedPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 8u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 0u64 } }; out } } data StoredPair = LayoutStorage<Pair, ReversedPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(valid_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::plan_layout_policy_specs(@work.resolved, @work.typed, @mutable work.prepared) == |layout_policies|::LAYOUT_CHECK_OK);
+            let conf: u32 = find_root_symbol(@work.resolved, "ReversedPair", |symbols|::KIND_CONFORMANCE);
+            let plan_sym: u32 = |symbols|::find_child_by_name_and_kind(
+                @work.resolved,
+                conf,
+                |symbols|::lookup_name_id(@work.resolved.names, "plan"),
+                |symbols|::KIND_MACHINE
+            );
+            require_true(plan_sym != |symbols|::SYMBOL_NONE);
+            require_true(|prepared_table|::find_monomorphic_spec(@work.prepared.specs, plan_sym) != |prepared_table|::SPEC_NONE);
+
+            // Invalid target 0 fails closed before execution.
+            let bad_target: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(@mutable work, 0u8);
+            require_true(bad_target.status == |layout_policies|::LAYOUT_CHECK_ERR_INVALID_TARGET);
+            let bad_target_len: u64 = |layout_policies|::format_layout_policy_check_error(bad_target, 0u8, @work.resolved, @mutable diag[..]);
+            require_true(bad_target_len > 0u64 && bad_target_len <= diag.length);
+
+            let valid_res: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(
+                @mutable work,
+                |targets|::PROFILE_MACOS_ARM64
+            );
+            require_true(valid_res.status == |layout_policies|::LAYOUT_CHECK_OK);
+            require_true(work.prepared.record_plans.count == 1u64);
+            require_true(work.lowered.record_plans.count == 1u64);
+            require_true(work.lowered.record_plans.entries[0u64].byte_size == 16u64);
+            require_true(work.lowered.record_plans.entries[0u64].byte_alignment == 8u64);
+            require_true(work.lowered.record_plans.entries[0u64].field_count == 2u64);
+            require_true(
+                match work.lowered.record_plans.placements[0u64] {
+                    |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 8u64,
+                    _ -> false
+                }
+            );
+            require_true(
+                match work.lowered.record_plans.placements[1u64] {
+                    |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 0u64,
+                    _ -> false
+                }
+            );
+            // Idempotent repeat check on the same target leaves count unchanged.
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_OK);
+            require_true(work.prepared.record_plans.count == 1u64);
+            require_true(work.lowered.record_plans.count == 1u64);
+
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+public machine test_plain_record_overlap_alignment_and_size_refusals()
+    satisfies LayoutPolicyCheckTests::run
+    reaches |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_work } -> {
+            mutable work: |frontend|::Stage06Workspace = move owned_work;
+            mutable diag: [u8; 512];
+
+            // (c) Negative twin: overlapping fields (both at offset 0).
+            let overlap_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } OverlapPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 8u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 0u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 0u64 } }; out } } data StoredPair = LayoutStorage<Pair, OverlapPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(overlap_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            let overlap_res: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(
+                @mutable work,
+                |targets|::PROFILE_MACOS_ARM64
+            );
+            require_true(overlap_res.status == |layout_policies|::LAYOUT_CHECK_ERR_VALIDATION_FAILED);
+            require_true(work.prepared.record_plans.count == 0u64);
+            require_true(work.lowered.record_plans.count == 0u64);
+            let diag_len: u64 = |layout_policies|::format_layout_policy_check_error(
+                overlap_res,
+                |targets|::PROFILE_MACOS_ARM64,
+                @work.resolved,
+                @mutable diag[..]
+            );
+            require_true(diag_len > 0u64 && diag_len <= diag.length);
+            require_true(contains_bytes(@diag[..diag_len], "OverlapPair"));
+            require_true(contains_bytes(@diag[..diag_len], "macos_arm64"));
+
+            // (d) Negative twin: unaligned offset (`u64` at byte offset 1).
+            let unaligned_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } UnalignedPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 0u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 1u64 } }; out } } data StoredPair = LayoutStorage<Pair, UnalignedPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(unaligned_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_VALIDATION_FAILED);
+            require_true(work.prepared.record_plans.count == 0u64);
+
+            // (e) Negative twin: out-of-bounds size (`u64` @ 8 exceeds size 12).
+            let oob_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } SmallPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 12u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 0u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 8u64 } }; out } } data StoredPair = LayoutStorage<Pair, SmallPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(oob_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_VALIDATION_FAILED);
+            require_true(work.prepared.record_plans.count == 0u64);
+
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+public machine test_plain_record_missing_key_forged_target_and_trap_refusals()
+    satisfies LayoutPolicyCheckTests::run
+    reaches |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_work } -> {
+            mutable work: |frontend|::Stage06Workspace = move owned_work;
+
+            // (f) Negative twin: missing field key coverage (`entry_count == 1`).
+            let missing_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } PartialPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 1u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 0u64 } }; out } } data StoredPair = LayoutStorage<Pair, PartialPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(missing_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_VALIDATION_FAILED);
+            require_true(work.prepared.record_plans.count == 0u64);
+
+            // (g) Negative twin: non-opaque `LayoutTarget` record rejected before execution.
+            let non_opaque_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } data LayoutTarget [copy] { forged: u64; } trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } ForgedPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 0u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 8u64 } }; out } } data StoredPair = LayoutStorage<Pair, ForgedPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(non_opaque_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_PUBLISH_FAILED);
+            require_true(work.prepared.record_plans.count == 0u64);
+
+            // (h) Negative twin: trapping `Layout.plan` fails closed with EVAL_STOPPED.
+            let trap_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none crashes? Trap; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { tag: u8; count: u64; } TrappingPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none crashes? Trap { crash Trap; } } data StoredPair = LayoutStorage<Pair, TrappingPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(trap_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_EVAL_STOPPED);
+            require_true(work.prepared.record_plans.count == 0u64);
+
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+// 2. Tagged-sum positive + fail-closed negative E2E twins:
+//    - Valid unit-case + payload-case `Layout.plan` executes
+//      live and passes `fixed_layouts/tagged` validation.
+//    - Duplicate case tag value and missing case tag entry are both refused.
+public machine test_tagged_sum_layout_policy_positive_and_negative_twins()
+    satisfies LayoutPolicyCheckTests::run
+    reaches |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_work } -> {
+            mutable work: |frontend|::Stage06Workspace = move owned_work;
+
+            // (a) Positive twin: unit case + payload case (`Empty`, `Payload(word: u64)`).
+            let valid_sum: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Packet [copy] { case Empty; case Payload(word: u64); } TaggedPacket satisfies Layout<Packet> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 3u64; out.entries[0u64] = FieldEntry { key: schema.cases[0u64].key, representation: FieldPlan::CaseTag { offset: 0u64, width: 8u64, value: 0u64 } }; out.entries[1u64] = FieldEntry { key: schema.cases[1u64].key, representation: FieldPlan::CaseTag { offset: 0u64, width: 8u64, value: 1u64 } }; out.entries[2u64] = FieldEntry { key: schema.cases[1u64].payload_fields[0u64].key, representation: FieldPlan::At { offset: 8u64 } }; out } } data StoredPacket = LayoutStorage<Packet, TaggedPacket>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(valid_sum, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::plan_layout_policy_specs(@work.resolved, @work.typed, @mutable work.prepared) == |layout_policies|::LAYOUT_CHECK_OK);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_OK);
+
+            // (b) Negative twin: duplicate case tag value (`7` on both cases).
+            let dup_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Packet [copy] { case Empty; case Payload(word: u64); } DupTagPacket satisfies Layout<Packet> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 3u64; out.entries[0u64] = FieldEntry { key: schema.cases[0u64].key, representation: FieldPlan::CaseTag { offset: 0u64, width: 8u64, value: 7u64 } }; out.entries[1u64] = FieldEntry { key: schema.cases[1u64].key, representation: FieldPlan::CaseTag { offset: 0u64, width: 8u64, value: 7u64 } }; out.entries[2u64] = FieldEntry { key: schema.cases[1u64].payload_fields[0u64].key, representation: FieldPlan::At { offset: 8u64 } }; out } } data StoredPacket = LayoutStorage<Packet, DupTagPacket>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(dup_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_TAGGED_VALIDATION_FAILED);
+
+            // (c) Negative twin: missing case tag for second case.
+            let miss_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Packet [copy] { case Empty; case Payload(word: u64); } MissingTagPacket satisfies Layout<Packet> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.cases[0u64].key, representation: FieldPlan::CaseTag { offset: 0u64, width: 8u64, value: 0u64 } }; out.entries[1u64] = FieldEntry { key: schema.cases[1u64].payload_fields[0u64].key, representation: FieldPlan::At { offset: 8u64 } }; out } } data StoredPacket = LayoutStorage<Packet, MissingTagPacket>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(miss_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_ERR_TAGGED_VALIDATION_FAILED);
+
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
+}
