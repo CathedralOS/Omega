@@ -76,6 +76,130 @@ machine check_program(
     |checker|::check_lowered_program(program, verdict);
 }
 
+// index_entries requires offset <= slab.length. The short-circuit input of
+// at_end is false even at the endpoint when done_error is true.
+public machine test_correlated_at_end_increment_twins()
+    satisfies BucketCSsaLoansArithTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(check_increment(true, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(check_increment(false, false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(check_increment(true, true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    machine check_increment(
+        guard_error: bool8,
+        overwrite_error: bool8
+    ) -> u8
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let slice_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+        let slab_type: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_type);
+        |lpir|::init_lowered_program(@mutable program);
+        let slab: u32 = |lpir|::append_local(@mutable program, 1u32, slab_type, true, false);
+        let offset: u32 = |lpir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
+        let full: u32 = |lpir|::append_local(@mutable program, 3u32, |types|::TYPE_BOOL, true, false);
+        let overflow: u32 = |lpir|::append_local(@mutable program, 4u32, |types|::TYPE_BOOL, true, false);
+        let done_error: u32 = |lpir|::append_local(@mutable program, 5u32, |types|::TYPE_BOOL, false, overwrite_error);
+        let at_end: u32 = |lpir|::append_local(@mutable program, 6u32, |types|::TYPE_BOOL, false, false);
+        require_ok(|lpir|::append_comparison(
+            @mutable program,
+            |lpir|::ParameterComparison {
+                owner: 0u64,
+                carrier: |types|::TYPE_U64,
+                left: offset,
+                right: slab,
+                left_length: false,
+                right_length: true,
+                relation: |lpir|::ParameterRelation::LessOrEqual
+            },
+            0u32
+        ));
+
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        let error_true: u32 = |lpir|::append_block(@mutable program);
+        let error_check: u32 = |lpir|::append_block(@mutable program);
+        let error_join: u32 = |lpir|::append_block(@mutable program);
+        let compare: u32 = |lpir|::append_block(@mutable program);
+        let short_circuit: u32 = |lpir|::append_block(@mutable program);
+        let end_join: u32 = |lpir|::append_block(@mutable program);
+        let test_end: u32 = |lpir|::append_block(@mutable program);
+        let increment: u32 = |lpir|::append_block(@mutable program);
+        let stop: u32 = |lpir|::append_block(@mutable program);
+
+        // Keep the two error predicates opaque. Only their disjunction matters.
+        |lpir|::begin_block_insts(@mutable program, entry);
+        let is_full: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, full, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, is_full, 0u32, error_true, error_check);
+        |lpir|::begin_block_insts(@mutable program, error_true);
+        let failed: u32 = |lpir|::append_inst(@mutable program, error_true, |lpir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 1u64);
+        |lpir|::set_block_terminator(@mutable program, error_true, |lpir|::TERM_JUMP, failed, 0u32, error_join, 0u32);
+        |lpir|::begin_block_insts(@mutable program, error_check);
+        let too_large: u32 = |lpir|::append_inst(@mutable program, error_check, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, overflow, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, error_check, |lpir|::TERM_JUMP, too_large, 0u32, error_join, 0u32);
+
+        |lpir|::begin_block_insts(@mutable program, error_join);
+        let error_phi: u32 = |lpir|::append_inst(@mutable program, error_join, |lpir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+        _ = |lpir|::append_inst(@mutable program, error_join, |lpir|::OP_STORE_LOCAL, |types|::TYPE_BOOL, done_error, error_phi, 0u64);
+        let error_before: u32 = |lpir|::append_inst(@mutable program, error_join, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, done_error, 0u32, 0u64);
+        let no_error: u32 = |lpir|::append_inst(@mutable program, error_join, |lpir|::OP_LOG_NOT, |types|::TYPE_BOOL, error_before, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, error_join, |lpir|::TERM_BRANCH, no_error, 0u32, compare, short_circuit);
+
+        |lpir|::begin_block_insts(@mutable program, compare);
+        let position: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, offset, 0u32, 0u64);
+        let bytes: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_LOAD_LOCAL, slab_type, slab, 0u32, 0u64);
+        let length: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, bytes, 0u32, 0u64);
+        let equal: u32 = |lpir|::append_inst(@mutable program, compare, |lpir|::OP_EQ, |types|::TYPE_BOOL, position, length, 0u64);
+        |lpir|::set_block_terminator(@mutable program, compare, |lpir|::TERM_JUMP, equal, 0u32, end_join, 0u32);
+        |lpir|::begin_block_insts(@mutable program, short_circuit);
+        let skipped: u32 = |lpir|::append_inst(@mutable program, short_circuit, |lpir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, short_circuit, |lpir|::TERM_JUMP, skipped, 0u32, end_join, 0u32);
+
+        |lpir|::begin_block_insts(@mutable program, end_join);
+        let end_phi: u32 = |lpir|::append_inst(@mutable program, end_join, |lpir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+        _ = |lpir|::append_inst(@mutable program, end_join, |lpir|::OP_STORE_LOCAL, |types|::TYPE_BOOL, at_end, end_phi, 0u64);
+        match overwrite_error {
+            true -> {
+                let cleared: u32 = |lpir|::append_inst(@mutable program, end_join, |lpir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+                _ = |lpir|::append_inst(@mutable program, end_join, |lpir|::OP_STORE_LOCAL, |types|::TYPE_BOOL, done_error, cleared, 0u64);
+            },
+            false -> {}
+        };
+        match guard_error {
+            true -> {
+                let error_after: u32 = |lpir|::append_inst(@mutable program, end_join, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, done_error, 0u32, 0u64);
+                |lpir|::set_block_terminator(@mutable program, end_join, |lpir|::TERM_BRANCH, error_after, 0u32, stop, test_end);
+            },
+            false -> |lpir|::set_block_terminator(@mutable program, end_join, |lpir|::TERM_JUMP, 0u32, 0u32, test_end, 0u32)
+        };
+        |lpir|::begin_block_insts(@mutable program, test_end);
+        let finished: u32 = |lpir|::append_inst(@mutable program, test_end, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, at_end, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, test_end, |lpir|::TERM_BRANCH, finished, 0u32, stop, increment);
+
+        |lpir|::begin_block_insts(@mutable program, increment);
+        let current: u32 = |lpir|::append_inst(@mutable program, increment, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, offset, 0u32, 0u64);
+        let one: u32 = |lpir|::append_inst(@mutable program, increment, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+        let next: u32 = |lpir|::append_inst(@mutable program, increment, |lpir|::OP_ADD, |types|::TYPE_U64, current, one, 0u64);
+        |lpir|::set_block_terminator(@mutable program, increment, |lpir|::TERM_RETURN, next, 0u32, 0u32, 0u32);
+        |lpir|::begin_block_insts(@mutable program, stop);
+        let zero: u32 = |lpir|::append_inst(@mutable program, stop, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, stop, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+        _ = |lpir|::append_machine(
+            @mutable program,
+            |fixture|::row(9090u32, |types|::TYPE_U64, |fixture|::frame(0u32, 4u32, 6u32), |fixture|::block_range(0u32, entry, 10u32))
+        );
+        mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+        check_program(@program, @mutable verdict);
+        let result: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lpir|::lowered_program_release(move program);
+        result
+    }
+}
+
 // =========================================================================
 // 1. Signed i128 exact arithmetic (+, -, *) + overflow/underflow twins.
 // =========================================================================
