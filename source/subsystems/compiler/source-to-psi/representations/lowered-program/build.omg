@@ -7,6 +7,7 @@ use proofs/propositions_edges_test.omg as petest;
 use proofs/obligations_values_test.omg as ovtest;
 use proofs/propositions_arena_test.omg as patest;
 use lowered_program_subpackages_test.omg as lpsub_test;
+use proofs/symbolic_ir_test.omg as symtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -27,4 +28,5 @@ machine build(
     _ = builder.tests.group::<|ovtest|::ObligationsValuesTests::run, |ovtest|::with_obligations_values_bufs>();
     _ = builder.tests.group::<|patest|::PropositionsArenaTests::run, |patest|::with_propositions_arena_bufs>();
     _ = builder.tests.group::<|lpsub_test|::LoweredProgramSubpackagesTests::run>();
+    _ = builder.tests.group::<|symtest|::SymbolicIrTests::run>();
 }

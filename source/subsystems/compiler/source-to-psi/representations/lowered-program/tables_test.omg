@@ -2,6 +2,8 @@
 
 use values/bindings.omg as bnd;
 use proofs/knowledge.omg;
+use proofs/obligations.omg as obl;
+use values/values.omg as val;
 use lowered_program_ir.omg as lowered_program;
 use lowered_program.omg as lpe;
 use lowered_types.omg;
@@ -10,8 +12,8 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data TablesTestBufs [linear] {
-    kn_body: [|knowledge|::KnowledgeRow; 4];
-    kn_phase: [|knowledge|::KnowledgeRow; 4];
+    kn_body: [|val|::KnowledgeRow; 4];
+    kn_phase: [|val|::KnowledgeRow; 4];
     place_nodes: [|bnd|::PlaceNode; 16];
     place_slots: [u64; 17];
     place_sorted: [u64; 8];
@@ -38,8 +40,8 @@ public machine with_tables_bufs<const Test: TablesTestFn>()
         },
         |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> {
             mutable buffers: TablesTestBufs = TablesTestBufs {
-                kn_body: zero_value::<[|knowledge|::KnowledgeRow; 4]>(),
-                kn_phase: zero_value::<[|knowledge|::KnowledgeRow; 4]>(),
+                kn_body: zero_value::<[|val|::KnowledgeRow; 4]>(),
+                kn_phase: zero_value::<[|val|::KnowledgeRow; 4]>(),
                 place_nodes: zero_value::<[|bnd|::PlaceNode; 16]>(),
                 place_slots: zero_value::<[u64; 17]>(),
                 place_sorted: zero_value::<[u64; 8]>(),
@@ -83,9 +85,47 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
     let machine_knowledge_slice_state: |knowledge|::MachineKnowledgeSliceState = |knowledge|::mk_slice_init();
     require_true(|knowledge|::mk_slice_len(machine_knowledge_slice_state) == 0u64);
 
-    let first_knowledge_row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
-    let second_knowledge_row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow { kind: 2u8, subject_id: 20u64, proposition_id: 200u64 };
-    let third_knowledge_row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow { kind: 3u8, subject_id: 30u64, proposition_id: 300u64 };
+    let point: |obl|::ProgramPoint = |obl|::ProgramPoint {
+        kind: |obl|::PT_BLOCK_ENTRY,
+        primary_id: 1u64,
+        action_ordinal: 0u32
+    };
+    let first_knowledge_row: |val|::KnowledgeRow = |val|::knowledge_row_make(
+        100u32,
+        point,
+        |val|::Justification {
+            kind: |val|::JUST_ENTRY_REQUIREMENT,
+            primary_id: 10u64,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        0u32,
+        0u32
+    );
+    let second_knowledge_row: |val|::KnowledgeRow = |val|::knowledge_row_make(
+        200u32,
+        point,
+        |val|::Justification {
+            kind: |val|::JUST_CALLEE_GUARANTEE,
+            primary_id: 20u64,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        0u32,
+        0u32
+    );
+    let third_knowledge_row: |val|::KnowledgeRow = |val|::knowledge_row_make(
+        300u32,
+        point,
+        |val|::Justification {
+            kind: |val|::JUST_DERIVED,
+            primary_id: 30u64,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        0u32,
+        0u32
+    );
 
     let first_knowledge_push_slice_result: |knowledge|::KnowledgePushSliceResult = |knowledge|::mk_slice_push(
         machine_knowledge_slice_state,
@@ -120,9 +160,9 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
     );
     require_true(third_knowledge_push_slice_result.id == 3u64);
     require_true(|knowledge|::mk_slice_len(third_knowledge_push_slice_result.state) == 3u64);
-    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 10u64);
-    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 2u64).row.subject_id == 20u64);
-    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 30u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.justification.primary_id == 10u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 2u64).row.justification.primary_id == 20u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.justification.primary_id == 30u64);
     require_true(!|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 0u64).found && !|knowledge|::mk_slice_get(
         third_knowledge_push_slice_result.state,
         @bufs.kn_body[..],
@@ -145,8 +185,8 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
         3u64,
         first_knowledge_row
     ));
-    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 30u64);
-    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 10u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.justification.primary_id == 30u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.justification.primary_id == 10u64);
 }
 
 public machine test_place_projection_interning_order_and_snapshot_rules(

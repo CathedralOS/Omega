@@ -169,8 +169,8 @@ public machine lp_knowledge_slice_init(
 public machine lp_knowledge_slice_push(
     state: |lp_know|::MachineKnowledgeSliceState,
     body_cap: u64,
-    phase: @mutable [|lp_know|::KnowledgeRow],
-    row: |lp_know|::KnowledgeRow
+    phase: @mutable [|lp_val|::KnowledgeRow],
+    row: |lp_val|::KnowledgeRow
 ) -> |lp_know|::KnowledgePushSliceResult
     ensures result.state.phase_len <= phase.length || result.id == 0u64
 {
@@ -179,8 +179,8 @@ public machine lp_knowledge_slice_push(
 
 public machine lp_knowledge_slice_share_body(
     state: |lp_know|::MachineKnowledgeSliceState,
-    body: @mutable [|lp_know|::KnowledgeRow],
-    phase: @[|lp_know|::KnowledgeRow]
+    body: @mutable [|lp_val|::KnowledgeRow],
+    phase: @[|lp_val|::KnowledgeRow]
 ) -> |lp_know|::KnowledgeShareSliceResult
     ensures result.state.body_len <= body.length || !result.ok
 {
@@ -189,8 +189,8 @@ public machine lp_knowledge_slice_share_body(
 
 public machine lp_knowledge_slice_get(
     state: |lp_know|::MachineKnowledgeSliceState,
-    body: @[|lp_know|::KnowledgeRow],
-    phase: @[|lp_know|::KnowledgeRow],
+    body: @[|lp_val|::KnowledgeRow],
+    phase: @[|lp_val|::KnowledgeRow],
     knowledge_id: u64
 ) -> |lp_know|::KnowledgeLookupResult {
     |lp_know|::mk_slice_get(state, body, phase, knowledge_id)
@@ -198,10 +198,10 @@ public machine lp_knowledge_slice_get(
 
 public machine lp_knowledge_slice_set(
     state: |lp_know|::MachineKnowledgeSliceState,
-    body: @mutable [|lp_know|::KnowledgeRow],
-    phase: @mutable [|lp_know|::KnowledgeRow],
+    body: @mutable [|lp_val|::KnowledgeRow],
+    phase: @mutable [|lp_val|::KnowledgeRow],
     knowledge_id: u64,
-    row: |lp_know|::KnowledgeRow
+    row: |lp_val|::KnowledgeRow
 ) -> bool8 {
     |lp_know|::mk_slice_set(state, body, phase, knowledge_id, row)
 }

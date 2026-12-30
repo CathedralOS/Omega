@@ -1,9 +1,9 @@
-// Value rows and justifications from `tables/values.rs`.
+// Value rows, justifications, and the single canonical `KnowledgeRow`
+// mirroring `tables/values.rs`. Variable-length premise lists live in
+// `KnowledgeTable.premises: DynamicBuffer<u32>` via `(premise_start, premise_len)`.
 // Formal value columns live in `contracts_and_math/contracts_and_math.omg`.
 
 use proofs/obligations.omg;
-
-public const KNOWLEDGE_MAX_PREMISES: u64 = 8u64;
 
 // Scalar type tag stand-in for `RigidType::DECLARED_AS` (`ScalarType::Boolean`).
 public const RIGID_DECLARED_AS_BOOL: u8 = 0u8;
@@ -30,6 +30,7 @@ public const JUST_DISPATCH_BINDING: u8 = 8u8;
 public const JUST_EXCLUDED_DISPATCH_CASE: u8 = 9u8;
 public const JUST_BLOCK_INVARIANT: u8 = 10u8;
 public const JUST_DERIVED: u8 = 11u8;
+public const JUST_KIND_COUNT: u8 = 12u8;
 
 public data ValueOrigin [copy] {
     kind: u8;
@@ -56,24 +57,28 @@ public data Justification [copy] {
 }
 
 public data KnowledgeRow [copy] {
-    proposition: u64;
+    proposition: u32;
     available_from: |obligations|::ProgramPoint;
     justification: Justification;
-    premise_len: u64;
-    premises: [u64; 8];
+    premise_start: u32;
+    premise_len: u32;
 }
 
 // Logical name for what storage holds at a boundary, which no operation evaluates.
 public machine value_origin_is_storage_observation(
     origin: ValueOrigin
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     origin.kind == ORIGIN_STORAGE_CONTENT || origin.kind == ORIGIN_STORAGE_CASE
 }
 
 public machine value_row_make_rigid(
     rigid_param: u32,
     origin: ValueOrigin
-) -> ValueRow {
+) -> ValueRow
+    reaches none
+{
     ValueRow {
         scalar_type: RIGID_DECLARED_AS_BOOL,
         origin: origin,
@@ -82,36 +87,65 @@ public machine value_row_make_rigid(
     }
 }
 
+public machine knowledge_row_empty(
+) -> KnowledgeRow
+    reaches none
+{
+    KnowledgeRow {
+        proposition: 0u32,
+        available_from: |obligations|::ProgramPoint {
+            kind: |obligations|::PT_BLOCK_ENTRY,
+            primary_id: 0u64,
+            action_ordinal: 0u32
+        },
+        justification: Justification {
+            kind: JUST_OPERATION_SEMANTICS,
+            primary_id: 0u64,
+            clause_or_selected: 0u64,
+            holds: false
+        },
+        premise_start: 0u32,
+        premise_len: 0u32
+    }
+}
+
+public machine knowledge_row_make(
+    proposition: u32,
+    available_from: |obligations|::ProgramPoint,
+    justification: Justification,
+    premise_start: u32,
+    premise_len: u32
+) -> KnowledgeRow
+    reaches none
+{
+    KnowledgeRow {
+        proposition: proposition,
+        available_from: available_from,
+        justification: justification,
+        premise_start: premise_start,
+        premise_len: premise_len
+    }
+}
+
 public machine knowledge_row_init(
     row: @mutable KnowledgeRow,
-    proposition: u64,
+    proposition: u32,
     available_from: |obligations|::ProgramPoint,
     justification: Justification
-) {
+)
+    reaches none
+{
     row.proposition = proposition;
     row.available_from = available_from;
     row.justification = justification;
-    row.premise_len = 0u64;
-}
-
-public machine knowledge_row_push_premise(
-    row: @mutable KnowledgeRow,
-    premise_id: u64
-) -> bool8 {
-    let index: u64 = row.premise_len;
-    let outcome: bool8 = match index < KNOWLEDGE_MAX_PREMISES {
-        true -> {
-            row.premises[index] = premise_id;
-            row.premise_len = index + 1u64;
-            true
-        },
-        false -> false
-    };
-    outcome
+    row.premise_start = 0u32;
+    row.premise_len = 0u32;
 }
 
 public machine knowledge_row_is_assumption(
     row: @KnowledgeRow
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     row.justification.kind != JUST_DERIVED
 }

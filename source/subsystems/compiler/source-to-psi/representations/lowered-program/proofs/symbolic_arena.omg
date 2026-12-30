@@ -1,0 +1,4577 @@
+// Unified 16-byte hash-consed symbolic IR arena (`SymbolicPropArena`):
+// - `PropositionNode` (16 bytes, all 27 Rust `Node` variants)
+// - `ScalarTermNode` (16 bytes, all 44 `SCALAR_KIND_*` variants)
+// - `MathTermNode` (16 bytes, all 9 `MATH_KIND_*` variants)
+// - Flat growable `DynamicBuffer` cold columns + `ArenaIndex` open-addressed
+//   deduplication (zero OS syscalls on empty creation, O(1) wave reset,
+//   1-based `u32` handles, zero fixed capacity caps, fail-closed lookups).
+//
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/propositions/`
+// (`propositions.rs`, `scalar.rs`, `operands.rs`, `arena.rs`) 1:1.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use proofs/propositions_arena.omg as pa;
+
+public const SYMBOLIC_NONE: u32 = 0u32;
+const SYMBOLIC_HANDLE_LIMIT: u64 = 2147483646u64;
+
+// Canonical 27 `PropositionNode` kinds (0..=26 matching Rust `tables/propositions.rs::Node` 1:1).
+public const PROP_NODE_TRUTH: u8 = 0u8;
+public const PROP_NODE_FALSEHOOD: u8 = 1u8;
+public const PROP_NODE_CPU_SUPPORTS: u8 = 2u8;
+public const PROP_NODE_ATOM: u8 = 3u8;
+public const PROP_NODE_EQUAL: u8 = 4u8;
+public const PROP_NODE_LESS_THAN: u8 = 5u8;
+public const PROP_NODE_LESS_OR_EQUAL: u8 = 6u8;
+public const PROP_NODE_MATH_EQUAL: u8 = 7u8;
+public const PROP_NODE_MATH_LESS_THAN: u8 = 8u8;
+public const PROP_NODE_MATH_LESS_OR_EQUAL: u8 = 9u8;
+public const PROP_NODE_FLOAT_FIELDS: u8 = 10u8;
+public const PROP_NODE_FLOAT_SCALARS: u8 = 11u8;
+public const PROP_NODE_CASE: u8 = 12u8;
+public const PROP_NODE_CONJUNCTION: u8 = 13u8;
+public const PROP_NODE_DISJUNCTION: u8 = 14u8;
+public const PROP_NODE_IMPLICATION: u8 = 15u8;
+public const PROP_NODE_CONTENT: u8 = 16u8;
+public const PROP_NODE_CONVERSION: u8 = 17u8;
+public const PROP_NODE_FLOAT_INTEGER_EXACT: u8 = 18u8;
+public const PROP_NODE_INTEGER_FLOAT_EXACT: u8 = 19u8;
+public const PROP_NODE_IDENTITY: u8 = 20u8;
+public const PROP_NODE_IS_MERE: u8 = 21u8;
+public const PROP_NODE_SQUASH: u8 = 22u8;
+public const PROP_NODE_BOXED: u8 = 23u8;
+public const PROP_NODE_UNIVERSAL: u8 = 24u8;
+public const PROP_NODE_PORT_WRITTEN: u8 = 25u8;
+public const PROP_NODE_MODEL_SPECIFIC_WRITTEN: u8 = 26u8;
+public const PROP_NODE_KIND_COUNT: u8 = 27u8;
+
+public const SCALAR_KIND_COUNT: u8 = 44u8;
+public const MATH_KIND_COUNT: u8 = 9u8;
+
+// `MathTermNode.flags` encoding for `MATH_KIND_LITERAL`.
+public const MATH_LIT_INLINE: u16 = 0u16;
+public const MATH_LIT_WIDE: u16 = 1u16;
+
+// `IdentityOperandRow.kind` tags (matching `ClauseOperand`).
+public const IDENTITY_OP_FORMAL: u8 = 0u8;
+public const IDENTITY_OP_SCALAR: u8 = 1u8;
+public const IDENTITY_OP_APPLY: u8 = 2u8;
+public const IDENTITY_OP_PLACE: u8 = 3u8;
+public const IDENTITY_OP_KIND_COUNT: u8 = 4u8;
+
+// ---------------------------------------------------------------------------
+// Compact 16-byte hot nodes (`size_of == 16`).
+// ---------------------------------------------------------------------------
+
+public data PropositionNode [copy] {
+    a: u32;
+    b: u32;
+    aux: u32;
+    flags: u16;
+    kind: u8;
+    sub_kind: u8;
+}
+
+public data ScalarTermNode [copy] {
+    a: u32;
+    b: u32;
+    aux: u32;
+    flags: u16;
+    kind: u8;
+    type_tag: u8;
+}
+
+public data MathTermNode [copy] {
+    a: u32;
+    b: u32;
+    aux: u32;
+    flags: u16;
+    kind: u8;
+    sign_flag: u8;
+}
+
+// ---------------------------------------------------------------------------
+// Metadata and cold row records.
+// ---------------------------------------------------------------------------
+
+public data PropInputMeta [copy] {
+    value_start: u32;
+    value_len: u32;
+    case_subject_start: u32;
+    case_subject_len: u32;
+    feature_mask: u32;
+    complete: bool8;
+}
+
+public data ScalarTypeRow [copy] {
+    kind: u8;
+    int_carrier: u8;
+    int_sign: u8;
+    float_format: u8;
+    int_bits: u16;
+    callable_contract_id: u64;
+}
+
+public data IntTypeRow [copy] {
+    carrier: u8;
+    sign: u8;
+    bits: u16;
+}
+
+public data IntTypePairRow [copy] {
+    value_type_id: u32;
+    count_type_id: u32;
+}
+
+public data FloatLitRow [copy] {
+    format: u8;
+    bits: u64;
+}
+
+public data WideIntRow [copy] {
+    is_negative: bool8;
+    limb_start: u32;
+    limb_len: u32;
+}
+
+public data PathSegmentRow [copy] {
+    kind: u8;
+    payload: u64;
+}
+
+public data ReadStepRow [copy] {
+    proj_kind: u8;
+    path_seg_kind: u8;
+    payload: u64;
+    index_term_id: u32;
+}
+
+public data ScalarColdRow [copy] {
+    kind: u8;
+    sub_tag: u8;
+    aux_tag: u8;
+    primary_id: u64;
+    secondary_id: u32;
+    span_start: u32;
+    span_len: u32;
+}
+
+public data CaseSubjectRow [copy] {
+    root_place: u64;
+    path_start: u32;
+    path_len: u32;
+}
+
+public data FloatFieldRow [copy] {
+    version: u8;
+    root_place: u64;
+    path_start: u32;
+    path_len: u32;
+}
+
+public data ContentConservationRow [copy] {
+    left_version: u8;
+    right_version: u8;
+    left_place: u64;
+    right_place: u64;
+    left_path_start: u32;
+    left_path_len: u32;
+    right_path_start: u32;
+    right_path_len: u32;
+}
+
+public data FloatConversionRow [copy] {
+    conversion_kind: u8;
+    float_format: u8;
+    int_type_id: u32;
+    source_term_id: u32;
+    result_term_id: u32;
+}
+
+public data FloatIntExactRow [copy] {
+    source_term_id: u32;
+    target_int_type_id: u32;
+}
+
+public data IdentityOperandRow [copy] {
+    kind: u8;
+    primary_id: u64;
+    arg_start: u32;
+    arg_len: u32;
+}
+
+public data IdentityRow [copy] {
+    carrier_id: u64;
+    left_operand_id: u32;
+    right_operand_id: u32;
+}
+
+public data UniversalRow [copy] {
+    carrier_type_id: u64;
+    binder_place_id: u64;
+    body_prop_id: u32;
+}
+
+// ---------------------------------------------------------------------------
+// Lookup outcomes (fail-closed).
+// ---------------------------------------------------------------------------
+
+public data PropNodeLookup [copy] {
+    found: bool8;
+    node: PropositionNode;
+}
+
+public data ScalarNodeLookup [copy] {
+    found: bool8;
+    node: ScalarTermNode;
+}
+
+public data MathNodeLookup [copy] {
+    found: bool8;
+    node: MathTermNode;
+}
+
+public data PropInputMetaLookup [copy] {
+    found: bool8;
+    meta: PropInputMeta;
+}
+
+public data U32HandleLookup [copy] {
+    found: bool8;
+    handle: u32;
+}
+
+public data U64ValueLookup [copy] {
+    found: bool8;
+    value: u64;
+}
+
+public data ScalarColdLookup [copy] {
+    found: bool8;
+    row: ScalarColdRow;
+}
+
+public data WideIntLookup [copy] {
+    found: bool8;
+    row: WideIntRow;
+}
+
+public data FloatLitLookup [copy] {
+    found: bool8;
+    row: FloatLitRow;
+}
+
+public data ReadStepLookup [copy] {
+    found: bool8;
+    row: ReadStepRow;
+}
+
+public data PathSegmentLookup [copy] {
+    found: bool8;
+    row: PathSegmentRow;
+}
+
+public data CaseSubjectLookup [copy] {
+    found: bool8;
+    row: CaseSubjectRow;
+}
+
+public data FloatFieldLookup [copy] {
+    found: bool8;
+    row: FloatFieldRow;
+}
+
+public data ContentConservationLookup [copy] {
+    found: bool8;
+    row: ContentConservationRow;
+}
+
+public data FloatConversionLookup [copy] {
+    found: bool8;
+    row: FloatConversionRow;
+}
+
+public data FloatIntExactLookup [copy] {
+    found: bool8;
+    row: FloatIntExactRow;
+}
+
+public data IdentityLookup [copy] {
+    found: bool8;
+    row: IdentityRow;
+}
+
+public data IdentityOperandLookup [copy] {
+    found: bool8;
+    row: IdentityOperandRow;
+}
+
+public data UniversalLookup [copy] {
+    found: bool8;
+    row: UniversalRow;
+}
+
+public data ScalarTypeLookup [copy] {
+    found: bool8;
+    row: ScalarTypeRow;
+}
+
+public data IntTypeLookup [copy] {
+    found: bool8;
+    row: IntTypeRow;
+}
+
+public data IntTypePairLookup [copy] {
+    found: bool8;
+    row: IntTypePairRow;
+}
+
+// ---------------------------------------------------------------------------
+// Four modular linear sub-bundles forming `SymbolicPropArena`.
+// ---------------------------------------------------------------------------
+
+public data SymbolicPropCore [linear] {
+    prop_nodes: |dynamic_buffer|::DynamicBuffer<PropositionNode>;
+    prop_index: |pa|::ArenaIndex;
+    prop_inputs: |dynamic_buffer|::DynamicBuffer<PropInputMeta>;
+    members: |dynamic_buffer|::DynamicBuffer<u32>;
+    input_values: |dynamic_buffer|::DynamicBuffer<u32>;
+    input_case_subjects: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data SymbolicPropCoreOutcome {
+    case Ok(core: SymbolicPropCore);
+    case Failed;
+}
+
+public data SymbolicScalarCore [linear] {
+    scalar_nodes: |dynamic_buffer|::DynamicBuffer<ScalarTermNode>;
+    scalar_index: |pa|::ArenaIndex;
+    scalar_cold: |dynamic_buffer|::DynamicBuffer<ScalarColdRow>;
+    scalar_types: |dynamic_buffer|::DynamicBuffer<ScalarTypeRow>;
+    int_types: |dynamic_buffer|::DynamicBuffer<IntTypeRow>;
+    int_type_pairs: |dynamic_buffer|::DynamicBuffer<IntTypePairRow>;
+    wide_integers: |dynamic_buffer|::DynamicBuffer<WideIntRow>;
+    wide_limbs: |dynamic_buffer|::DynamicBuffer<u64>;
+    float_literals: |dynamic_buffer|::DynamicBuffer<FloatLitRow>;
+    read_steps: |dynamic_buffer|::DynamicBuffer<ReadStepRow>;
+    path_segments: |dynamic_buffer|::DynamicBuffer<PathSegmentRow>;
+    cold_children: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data SymbolicScalarCoreOutcome {
+    case Ok(core: SymbolicScalarCore);
+    case Failed;
+}
+
+public data SymbolicMathCore [linear] {
+    math_nodes: |dynamic_buffer|::DynamicBuffer<MathTermNode>;
+    math_index: |pa|::ArenaIndex;
+}
+
+data SymbolicMathCoreOutcome {
+    case Ok(core: SymbolicMathCore);
+    case Failed;
+}
+
+public data SymbolicPropCold [linear] {
+    identities: |dynamic_buffer|::DynamicBuffer<IdentityRow>;
+    identity_operands: |dynamic_buffer|::DynamicBuffer<IdentityOperandRow>;
+    identity_children: |dynamic_buffer|::DynamicBuffer<u32>;
+    subjects: |dynamic_buffer|::DynamicBuffer<CaseSubjectRow>;
+    float_fields: |dynamic_buffer|::DynamicBuffer<FloatFieldRow>;
+    contents: |dynamic_buffer|::DynamicBuffer<ContentConservationRow>;
+    conversions: |dynamic_buffer|::DynamicBuffer<FloatConversionRow>;
+    float_int_exacts: |dynamic_buffer|::DynamicBuffer<FloatIntExactRow>;
+    universals: |dynamic_buffer|::DynamicBuffer<UniversalRow>;
+}
+
+data SymbolicPropColdOutcome {
+    case Ok(cold: SymbolicPropCold);
+    case Failed;
+}
+
+public data SymbolicPropArena [linear] {
+    props: SymbolicPropCore;
+    scalars: SymbolicScalarCore;
+    maths: SymbolicMathCore;
+    cold: SymbolicPropCold;
+    body_prop_len: u32;
+    body_scalar_len: u32;
+    body_math_len: u32;
+    body_shared: bool8;
+}
+
+public data SymbolicPropArenaCreateOutcome {
+    case Ok(arena: SymbolicPropArena);
+    case Failed;
+}
+
+// ---------------------------------------------------------------------------
+// Generic buffer group helpers for shallow, leak-free rollback.
+// ---------------------------------------------------------------------------
+
+data BufQuad<First [copy], Second [copy], Third [copy], Fourth [copy]> [linear] {
+    first: |dynamic_buffer|::DynamicBuffer<First>;
+    second: |dynamic_buffer|::DynamicBuffer<Second>;
+    third: |dynamic_buffer|::DynamicBuffer<Third>;
+    fourth: |dynamic_buffer|::DynamicBuffer<Fourth>;
+}
+
+data BufQuadOutcome<First [copy], Second [copy], Third [copy], Fourth [copy]> {
+    case Ok(quad: BufQuad<First, Second, Third, Fourth>);
+    case Failed;
+}
+
+machine alloc_buf_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+) -> BufQuadOutcome<First, Second, Third, Fourth>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BufQuadOutcome<First, Second, Third, Fourth> = match |dynamic_buffer|::allocate::<First>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BufQuadOutcome::<First,
+        Second, Third, Fourth>::Failed, |dynamic_buffer|::CreateOutcome::Ok { buffer as first } ->
+            match |dynamic_buffer|::allocate::<Second>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<First>(move first);
+                    BufQuadOutcome::<First, Second, Third, Fourth>::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as second } ->
+                    match |dynamic_buffer|::allocate::<Third>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<Second>(move second);
+                            |dynamic_buffer|::release::<First>(move first);
+                            BufQuadOutcome::<First, Second, Third, Fourth>::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as third } ->
+                            match |dynamic_buffer|::allocate::<Fourth>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<Third>(move third);
+                                    |dynamic_buffer|::release::<Second>(move second);
+                                    |dynamic_buffer|::release::<First>(move first);
+                                    BufQuadOutcome::<First, Second, Third, Fourth>::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as fourth } -> BufQuadOutcome::<First,
+                                Second, Third, Fourth>::Ok {
+                                    quad: BufQuad::<First, Second, Third, Fourth> {
+                                        first: move first,
+                                        second: move second,
+                                        third: move third,
+                                        fourth: move fourth
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_buf_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+    quad: BufQuad<First, Second, Third, Fourth>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { first, second, third, fourth } = move quad;
+    |dynamic_buffer|::release::<Fourth>(move fourth);
+    |dynamic_buffer|::release::<Third>(move third);
+    |dynamic_buffer|::release::<Second>(move second);
+    |dynamic_buffer|::release::<First>(move first);
+}
+
+// ---------------------------------------------------------------------------
+// Sub-bundle create / release / reset.
+// ---------------------------------------------------------------------------
+
+machine prop_core_create(
+) -> SymbolicPropCoreOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicPropCoreOutcome = match alloc_buf_quad::<PropositionNode, PropInputMeta, u32, u32>() {
+        BufQuadOutcome::Failed -> SymbolicPropCoreOutcome::Failed,
+        BufQuadOutcome::Ok { quad } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    release_buf_quad::<PropositionNode, PropInputMeta, u32, u32>(move quad);
+                    SymbolicPropCoreOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as input_case_subjects } ->
+                    match |pa|::pa_index_create_empty() {
+                        |pa|::ArenaIndexCreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move input_case_subjects);
+                            release_buf_quad::<PropositionNode, PropInputMeta, u32, u32>(move quad);
+                            SymbolicPropCoreOutcome::Failed
+                        },
+                        |pa|::ArenaIndexCreateOutcome::Ok { index as prop_index } -> {
+                            let {
+                                first as prop_nodes,
+                                second as prop_inputs,
+                                third as members,
+                                fourth as input_values
+                            } = move quad;
+                            SymbolicPropCoreOutcome::Ok {
+                                core: SymbolicPropCore {
+                                    prop_nodes: move prop_nodes,
+                                    prop_index: move prop_index,
+                                    prop_inputs: move prop_inputs,
+                                    members: move members,
+                                    input_values: move input_values,
+                                    input_case_subjects: move input_case_subjects
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine prop_core_release(
+    core: SymbolicPropCore
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        prop_nodes,
+        prop_index,
+        prop_inputs,
+        members,
+        input_values,
+        input_case_subjects
+    } = move core;
+    |pa|::pa_index_release(move prop_index);
+    |dynamic_buffer|::release::<u32>(move input_case_subjects);
+    |dynamic_buffer|::release::<u32>(move input_values);
+    |dynamic_buffer|::release::<u32>(move members);
+    |dynamic_buffer|::release::<PropInputMeta>(move prop_inputs);
+    |dynamic_buffer|::release::<PropositionNode>(move prop_nodes);
+}
+
+machine scalar_core_create(
+) -> SymbolicScalarCoreOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicScalarCoreOutcome = match alloc_buf_quad::<ScalarTermNode, ScalarColdRow, ScalarTypeRow, IntTypeRow>() {
+        BufQuadOutcome::Failed -> SymbolicScalarCoreOutcome::Failed,
+        BufQuadOutcome::Ok { quad as first_quad } ->
+            match alloc_buf_quad::<IntTypePairRow,
+        WideIntRow, u64, FloatLitRow>() {
+            BufQuadOutcome::Failed -> {
+                release_buf_quad::<ScalarTermNode, ScalarColdRow, ScalarTypeRow, IntTypeRow>(move first_quad);
+                SymbolicScalarCoreOutcome::Failed
+            },
+            BufQuadOutcome::Ok { quad as second_quad } -> match alloc_buf_quad::<ReadStepRow, PathSegmentRow, u32, u8>() {
+                BufQuadOutcome::Failed -> {
+                    release_buf_quad::<IntTypePairRow, WideIntRow, u64, FloatLitRow>(move second_quad);
+                    release_buf_quad::<ScalarTermNode, ScalarColdRow, ScalarTypeRow, IntTypeRow>(move first_quad);
+                    SymbolicScalarCoreOutcome::Failed
+                },
+                BufQuadOutcome::Ok { quad as third_quad } ->
+                    match |pa|::pa_index_create_empty() {
+                        |pa|::ArenaIndexCreateOutcome::Failed -> {
+                            release_buf_quad::<ReadStepRow, PathSegmentRow, u32, u8>(move third_quad);
+                            release_buf_quad::<IntTypePairRow, WideIntRow, u64, FloatLitRow>(move second_quad);
+                            release_buf_quad::<ScalarTermNode, ScalarColdRow, ScalarTypeRow, IntTypeRow>(move first_quad);
+                            SymbolicScalarCoreOutcome::Failed
+                        },
+                        |pa|::ArenaIndexCreateOutcome::Ok { index as scalar_index } -> {
+                            let {
+                                first as scalar_nodes,
+                                second as scalar_cold,
+                                third as scalar_types,
+                                fourth as int_types
+                            } = move first_quad;
+                            let {
+                                first as int_type_pairs,
+                                second as wide_integers,
+                                third as wide_limbs,
+                                fourth as float_literals
+                            } = move second_quad;
+                            let {
+                                first as read_steps,
+                                second as path_segments,
+                                third as cold_children,
+                                fourth as unused_pad
+                            } = move third_quad;
+                            |dynamic_buffer|::release::<u8>(move unused_pad);
+                            SymbolicScalarCoreOutcome::Ok {
+                                core: SymbolicScalarCore {
+                                    scalar_nodes: move scalar_nodes,
+                                    scalar_index: move scalar_index,
+                                    scalar_cold: move scalar_cold,
+                                    scalar_types: move scalar_types,
+                                    int_types: move int_types,
+                                    int_type_pairs: move int_type_pairs,
+                                    wide_integers: move wide_integers,
+                                    wide_limbs: move wide_limbs,
+                                    float_literals: move float_literals,
+                                    read_steps: move read_steps,
+                                    path_segments: move path_segments,
+                                    cold_children: move cold_children
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_core_release(
+    core: SymbolicScalarCore
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        scalar_nodes,
+        scalar_index,
+        scalar_cold,
+        scalar_types,
+        int_types,
+        int_type_pairs,
+        wide_integers,
+        wide_limbs,
+        float_literals,
+        read_steps,
+        path_segments,
+        cold_children
+    } = move core;
+    |pa|::pa_index_release(move scalar_index);
+    |dynamic_buffer|::release::<u32>(move cold_children);
+    |dynamic_buffer|::release::<PathSegmentRow>(move path_segments);
+    |dynamic_buffer|::release::<ReadStepRow>(move read_steps);
+    |dynamic_buffer|::release::<FloatLitRow>(move float_literals);
+    |dynamic_buffer|::release::<u64>(move wide_limbs);
+    |dynamic_buffer|::release::<WideIntRow>(move wide_integers);
+    |dynamic_buffer|::release::<IntTypePairRow>(move int_type_pairs);
+    |dynamic_buffer|::release::<IntTypeRow>(move int_types);
+    |dynamic_buffer|::release::<ScalarTypeRow>(move scalar_types);
+    |dynamic_buffer|::release::<ScalarColdRow>(move scalar_cold);
+    |dynamic_buffer|::release::<ScalarTermNode>(move scalar_nodes);
+}
+
+machine math_core_create(
+) -> SymbolicMathCoreOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicMathCoreOutcome = match |dynamic_buffer|::allocate::<MathTermNode>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SymbolicMathCoreOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as math_nodes } ->
+            match |pa|::pa_index_create_empty() {
+                |pa|::ArenaIndexCreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<MathTermNode>(move math_nodes);
+                    SymbolicMathCoreOutcome::Failed
+                },
+                |pa|::ArenaIndexCreateOutcome::Ok { index as math_index } ->
+                    SymbolicMathCoreOutcome::Ok {
+                        core: SymbolicMathCore { math_nodes: move math_nodes, math_index: move math_index }
+                    }
+            }
+    };
+    outcome
+}
+
+machine math_core_release(
+    core: SymbolicMathCore
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { math_nodes, math_index } = move core;
+    |pa|::pa_index_release(move math_index);
+    |dynamic_buffer|::release::<MathTermNode>(move math_nodes);
+}
+
+machine prop_cold_create(
+) -> SymbolicPropColdOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicPropColdOutcome = match alloc_buf_quad::<IdentityRow, IdentityOperandRow, u32, CaseSubjectRow>() {
+        BufQuadOutcome::Failed -> SymbolicPropColdOutcome::Failed,
+        BufQuadOutcome::Ok { quad as first_quad } ->
+            match alloc_buf_quad::<FloatFieldRow,
+        ContentConservationRow, FloatConversionRow, FloatIntExactRow>() {
+            BufQuadOutcome::Failed -> {
+                release_buf_quad::<IdentityRow, IdentityOperandRow, u32, CaseSubjectRow>(move first_quad);
+                SymbolicPropColdOutcome::Failed
+            },
+            BufQuadOutcome::Ok { quad as second_quad } -> match |dynamic_buffer|::allocate::<UniversalRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    release_buf_quad::<FloatFieldRow, ContentConservationRow, FloatConversionRow, FloatIntExactRow>(move second_quad);
+                    release_buf_quad::<IdentityRow, IdentityOperandRow, u32, CaseSubjectRow>(move first_quad);
+                    SymbolicPropColdOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as universals } -> {
+                    let {
+                        first as identities,
+                        second as identity_operands,
+                        third as identity_children,
+                        fourth as subjects
+                    } = move first_quad;
+                    let {
+                        first as float_fields,
+                        second as contents,
+                        third as conversions,
+                        fourth as float_int_exacts
+                    } = move second_quad;
+                    SymbolicPropColdOutcome::Ok {
+                        cold: SymbolicPropCold {
+                            identities: move identities,
+                            identity_operands: move identity_operands,
+                            identity_children: move identity_children,
+                            subjects: move subjects,
+                            float_fields: move float_fields,
+                            contents: move contents,
+                            conversions: move conversions,
+                            float_int_exacts: move float_int_exacts,
+                            universals: move universals
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine prop_cold_release(
+    cold: SymbolicPropCold
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        identities,
+        identity_operands,
+        identity_children,
+        subjects,
+        float_fields,
+        contents,
+        conversions,
+        float_int_exacts,
+        universals
+    } = move cold;
+    |dynamic_buffer|::release::<UniversalRow>(move universals);
+    |dynamic_buffer|::release::<FloatIntExactRow>(move float_int_exacts);
+    |dynamic_buffer|::release::<FloatConversionRow>(move conversions);
+    |dynamic_buffer|::release::<ContentConservationRow>(move contents);
+    |dynamic_buffer|::release::<FloatFieldRow>(move float_fields);
+    |dynamic_buffer|::release::<CaseSubjectRow>(move subjects);
+    |dynamic_buffer|::release::<u32>(move identity_children);
+    |dynamic_buffer|::release::<IdentityOperandRow>(move identity_operands);
+    |dynamic_buffer|::release::<IdentityRow>(move identities);
+}
+
+// Allocates an empty `SymbolicPropArena` with zero OS page syscalls until populated.
+public machine symbolic_arena_create(
+) -> SymbolicPropArenaCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicPropArenaCreateOutcome = match prop_core_create() {
+        SymbolicPropCoreOutcome::Failed -> SymbolicPropArenaCreateOutcome::Failed,
+        SymbolicPropCoreOutcome::Ok { core as props } ->
+            match scalar_core_create() {
+                SymbolicScalarCoreOutcome::Failed -> {
+                    prop_core_release(move props);
+                    SymbolicPropArenaCreateOutcome::Failed
+                },
+                SymbolicScalarCoreOutcome::Ok { core as scalars } ->
+                    match math_core_create() {
+                        SymbolicMathCoreOutcome::Failed -> {
+                            scalar_core_release(move scalars);
+                            prop_core_release(move props);
+                            SymbolicPropArenaCreateOutcome::Failed
+                        },
+                        SymbolicMathCoreOutcome::Ok { core as maths } ->
+                            match prop_cold_create() {
+                                SymbolicPropColdOutcome::Failed -> {
+                                    math_core_release(move maths);
+                                    scalar_core_release(move scalars);
+                                    prop_core_release(move props);
+                                    SymbolicPropArenaCreateOutcome::Failed
+                                },
+                                SymbolicPropColdOutcome::Ok { cold } ->
+                                    SymbolicPropArenaCreateOutcome::Ok {
+                                        arena: SymbolicPropArena {
+                                            props: move props,
+                                            scalars: move scalars,
+                                            maths: move maths,
+                                            cold: move cold,
+                                            body_prop_len: 0u32,
+                                            body_scalar_len: 0u32,
+                                            body_math_len: 0u32,
+                                            body_shared: false
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_arena_release(
+    arena: SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        props,
+        scalars,
+        maths,
+        cold,
+        body_prop_len as _,
+        body_scalar_len as _,
+        body_math_len as _,
+        body_shared as _
+    } = move arena;
+    prop_cold_release(move cold);
+    math_core_release(move maths);
+    scalar_core_release(move scalars);
+    prop_core_release(move props);
+}
+
+// O(1) wave reset preserving backing mappings with zero syscalls.
+public machine symbolic_arena_reset(
+    arena: @mutable SymbolicPropArena
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<PropositionNode>(@mutable arena.props.prop_nodes);
+    |pa|::pa_index_reset(@mutable arena.props.prop_index);
+    |dynamic_buffer|::clear::<PropInputMeta>(@mutable arena.props.prop_inputs);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.props.members);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.props.input_values);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.props.input_case_subjects);
+    |dynamic_buffer|::clear::<ScalarTermNode>(@mutable arena.scalars.scalar_nodes);
+    |pa|::pa_index_reset(@mutable arena.scalars.scalar_index);
+    |dynamic_buffer|::clear::<ScalarColdRow>(@mutable arena.scalars.scalar_cold);
+    |dynamic_buffer|::clear::<ScalarTypeRow>(@mutable arena.scalars.scalar_types);
+    |dynamic_buffer|::clear::<IntTypeRow>(@mutable arena.scalars.int_types);
+    |dynamic_buffer|::clear::<IntTypePairRow>(@mutable arena.scalars.int_type_pairs);
+    |dynamic_buffer|::clear::<WideIntRow>(@mutable arena.scalars.wide_integers);
+    |dynamic_buffer|::clear::<u64>(@mutable arena.scalars.wide_limbs);
+    |dynamic_buffer|::clear::<FloatLitRow>(@mutable arena.scalars.float_literals);
+    |dynamic_buffer|::clear::<ReadStepRow>(@mutable arena.scalars.read_steps);
+    |dynamic_buffer|::clear::<PathSegmentRow>(@mutable arena.scalars.path_segments);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.scalars.cold_children);
+    |dynamic_buffer|::clear::<MathTermNode>(@mutable arena.maths.math_nodes);
+    |pa|::pa_index_reset(@mutable arena.maths.math_index);
+    |dynamic_buffer|::clear::<IdentityRow>(@mutable arena.cold.identities);
+    |dynamic_buffer|::clear::<IdentityOperandRow>(@mutable arena.cold.identity_operands);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.cold.identity_children);
+    |dynamic_buffer|::clear::<CaseSubjectRow>(@mutable arena.cold.subjects);
+    |dynamic_buffer|::clear::<FloatFieldRow>(@mutable arena.cold.float_fields);
+    |dynamic_buffer|::clear::<ContentConservationRow>(@mutable arena.cold.contents);
+    |dynamic_buffer|::clear::<FloatConversionRow>(@mutable arena.cold.conversions);
+    |dynamic_buffer|::clear::<FloatIntExactRow>(@mutable arena.cold.float_int_exacts);
+    |dynamic_buffer|::clear::<UniversalRow>(@mutable arena.cold.universals);
+    arena.body_prop_len = 0u32;
+    arena.body_scalar_len = 0u32;
+    arena.body_math_len = 0u32;
+    arena.body_shared = false;
+}
+
+public machine symbolic_arena_share_body(
+    arena: @mutable SymbolicPropArena
+) -> bool8
+    reaches none
+{
+    let prop_count: u64 = arena.props.prop_nodes.length;
+    let scalar_count: u64 = arena.scalars.scalar_nodes.length;
+    let math_count: u64 = arena.maths.math_nodes.length;
+    let can_share: bool8 = !arena.body_shared && prop_count <= SYMBOLIC_HANDLE_LIMIT && scalar_count <= SYMBOLIC_HANDLE_LIMIT && math_count <= SYMBOLIC_HANDLE_LIMIT;
+    let outcome: bool8 = match can_share {
+        false -> false,
+        true -> {
+            arena.body_prop_len = prop_count as u32;
+            arena.body_scalar_len = scalar_count as u32;
+            arena.body_math_len = math_count as u32;
+            arena.body_shared = true;
+            true
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_prop_len(
+    arena: @SymbolicPropArena
+) -> u64
+    reaches none
+{
+    arena.props.prop_nodes.length
+}
+
+public machine symbolic_arena_scalar_len(
+    arena: @SymbolicPropArena
+) -> u64
+    reaches none
+{
+    arena.scalars.scalar_nodes.length
+}
+
+public machine symbolic_arena_math_len(
+    arena: @SymbolicPropArena
+) -> u64
+    reaches none
+{
+    arena.maths.math_nodes.length
+}
+
+// ---------------------------------------------------------------------------
+// Empty row constructors (used for fail-closed lookups).
+// ---------------------------------------------------------------------------
+
+public machine proposition_node_empty(
+) -> PropositionNode
+    reaches none
+{
+    PropositionNode {
+        a: 0u32,
+        b: 0u32,
+        aux: 0u32,
+        flags: 0u16,
+        kind: PROP_NODE_TRUTH,
+        sub_kind: 0u8
+    }
+}
+
+public machine scalar_term_node_empty(
+) -> ScalarTermNode
+    reaches none
+{
+    ScalarTermNode {
+        a: 0u32,
+        b: 0u32,
+        aux: 0u32,
+        flags: 0u16,
+        kind: |st|::SCALAR_KIND_BOOLEAN,
+        type_tag: 0u8
+    }
+}
+
+public machine math_term_node_empty(
+) -> MathTermNode
+    reaches none
+{
+    MathTermNode {
+        a: 0u32,
+        b: 0u32,
+        aux: 0u32,
+        flags: MATH_LIT_INLINE,
+        kind: |st|::MATH_KIND_LITERAL,
+        sign_flag: 0u8
+    }
+}
+
+public machine prop_input_meta_empty(
+) -> PropInputMeta
+    reaches none
+{
+    PropInputMeta {
+        value_start: 0u32,
+        value_len: 0u32,
+        case_subject_start: 0u32,
+        case_subject_len: 0u32,
+        feature_mask: 0u32,
+        complete: false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hashing and exact structural equality helpers.
+// ---------------------------------------------------------------------------
+
+machine mix_hash_u64(
+    accumulator: u64,
+    word: u64
+) -> u64
+    reaches none
+{
+    |pa|::pa_hash_u64(accumulator ^ (word *% 0x9E37_79B9_7F4A_7C15u64))
+}
+
+machine hash_prop_node_fields(
+    node: PropositionNode
+) -> u64
+    reaches none
+{
+    let header: u64 = ((node.kind as u64) << 24u64) | ((node.sub_kind as u64) << 16u64) | (node.flags as u64);
+    let first_pair: u64 = ((node.a as u64) << 32u64) | (node.b as u64);
+    let second_pair: u64 = ((node.aux as u64) << 32u64) | header;
+    mix_hash_u64(|pa|::pa_hash_u64(first_pair), second_pair)
+}
+
+machine prop_node_fields_eq(
+    left: PropositionNode,
+    right: PropositionNode
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.sub_kind == right.sub_kind && left.flags == right.flags && left.a == right.a && left.b == right.b && left.aux == right.aux
+}
+
+machine hash_scalar_node_fields(
+    node: ScalarTermNode
+) -> u64
+    reaches none
+{
+    let header: u64 = ((node.kind as u64) << 24u64) | ((node.type_tag as u64) << 16u64) | (node.flags as u64);
+    let first_pair: u64 = ((node.a as u64) << 32u64) | (node.b as u64);
+    let second_pair: u64 = ((node.aux as u64) << 32u64) | header;
+    mix_hash_u64(|pa|::pa_hash_u64(first_pair), second_pair)
+}
+
+machine scalar_node_fields_eq(
+    left: ScalarTermNode,
+    right: ScalarTermNode
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.type_tag == right.type_tag && left.flags == right.flags && left.a == right.a && left.b == right.b && left.aux == right.aux
+}
+
+machine hash_math_node_fields(
+    node: MathTermNode
+) -> u64
+    reaches none
+{
+    let header: u64 = ((node.kind as u64) << 24u64) | ((node.sign_flag as u64) << 16u64) | (node.flags as u64);
+    let first_pair: u64 = ((node.a as u64) << 32u64) | (node.b as u64);
+    let second_pair: u64 = ((node.aux as u64) << 32u64) | header;
+    mix_hash_u64(|pa|::pa_hash_u64(first_pair), second_pair)
+}
+
+machine math_node_fields_eq(
+    left: MathTermNode,
+    right: MathTermNode
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.sign_flag == right.sign_flag && left.flags == right.flags && left.a == right.a && left.b == right.b && left.aux == right.aux
+}
+
+machine u32_slice_equals_range(
+    pool: @[u32],
+    start: u64,
+    target: @[u32],
+    offset: u64
+) -> bool8
+    requires offset <= target.length
+    reaches none
+    terminates by target.length - offset
+{
+    let outcome: bool8 = match offset < target.length {
+        false -> true,
+        true ->
+            match start <= pool.length && offset < pool.length - start {
+                false -> false,
+                true ->
+                    match pool[start + offset] == target [offset] {
+                        false -> false,
+                        true -> u32_slice_equals_range(pool, start, target, offset + 1u64)
+                    }
+            }
+    };
+    outcome
+}
+
+machine u64_slice_equals_range(
+    pool: @[u64],
+    start: u64,
+    target: @[u64],
+    offset: u64
+) -> bool8
+    requires offset <= target.length
+    reaches none
+    terminates by target.length - offset
+{
+    let outcome: bool8 = match offset < target.length {
+        false -> true,
+        true ->
+            match start <= pool.length && offset < pool.length - start {
+                false -> false,
+                true ->
+                    match pool[start + offset] == target [offset] {
+                        false -> false,
+                        true -> u64_slice_equals_range(pool, start, target, offset + 1u64)
+                    }
+            }
+    };
+    outcome
+}
+
+machine path_segments_equal_range(
+    pool: @[PathSegmentRow],
+    start: u64,
+    target: @[PathSegmentRow],
+    offset: u64
+) -> bool8
+    requires offset <= target.length
+    reaches none
+    terminates by target.length - offset
+{
+    let outcome: bool8 = match offset < target.length {
+        false -> true,
+        true ->
+            match start <= pool.length && offset < pool.length - start {
+                false -> false,
+                true -> {
+                    let stored: PathSegmentRow = pool[start + offset];
+                    let expected: PathSegmentRow = target [offset];
+                    match stored.kind == expected.kind && stored.payload == expected.payload {
+                        false -> false,
+                        true -> path_segments_equal_range(pool, start, target, offset + 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine read_steps_equal_range(
+    pool: @[ReadStepRow],
+    start: u64,
+    target: @[ReadStepRow],
+    offset: u64
+) -> bool8
+    requires offset <= target.length
+    reaches none
+    terminates by target.length - offset
+{
+    let outcome: bool8 = match offset < target.length {
+        false -> true,
+        true ->
+            match start <= pool.length && offset < pool.length - start {
+                false -> false,
+                true -> {
+                    let stored: ReadStepRow = pool[start + offset];
+                    let expected: ReadStepRow = target [offset];
+                    match stored.proj_kind == expected.proj_kind && stored.path_seg_kind == expected.path_seg_kind && stored.payload == expected.payload
+                            && stored.index_term_id == expected.index_term_id {
+                        false -> false,
+                        true -> read_steps_equal_range(pool, start, target, offset + 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine hash_u64_slice_loop(
+    elements: @[u64],
+    entry_index: u64,
+    accumulator: u64
+) -> u64
+    requires entry_index <= elements.length
+    reaches none
+    terminates by elements.length - entry_index
+{
+    let outcome: u64 = match entry_index < elements.length {
+        false -> accumulator,
+        true -> hash_u64_slice_loop(elements, entry_index + 1u64, mix_hash_u64(accumulator, elements[entry_index]))
+    };
+    outcome
+}
+
+machine hash_path_segments_loop(
+    segments: @[PathSegmentRow],
+    entry_index: u64,
+    accumulator: u64
+) -> u64
+    requires entry_index <= segments.length
+    reaches none
+    terminates by segments.length - entry_index
+{
+    let outcome: u64 = match entry_index < segments.length {
+        false -> accumulator,
+        true -> {
+            let segment: PathSegmentRow = segments[entry_index];
+            let mixed: u64 = mix_hash_u64(mix_hash_u64(accumulator, segment.kind as u64), segment.payload);
+            hash_path_segments_loop(segments, entry_index + 1u64, mixed)
+        }
+    };
+    outcome
+}
+
+machine hash_read_steps_loop(
+    steps: @[ReadStepRow],
+    entry_index: u64,
+    accumulator: u64
+) -> u64
+    requires entry_index <= steps.length
+    reaches none
+    terminates by steps.length - entry_index
+{
+    let outcome: u64 = match entry_index < steps.length {
+        false -> accumulator,
+        true -> {
+            let step: ReadStepRow = steps[entry_index];
+            let tag_word: u64 = ((step.proj_kind as u64) << 40u64) | ((step.path_seg_kind as u64) << 32u64) | (step.index_term_id as u64);
+            let mixed: u64 = mix_hash_u64(mix_hash_u64(accumulator, tag_word), step.payload);
+            hash_read_steps_loop(steps, entry_index + 1u64, mixed)
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Deduplicated type table interning (dense 1-based `u32` IDs).
+// ---------------------------------------------------------------------------
+
+machine find_scalar_type_loop(
+    rows: @[ScalarTypeRow],
+    target: ScalarTypeRow,
+    entry_index: u64
+) -> u32
+    requires entry_index <= rows.length
+    reaches none
+    terminates by rows.length - entry_index
+{
+    let outcome: u32 = match entry_index < rows.length {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let row: ScalarTypeRow = rows[entry_index];
+            match row.kind == target.kind && row.int_carrier == target.int_carrier && row.int_sign == target.int_sign && row.float_format == target.float_format
+                    && row.int_bits == target.int_bits && row.callable_contract_id == target.callable_contract_id {
+                true ->
+                    match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                        true -> (entry_index + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    },
+                false -> find_scalar_type_loop(rows, target, entry_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_type(
+    arena: @mutable SymbolicPropArena,
+    row: ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u32 = find_scalar_type_loop(|dynamic_buffer|::as_slice::<ScalarTypeRow>(@arena.scalars.scalar_types), row, 0u64);
+    let outcome: u32 = match existing != SYMBOLIC_NONE {
+        true -> existing,
+        false -> {
+            let count: u64 = arena.scalars.scalar_types.length;
+            match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<ScalarTypeRow>(@mutable arena.scalars.scalar_types, row) {
+                true -> (count + 1u64) as u32,
+                false -> SYMBOLIC_NONE
+            }
+        }
+    };
+    outcome
+}
+
+machine find_int_type_loop(
+    rows: @[IntTypeRow],
+    target: IntTypeRow,
+    entry_index: u64
+) -> u32
+    requires entry_index <= rows.length
+    reaches none
+    terminates by rows.length - entry_index
+{
+    let outcome: u32 = match entry_index < rows.length {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let row: IntTypeRow = rows[entry_index];
+            match row.carrier == target.carrier && row.sign == target.sign && row.bits == target.bits {
+                true ->
+                    match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                        true -> (entry_index + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    },
+                false -> find_int_type_loop(rows, target, entry_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_int_type(
+    arena: @mutable SymbolicPropArena,
+    row: IntTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u32 = find_int_type_loop(|dynamic_buffer|::as_slice::<IntTypeRow>(@arena.scalars.int_types), row, 0u64);
+    let outcome: u32 = match existing != SYMBOLIC_NONE {
+        true -> existing,
+        false -> {
+            let count: u64 = arena.scalars.int_types.length;
+            match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<IntTypeRow>(@mutable arena.scalars.int_types, row) {
+                true -> (count + 1u64) as u32,
+                false -> SYMBOLIC_NONE
+            }
+        }
+    };
+    outcome
+}
+
+machine find_int_type_pair_loop(
+    rows: @[IntTypePairRow],
+    target: IntTypePairRow,
+    entry_index: u64
+) -> u32
+    requires entry_index <= rows.length
+    reaches none
+    terminates by rows.length - entry_index
+{
+    let outcome: u32 = match entry_index < rows.length {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let row: IntTypePairRow = rows[entry_index];
+            match row.value_type_id == target.value_type_id && row.count_type_id == target.count_type_id {
+                true ->
+                    match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                        true -> (entry_index + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    },
+                false -> find_int_type_pair_loop(rows, target, entry_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_int_type_pair(
+    arena: @mutable SymbolicPropArena,
+    value_type_id: u32,
+    count_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let int_type_count: u64 = arena.scalars.int_types.length;
+    let valid_ids: bool8 = value_type_id != SYMBOLIC_NONE && (value_type_id as u64) <= int_type_count && count_type_id != SYMBOLIC_NONE && (count_type_id as u64) <= int_type_count;
+    let outcome: u32 = match valid_ids {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let target: IntTypePairRow = IntTypePairRow { value_type_id: value_type_id, count_type_id: count_type_id };
+            let existing: u32 = find_int_type_pair_loop(|dynamic_buffer|::as_slice::<IntTypePairRow>(@arena.scalars.int_type_pairs), target, 0u64);
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let count: u64 = arena.scalars.int_type_pairs.length;
+                    match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<IntTypePairRow>(@mutable arena.scalars.int_type_pairs, target) {
+                        true -> (count + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// ScalarTermNode (44 forms) hash-consed interning.
+// ---------------------------------------------------------------------------
+
+machine valid_scalar_id(
+    arena: @SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    term_id != SYMBOLIC_NONE && (term_id as u64) <= arena.scalars.scalar_nodes.length
+}
+
+machine valid_math_id(
+    arena: @SymbolicPropArena,
+    math_id: u32
+) -> bool8
+    reaches none
+{
+    math_id != SYMBOLIC_NONE && (math_id as u64) <= arena.maths.math_nodes.length
+}
+
+machine valid_prop_id(
+    arena: @SymbolicPropArena,
+    prop_id: u32
+) -> bool8
+    reaches none
+{
+    prop_id != SYMBOLIC_NONE && (prop_id as u64) <= arena.props.prop_nodes.length
+}
+
+machine scalar_find_inline_chain(
+    nodes: @[ScalarTermNode],
+    hashes: @[u64],
+    previous: @[u32],
+    count: u64,
+    target_hash: u64,
+    target: ScalarTermNode,
+    current_slot: u32
+) -> u32
+    requires count <= nodes.length && count <= hashes.length && count <= previous.length
+    reaches none
+    terminates by current_slot
+{
+    let outcome: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let slot: u64 = current_slot as u64;
+            match slot < count {
+                false -> SYMBOLIC_NONE,
+                true ->
+                    match hashes[slot] == target_hash && scalar_node_fields_eq(nodes[slot], target) {
+                        true -> current_slot + 1u32,
+                        false -> {
+                            let prev_slot: u32 = previous[slot];
+                            match prev_slot < current_slot {
+                                true -> scalar_find_inline_chain(nodes, hashes, previous, count, target_hash, target, prev_slot),
+                                false -> SYMBOLIC_NONE
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine intern_scalar_inline_raw(
+    arena: @mutable SymbolicPropArena,
+    node: ScalarTermNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_hash: u64 = hash_scalar_node_fields(node);
+    let node_count: u64 = arena.scalars.scalar_nodes.length;
+    let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+    let nodes_slice: @[ScalarTermNode] = |dynamic_buffer|::as_slice::<ScalarTermNode>(@arena.scalars.scalar_nodes);
+    let hashes_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.scalars.scalar_index.hashes);
+    let prev_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.scalars.scalar_index.previous);
+    let existing: u32 = match node_count <= hashes_slice.length && node_count <= prev_slice.length {
+        true -> scalar_find_inline_chain(nodes_slice, hashes_slice, prev_slice, node_count, target_hash, node, head),
+        false -> SYMBOLIC_NONE
+    };
+    let outcome: u32 = match existing != SYMBOLIC_NONE {
+        true -> existing,
+        false ->
+            match node_count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<ScalarTermNode>(@mutable arena.scalars.scalar_nodes, node) {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let indexed: u32 = |pa|::pa_index_append(@mutable arena.scalars.scalar_index, target_hash);
+                    match indexed == |pa|::PA_EMPTY_SLOT {
+                        true -> {
+                            |dynamic_buffer|::truncate::<ScalarTermNode>(@mutable arena.scalars.scalar_nodes, node_count);
+                            SYMBOLIC_NONE
+                        },
+                        false -> (node_count + 1u64) as u32
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_bool(
+    arena: @mutable SymbolicPropArena,
+    value: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let flag: u16 = match value {
+        true -> 1u16,
+        false -> 0u16
+    };
+    intern_scalar_inline_raw(arena, ScalarTermNode { a: 0u32, b: 0u32, aux: 0u32, flags: flag, kind: |st|::SCALAR_KIND_BOOLEAN, type_tag: 0u8 })
+}
+
+public machine symbolic_arena_intern_scalar_value(
+    arena: @mutable SymbolicPropArena,
+    value_id: u32,
+    scalar_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = value_id != SYMBOLIC_NONE && scalar_type_id != SYMBOLIC_NONE && (scalar_type_id as u64) <= arena.scalars.scalar_types.length;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_scalar_inline_raw(
+                arena,
+                ScalarTermNode {
+                    a: value_id,
+                    b: scalar_type_id,
+                    aux: 0u32,
+                    flags: 0u16,
+                    kind: |st|::SCALAR_KIND_VALUE,
+                    type_tag: 0u8
+                }
+            )
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_int(
+    arena: @mutable SymbolicPropArena,
+    int_type_id: u32,
+    magnitude: u64,
+    is_negative: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_type: bool8 = int_type_id != SYMBOLIC_NONE && (int_type_id as u64) <= arena.scalars.int_types.length;
+    let neg_flag: u16 = match is_negative {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let outcome: u32 = match valid_type {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_scalar_inline_raw(
+                arena,
+                ScalarTermNode {
+                    a: int_type_id,
+                    b: (magnitude & 4294967295u64) as u32,
+                    aux: (magnitude >> 32u64) as u32,
+                    flags: neg_flag,
+                    kind: |st|::SCALAR_KIND_INTEGER,
+                    type_tag: 0u8
+                }
+            )
+    };
+    outcome
+}
+
+// Interns any unary inline `ScalarTermNode`:
+// - `SCALAR_KIND_BOOLEAN_NOT` (`primary_type_or_format = 0`, `secondary_type_id = 0`)
+// - `SCALAR_KIND_INTEGER_BITWISE_NOT` (`primary_type_or_format = int_type_id`)
+// - `SCALAR_KIND_INTEGER_WIDEN` / `SCALAR_KIND_INTEGER_EXACT_CAST` (`primary = source_int_type_id`, `secondary = target_int_type_id`)
+// - `SCALAR_KIND_IEEE_FLOAT_BITS` (`primary_type_or_format = float_format`)
+public machine symbolic_arena_intern_scalar_unary(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    operand_term_id: u32,
+    primary_type_or_format: u32,
+    secondary_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let int_type_count: u64 = arena.scalars.int_types.length;
+    let operand_ok: bool8 = valid_scalar_id(@$arena, operand_term_id);
+    let outcome: u32 = match operand_ok {
+        false -> SYMBOLIC_NONE,
+        true ->
+            match kind == |st|::SCALAR_KIND_BOOLEAN_NOT {
+                true -> intern_scalar_inline_raw(arena, ScalarTermNode { a: operand_term_id, b: 0u32, aux: 0u32, flags: 0u16, kind: kind, type_tag: 0u8 }),
+                false ->
+                    match kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT {
+                        true ->
+                            match primary_type_or_format != SYMBOLIC_NONE && (primary_type_or_format as u64) <= int_type_count {
+                                false -> SYMBOLIC_NONE,
+                                true ->
+                                    intern_scalar_inline_raw(
+                                        arena,
+                                        ScalarTermNode {
+                                            a: operand_term_id,
+                                            b: 0u32,
+                                            aux: primary_type_or_format,
+                                            flags: 0u16,
+                                            kind: kind,
+                                            type_tag: 0u8
+                                        }
+                                    )
+                            },
+                        false ->
+                            match kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST {
+                                true ->
+                                    match primary_type_or_format != SYMBOLIC_NONE && (primary_type_or_format as u64) <= int_type_count && secondary_type_id != SYMBOLIC_NONE
+                                            && (secondary_type_id as u64) <= int_type_count {
+                                        false -> SYMBOLIC_NONE,
+                                        true ->
+                                            intern_scalar_inline_raw(
+                                                arena,
+                                                ScalarTermNode {
+                                                    a: operand_term_id,
+                                                    b: primary_type_or_format,
+                                                    aux: secondary_type_id,
+                                                    flags: 0u16,
+                                                    kind: kind,
+                                                    type_tag: 0u8
+                                                }
+                                            )
+                                    },
+                                false ->
+                                    match kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS && primary_type_or_format <= 65535u32 {
+                                        true ->
+                                            intern_scalar_inline_raw(
+                                                arena,
+                                                ScalarTermNode {
+                                                    a: operand_term_id,
+                                                    b: 0u32,
+                                                    aux: 0u32,
+                                                    flags: primary_type_or_format as u16,
+                                                    kind: kind,
+                                                    type_tag: 0u8
+                                                }
+                                            ),
+                                        false -> SYMBOLIC_NONE
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine is_single_type_binary_int_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    (kind >= |st|::SCALAR_KIND_INTEGER_EQUAL && kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND) || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR
+        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR || (kind >= |st|::SCALAR_KIND_EXACT_ADD && kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER)
+        || (kind >= |st|::SCALAR_KIND_WRAPPING_ADD && kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY)
+}
+
+machine is_shift_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind >= |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && kind <= |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+}
+
+// Interns any binary inline `ScalarTermNode`:
+// - `SCALAR_KIND_BOOLEAN_EQUAL` (`type_or_pair_id = 0`)
+// - All 20 single-type integer binary operators (`type_or_pair_id = int_type_id`)
+// - All 4 shift operators (`type_or_pair_id = int_type_pair_id`)
+public machine symbolic_arena_intern_scalar_binary(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    left_term_id: u32,
+    right_term_id: u32,
+    type_or_pair_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operands_ok: bool8 = valid_scalar_id(@$arena, left_term_id) && valid_scalar_id(@$arena, right_term_id);
+    let outcome: u32 = match operands_ok {
+        false -> SYMBOLIC_NONE,
+        true ->
+            match kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL {
+                true -> intern_scalar_inline_raw(arena, ScalarTermNode { a: left_term_id, b: right_term_id, aux: 0u32, flags: 0u16, kind: kind, type_tag: 0u8 }),
+                false ->
+                    match is_single_type_binary_int_scalar_kind(kind) {
+                        true ->
+                            match type_or_pair_id != SYMBOLIC_NONE && (type_or_pair_id as u64) <= arena.scalars.int_types.length {
+                                false -> SYMBOLIC_NONE,
+                                true ->
+                                    intern_scalar_inline_raw(
+                                        arena,
+                                        ScalarTermNode {
+                                            a: left_term_id,
+                                            b: right_term_id,
+                                            aux: type_or_pair_id,
+                                            flags: 0u16,
+                                            kind: kind,
+                                            type_tag: 0u8
+                                        }
+                                    )
+                            },
+                        false ->
+                            match is_shift_scalar_kind(kind) {
+                                true ->
+                                    match type_or_pair_id != SYMBOLIC_NONE && (type_or_pair_id as u64) <= arena.scalars.int_type_pairs.length {
+                                        false -> SYMBOLIC_NONE,
+                                        true ->
+                                            intern_scalar_inline_raw(
+                                                arena,
+                                                ScalarTermNode {
+                                                    a: left_term_id,
+                                                    b: right_term_id,
+                                                    aux: type_or_pair_id,
+                                                    flags: 0u16,
+                                                    kind: kind,
+                                                    type_tag: 1u8
+                                                }
+                                            )
+                                    },
+                                false -> SYMBOLIC_NONE
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Cold scalar row deduplication + node interning (10 cold ScalarTerm forms).
+
+machine scalar_cold_matches(
+    arena: @SymbolicPropArena,
+    cold_row: ScalarColdRow,
+    kind: u8,
+    sub_tag: u8,
+    aux_tag: u8,
+    primary_id: u64,
+    secondary_id: u32,
+    children: @[u32],
+    segments: @[PathSegmentRow],
+    steps: @[ReadStepRow],
+    limbs: @[u64]
+) -> bool8
+    reaches none
+{
+    let header_match: bool8 = cold_row.kind == kind && cold_row.sub_tag == sub_tag && cold_row.aux_tag == aux_tag && cold_row.secondary_id == secondary_id;
+    let outcome: bool8 = match header_match {
+        false -> false,
+        true ->
+            match kind == |st|::SCALAR_KIND_DECL_APP || kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE {
+                true ->
+                    cold_row.primary_id == primary_id && (cold_row.span_len as u64) == children.length && u32_slice_equals_range(
+                        |dynamic_buffer|::as_slice::<u32>(@arena.scalars.cold_children),
+                        cold_row.span_start as u64,
+                        children,
+                        0u64
+                    ),
+                false ->
+                    match kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                        true ->
+                            cold_row.primary_id == primary_id && (cold_row.span_len as u64) == steps.length && read_steps_equal_range(
+                                |dynamic_buffer|::as_slice::<ReadStepRow>(@arena.scalars.read_steps),
+                                cold_row.span_start as u64,
+                                steps,
+                                0u64
+                            ),
+                        false ->
+                            match kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || kind == |st|::SCALAR_KIND_INTEGER_FIELD || kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD
+                                    || kind == |st|::SCALAR_KIND_VIEW_EXTENT {
+                                true ->
+                                    cold_row.primary_id == primary_id && (cold_row.span_len as u64) == segments.length && path_segments_equal_range(
+                                        |dynamic_buffer|::as_slice::<PathSegmentRow>(@arena.scalars.path_segments),
+                                        cold_row.span_start as u64,
+                                        segments,
+                                        0u64
+                                    ),
+                                false ->
+                                    match kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL {
+                                        true -> {
+                                            let lits: @[FloatLitRow] = |dynamic_buffer|::as_slice::<FloatLitRow>(@arena.scalars.float_literals);
+                                            let lit_index: u64 = cold_row.primary_id;
+                                            match lit_index < lits.length {
+                                                true -> lits[lit_index].format == sub_tag && lits[lit_index].bits == primary_id,
+                                                false -> false
+                                            }
+                                        },
+                                        false ->
+                                            match kind == |st|::SCALAR_KIND_WIDE_INTEGER {
+                                                true -> {
+                                                    let wides: @[WideIntRow] = |dynamic_buffer|::as_slice::<WideIntRow>(@arena.scalars.wide_integers);
+                                                    let wide_index: u64 = cold_row.primary_id;
+                                                    let expected_neg: bool8 = sub_tag != 0u8;
+                                                    match wide_index < wides.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            let stored: WideIntRow = wides[wide_index];
+                                                            stored.is_negative == expected_neg && (stored.limb_len as u64) == limbs.length && u64_slice_equals_range(
+                                                                |dynamic_buffer|::as_slice::<u64>(@arena.scalars.wide_limbs),
+                                                                stored.limb_start as u64,
+                                                                limbs,
+                                                                0u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false -> cold_row.primary_id == primary_id
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine scalar_find_cold_chain(
+    arena: @SymbolicPropArena,
+    target_hash: u64,
+    kind: u8,
+    sub_tag: u8,
+    aux_tag: u8,
+    primary_id: u64,
+    secondary_id: u32,
+    children: @[u32],
+    segments: @[PathSegmentRow],
+    steps: @[ReadStepRow],
+    limbs: @[u64],
+    current_slot: u32
+) -> u32
+    reaches none
+    terminates by current_slot
+{
+    let nodes: @[ScalarTermNode] = |dynamic_buffer|::as_slice::<ScalarTermNode>(@arena.scalars.scalar_nodes);
+    let cold_rows: @[ScalarColdRow] = |dynamic_buffer|::as_slice::<ScalarColdRow>(@arena.scalars.scalar_cold);
+    let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.scalars.scalar_index.hashes);
+    let previous: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.scalars.scalar_index.previous);
+    let count: u64 = nodes.length;
+    let outcome: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let slot: u64 = current_slot as u64;
+            match slot < count && slot < hashes.length && slot < previous.length {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let candidate: ScalarTermNode = nodes[slot];
+                    let is_match: bool8 = match hashes[slot] == target_hash && candidate.kind == kind && candidate.a != SYMBOLIC_NONE {
+                        false -> false,
+                        true -> {
+                            let cold_slot: u64 = (candidate.a - 1u32) as u64;
+                            match cold_slot < cold_rows.length {
+                                true ->
+                                    scalar_cold_matches(
+                                        arena,
+                                        cold_rows[cold_slot],
+                                        kind,
+                                        sub_tag,
+                                        aux_tag,
+                                        primary_id,
+                                        secondary_id,
+                                        children,
+                                        segments,
+                                        steps,
+                                        limbs
+                                    ),
+                                false -> false
+                            }
+                        }
+                    };
+                    match is_match {
+                        true -> current_slot + 1u32,
+                        false -> {
+                            let prev_slot: u32 = previous[slot];
+                            match prev_slot < current_slot {
+                                true ->
+                                    scalar_find_cold_chain(
+                                        arena,
+                                        target_hash,
+                                        kind,
+                                        sub_tag,
+                                        aux_tag,
+                                        primary_id,
+                                        secondary_id,
+                                        children,
+                                        segments,
+                                        steps,
+                                        limbs,
+                                        prev_slot
+                                    ),
+                                false -> SYMBOLIC_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_cold_scalar_node(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    cold_row: ScalarColdRow,
+    target_hash: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cold_count: u64 = arena.scalars.scalar_cold.length;
+    let node_count: u64 = arena.scalars.scalar_nodes.length;
+    let outcome: u32 = match cold_count < SYMBOLIC_HANDLE_LIMIT && node_count < SYMBOLIC_HANDLE_LIMIT {
+        false -> SYMBOLIC_NONE,
+        true ->
+            match |dynamic_buffer|::push_in_place::<ScalarColdRow>(@mutable arena.scalars.scalar_cold, cold_row) {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let cold_id: u32 = (cold_count + 1u64) as u32;
+                    let node: ScalarTermNode = ScalarTermNode {
+                        a: cold_id,
+                        b: 0u32,
+                        aux: 0u32,
+                        flags: 0u16,
+                        kind: kind,
+                        type_tag: 1u8
+                    };
+                    match |dynamic_buffer|::push_in_place::<ScalarTermNode>(@mutable arena.scalars.scalar_nodes, node) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<ScalarColdRow>(@mutable arena.scalars.scalar_cold, cold_count);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let indexed: u32 = |pa|::pa_index_append(@mutable arena.scalars.scalar_index, target_hash);
+                            match indexed == |pa|::PA_EMPTY_SLOT {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<ScalarTermNode>(@mutable arena.scalars.scalar_nodes, node_count);
+                                    |dynamic_buffer|::truncate::<ScalarColdRow>(@mutable arena.scalars.scalar_cold, cold_count);
+                                    SYMBOLIC_NONE
+                                },
+                                false -> (node_count + 1u64) as u32
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine all_scalar_ids_valid_loop(
+    arena: @SymbolicPropArena,
+    term_ids: @[u32],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= term_ids.length
+    reaches none
+    terminates by term_ids.length - entry_index
+{
+    let outcome: bool8 = match entry_index < term_ids.length {
+        false -> true,
+        true ->
+            match valid_scalar_id(arena, term_ids[entry_index]) {
+                false -> false,
+                true -> all_scalar_ids_valid_loop(arena, term_ids, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine all_read_steps_valid_loop(
+    arena: @SymbolicPropArena,
+    steps: @[ReadStepRow],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= steps.length
+    reaches none
+    terminates by steps.length - entry_index
+{
+    let outcome: bool8 = match entry_index < steps.length {
+        false -> true,
+        true -> {
+            let step: ReadStepRow = steps[entry_index];
+            let step_ok: bool8 = match step.proj_kind <= |st|::PROJ_INDEX {
+                false -> false,
+                true ->
+                    match step.proj_kind == |st|::PROJ_INDEX {
+                        true -> valid_scalar_id(arena, step.index_term_id),
+                        false ->
+                            match step.proj_kind == |st|::PROJ_STATIC {
+                                true -> step.path_seg_kind <= |st|::PATH_SEG_REFERENT,
+                                false -> true
+                            }
+                    }
+            };
+            match step_ok {
+                false -> false,
+                true -> all_read_steps_valid_loop(arena, steps, entry_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine all_path_segments_valid_loop(
+    segments: @[PathSegmentRow],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= segments.length
+    reaches none
+    terminates by segments.length - entry_index
+{
+    let outcome: bool8 = match entry_index < segments.length {
+        false -> true,
+        true ->
+            match segments[entry_index].kind <= |st|::PATH_SEG_REFERENT {
+                false -> false,
+                true -> all_path_segments_valid_loop(segments, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_decl_app(
+    arena: @mutable SymbolicPropArena,
+    declaration_id: u64,
+    scalar_type_id: u32,
+    argument_term_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = scalar_type_id != SYMBOLIC_NONE && (scalar_type_id as u64) <= arena.scalars.scalar_types.length && all_scalar_ids_valid_loop(
+        @$arena,
+        argument_term_ids,
+        0u64
+    );
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let empty_segs: [PathSegmentRow; 0] = [];
+            let empty_steps: [ReadStepRow; 0] = [];
+            let empty_limbs: [u64; 0] = [];
+            let target_hash: u64 = mix_hash_u64(
+                mix_hash_u64(|pa|::pa_hash_u64(|st|::SCALAR_KIND_DECL_APP as u64), declaration_id),
+                mix_hash_u64(scalar_type_id as u64, |pa|::pa_hash_u32_slice(argument_term_ids))
+            );
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+            let existing: u32 = scalar_find_cold_chain(
+                @$arena,
+                target_hash,
+                |st|::SCALAR_KIND_DECL_APP,
+                0u8,
+                0u8,
+                declaration_id,
+                scalar_type_id,
+                argument_term_ids,
+                @empty_segs[..],
+                @empty_steps[..],
+                @empty_limbs[..],
+                head
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let child_start: u64 = arena.scalars.cold_children.length;
+                    let span_fits: bool8 = child_start <= SYMBOLIC_HANDLE_LIMIT && argument_term_ids.length <= SYMBOLIC_HANDLE_LIMIT - child_start;
+                    let copied: bool8 = match span_fits {
+                        false -> false,
+                        true ->
+                            match argument_term_ids.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable arena.scalars.cold_children, argument_term_ids)
+                            }
+                    };
+                    match copied {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable arena.scalars.cold_children, child_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let cold_row: ScalarColdRow = ScalarColdRow {
+                                kind: |st|::SCALAR_KIND_DECL_APP,
+                                sub_tag: 0u8,
+                                aux_tag: 0u8,
+                                primary_id: declaration_id,
+                                secondary_id: scalar_type_id,
+                                span_start: child_start as u32,
+                                span_len: argument_term_ids.length as u32
+                            };
+                            let result_id: u32 = append_cold_scalar_node(arena, |st|::SCALAR_KIND_DECL_APP, cold_row, target_hash);
+                            match result_id == SYMBOLIC_NONE {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<u32>(@mutable arena.scalars.cold_children, child_start);
+                                    SYMBOLIC_NONE
+                                },
+                                false -> result_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_application(
+    arena: @mutable SymbolicPropArena,
+    application_id: u64,
+    scalar_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = scalar_type_id != SYMBOLIC_NONE && (scalar_type_id as u64) <= arena.scalars.scalar_types.length;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let empty_children: [u32; 0] = [];
+            let empty_segs: [PathSegmentRow; 0] = [];
+            let empty_steps: [ReadStepRow; 0] = [];
+            let empty_limbs: [u64; 0] = [];
+            let target_hash: u64 = mix_hash_u64(mix_hash_u64(|pa|::pa_hash_u64(|st|::SCALAR_KIND_APPLICATION as u64), application_id), scalar_type_id as u64);
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+            let existing: u32 = scalar_find_cold_chain(
+                @$arena,
+                target_hash,
+                |st|::SCALAR_KIND_APPLICATION,
+                0u8,
+                0u8,
+                application_id,
+                scalar_type_id,
+                @empty_children[..],
+                @empty_segs[..],
+                @empty_steps[..],
+                @empty_limbs[..],
+                head
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let cold_row: ScalarColdRow = ScalarColdRow {
+                        kind: |st|::SCALAR_KIND_APPLICATION,
+                        sub_tag: 0u8,
+                        aux_tag: 0u8,
+                        primary_id: application_id,
+                        secondary_id: scalar_type_id,
+                        span_start: 0u32,
+                        span_len: 0u32
+                    };
+                    append_cold_scalar_node(arena, |st|::SCALAR_KIND_APPLICATION, cold_row, target_hash)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_structural_read(
+    arena: @mutable SymbolicPropArena,
+    root_place: u64,
+    scalar_type_id: u32,
+    steps: @[ReadStepRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = steps.length > 0u64 && scalar_type_id != SYMBOLIC_NONE && (scalar_type_id as u64) <= arena.scalars.scalar_types.length
+        && all_read_steps_valid_loop(@$arena, steps, 0u64);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let empty_children: [u32; 0] = [];
+            let empty_segs: [PathSegmentRow; 0] = [];
+            let empty_limbs: [u64; 0] = [];
+            let target_hash: u64 = hash_read_steps_loop(
+                steps,
+                0u64,
+                mix_hash_u64(mix_hash_u64(|pa|::pa_hash_u64(|st|::SCALAR_KIND_STRUCTURAL_READ as u64), root_place), scalar_type_id as u64)
+            );
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+            let existing: u32 = scalar_find_cold_chain(
+                @$arena,
+                target_hash,
+                |st|::SCALAR_KIND_STRUCTURAL_READ,
+                0u8,
+                0u8,
+                root_place,
+                scalar_type_id,
+                @empty_children[..],
+                @empty_segs[..],
+                steps,
+                @empty_limbs[..],
+                head
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let step_start: u64 = arena.scalars.read_steps.length;
+                    match step_start <= SYMBOLIC_HANDLE_LIMIT && steps.length <= SYMBOLIC_HANDLE_LIMIT - step_start && |dynamic_buffer|::extend_from_slice_in_place::<ReadStepRow>(
+                            @mutable arena.scalars.read_steps,
+                            steps
+                        ) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<ReadStepRow>(@mutable arena.scalars.read_steps, step_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let cold_row: ScalarColdRow = ScalarColdRow {
+                                kind: |st|::SCALAR_KIND_STRUCTURAL_READ,
+                                sub_tag: 0u8,
+                                aux_tag: 0u8,
+                                primary_id: root_place,
+                                secondary_id: scalar_type_id,
+                                span_start: step_start as u32,
+                                span_len: steps.length as u32
+                            };
+                            let result_id: u32 = append_cold_scalar_node(arena, |st|::SCALAR_KIND_STRUCTURAL_READ, cold_row, target_hash);
+                            match result_id == SYMBOLIC_NONE {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<ReadStepRow>(@mutable arena.scalars.read_steps, step_start);
+                                    SYMBOLIC_NONE
+                                },
+                                false -> result_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_float_literal(
+    arena: @mutable SymbolicPropArena,
+    format: u8,
+    bits: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_children: [u32; 0] = [];
+    let empty_segs: [PathSegmentRow; 0] = [];
+    let empty_steps: [ReadStepRow; 0] = [];
+    let empty_limbs: [u64; 0] = [];
+    let target_hash: u64 = mix_hash_u64(mix_hash_u64(|pa|::pa_hash_u64(|st|::SCALAR_KIND_IEEE_FLOAT_LITERAL as u64), format as u64), bits);
+    let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+    let existing: u32 = scalar_find_cold_chain(
+        @$arena,
+        target_hash,
+        |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL,
+        format,
+        0u8,
+        bits,
+        0u32,
+        @empty_children[..],
+        @empty_segs[..],
+        @empty_steps[..],
+        @empty_limbs[..],
+        head
+    );
+    let outcome: u32 = match existing != SYMBOLIC_NONE {
+        true -> existing,
+        false -> {
+            let literal_index: u64 = arena.scalars.float_literals.length;
+            match |dynamic_buffer|::push_in_place::<FloatLitRow>(@mutable arena.scalars.float_literals, FloatLitRow { format: format, bits: bits }) {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let cold_row: ScalarColdRow = ScalarColdRow {
+                        kind: |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL,
+                        sub_tag: format,
+                        aux_tag: 0u8,
+                        primary_id: literal_index,
+                        secondary_id: 0u32,
+                        span_start: 0u32,
+                        span_len: 0u32
+                    };
+                    let result_id: u32 = append_cold_scalar_node(arena, |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL, cold_row, target_hash);
+                    match result_id == SYMBOLIC_NONE {
+                        true -> {
+                            |dynamic_buffer|::truncate::<FloatLitRow>(@mutable arena.scalars.float_literals, literal_index);
+                            SYMBOLIC_NONE
+                        },
+                        false -> result_id
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Interns `BOOLEAN_FIELD`, `INTEGER_FIELD`, `IEEE_FLOAT_FIELD`, or `VIEW_EXTENT`.
+public machine symbolic_arena_intern_scalar_field_or_extent(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    version_or_zero: u8,
+    format_or_zero: u8,
+    root_place: u64,
+    int_type_id_or_zero: u32,
+    path_segments: @[PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind_valid: bool8 = match kind == |st|::SCALAR_KIND_BOOLEAN_FIELD {
+        true -> version_or_zero <= |st|::PLACE_VERSION_CURRENT,
+        false ->
+            match kind == |st|::SCALAR_KIND_INTEGER_FIELD {
+                true ->
+                    version_or_zero <= |st|::PLACE_VERSION_CURRENT && int_type_id_or_zero != SYMBOLIC_NONE && (int_type_id_or_zero as u64) <= arena.scalars.int_types.length,
+                false ->
+                    match kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD {
+                        true -> version_or_zero <= |st|::PLACE_VERSION_CURRENT && path_segments.length > 0u64,
+                        false ->
+                            match kind == |st|::SCALAR_KIND_VIEW_EXTENT {
+                                true -> int_type_id_or_zero != SYMBOLIC_NONE && (int_type_id_or_zero as u64) <= arena.scalars.int_types.length,
+                                false -> false
+                            }
+                    }
+            }
+    };
+    let outcome: u32 = match kind_valid && all_path_segments_valid_loop(path_segments, 0u64) {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let empty_children: [u32; 0] = [];
+            let empty_steps: [ReadStepRow; 0] = [];
+            let empty_limbs: [u64; 0] = [];
+            let seed: u64 = mix_hash_u64(
+                mix_hash_u64(|pa|::pa_hash_u64(((kind as u64) << 16u64) | ((version_or_zero as u64) << 8u64) | (format_or_zero as u64)), root_place),
+                int_type_id_or_zero as u64
+            );
+            let target_hash: u64 = hash_path_segments_loop(path_segments, 0u64, seed);
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+            let existing: u32 = scalar_find_cold_chain(
+                @$arena,
+                target_hash,
+                kind,
+                version_or_zero,
+                format_or_zero,
+                root_place,
+                int_type_id_or_zero,
+                @empty_children[..],
+                path_segments,
+                @empty_steps[..],
+                @empty_limbs[..],
+                head
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let seg_start: u64 = arena.scalars.path_segments.length;
+                    let span_fits: bool8 = seg_start <= SYMBOLIC_HANDLE_LIMIT && path_segments.length <= SYMBOLIC_HANDLE_LIMIT - seg_start;
+                    let copied: bool8 = match span_fits {
+                        false -> false,
+                        true ->
+                            match path_segments.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<PathSegmentRow>(@mutable arena.scalars.path_segments, path_segments)
+                            }
+                    };
+                    match copied {
+                        false -> {
+                            |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let cold_row: ScalarColdRow = ScalarColdRow {
+                                kind: kind,
+                                sub_tag: version_or_zero,
+                                aux_tag: format_or_zero,
+                                primary_id: root_place,
+                                secondary_id: int_type_id_or_zero,
+                                span_start: seg_start as u32,
+                                span_len: path_segments.length as u32
+                            };
+                            let result_id: u32 = append_cold_scalar_node(arena, kind, cold_row, target_hash);
+                            match result_id == SYMBOLIC_NONE {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_start);
+                                    SYMBOLIC_NONE
+                                },
+                                false -> result_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_byte_seq_predicate(
+    arena: @mutable SymbolicPropArena,
+    predicate_kind: u8,
+    root_place: u64,
+    length_term_id: u32,
+    extra_term_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = valid_scalar_id(@$arena, length_term_id) && all_scalar_ids_valid_loop(@$arena, extra_term_ids, 0u64);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let empty_segs: [PathSegmentRow; 0] = [];
+            let empty_steps: [ReadStepRow; 0] = [];
+            let empty_limbs: [u64; 0] = [];
+            let target_hash: u64 = mix_hash_u64(
+                mix_hash_u64(|pa|::pa_hash_u64(((|st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE as u64) << 8u64) | (predicate_kind as u64)), root_place),
+                mix_hash_u64(length_term_id as u64, |pa|::pa_hash_u32_slice(extra_term_ids))
+            );
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+            let existing: u32 = scalar_find_cold_chain(
+                @$arena,
+                target_hash,
+                |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE,
+                predicate_kind,
+                0u8,
+                root_place,
+                length_term_id,
+                extra_term_ids,
+                @empty_segs[..],
+                @empty_steps[..],
+                @empty_limbs[..],
+                head
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let child_start: u64 = arena.scalars.cold_children.length;
+                    let span_fits: bool8 = child_start <= SYMBOLIC_HANDLE_LIMIT && extra_term_ids.length <= SYMBOLIC_HANDLE_LIMIT - child_start;
+                    let copied: bool8 = match span_fits {
+                        false -> false,
+                        true ->
+                            match extra_term_ids.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable arena.scalars.cold_children, extra_term_ids)
+                            }
+                    };
+                    match copied {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable arena.scalars.cold_children, child_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let cold_row: ScalarColdRow = ScalarColdRow {
+                                kind: |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE,
+                                sub_tag: predicate_kind,
+                                aux_tag: 0u8,
+                                primary_id: root_place,
+                                secondary_id: length_term_id,
+                                span_start: child_start as u32,
+                                span_len: extra_term_ids.length as u32
+                            };
+                            let result_id: u32 = append_cold_scalar_node(arena, |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE, cold_row, target_hash);
+                            match result_id == SYMBOLIC_NONE {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<u32>(@mutable arena.scalars.cold_children, child_start);
+                                    SYMBOLIC_NONE
+                                },
+                                false -> result_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_scalar_wide_int(
+    arena: @mutable SymbolicPropArena,
+    int_type_id: u32,
+    is_negative: bool8,
+    limbs: @[u64]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = limbs.length > 0u64 && int_type_id != SYMBOLIC_NONE && (int_type_id as u64) <= arena.scalars.int_types.length;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let empty_children: [u32; 0] = [];
+            let empty_segs: [PathSegmentRow; 0] = [];
+            let empty_steps: [ReadStepRow; 0] = [];
+            let neg_tag: u8 = match is_negative {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let seed: u64 = mix_hash_u64(|pa|::pa_hash_u64(((|st|::SCALAR_KIND_WIDE_INTEGER as u64) << 8u64) | (neg_tag as u64)), int_type_id as u64);
+            let target_hash: u64 = hash_u64_slice_loop(limbs, 0u64, seed);
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
+            let existing: u32 = scalar_find_cold_chain(
+                @$arena,
+                target_hash,
+                |st|::SCALAR_KIND_WIDE_INTEGER,
+                neg_tag,
+                0u8,
+                0u64,
+                int_type_id,
+                @empty_children[..],
+                @empty_segs[..],
+                @empty_steps[..],
+                limbs,
+                head
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let limb_start: u64 = arena.scalars.wide_limbs.length;
+                    let wide_index: u64 = arena.scalars.wide_integers.length;
+                    match limb_start <= SYMBOLIC_HANDLE_LIMIT && limbs.length <= SYMBOLIC_HANDLE_LIMIT - limb_start && |dynamic_buffer|::extend_from_slice_in_place::<u64>(
+                            @mutable arena.scalars.wide_limbs,
+                            limbs
+                        ) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let wide_row: WideIntRow = WideIntRow {
+                                is_negative: is_negative,
+                                limb_start: limb_start as u32,
+                                limb_len: limbs.length as u32
+                            };
+                            match |dynamic_buffer|::push_in_place::<WideIntRow>(@mutable arena.scalars.wide_integers, wide_row) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                                    SYMBOLIC_NONE
+                                },
+                                true -> {
+                                    let cold_row: ScalarColdRow = ScalarColdRow {
+                                        kind: |st|::SCALAR_KIND_WIDE_INTEGER,
+                                        sub_tag: neg_tag,
+                                        aux_tag: 0u8,
+                                        primary_id: wide_index,
+                                        secondary_id: int_type_id,
+                                        span_start: limb_start as u32,
+                                        span_len: limbs.length as u32
+                                    };
+                                    let result_id: u32 = append_cold_scalar_node(arena, |st|::SCALAR_KIND_WIDE_INTEGER, cold_row, target_hash);
+                                    match result_id == SYMBOLIC_NONE {
+                                        true -> {
+                                            |dynamic_buffer|::truncate::<WideIntRow>(@mutable arena.scalars.wide_integers, wide_index);
+                                            |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                                            SYMBOLIC_NONE
+                                        },
+                                        false -> result_id
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// MathTermNode (9 forms) hash-consed interning.
+// ---------------------------------------------------------------------------
+
+machine math_find_inline_chain(
+    nodes: @[MathTermNode],
+    hashes: @[u64],
+    previous: @[u32],
+    count: u64,
+    target_hash: u64,
+    target: MathTermNode,
+    current_slot: u32
+) -> u32
+    requires count <= nodes.length && count <= hashes.length && count <= previous.length
+    reaches none
+    terminates by current_slot
+{
+    let outcome: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let slot: u64 = current_slot as u64;
+            match slot < count {
+                false -> SYMBOLIC_NONE,
+                true ->
+                    match hashes[slot] == target_hash && math_node_fields_eq(nodes[slot], target) {
+                        true -> current_slot + 1u32,
+                        false -> {
+                            let prev_slot: u32 = previous[slot];
+                            match prev_slot < current_slot {
+                                true -> math_find_inline_chain(nodes, hashes, previous, count, target_hash, target, prev_slot),
+                                false -> SYMBOLIC_NONE
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine intern_math_inline_raw(
+    arena: @mutable SymbolicPropArena,
+    node: MathTermNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_hash: u64 = hash_math_node_fields(node);
+    let node_count: u64 = arena.maths.math_nodes.length;
+    let head: u32 = |pa|::pa_index_bucket_head(@arena.maths.math_index, target_hash);
+    let nodes_slice: @[MathTermNode] = |dynamic_buffer|::as_slice::<MathTermNode>(@arena.maths.math_nodes);
+    let hashes_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.maths.math_index.hashes);
+    let prev_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.maths.math_index.previous);
+    let existing: u32 = match node_count <= hashes_slice.length && node_count <= prev_slice.length {
+        true -> math_find_inline_chain(nodes_slice, hashes_slice, prev_slice, node_count, target_hash, node, head),
+        false -> SYMBOLIC_NONE
+    };
+    let outcome: u32 = match existing != SYMBOLIC_NONE {
+        true -> existing,
+        false ->
+            match node_count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<MathTermNode>(@mutable arena.maths.math_nodes, node) {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let indexed: u32 = |pa|::pa_index_append(@mutable arena.maths.math_index, target_hash);
+                    match indexed == |pa|::PA_EMPTY_SLOT {
+                        true -> {
+                            |dynamic_buffer|::truncate::<MathTermNode>(@mutable arena.maths.math_nodes, node_count);
+                            SYMBOLIC_NONE
+                        },
+                        false -> (node_count + 1u64) as u32
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_math_literal_inline(
+    arena: @mutable SymbolicPropArena,
+    magnitude: u64,
+    is_negative: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sign_byte: u8 = match is_negative && magnitude != 0u64 {
+        true -> 1u8,
+        false -> 0u8
+    };
+    intern_math_inline_raw(
+        arena,
+        MathTermNode {
+            a: (magnitude & 4294967295u64) as u32,
+            b: (magnitude >> 32u64) as u32,
+            aux: 0u32,
+            flags: MATH_LIT_INLINE,
+            kind: |st|::MATH_KIND_LITERAL,
+            sign_flag: sign_byte
+        }
+    )
+}
+
+machine math_find_wide_chain(
+    arena: @SymbolicPropArena,
+    target_hash: u64,
+    is_negative: bool8,
+    limbs: @[u64],
+    current_slot: u32
+) -> u32
+    reaches none
+    terminates by current_slot
+{
+    let nodes: @[MathTermNode] = |dynamic_buffer|::as_slice::<MathTermNode>(@arena.maths.math_nodes);
+    let wides: @[WideIntRow] = |dynamic_buffer|::as_slice::<WideIntRow>(@arena.scalars.wide_integers);
+    let limb_pool: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.scalars.wide_limbs);
+    let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.maths.math_index.hashes);
+    let previous: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.maths.math_index.previous);
+    let outcome: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let slot: u64 = current_slot as u64;
+            match slot < nodes.length && slot < hashes.length && slot < previous.length {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let candidate: MathTermNode = nodes[slot];
+                    let matched: bool8 = match hashes[slot] == target_hash && candidate.kind == |st|::MATH_KIND_LITERAL && candidate.flags == MATH_LIT_WIDE
+                            && candidate.a != SYMBOLIC_NONE {
+                        false -> false,
+                        true -> {
+                            let wide_slot: u64 = (candidate.a - 1u32) as u64;
+                            match wide_slot < wides.length {
+                                false -> false,
+                                true -> {
+                                    let row: WideIntRow = wides[wide_slot];
+                                    row.is_negative == is_negative && (row.limb_len as u64) == limbs.length && u64_slice_equals_range(
+                                        limb_pool,
+                                        row.limb_start as u64,
+                                        limbs,
+                                        0u64
+                                    )
+                                }
+                            }
+                        }
+                    };
+                    match matched {
+                        true -> current_slot + 1u32,
+                        false -> {
+                            let prev_slot: u32 = previous[slot];
+                            match prev_slot < current_slot {
+                                true -> math_find_wide_chain(arena, target_hash, is_negative, limbs, prev_slot),
+                                false -> SYMBOLIC_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_math_literal_wide(
+    arena: @mutable SymbolicPropArena,
+    is_negative: bool8,
+    limbs: @[u64]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match limbs.length == 0u64 {
+        true -> SYMBOLIC_NONE,
+        false -> {
+            let sign_byte: u8 = match is_negative {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let seed: u64 = |pa|::pa_hash_u64(((|st|::MATH_KIND_LITERAL as u64) << 16u64) | ((MATH_LIT_WIDE as u64) << 8u64) | (sign_byte as u64));
+            let target_hash: u64 = hash_u64_slice_loop(limbs, 0u64, seed);
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.maths.math_index, target_hash);
+            let existing: u32 = math_find_wide_chain(@$arena, target_hash, is_negative, limbs, head);
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let limb_start: u64 = arena.scalars.wide_limbs.length;
+                    let wide_count: u64 = arena.scalars.wide_integers.length;
+                    let node_count: u64 = arena.maths.math_nodes.length;
+                    match limb_start <= SYMBOLIC_HANDLE_LIMIT && limbs.length <= SYMBOLIC_HANDLE_LIMIT - limb_start && wide_count < SYMBOLIC_HANDLE_LIMIT
+                            && node_count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::extend_from_slice_in_place::<u64>(
+                            @mutable arena.scalars.wide_limbs,
+                            limbs
+                        ) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let wide_row: WideIntRow = WideIntRow {
+                                is_negative: is_negative,
+                                limb_start: limb_start as u32,
+                                limb_len: limbs.length as u32
+                            };
+                            match |dynamic_buffer|::push_in_place::<WideIntRow>(@mutable arena.scalars.wide_integers, wide_row) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                                    SYMBOLIC_NONE
+                                },
+                                true -> {
+                                    let wide_id: u32 = (wide_count + 1u64) as u32;
+                                    let node: MathTermNode = MathTermNode {
+                                        a: wide_id,
+                                        b: 0u32,
+                                        aux: 0u32,
+                                        flags: MATH_LIT_WIDE,
+                                        kind: |st|::MATH_KIND_LITERAL,
+                                        sign_flag: sign_byte
+                                    };
+                                    match |dynamic_buffer|::push_in_place::<MathTermNode>(@mutable arena.maths.math_nodes, node) {
+                                        false -> {
+                                            |dynamic_buffer|::truncate::<WideIntRow>(@mutable arena.scalars.wide_integers, wide_count);
+                                            |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                                            SYMBOLIC_NONE
+                                        },
+                                        true -> {
+                                            let indexed: u32 = |pa|::pa_index_append(@mutable arena.maths.math_index, target_hash);
+                                            match indexed == |pa|::PA_EMPTY_SLOT {
+                                                true -> {
+                                                    |dynamic_buffer|::truncate::<MathTermNode>(@mutable arena.maths.math_nodes, node_count);
+                                                    |dynamic_buffer|::truncate::<WideIntRow>(@mutable arena.scalars.wide_integers, wide_count);
+                                                    |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, limb_start);
+                                                    SYMBOLIC_NONE
+                                                },
+                                                false -> (node_count + 1u64) as u32
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_math_value(
+    arena: @mutable SymbolicPropArena,
+    int_type_id: u32,
+    value_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = value_id != SYMBOLIC_NONE && int_type_id != SYMBOLIC_NONE && (int_type_id as u64) <= arena.scalars.int_types.length;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> intern_math_inline_raw(arena, MathTermNode { a: int_type_id, b: value_id, aux: 0u32, flags: 0u16, kind: |st|::MATH_KIND_VALUE, sign_flag: 0u8 })
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_math_embed(
+    arena: @mutable SymbolicPropArena,
+    scalar_term_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match valid_scalar_id(@$arena, scalar_term_id) {
+        false -> SYMBOLIC_NONE,
+        true -> intern_math_inline_raw(arena, MathTermNode { a: scalar_term_id, b: 0u32, aux: 0u32, flags: 0u16, kind: |st|::MATH_KIND_EMBED, sign_flag: 0u8 })
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_math_binary(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    left_math_id: u32,
+    right_math_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = kind >= |st|::MATH_KIND_ADD && kind <= |st|::MATH_KIND_REMAINDER && valid_math_id(@$arena, left_math_id) && valid_math_id(
+        @$arena,
+        right_math_id
+    );
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> intern_math_inline_raw(arena, MathTermNode { a: left_math_id, b: right_math_id, aux: 0u32, flags: 0u16, kind: kind, sign_flag: 0u8 })
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// PropositionNode (all 27 forms) hash-consed interning.
+// ---------------------------------------------------------------------------
+
+machine prop_find_inline_chain(
+    nodes: @[PropositionNode],
+    hashes: @[u64],
+    previous: @[u32],
+    count: u64,
+    target_hash: u64,
+    target: PropositionNode,
+    current_slot: u32
+) -> u32
+    requires count <= nodes.length && count <= hashes.length && count <= previous.length
+    reaches none
+    terminates by current_slot
+{
+    let outcome: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let slot: u64 = current_slot as u64;
+            match slot < count {
+                false -> SYMBOLIC_NONE,
+                true ->
+                    match hashes[slot] == target_hash && prop_node_fields_eq(nodes[slot], target) {
+                        true -> current_slot + 1u32,
+                        false -> {
+                            let prev_slot: u32 = previous[slot];
+                            match prev_slot < current_slot {
+                                true -> prop_find_inline_chain(nodes, hashes, previous, count, target_hash, target, prev_slot),
+                                false -> SYMBOLIC_NONE
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_prop_node_with_hash(
+    arena: @mutable SymbolicPropArena,
+    node: PropositionNode,
+    target_hash: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let node_count: u64 = arena.props.prop_nodes.length;
+    let outcome: u32 = match node_count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<PropositionNode>(@mutable arena.props.prop_nodes, node) {
+        false -> SYMBOLIC_NONE,
+        true ->
+            match |dynamic_buffer|::push_in_place::<PropInputMeta>(@mutable arena.props.prop_inputs, prop_input_meta_empty()) {
+                false -> {
+                    |dynamic_buffer|::truncate::<PropositionNode>(@mutable arena.props.prop_nodes, node_count);
+                    SYMBOLIC_NONE
+                },
+                true -> {
+                    let indexed: u32 = |pa|::pa_index_append(@mutable arena.props.prop_index, target_hash);
+                    match indexed == |pa|::PA_EMPTY_SLOT {
+                        true -> {
+                            |dynamic_buffer|::truncate::<PropInputMeta>(@mutable arena.props.prop_inputs, node_count);
+                            |dynamic_buffer|::truncate::<PropositionNode>(@mutable arena.props.prop_nodes, node_count);
+                            SYMBOLIC_NONE
+                        },
+                        false -> (node_count + 1u64) as u32
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine intern_prop_inline_raw(
+    arena: @mutable SymbolicPropArena,
+    node: PropositionNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_hash: u64 = hash_prop_node_fields(node);
+    let node_count: u64 = arena.props.prop_nodes.length;
+    let head: u32 = |pa|::pa_index_bucket_head(@arena.props.prop_index, target_hash);
+    let nodes_slice: @[PropositionNode] = |dynamic_buffer|::as_slice::<PropositionNode>(@arena.props.prop_nodes);
+    let hashes_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.props.prop_index.hashes);
+    let prev_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.props.prop_index.previous);
+    let existing: u32 = match node_count <= hashes_slice.length && node_count <= prev_slice.length {
+        true -> prop_find_inline_chain(nodes_slice, hashes_slice, prev_slice, node_count, target_hash, node, head),
+        false -> SYMBOLIC_NONE
+    };
+    let outcome: u32 = match existing != SYMBOLIC_NONE {
+        true -> existing,
+        false -> append_prop_node_with_hash(arena, node, target_hash)
+    };
+    outcome
+}
+
+// 1..4: Truth, Falsehood, CpuSupports, Atom
+public machine symbolic_arena_intern_truth(
+    arena: @mutable SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_prop_inline_raw(arena, PropositionNode { a: 0u32, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_TRUTH, sub_kind: 0u8 })
+}
+
+public machine symbolic_arena_intern_falsehood(
+    arena: @mutable SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_prop_inline_raw(arena, PropositionNode { a: 0u32, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_FALSEHOOD, sub_kind: 0u8 })
+}
+
+public machine symbolic_arena_intern_cpu_supports(
+    arena: @mutable SymbolicPropArena,
+    cpu_feature_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_prop_inline_raw(arena, PropositionNode { a: cpu_feature_id, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_CPU_SUPPORTS, sub_kind: 0u8 })
+}
+
+public machine symbolic_arena_intern_atom(
+    arena: @mutable SymbolicPropArena,
+    atom_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_prop_inline_raw(
+        arena,
+        PropositionNode {
+            a: (atom_id & 4294967295u64) as u32,
+            b: (atom_id >> 32u64) as u32,
+            aux: 0u32,
+            flags: 0u16,
+            kind: PROP_NODE_ATOM,
+            sub_kind: 0u8
+        }
+    )
+}
+
+// 5..7, 26..27: Scalar binary relations (Equal, LessThan, LessOrEqual, PortWritten, ModelSpecificWritten)
+public machine symbolic_arena_intern_scalar_relation(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    left_term_id: u32,
+    right_term_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind_ok: bool8 = (kind >= PROP_NODE_EQUAL && kind <= PROP_NODE_LESS_OR_EQUAL) || kind == PROP_NODE_PORT_WRITTEN || kind == PROP_NODE_MODEL_SPECIFIC_WRITTEN;
+    let outcome: u32 = match kind_ok && valid_scalar_id(@$arena, left_term_id) && valid_scalar_id(@$arena, right_term_id) {
+        false -> SYMBOLIC_NONE,
+        true -> intern_prop_inline_raw(arena, PropositionNode { a: left_term_id, b: right_term_id, aux: 0u32, flags: 0u16, kind: kind, sub_kind: 0u8 })
+    };
+    outcome
+}
+
+// 8..10: Integer math binary relations (MathEqual, MathLessThan, MathLessOrEqual)
+public machine symbolic_arena_intern_math_relation(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    left_math_id: u32,
+    right_math_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind_ok: bool8 = kind >= PROP_NODE_MATH_EQUAL && kind <= PROP_NODE_MATH_LESS_OR_EQUAL;
+    let outcome: u32 = match kind_ok && valid_math_id(@$arena, left_math_id) && valid_math_id(@$arena, right_math_id) {
+        false -> SYMBOLIC_NONE,
+        true -> intern_prop_inline_raw(arena, PropositionNode { a: left_math_id, b: right_math_id, aux: 0u32, flags: 0u16, kind: kind, sub_kind: 0u8 })
+    };
+    outcome
+}
+
+// 11: FloatFields
+public machine symbolic_arena_intern_float_field(
+    arena: @mutable SymbolicPropArena,
+    version: u8,
+    root_place: u64,
+    path_segments: @[PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = version <= |st|::PLACE_VERSION_CURRENT && path_segments.length > 0u64 && all_path_segments_valid_loop(path_segments, 0u64);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let existing: u32 = find_float_field_loop(
+                |dynamic_buffer|::as_slice::<FloatFieldRow>(@arena.cold.float_fields),
+                |dynamic_buffer|::as_slice::<PathSegmentRow>(@arena.scalars.path_segments),
+                version,
+                root_place,
+                path_segments,
+                0u64
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let seg_start: u64 = arena.scalars.path_segments.length;
+                    let field_count: u64 = arena.cold.float_fields.length;
+                    match seg_start <= SYMBOLIC_HANDLE_LIMIT && path_segments.length <= SYMBOLIC_HANDLE_LIMIT - seg_start && field_count < SYMBOLIC_HANDLE_LIMIT
+                            && |dynamic_buffer|::extend_from_slice_in_place::<PathSegmentRow>(@mutable arena.scalars.path_segments, path_segments) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let row: FloatFieldRow = FloatFieldRow {
+                                version: version,
+                                root_place: root_place,
+                                path_start: seg_start as u32,
+                                path_len: path_segments.length as u32
+                            };
+                            match |dynamic_buffer|::push_in_place::<FloatFieldRow>(@mutable arena.cold.float_fields, row) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_start);
+                                    SYMBOLIC_NONE
+                                },
+                                true -> (field_count + 1u64) as u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_float_field_loop(
+        rows: @[FloatFieldRow],
+        seg_pool: @[PathSegmentRow],
+        expected_version: u8,
+        expected_root: u64,
+        expected_path: @[PathSegmentRow],
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let row: FloatFieldRow = rows[entry_index];
+                match row.version == expected_version && row.root_place == expected_root && (row.path_len as u64) == expected_path.length && path_segments_equal_range(
+                        seg_pool,
+                        row.path_start as u64,
+                        expected_path,
+                        0u64
+                    ) {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_float_field_loop(rows, seg_pool, expected_version, expected_root, expected_path, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+public machine symbolic_arena_intern_float_fields_cmp(
+    arena: @mutable SymbolicPropArena,
+    cmp_kind: u8,
+    float_format: u16,
+    left_field_id: u32,
+    right_field_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let field_count: u64 = arena.cold.float_fields.length;
+    let valid_inputs: bool8 = cmp_kind <= |st|::FLOAT_CMP_NOT_LESS_OR_EQUAL && left_field_id != SYMBOLIC_NONE && (left_field_id as u64) <= field_count
+        && right_field_id != SYMBOLIC_NONE && (right_field_id as u64) <= field_count;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_prop_inline_raw(
+                arena,
+                PropositionNode {
+                    a: left_field_id,
+                    b: right_field_id,
+                    aux: 0u32,
+                    flags: float_format,
+                    kind: PROP_NODE_FLOAT_FIELDS,
+                    sub_kind: cmp_kind
+                }
+            )
+    };
+    outcome
+}
+
+// 12: FloatScalars
+public machine symbolic_arena_intern_float_scalars_cmp(
+    arena: @mutable SymbolicPropArena,
+    cmp_kind: u8,
+    float_format: u16,
+    left_term_id: u32,
+    right_term_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = cmp_kind <= |st|::FLOAT_CMP_NOT_LESS_OR_EQUAL && valid_scalar_id(@$arena, left_term_id) && valid_scalar_id(@$arena, right_term_id);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_prop_inline_raw(
+                arena,
+                PropositionNode {
+                    a: left_term_id,
+                    b: right_term_id,
+                    aux: 0u32,
+                    flags: float_format,
+                    kind: PROP_NODE_FLOAT_SCALARS,
+                    sub_kind: cmp_kind
+                }
+            )
+    };
+    outcome
+}
+
+// 13: StructuralCaseMembership (`Case`)
+public machine symbolic_arena_intern_case_subject(
+    arena: @mutable SymbolicPropArena,
+    root_place: u64,
+    path_segments: @[PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match all_path_segments_valid_loop(path_segments, 0u64) {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let existing: u32 = find_subject_loop(
+                |dynamic_buffer|::as_slice::<CaseSubjectRow>(@arena.cold.subjects),
+                |dynamic_buffer|::as_slice::<PathSegmentRow>(@arena.scalars.path_segments),
+                root_place,
+                path_segments,
+                0u64
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let seg_start: u64 = arena.scalars.path_segments.length;
+                    let subject_count: u64 = arena.cold.subjects.length;
+                    let span_fits: bool8 = seg_start <= SYMBOLIC_HANDLE_LIMIT && path_segments.length <= SYMBOLIC_HANDLE_LIMIT - seg_start;
+                    let copied: bool8 = match span_fits && subject_count < SYMBOLIC_HANDLE_LIMIT {
+                        false -> false,
+                        true ->
+                            match path_segments.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<PathSegmentRow>(@mutable arena.scalars.path_segments, path_segments)
+                            }
+                    };
+                    match copied {
+                        false -> {
+                            |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let row: CaseSubjectRow = CaseSubjectRow {
+                                root_place: root_place,
+                                path_start: seg_start as u32,
+                                path_len: path_segments.length as u32
+                            };
+                            match |dynamic_buffer|::push_in_place::<CaseSubjectRow>(@mutable arena.cold.subjects, row) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_start);
+                                    SYMBOLIC_NONE
+                                },
+                                true -> (subject_count + 1u64) as u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_subject_loop(
+        rows: @[CaseSubjectRow],
+        seg_pool: @[PathSegmentRow],
+        expected_root: u64,
+        expected_path: @[PathSegmentRow],
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let row: CaseSubjectRow = rows[entry_index];
+                match row.root_place == expected_root && (row.path_len as u64) == expected_path.length && path_segments_equal_range(
+                        seg_pool,
+                        row.path_start as u64,
+                        expected_path,
+                        0u64
+                    ) {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_subject_loop(rows, seg_pool, expected_root, expected_path, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+public machine symbolic_arena_intern_case_membership(
+    arena: @mutable SymbolicPropArena,
+    subject_id: u32,
+    structural_case_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_subject: bool8 = subject_id != SYMBOLIC_NONE && (subject_id as u64) <= arena.cold.subjects.length;
+    let outcome: u32 = match valid_subject {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_prop_inline_raw(
+                arena,
+                PropositionNode {
+                    a: subject_id,
+                    b: (structural_case_id & 4294967295u64) as u32,
+                    aux: (structural_case_id >> 32u64) as u32,
+                    flags: 0u16,
+                    kind: PROP_NODE_CASE,
+                    sub_kind: 0u8
+                }
+            )
+    };
+    outcome
+}
+
+// 14..15: Conjunction & Disjunction (arbitrary member_ids >= 2, structurally hash-consed!)
+machine all_prop_ids_valid_loop(
+    arena: @SymbolicPropArena,
+    prop_ids: @[u32],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= prop_ids.length
+    reaches none
+    terminates by prop_ids.length - entry_index
+{
+    let outcome: bool8 = match entry_index < prop_ids.length {
+        false -> true,
+        true ->
+            match valid_prop_id(arena, prop_ids[entry_index]) {
+                false -> false,
+                true -> all_prop_ids_valid_loop(arena, prop_ids, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine prop_find_member_list_chain(
+    nodes: @[PropositionNode],
+    members: @[u32],
+    hashes: @[u64],
+    previous: @[u32],
+    count: u64,
+    target_hash: u64,
+    expected_kind: u8,
+    expected_members: @[u32],
+    current_slot: u32
+) -> u32
+    requires count <= nodes.length && count <= hashes.length && count <= previous.length
+    reaches none
+    terminates by current_slot
+{
+    let outcome: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let slot: u64 = current_slot as u64;
+            match slot < count {
+                false -> SYMBOLIC_NONE,
+                true -> {
+                    let candidate: PropositionNode = nodes[slot];
+                    let matched: bool8 = hashes[slot] == target_hash && candidate.kind == expected_kind && (candidate.b as u64) == expected_members.length
+                        && u32_slice_equals_range(members, candidate.a as u64, expected_members, 0u64);
+                    match matched {
+                        true -> current_slot + 1u32,
+                        false -> {
+                            let prev_slot: u32 = previous[slot];
+                            match prev_slot < current_slot {
+                                true ->
+                                    prop_find_member_list_chain(
+                                        nodes,
+                                        members,
+                                        hashes,
+                                        previous,
+                                        count,
+                                        target_hash,
+                                        expected_kind,
+                                        expected_members,
+                                        prev_slot
+                                    ),
+                                false -> SYMBOLIC_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine intern_prop_member_list(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    member_prop_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = (kind == PROP_NODE_CONJUNCTION || kind == PROP_NODE_DISJUNCTION) && member_prop_ids.length >= 2u64 && all_prop_ids_valid_loop(
+        @$arena,
+        member_prop_ids,
+        0u64
+    );
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let target_hash: u64 = mix_hash_u64(|pa|::pa_hash_u64(kind as u64), |pa|::pa_hash_u32_slice(member_prop_ids));
+            let node_count: u64 = arena.props.prop_nodes.length;
+            let head: u32 = |pa|::pa_index_bucket_head(@arena.props.prop_index, target_hash);
+            let nodes_slice: @[PropositionNode] = |dynamic_buffer|::as_slice::<PropositionNode>(@arena.props.prop_nodes);
+            let members_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.props.members);
+            let hashes_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.props.prop_index.hashes);
+            let prev_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.props.prop_index.previous);
+            let existing: u32 = match node_count <= hashes_slice.length && node_count <= prev_slice.length {
+                true -> prop_find_member_list_chain(nodes_slice, members_slice, hashes_slice, prev_slice, node_count, target_hash, kind, member_prop_ids, head),
+                false -> SYMBOLIC_NONE
+            };
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let member_start: u64 = arena.props.members.length;
+                    match member_start <= SYMBOLIC_HANDLE_LIMIT && member_prop_ids.length <= SYMBOLIC_HANDLE_LIMIT - member_start && |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                            @mutable arena.props.members,
+                            member_prop_ids
+                        ) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable arena.props.members, member_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let node: PropositionNode = PropositionNode {
+                                a: member_start as u32,
+                                b: member_prop_ids.length as u32,
+                                aux: 0u32,
+                                flags: 0u16,
+                                kind: kind,
+                                sub_kind: 0u8
+                            };
+                            let result_id: u32 = append_prop_node_with_hash(arena, node, target_hash);
+                            match result_id == SYMBOLIC_NONE {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<u32>(@mutable arena.props.members, member_start);
+                                    SYMBOLIC_NONE
+                                },
+                                false -> result_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_intern_conjunction(
+    arena: @mutable SymbolicPropArena,
+    member_prop_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_prop_member_list(arena, PROP_NODE_CONJUNCTION, member_prop_ids)
+}
+
+public machine symbolic_arena_intern_disjunction(
+    arena: @mutable SymbolicPropArena,
+    member_prop_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_prop_member_list(arena, PROP_NODE_DISJUNCTION, member_prop_ids)
+}
+
+// 16: Implication
+public machine symbolic_arena_intern_implication(
+    arena: @mutable SymbolicPropArena,
+    premise_prop_id: u32,
+    conclusion_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match valid_prop_id(@$arena, premise_prop_id) && valid_prop_id(@$arena, conclusion_prop_id) {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_prop_inline_raw(
+                arena,
+                PropositionNode {
+                    a: premise_prop_id,
+                    b: conclusion_prop_id,
+                    aux: 0u32,
+                    flags: 0u16,
+                    kind: PROP_NODE_IMPLICATION,
+                    sub_kind: 0u8
+                }
+            )
+    };
+    outcome
+}
+
+// 17: ContentConservation
+public machine symbolic_arena_intern_content_conservation(
+    arena: @mutable SymbolicPropArena,
+    left_version: u8,
+    left_place: u64,
+    left_path: @[PathSegmentRow],
+    right_version: u8,
+    right_place: u64,
+    right_path: @[PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = left_version <= |st|::PLACE_VERSION_CURRENT && right_version <= |st|::PLACE_VERSION_CURRENT && all_path_segments_valid_loop(
+        left_path,
+        0u64
+    ) && all_path_segments_valid_loop(right_path, 0u64);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let existing_row: u32 = find_content_loop(
+                |dynamic_buffer|::as_slice::<ContentConservationRow>(@arena.cold.contents),
+                |dynamic_buffer|::as_slice::<PathSegmentRow>(@arena.scalars.path_segments),
+                left_version,
+                left_place,
+                left_path,
+                right_version,
+                right_place,
+                right_path,
+                0u64
+            );
+            let content_id: u32 = match existing_row != SYMBOLIC_NONE {
+                true -> existing_row,
+                false -> {
+                    let seg_mark: u64 = arena.scalars.path_segments.length;
+                    let left_fits: bool8 = seg_mark <= SYMBOLIC_HANDLE_LIMIT && left_path.length <= SYMBOLIC_HANDLE_LIMIT - seg_mark;
+                    let left_copied: bool8 = match left_fits {
+                        false -> false,
+                        true ->
+                            match left_path.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<PathSegmentRow>(@mutable arena.scalars.path_segments, left_path)
+                            }
+                    };
+                    let right_start: u64 = arena.scalars.path_segments.length;
+                    let right_fits: bool8 = right_start <= SYMBOLIC_HANDLE_LIMIT && right_path.length <= SYMBOLIC_HANDLE_LIMIT - right_start;
+                    let right_copied: bool8 = match left_copied && right_fits {
+                        false -> false,
+                        true ->
+                            match right_path.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<PathSegmentRow>(@mutable arena.scalars.path_segments, right_path)
+                            }
+                    };
+                    let count: u64 = arena.cold.contents.length;
+                    match right_copied && left_fits && right_fits && count < SYMBOLIC_HANDLE_LIMIT {
+                        false -> {
+                            |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_mark);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let row: ContentConservationRow = ContentConservationRow {
+                                left_version: left_version,
+                                right_version: right_version,
+                                left_place: left_place,
+                                right_place: right_place,
+                                left_path_start: seg_mark as u32,
+                                left_path_len: left_path.length as u32,
+                                right_path_start: right_start as u32,
+                                right_path_len: right_path.length as u32
+                            };
+                            match |dynamic_buffer|::push_in_place::<ContentConservationRow>(@mutable arena.cold.contents, row) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, seg_mark);
+                                    SYMBOLIC_NONE
+                                },
+                                true -> (count + 1u64) as u32
+                            }
+                        }
+                    }
+                }
+            };
+            match content_id == SYMBOLIC_NONE {
+                true -> SYMBOLIC_NONE,
+                false ->
+                    intern_prop_inline_raw(arena, PropositionNode { a: content_id, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_CONTENT, sub_kind: 0u8 })
+            }
+        }
+    };
+    outcome
+
+    machine find_content_loop(
+        rows: @[ContentConservationRow],
+        segment_pool: @[PathSegmentRow],
+        expected_left_version: u8,
+        expected_left_place: u64,
+        expected_left_path: @[PathSegmentRow],
+        expected_right_version: u8,
+        expected_right_place: u64,
+        expected_right_path: @[PathSegmentRow],
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let row: ContentConservationRow = rows[entry_index];
+                match row.left_version == expected_left_version && row.right_version == expected_right_version && row.left_place == expected_left_place
+                        && row.right_place == expected_right_place && (row.left_path_len as u64) == expected_left_path.length && (row.right_path_len as u64) == expected_right_path.length
+                        && path_segments_equal_range(segment_pool, row.left_path_start as u64, expected_left_path, 0u64) && path_segments_equal_range(
+                        segment_pool,
+                        row.right_path_start as u64,
+                        expected_right_path,
+                        0u64
+                    ) {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false ->
+                        find_content_loop(
+                            rows,
+                            segment_pool,
+                            expected_left_version,
+                            expected_left_place,
+                            expected_left_path,
+                            expected_right_version,
+                            expected_right_place,
+                            expected_right_path,
+                            entry_index + 1u64
+                        )
+                }
+            }
+        };
+        found_id
+    }
+}
+
+// 18: FloatIntegerConversion
+public machine symbolic_arena_intern_float_conversion(
+    arena: @mutable SymbolicPropArena,
+    row: FloatConversionRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = row.int_type_id != SYMBOLIC_NONE && (row.int_type_id as u64) <= arena.scalars.int_types.length && valid_scalar_id(
+        @$arena,
+        row.source_term_id
+    ) && valid_scalar_id(@$arena, row.result_term_id);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let existing: u32 = find_conv_loop(|dynamic_buffer|::as_slice::<FloatConversionRow>(@arena.cold.conversions), row, 0u64);
+            let conv_id: u32 = match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let count: u64 = arena.cold.conversions.length;
+                    match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<FloatConversionRow>(@mutable arena.cold.conversions, row) {
+                        true -> (count + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    }
+                }
+            };
+            match conv_id == SYMBOLIC_NONE {
+                true -> SYMBOLIC_NONE,
+                false ->
+                    intern_prop_inline_raw(arena, PropositionNode { a: conv_id, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_CONVERSION, sub_kind: 0u8 })
+            }
+        }
+    };
+    outcome
+
+    machine find_conv_loop(
+        rows: @[FloatConversionRow],
+        target: FloatConversionRow,
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let entry: FloatConversionRow = rows[entry_index];
+                match entry.conversion_kind == target.conversion_kind && entry.float_format == target.float_format && entry.int_type_id == target.int_type_id
+                        && entry.source_term_id == target.source_term_id && entry.result_term_id == target.result_term_id {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_conv_loop(rows, target, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+// 19: FloatIntegerExact
+public machine symbolic_arena_intern_float_int_exact(
+    arena: @mutable SymbolicPropArena,
+    source_term_id: u32,
+    target_int_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = valid_scalar_id(@$arena, source_term_id) && target_int_type_id != SYMBOLIC_NONE && (target_int_type_id as u64) <= arena.scalars.int_types.length;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let target: FloatIntExactRow = FloatIntExactRow {
+                source_term_id: source_term_id,
+                target_int_type_id: target_int_type_id
+            };
+            let existing: u32 = find_fie_loop(|dynamic_buffer|::as_slice::<FloatIntExactRow>(@arena.cold.float_int_exacts), target, 0u64);
+            let fie_id: u32 = match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let count: u64 = arena.cold.float_int_exacts.length;
+                    match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<FloatIntExactRow>(@mutable arena.cold.float_int_exacts, target) {
+                        true -> (count + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    }
+                }
+            };
+            match fie_id == SYMBOLIC_NONE {
+                true -> SYMBOLIC_NONE,
+                false ->
+                    intern_prop_inline_raw(
+                        arena,
+                        PropositionNode {
+                            a: fie_id,
+                            b: 0u32,
+                            aux: 0u32,
+                            flags: 0u16,
+                            kind: PROP_NODE_FLOAT_INTEGER_EXACT,
+                            sub_kind: 0u8
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine find_fie_loop(
+        rows: @[FloatIntExactRow],
+        target: FloatIntExactRow,
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let entry: FloatIntExactRow = rows[entry_index];
+                match entry.source_term_id == target.source_term_id && entry.target_int_type_id == target.target_int_type_id {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_fie_loop(rows, target, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+// 20: IntegerFloatExact
+public machine symbolic_arena_intern_int_float_exact(
+    arena: @mutable SymbolicPropArena,
+    source_term_id: u32,
+    float_format: u16
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match valid_scalar_id(@$arena, source_term_id) {
+        false -> SYMBOLIC_NONE,
+        true ->
+            intern_prop_inline_raw(
+                arena,
+                PropositionNode {
+                    a: source_term_id,
+                    b: 0u32,
+                    aux: 0u32,
+                    flags: float_format,
+                    kind: PROP_NODE_INTEGER_FLOAT_EXACT,
+                    sub_kind: 0u8
+                }
+            )
+    };
+    outcome
+}
+
+// 21: DeclarationIdentity (`Identity`)
+public machine symbolic_arena_intern_identity_operand(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    primary_id: u64,
+    arg_operand_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operand_count: u64 = arena.cold.identity_operands.length;
+    let valid_inputs: bool8 = kind < IDENTITY_OP_KIND_COUNT && valid_operand_args_loop(arg_operand_ids, operand_count, 0u64);
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let existing: u32 = find_operand_loop(
+                |dynamic_buffer|::as_slice::<IdentityOperandRow>(@arena.cold.identity_operands),
+                |dynamic_buffer|::as_slice::<u32>(@arena.cold.identity_children),
+                kind,
+                primary_id,
+                arg_operand_ids,
+                0u64
+            );
+            match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let arg_start: u64 = arena.cold.identity_children.length;
+                    let span_fits: bool8 = arg_start <= SYMBOLIC_HANDLE_LIMIT && arg_operand_ids.length <= SYMBOLIC_HANDLE_LIMIT - arg_start;
+                    let copied: bool8 = match span_fits && operand_count < SYMBOLIC_HANDLE_LIMIT {
+                        false -> false,
+                        true ->
+                            match arg_operand_ids.length == 0u64 {
+                                true -> true,
+                                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable arena.cold.identity_children, arg_operand_ids)
+                            }
+                    };
+                    match copied && span_fits {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable arena.cold.identity_children, arg_start);
+                            SYMBOLIC_NONE
+                        },
+                        true -> {
+                            let row: IdentityOperandRow = IdentityOperandRow {
+                                kind: kind,
+                                primary_id: primary_id,
+                                arg_start: arg_start as u32,
+                                arg_len: arg_operand_ids.length as u32
+                            };
+                            match |dynamic_buffer|::push_in_place::<IdentityOperandRow>(@mutable arena.cold.identity_operands, row) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<u32>(@mutable arena.cold.identity_children, arg_start);
+                                    SYMBOLIC_NONE
+                                },
+                                true -> (operand_count + 1u64) as u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine valid_operand_args_loop(
+        args: @[u32],
+        limit: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= args.length
+        reaches none
+        terminates by args.length - entry_index
+    {
+        let valid: bool8 = match entry_index < args.length {
+            false -> true,
+            true -> {
+                let candidate: u32 = args[entry_index];
+                match candidate != SYMBOLIC_NONE && (candidate as u64) <= limit {
+                    false -> false,
+                    true -> valid_operand_args_loop(args, limit, entry_index + 1u64)
+                }
+            }
+        };
+        valid
+    }
+
+    machine find_operand_loop(
+        rows: @[IdentityOperandRow],
+        children: @[u32],
+        expected_kind: u8,
+        expected_primary: u64,
+        expected_args: @[u32],
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let entry: IdentityOperandRow = rows[entry_index];
+                match entry.kind == expected_kind && entry.primary_id == expected_primary && (entry.arg_len as u64) == expected_args.length && u32_slice_equals_range(
+                        children,
+                        entry.arg_start as u64,
+                        expected_args,
+                        0u64
+                    ) {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_operand_loop(rows, children, expected_kind, expected_primary, expected_args, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+public machine symbolic_arena_intern_identity(
+    arena: @mutable SymbolicPropArena,
+    carrier_id: u64,
+    left_operand_id: u32,
+    right_operand_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let op_count: u64 = arena.cold.identity_operands.length;
+    let valid_inputs: bool8 = left_operand_id != SYMBOLIC_NONE && (left_operand_id as u64) <= op_count && right_operand_id != SYMBOLIC_NONE && (right_operand_id as u64) <= op_count;
+    let outcome: u32 = match valid_inputs {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let target: IdentityRow = IdentityRow {
+                carrier_id: carrier_id,
+                left_operand_id: left_operand_id,
+                right_operand_id: right_operand_id
+            };
+            let existing: u32 = find_identity_loop(|dynamic_buffer|::as_slice::<IdentityRow>(@arena.cold.identities), target, 0u64);
+            let identity_id: u32 = match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let count: u64 = arena.cold.identities.length;
+                    match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<IdentityRow>(@mutable arena.cold.identities, target) {
+                        true -> (count + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    }
+                }
+            };
+            match identity_id == SYMBOLIC_NONE {
+                true -> SYMBOLIC_NONE,
+                false ->
+                    intern_prop_inline_raw(arena, PropositionNode { a: identity_id, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_IDENTITY, sub_kind: 0u8 })
+            }
+        }
+    };
+    outcome
+
+    machine find_identity_loop(
+        rows: @[IdentityRow],
+        target: IdentityRow,
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let entry: IdentityRow = rows[entry_index];
+                match entry.carrier_id == target.carrier_id && entry.left_operand_id == target.left_operand_id && entry.right_operand_id == target.right_operand_id {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_identity_loop(rows, target, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+// 22..24: IsMere, Squash, Boxed
+public machine symbolic_arena_intern_unary_prop(
+    arena: @mutable SymbolicPropArena,
+    kind: u8,
+    inner_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind_ok: bool8 = kind == PROP_NODE_IS_MERE || kind == PROP_NODE_SQUASH || kind == PROP_NODE_BOXED;
+    let outcome: u32 = match kind_ok && valid_prop_id(@$arena, inner_prop_id) {
+        false -> SYMBOLIC_NONE,
+        true -> intern_prop_inline_raw(arena, PropositionNode { a: inner_prop_id, b: 0u32, aux: 0u32, flags: 0u16, kind: kind, sub_kind: 0u8 })
+    };
+    outcome
+}
+
+// 25: Universal
+public machine symbolic_arena_intern_universal(
+    arena: @mutable SymbolicPropArena,
+    carrier_type_id: u64,
+    binder_place_id: u64,
+    body_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match valid_prop_id(@$arena, body_prop_id) {
+        false -> SYMBOLIC_NONE,
+        true -> {
+            let target: UniversalRow = UniversalRow {
+                carrier_type_id: carrier_type_id,
+                binder_place_id: binder_place_id,
+                body_prop_id: body_prop_id
+            };
+            let existing: u32 = find_universal_loop(|dynamic_buffer|::as_slice::<UniversalRow>(@arena.cold.universals), target, 0u64);
+            let univ_id: u32 = match existing != SYMBOLIC_NONE {
+                true -> existing,
+                false -> {
+                    let count: u64 = arena.cold.universals.length;
+                    match count < SYMBOLIC_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<UniversalRow>(@mutable arena.cold.universals, target) {
+                        true -> (count + 1u64) as u32,
+                        false -> SYMBOLIC_NONE
+                    }
+                }
+            };
+            match univ_id == SYMBOLIC_NONE {
+                true -> SYMBOLIC_NONE,
+                false ->
+                    intern_prop_inline_raw(arena, PropositionNode { a: univ_id, b: 0u32, aux: 0u32, flags: 0u16, kind: PROP_NODE_UNIVERSAL, sub_kind: 0u8 })
+            }
+        }
+    };
+    outcome
+
+    machine find_universal_loop(
+        rows: @[UniversalRow],
+        target: UniversalRow,
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found_id: u32 = match entry_index < rows.length {
+            false -> SYMBOLIC_NONE,
+            true -> {
+                let entry: UniversalRow = rows[entry_index];
+                match entry.carrier_type_id == target.carrier_type_id && entry.binder_place_id == target.binder_place_id && entry.body_prop_id == target.body_prop_id {
+                    true ->
+                        match entry_index < SYMBOLIC_HANDLE_LIMIT {
+                            true -> (entry_index + 1u64) as u32,
+                            false -> SYMBOLIC_NONE
+                        },
+                    false -> find_universal_loop(rows, target, entry_index + 1u64)
+                }
+            }
+        };
+        found_id
+    }
+}
+
+// Records bottom-up input value / case-subject / feature-mask metadata on an interned proposition.
+public machine symbolic_arena_set_prop_inputs(
+    arena: @mutable SymbolicPropArena,
+    prop_id: u32,
+    input_value_ids: @[u32],
+    case_subject_ids: @[u32],
+    feature_mask: u32,
+    complete: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let val_start: u64 = arena.props.input_values.length;
+    let case_start: u64 = arena.props.input_case_subjects.length;
+    let spans_fit: bool8 = val_start <= SYMBOLIC_HANDLE_LIMIT && input_value_ids.length <= SYMBOLIC_HANDLE_LIMIT - val_start && case_start <= SYMBOLIC_HANDLE_LIMIT
+        && case_subject_ids.length <= SYMBOLIC_HANDLE_LIMIT - case_start;
+    let outcome: bool8 = match prop_id != SYMBOLIC_NONE && (prop_id as u64) <= arena.props.prop_nodes.length && spans_fit {
+        false -> false,
+        true -> {
+            let vals_ok: bool8 = match input_value_ids.length == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable arena.props.input_values, input_value_ids)
+            };
+            let cases_ok: bool8 = match vals_ok {
+                false -> false,
+                true ->
+                    match case_subject_ids.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable arena.props.input_case_subjects, case_subject_ids)
+                    }
+            };
+            match cases_ok {
+                false -> {
+                    |dynamic_buffer|::truncate::<u32>(@mutable arena.props.input_values, val_start);
+                    |dynamic_buffer|::truncate::<u32>(@mutable arena.props.input_case_subjects, case_start);
+                    false
+                },
+                true -> {
+                    let metas: @mutable [PropInputMeta] = |dynamic_buffer|::as_mut_slice::<PropInputMeta>(@mutable arena.props.prop_inputs);
+                    let slot: u64 = (prop_id - 1u32) as u64;
+                    match slot < metas.length {
+                        false -> false,
+                        true -> {
+                            metas[slot] = PropInputMeta {
+                                value_start: val_start as u32,
+                                value_len: input_value_ids.length as u32,
+                                case_subject_start: case_start as u32,
+                                case_subject_len: case_subject_ids.length as u32,
+                                feature_mask: feature_mask,
+                                complete: complete
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Fail-closed accessors (`reaches none`).
+// ---------------------------------------------------------------------------
+
+public machine symbolic_arena_get_prop(
+    arena: @SymbolicPropArena,
+    prop_id: u32
+) -> PropNodeLookup
+    reaches none
+{
+    let nodes: @[PropositionNode] = |dynamic_buffer|::as_slice::<PropositionNode>(@arena.props.prop_nodes);
+    let outcome: PropNodeLookup = match prop_id == SYMBOLIC_NONE {
+        true -> PropNodeLookup { found: false, node: proposition_node_empty() },
+        false -> {
+            let slot: u64 = (prop_id - 1u32) as u64;
+            match slot < nodes.length {
+                true -> PropNodeLookup { found: true, node: nodes[slot] },
+                false -> PropNodeLookup { found: false, node: proposition_node_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_scalar(
+    arena: @SymbolicPropArena,
+    term_id: u32
+) -> ScalarNodeLookup
+    reaches none
+{
+    let nodes: @[ScalarTermNode] = |dynamic_buffer|::as_slice::<ScalarTermNode>(@arena.scalars.scalar_nodes);
+    let outcome: ScalarNodeLookup = match term_id == SYMBOLIC_NONE {
+        true -> ScalarNodeLookup { found: false, node: scalar_term_node_empty() },
+        false -> {
+            let slot: u64 = (term_id - 1u32) as u64;
+            match slot < nodes.length {
+                true -> ScalarNodeLookup { found: true, node: nodes[slot] },
+                false -> ScalarNodeLookup { found: false, node: scalar_term_node_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_math(
+    arena: @SymbolicPropArena,
+    math_id: u32
+) -> MathNodeLookup
+    reaches none
+{
+    let nodes: @[MathTermNode] = |dynamic_buffer|::as_slice::<MathTermNode>(@arena.maths.math_nodes);
+    let outcome: MathNodeLookup = match math_id == SYMBOLIC_NONE {
+        true -> MathNodeLookup { found: false, node: math_term_node_empty() },
+        false -> {
+            let slot: u64 = (math_id - 1u32) as u64;
+            match slot < nodes.length {
+                true -> MathNodeLookup { found: true, node: nodes[slot] },
+                false -> MathNodeLookup { found: false, node: math_term_node_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_prop_inputs(
+    arena: @SymbolicPropArena,
+    prop_id: u32
+) -> PropInputMetaLookup
+    reaches none
+{
+    let metas: @[PropInputMeta] = |dynamic_buffer|::as_slice::<PropInputMeta>(@arena.props.prop_inputs);
+    let outcome: PropInputMetaLookup = match prop_id == SYMBOLIC_NONE {
+        true -> PropInputMetaLookup { found: false, meta: prop_input_meta_empty() },
+        false -> {
+            let slot: u64 = (prop_id - 1u32) as u64;
+            match slot < metas.length {
+                true -> PropInputMetaLookup { found: true, meta: metas[slot] },
+                false -> PropInputMetaLookup { found: false, meta: prop_input_meta_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_member_at(
+    arena: @SymbolicPropArena,
+    node: PropositionNode,
+    member_offset: u32
+) -> U32HandleLookup
+    reaches none
+{
+    let members: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.props.members);
+    let valid_kind: bool8 = node.kind == PROP_NODE_CONJUNCTION || node.kind == PROP_NODE_DISJUNCTION;
+    let outcome: U32HandleLookup = match valid_kind && member_offset < node.b {
+        false -> U32HandleLookup { found: false, handle: SYMBOLIC_NONE },
+        true -> {
+            let flat_index: u64 = (node.a as u64) + (member_offset as u64);
+            match flat_index < members.length {
+                true -> U32HandleLookup { found: true, handle: members[flat_index] },
+                false -> U32HandleLookup { found: false, handle: SYMBOLIC_NONE }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_scalar_cold(
+    arena: @SymbolicPropArena,
+    cold_id: u32
+) -> ScalarColdLookup
+    reaches none
+{
+    let empty: ScalarColdRow = ScalarColdRow {
+        kind: 0u8,
+        sub_tag: 0u8,
+        aux_tag: 0u8,
+        primary_id: 0u64,
+        secondary_id: 0u32,
+        span_start: 0u32,
+        span_len: 0u32
+    };
+    let rows: @[ScalarColdRow] = |dynamic_buffer|::as_slice::<ScalarColdRow>(@arena.scalars.scalar_cold);
+    let outcome: ScalarColdLookup = match cold_id == SYMBOLIC_NONE {
+        true -> ScalarColdLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (cold_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> ScalarColdLookup { found: true, row: rows[slot] },
+                false -> ScalarColdLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_wide_int(
+    arena: @SymbolicPropArena,
+    wide_id_one_based: u32
+) -> WideIntLookup
+    reaches none
+{
+    let empty: WideIntRow = WideIntRow { is_negative: false, limb_start: 0u32, limb_len: 0u32 };
+    let rows: @[WideIntRow] = |dynamic_buffer|::as_slice::<WideIntRow>(@arena.scalars.wide_integers);
+    let outcome: WideIntLookup = match wide_id_one_based == SYMBOLIC_NONE {
+        true -> WideIntLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (wide_id_one_based - 1u32) as u64;
+            match slot < rows.length {
+                true -> WideIntLookup { found: true, row: rows[slot] },
+                false -> WideIntLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_wide_limb_at(
+    arena: @SymbolicPropArena,
+    row: WideIntRow,
+    limb_offset: u32
+) -> U64ValueLookup
+    reaches none
+{
+    let limbs: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arena.scalars.wide_limbs);
+    let outcome: U64ValueLookup = match limb_offset < row.limb_len {
+        false -> U64ValueLookup { found: false, value: 0u64 },
+        true -> {
+            let flat_index: u64 = (row.limb_start as u64) + (limb_offset as u64);
+            match flat_index < limbs.length {
+                true -> U64ValueLookup { found: true, value: limbs[flat_index] },
+                false -> U64ValueLookup { found: false, value: 0u64 }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_float_lit(
+    arena: @SymbolicPropArena,
+    lit_index_zero_based: u64
+) -> FloatLitLookup
+    reaches none
+{
+    let rows: @[FloatLitRow] = |dynamic_buffer|::as_slice::<FloatLitRow>(@arena.scalars.float_literals);
+    let outcome: FloatLitLookup = match lit_index_zero_based < rows.length {
+        true -> FloatLitLookup { found: true, row: rows[lit_index_zero_based] },
+        false -> FloatLitLookup { found: false, row: FloatLitRow { format: 0u8, bits: 0u64 } }
+    };
+    outcome
+}
+
+public machine symbolic_arena_read_step_at(
+    arena: @SymbolicPropArena,
+    cold_row: ScalarColdRow,
+    step_offset: u32
+) -> ReadStepLookup
+    reaches none
+{
+    let empty: ReadStepRow = ReadStepRow {
+        proj_kind: 0u8,
+        path_seg_kind: 0u8,
+        payload: 0u64,
+        index_term_id: 0u32
+    };
+    let steps: @[ReadStepRow] = |dynamic_buffer|::as_slice::<ReadStepRow>(@arena.scalars.read_steps);
+    let outcome: ReadStepLookup = match cold_row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ && step_offset < cold_row.span_len {
+        false -> ReadStepLookup { found: false, row: empty },
+        true -> {
+            let flat_index: u64 = (cold_row.span_start as u64) + (step_offset as u64);
+            match flat_index < steps.length {
+                true -> ReadStepLookup { found: true, row: steps[flat_index] },
+                false -> ReadStepLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_path_segment_at(
+    arena: @SymbolicPropArena,
+    span_start: u32,
+    span_len: u32,
+    segment_offset: u32
+) -> PathSegmentLookup
+    reaches none
+{
+    let empty: PathSegmentRow = PathSegmentRow { kind: 0u8, payload: 0u64 };
+    let segments: @[PathSegmentRow] = |dynamic_buffer|::as_slice::<PathSegmentRow>(@arena.scalars.path_segments);
+    let outcome: PathSegmentLookup = match segment_offset < span_len {
+        false -> PathSegmentLookup { found: false, row: empty },
+        true -> {
+            let flat_index: u64 = (span_start as u64) + (segment_offset as u64);
+            match flat_index < segments.length {
+                true -> PathSegmentLookup { found: true, row: segments[flat_index] },
+                false -> PathSegmentLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_case_subject(
+    arena: @SymbolicPropArena,
+    subject_id: u32
+) -> CaseSubjectLookup
+    reaches none
+{
+    let empty: CaseSubjectRow = CaseSubjectRow { root_place: 0u64, path_start: 0u32, path_len: 0u32 };
+    let rows: @[CaseSubjectRow] = |dynamic_buffer|::as_slice::<CaseSubjectRow>(@arena.cold.subjects);
+    let outcome: CaseSubjectLookup = match subject_id == SYMBOLIC_NONE {
+        true -> CaseSubjectLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (subject_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> CaseSubjectLookup { found: true, row: rows[slot] },
+                false -> CaseSubjectLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_float_field(
+    arena: @SymbolicPropArena,
+    field_id: u32
+) -> FloatFieldLookup
+    reaches none
+{
+    let empty: FloatFieldRow = FloatFieldRow {
+        version: 0u8,
+        root_place: 0u64,
+        path_start: 0u32,
+        path_len: 0u32
+    };
+    let rows: @[FloatFieldRow] = |dynamic_buffer|::as_slice::<FloatFieldRow>(@arena.cold.float_fields);
+    let outcome: FloatFieldLookup = match field_id == SYMBOLIC_NONE {
+        true -> FloatFieldLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (field_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> FloatFieldLookup { found: true, row: rows[slot] },
+                false -> FloatFieldLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_content(
+    arena: @SymbolicPropArena,
+    content_id: u32
+) -> ContentConservationLookup
+    reaches none
+{
+    let empty: ContentConservationRow = ContentConservationRow {
+        left_version: 0u8,
+        right_version: 0u8,
+        left_place: 0u64,
+        right_place: 0u64,
+        left_path_start: 0u32,
+        left_path_len: 0u32,
+        right_path_start: 0u32,
+        right_path_len: 0u32
+    };
+    let rows: @[ContentConservationRow] = |dynamic_buffer|::as_slice::<ContentConservationRow>(@arena.cold.contents);
+    let outcome: ContentConservationLookup = match content_id == SYMBOLIC_NONE {
+        true -> ContentConservationLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (content_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> ContentConservationLookup { found: true, row: rows[slot] },
+                false -> ContentConservationLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_conversion(
+    arena: @SymbolicPropArena,
+    conversion_id: u32
+) -> FloatConversionLookup
+    reaches none
+{
+    let empty: FloatConversionRow = FloatConversionRow {
+        conversion_kind: 0u8,
+        float_format: 0u8,
+        int_type_id: 0u32,
+        source_term_id: 0u32,
+        result_term_id: 0u32
+    };
+    let rows: @[FloatConversionRow] = |dynamic_buffer|::as_slice::<FloatConversionRow>(@arena.cold.conversions);
+    let outcome: FloatConversionLookup = match conversion_id == SYMBOLIC_NONE {
+        true -> FloatConversionLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (conversion_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> FloatConversionLookup { found: true, row: rows[slot] },
+                false -> FloatConversionLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_float_int_exact(
+    arena: @SymbolicPropArena,
+    exact_id: u32
+) -> FloatIntExactLookup
+    reaches none
+{
+    let empty: FloatIntExactRow = FloatIntExactRow { source_term_id: 0u32, target_int_type_id: 0u32 };
+    let rows: @[FloatIntExactRow] = |dynamic_buffer|::as_slice::<FloatIntExactRow>(@arena.cold.float_int_exacts);
+    let outcome: FloatIntExactLookup = match exact_id == SYMBOLIC_NONE {
+        true -> FloatIntExactLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (exact_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> FloatIntExactLookup { found: true, row: rows[slot] },
+                false -> FloatIntExactLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_identity(
+    arena: @SymbolicPropArena,
+    identity_id: u32
+) -> IdentityLookup
+    reaches none
+{
+    let empty: IdentityRow = IdentityRow {
+        carrier_id: 0u64,
+        left_operand_id: 0u32,
+        right_operand_id: 0u32
+    };
+    let rows: @[IdentityRow] = |dynamic_buffer|::as_slice::<IdentityRow>(@arena.cold.identities);
+    let outcome: IdentityLookup = match identity_id == SYMBOLIC_NONE {
+        true -> IdentityLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (identity_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> IdentityLookup { found: true, row: rows[slot] },
+                false -> IdentityLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_identity_operand(
+    arena: @SymbolicPropArena,
+    operand_id: u32
+) -> IdentityOperandLookup
+    reaches none
+{
+    let empty: IdentityOperandRow = IdentityOperandRow { kind: 0u8, primary_id: 0u64, arg_start: 0u32, arg_len: 0u32 };
+    let rows: @[IdentityOperandRow] = |dynamic_buffer|::as_slice::<IdentityOperandRow>(@arena.cold.identity_operands);
+    let outcome: IdentityOperandLookup = match operand_id == SYMBOLIC_NONE {
+        true -> IdentityOperandLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (operand_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> IdentityOperandLookup { found: true, row: rows[slot] },
+                false -> IdentityOperandLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_universal(
+    arena: @SymbolicPropArena,
+    universal_id: u32
+) -> UniversalLookup
+    reaches none
+{
+    let empty: UniversalRow = UniversalRow {
+        carrier_type_id: 0u64,
+        binder_place_id: 0u64,
+        body_prop_id: 0u32
+    };
+    let rows: @[UniversalRow] = |dynamic_buffer|::as_slice::<UniversalRow>(@arena.cold.universals);
+    let outcome: UniversalLookup = match universal_id == SYMBOLIC_NONE {
+        true -> UniversalLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (universal_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> UniversalLookup { found: true, row: rows[slot] },
+                false -> UniversalLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_scalar_type(
+    arena: @SymbolicPropArena,
+    scalar_type_id: u32
+) -> ScalarTypeLookup
+    reaches none
+{
+    let empty: ScalarTypeRow = ScalarTypeRow {
+        kind: 0u8,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        float_format: 0u8,
+        int_bits: 0u16,
+        callable_contract_id: 0u64
+    };
+    let rows: @[ScalarTypeRow] = |dynamic_buffer|::as_slice::<ScalarTypeRow>(@arena.scalars.scalar_types);
+    let outcome: ScalarTypeLookup = match scalar_type_id == SYMBOLIC_NONE {
+        true -> ScalarTypeLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (scalar_type_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> ScalarTypeLookup { found: true, row: rows[slot] },
+                false -> ScalarTypeLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_int_type(
+    arena: @SymbolicPropArena,
+    int_type_id: u32
+) -> IntTypeLookup
+    reaches none
+{
+    let empty: IntTypeRow = IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let rows: @[IntTypeRow] = |dynamic_buffer|::as_slice::<IntTypeRow>(@arena.scalars.int_types);
+    let outcome: IntTypeLookup = match int_type_id == SYMBOLIC_NONE {
+        true -> IntTypeLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (int_type_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> IntTypeLookup { found: true, row: rows[slot] },
+                false -> IntTypeLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_arena_get_int_type_pair(
+    arena: @SymbolicPropArena,
+    pair_id: u32
+) -> IntTypePairLookup
+    reaches none
+{
+    let empty: IntTypePairRow = IntTypePairRow { value_type_id: 0u32, count_type_id: 0u32 };
+    let rows: @[IntTypePairRow] = |dynamic_buffer|::as_slice::<IntTypePairRow>(@arena.scalars.int_type_pairs);
+    let outcome: IntTypePairLookup = match pair_id == SYMBOLIC_NONE {
+        true -> IntTypePairLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (pair_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> IntTypePairLookup { found: true, row: rows[slot] },
+                false -> IntTypePairLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}

@@ -2,6 +2,10 @@
 // interning, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/bindings.rs`.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use proofs/propositions_arena.omg as pa;
+
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_CASE: u8 = 1u8;
 public const SEG_FIXED_INDEX: u8 = 2u8;
@@ -415,4 +419,378 @@ public machine place_collect_sorted_children_slices(
         };
         outcome
     }
+}
+
+// ---------------------------------------------------------------------------
+// Growable flat `DynamicBuffer` + `ArenaIndex` place interning table (`PlaceTable`).
+// ---------------------------------------------------------------------------
+
+const PLACE_HANDLE_LIMIT: u64 = 2147483646u64;
+
+public data PlaceLookup [copy] {
+    found: bool8;
+    node: PlaceNode;
+}
+
+public data PlaceTable [linear] {
+    nodes: |dynamic_buffer|::DynamicBuffer<PlaceNode>;
+    place_roots: |dynamic_buffer|::DynamicBuffer<u32>;
+    child_index: |pa|::ArenaIndex;
+    child_entries: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data PlaceTableCreateOutcome {
+    case Ok(table: PlaceTable);
+    case Failed;
+}
+
+public machine place_node_empty(
+) -> PlaceNode
+    reaches none
+{
+    PlaceNode {
+        origin_kind: PLACE_ORIGIN_ROOT,
+        root_place_id: 0u64,
+        parent_exact_id: 0u64,
+        segment: PlaceSegment { kind: SEG_FIELD, value: 0u64 },
+        child_count: 0u64,
+        first_child: 0u64,
+        last_child: 0u64,
+        next_sibling: 0u64
+    }
+}
+
+public machine place_table_create(
+) -> PlaceTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PlaceTableCreateOutcome = match |dynamic_buffer|::allocate::<PlaceNode>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PlaceTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PlaceNode>(move nodes);
+                    PlaceTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as place_roots } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move place_roots);
+                            |dynamic_buffer|::release::<PlaceNode>(move nodes);
+                            PlaceTableCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as child_entries } ->
+                            match |pa|::pa_index_create_empty() {
+                                |pa|::ArenaIndexCreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move child_entries);
+                                    |dynamic_buffer|::release::<u32>(move place_roots);
+                                    |dynamic_buffer|::release::<PlaceNode>(move nodes);
+                                    PlaceTableCreateOutcome::Failed
+                                },
+                                |pa|::ArenaIndexCreateOutcome::Ok { index as child_index } ->
+                                    PlaceTableCreateOutcome::Ok {
+                                        table: PlaceTable {
+                                            nodes: move nodes,
+                                            place_roots: move place_roots,
+                                            child_index: move child_index,
+                                            child_entries: move child_entries
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine place_table_release(
+    table: PlaceTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { nodes, place_roots, child_index, child_entries } = move table;
+    |pa|::pa_index_release(move child_index);
+    |dynamic_buffer|::release::<u32>(move child_entries);
+    |dynamic_buffer|::release::<u32>(move place_roots);
+    |dynamic_buffer|::release::<PlaceNode>(move nodes);
+}
+
+public machine place_table_clear(
+    table: @mutable PlaceTable
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<PlaceNode>(@mutable table.nodes);
+    |dynamic_buffer|::clear::<u32>(@mutable table.place_roots);
+    |dynamic_buffer|::clear::<u32>(@mutable table.child_entries);
+    |pa|::pa_index_reset(@mutable table.child_index);
+}
+
+public machine place_table_len(
+    table: @PlaceTable
+) -> u64
+    reaches none
+{
+    table.nodes.length
+}
+
+machine place_projection_hash(
+    parent_exact_id: u32,
+    segment: PlaceSegment
+) -> u64
+    reaches none
+{
+    let first: u64 = |pa|::pa_hash_u64(((parent_exact_id as u64) << 8u64) | (segment.kind as u64));
+    let second: u64 = |pa|::pa_hash_u64(segment.value);
+    |pa|::pa_hash_u64(first ^ (second *% 0x9E37_79B9_7F4A_7C15u64))
+}
+
+public machine place_table_lookup_root(
+    table: @PlaceTable,
+    root_place_id: u32
+) -> u32
+    reaches none
+{
+    let roots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.place_roots);
+    let outcome: u32 = match root_place_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let root_slot: u64 = (root_place_id - 1u32) as u64;
+            match root_slot < roots.length {
+                true -> roots[root_slot],
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+public machine place_table_intern_root(
+    table: @mutable PlaceTable,
+    root_place_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match root_place_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let existing: u32 = place_table_lookup_root(@$table, root_place_id);
+            match existing != 0u32 {
+                true -> existing,
+                false -> {
+                    let node_count: u64 = table.nodes.length;
+                    let required_roots: u64 = root_place_id as u64;
+                    match node_count < PLACE_HANDLE_LIMIT && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable table.place_roots, required_roots) {
+                        false -> 0u32,
+                        true -> {
+                            let root_node: PlaceNode = PlaceNode {
+                                origin_kind: PLACE_ORIGIN_ROOT,
+                                root_place_id: root_place_id as u64,
+                                parent_exact_id: 0u64,
+                                segment: PlaceSegment { kind: SEG_FIELD, value: 0u64 },
+                                child_count: 0u64,
+                                first_child: 0u64,
+                                last_child: 0u64,
+                                next_sibling: 0u64
+                            };
+                            match |dynamic_buffer|::push_in_place::<PlaceNode>(@mutable table.nodes, root_node) {
+                                false -> 0u32,
+                                true -> {
+                                    let exact_id: u32 = (node_count + 1u64) as u32;
+                                    let roots_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.place_roots);
+                                    let root_slot: u64 = (root_place_id - 1u32) as u64;
+                                    roots_mut[root_slot] = exact_id;
+                                    exact_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine place_find_child_chain(
+    nodes: @[PlaceNode],
+    child_entries: @[u32],
+    hashes: @[u64],
+    previous: @[u32],
+    entry_count: u64,
+    target_hash: u64,
+    parent_exact_id: u64,
+    segment: PlaceSegment,
+    current_entry: u32
+) -> u32
+    requires entry_count <= child_entries.length && entry_count <= hashes.length && entry_count <= previous.length
+    reaches none
+    terminates by current_entry
+{
+    let outcome: u32 = match current_entry != |pa|::PA_EMPTY_SLOT {
+        false -> 0u32,
+        true -> {
+            let slot: u64 = current_entry as u64;
+            match slot < entry_count {
+                false -> 0u32,
+                true -> {
+                    let candidate_exact_id: u32 = child_entries[slot];
+                    let matched: bool8 = match hashes[slot] == target_hash && candidate_exact_id != 0u32 {
+                        false -> false,
+                        true -> {
+                            let node_slot: u64 = (candidate_exact_id - 1u32) as u64;
+                            match node_slot < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let candidate: PlaceNode = nodes[node_slot];
+                                    candidate.origin_kind == PLACE_ORIGIN_PROJECTION && candidate.parent_exact_id == parent_exact_id && candidate.segment.kind == segment.kind
+                                        && candidate.segment.value == segment.value
+                                }
+                            }
+                        }
+                    };
+                    match matched {
+                        true -> candidate_exact_id,
+                        false -> {
+                            let prev_entry: u32 = previous[slot];
+                            match prev_entry < current_entry {
+                                true ->
+                                    place_find_child_chain(
+                                        nodes,
+                                        child_entries,
+                                        hashes,
+                                        previous,
+                                        entry_count,
+                                        target_hash,
+                                        parent_exact_id,
+                                        segment,
+                                        prev_entry
+                                    ),
+                                false -> 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine place_table_lookup_child(
+    table: @PlaceTable,
+    parent_exact_id: u32,
+    segment: PlaceSegment
+) -> u32
+    reaches none
+{
+    let node_count: u64 = table.nodes.length;
+    let entry_count: u64 = table.child_index.len;
+    let outcome: u32 = match parent_exact_id == 0u32 || (parent_exact_id as u64) > node_count || segment.kind > SEG_EXTENT || entry_count == 0u64 {
+        true -> 0u32,
+        false -> {
+            let target_hash: u64 = place_projection_hash(parent_exact_id, segment);
+            let head: u32 = |pa|::pa_index_bucket_head(@table.child_index, target_hash);
+            let nodes: @[PlaceNode] = |dynamic_buffer|::as_slice::<PlaceNode>(@table.nodes);
+            let child_entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.child_entries);
+            let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@table.child_index.hashes);
+            let previous: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.child_index.previous);
+            match entry_count <= child_entries.length && entry_count <= hashes.length && entry_count <= previous.length {
+                true -> place_find_child_chain(nodes, child_entries, hashes, previous, entry_count, target_hash, parent_exact_id as u64, segment, head),
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+public machine place_table_intern_projection(
+    table: @mutable PlaceTable,
+    parent_exact_id: u32,
+    segment: PlaceSegment
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let node_count: u64 = table.nodes.length;
+    let outcome: u32 = match parent_exact_id == 0u32 || (parent_exact_id as u64) > node_count || segment.kind > SEG_EXTENT {
+        true -> 0u32,
+        false -> {
+            let existing: u32 = place_table_lookup_child(@$table, parent_exact_id, segment);
+            match existing != 0u32 {
+                true -> existing,
+                false ->
+                    match node_count < PLACE_HANDLE_LIMIT {
+                        false -> 0u32,
+                        true -> {
+                            let child_node: PlaceNode = PlaceNode {
+                                origin_kind: PLACE_ORIGIN_PROJECTION,
+                                root_place_id: 0u64,
+                                parent_exact_id: parent_exact_id as u64,
+                                segment: segment,
+                                child_count: 0u64,
+                                first_child: 0u64,
+                                last_child: 0u64,
+                                next_sibling: 0u64
+                            };
+                            match |dynamic_buffer|::push_in_place::<PlaceNode>(@mutable table.nodes, child_node) {
+                                false -> 0u32,
+                                true -> {
+                                    let child_exact_id: u32 = (node_count + 1u64) as u32;
+                                    let child_entries_mark: u64 = table.child_entries.length;
+                                    match |dynamic_buffer|::push_in_place::<u32>(@mutable table.child_entries, child_exact_id) {
+                                        false -> {
+                                            |dynamic_buffer|::truncate::<PlaceNode>(@mutable table.nodes, node_count);
+                                            0u32
+                                        },
+                                        true -> {
+                                            let target_hash: u64 = place_projection_hash(parent_exact_id, segment);
+                                            let indexed_slot: u32 = |pa|::pa_index_append(@mutable table.child_index, target_hash);
+                                            match indexed_slot == |pa|::PA_EMPTY_SLOT {
+                                                true -> {
+                                                    |dynamic_buffer|::truncate::<u32>(@mutable table.child_entries, child_entries_mark);
+                                                    |dynamic_buffer|::truncate::<PlaceNode>(@mutable table.nodes, node_count);
+                                                    0u32
+                                                },
+                                                false -> {
+                                                    let nodes_mut: @mutable [PlaceNode] = |dynamic_buffer|::as_mut_slice::<PlaceNode>(@mutable table.nodes);
+                                                    let parent_slot: u64 = (parent_exact_id - 1u32) as u64;
+                                                    match node_count < nodes_mut.length && parent_slot < node_count {
+                                                        true -> {
+                                                            place_link_sorted_child(nodes_mut, node_count, parent_slot, child_exact_id as u64, segment);
+                                                            child_exact_id
+                                                        },
+                                                        false -> 0u32
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine place_table_get(
+    table: @PlaceTable,
+    exact_place_id: u32
+) -> PlaceLookup
+    reaches none
+{
+    let nodes: @[PlaceNode] = |dynamic_buffer|::as_slice::<PlaceNode>(@table.nodes);
+    let outcome: PlaceLookup = match exact_place_id == 0u32 {
+        true -> PlaceLookup { found: false, node: place_node_empty() },
+        false -> {
+            let slot_index: u64 = (exact_place_id - 1u32) as u64;
+            match slot_index < nodes.length {
+                true -> PlaceLookup { found: true, node: nodes[slot_index] },
+                false -> PlaceLookup { found: false, node: place_node_empty() }
+            }
+        }
+    };
+    outcome
 }

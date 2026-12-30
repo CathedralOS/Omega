@@ -1,0 +1,1330 @@
+// Two-lifetime symbolic checking tables attached to `LoweredProgram`:
+// 1. `SymbolicCatalog` â€” cross-wave persistent contract/domain/rank/math catalog.
+//    Survives `clear_wave`; cleared only in `init_lowered_program*`; released in
+//    `lowered_program_release`.
+// 2. `WaveCheckTables` â€” per-wave resettable body checking tables (`body_props`,
+//    `values`, `knowledge`, `places`, `obligations`, `edges`, `invocations`,
+//    `collection_contracts`, and all 12 auxiliary per-machine tables).
+//    Reset in O(1) inside `clear_wave` so streaming waves never accumulate RAM.
+//
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/`
+// (`tables/mod.rs`, `tables/contracts.rs`, `mathematics.rs`) 1:1.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use control_flow/edges.omg as lp_edges;
+use proofs/knowledge.omg as lp_know;
+use proofs/obligations.omg as lp_obl;
+use proofs/symbolic_arena.omg as sa;
+use values/bindings.omg as lp_bind;
+use values/values.omg as lp_val;
+
+const TABLES_HANDLE_LIMIT: u64 = 2147483646u64;
+
+// ---------------------------------------------------------------------------
+// Cross-wave persistent `SymbolicCatalog` row types.
+// ---------------------------------------------------------------------------
+
+public data MachineContractSpan [copy] {
+    machine_id: u32;
+    requires_start: u32;
+    requires_len: u32;
+    ensures_start: u32;
+    ensures_len: u32;
+    membership_start: u32;
+    membership_len: u32;
+    rank_start: u32;
+    rank_len: u32;
+    has_body_law_contract: bool8;
+}
+
+public data ContractClauseRow [copy] {
+    machine_id: u32;
+    clause_index: u32;
+    prop_id: u32;
+    flags: u32;
+}
+
+public data ContractMembershipRow [copy] {
+    machine_id: u32;
+    subject_kind: u8;
+    flags: u8;
+    subject_id: u32;
+    domain_id: u32;
+    prop_id: u32;
+}
+
+public data BoundaryContractRow [copy] {
+    boundary_id: u32;
+    requires_start: u32;
+    requires_len: u32;
+    ensures_start: u32;
+    ensures_len: u32;
+    domain_req_start: u32;
+    domain_req_len: u32;
+    crash_ceiling_kind: u8;
+    flags: u8;
+}
+
+public data BoundaryDomainReqRow [copy] {
+    boundary_id: u32;
+    param_position: u32;
+    domain_id: u32;
+    prop_id: u32;
+}
+
+public data DataInvariantRow [copy] {
+    type_id: u32;
+    clause_index: u32;
+    prop_id: u32;
+    flags: u32;
+}
+
+public data DomainPredicateRow [copy] {
+    domain_id: u32;
+    carrier_type_id: u32;
+    binder_place_id: u32;
+    prop_id: u32;
+    flags: u32;
+}
+
+public data MachineRankRow [copy] {
+    machine_id: u32;
+    component_index: u32;
+    term_id: u32;
+    prop_id: u32;
+    flags: u32;
+}
+
+// ---------------------------------------------------------------------------
+// Cross-wave `MathematicalSignatureArena` rows (mirrors `mathematics.rs`).
+// ---------------------------------------------------------------------------
+
+public data MathIntegerPositionsRow [copy] {
+    carrier: u32;
+    less_than: u32;
+    less_or_equal: u32;
+    add: u32;
+    subtract: u32;
+    multiply: u32;
+    numeral_zero: u32;
+    numeral_double: u32;
+    numeral_odd: u32;
+    numeral_negate: u32;
+}
+
+public data MathDeclarationRow [copy] {
+    entry_kind: u8;
+    flags: u8;
+    term_handle: u32;
+    source_symbol: u32;
+}
+
+public data MathSignatureEntryRow [copy] {
+    kind: u8;
+    flags: u8;
+    declaration_index: u32;
+    name_symbol: u32;
+}
+
+public data MathLawRow [copy] {
+    machine_symbol: u32;
+    clause_index: u32;
+    statement_entry: u32;
+    formal_start: u32;
+    formal_len: u32;
+    premise_start: u32;
+    premise_len: u32;
+    goal_term: u32;
+    proof_kind: u8;
+    has_declared: bool8;
+    declared_goal_term: u32;
+}
+
+public data MathLicenseRow [copy] {
+    operation_entry: u32;
+    statement_entry: u32;
+    over_entry: u32;
+    law_kind: u8;
+    from_left: bool8;
+    product_first: bool8;
+}
+
+public data MathIndexedFamilyRow [copy] {
+    declaration_id: u32;
+    index_arity: u32;
+    constructor_start: u32;
+    constructor_len: u32;
+}
+
+public data MathIdentityTableRow [copy] {
+    declaration_index: u32;
+    form_index: u32;
+    supplier_start: u32;
+    supplier_len: u32;
+    carrier_start: u32;
+    carrier_len: u32;
+    operation_start: u32;
+    operation_len: u32;
+    law_start: u32;
+    law_len: u32;
+}
+
+public data MathSigTermRow [copy] {
+    kind: u8;
+    flags: u8;
+    first: u32;
+    second: u32;
+    third: u32;
+}
+
+public data MathematicalSignatureArena [linear] {
+    declarations: |dynamic_buffer|::DynamicBuffer<MathDeclarationRow>;
+    entries: |dynamic_buffer|::DynamicBuffer<MathSignatureEntryRow>;
+    laws: |dynamic_buffer|::DynamicBuffer<MathLawRow>;
+    licenses: |dynamic_buffer|::DynamicBuffer<MathLicenseRow>;
+    families: |dynamic_buffer|::DynamicBuffer<MathIndexedFamilyRow>;
+    identities: |dynamic_buffer|::DynamicBuffer<MathIdentityTableRow>;
+    term_nodes: |dynamic_buffer|::DynamicBuffer<MathSigTermRow>;
+    handle_pool: |dynamic_buffer|::DynamicBuffer<u32>;
+    has_integers: bool8;
+    integers: MathIntegerPositionsRow;
+}
+
+public data MathematicalSignatureCreateOutcome {
+    case Ok(signature: MathematicalSignatureArena);
+    case Failed;
+}
+
+public data SymbolicCatalog [linear] {
+    contract_props: |sa|::SymbolicPropArena;
+    machine_spans: |dynamic_buffer|::DynamicBuffer<MachineContractSpan>;
+    machine_requires: |dynamic_buffer|::DynamicBuffer<ContractClauseRow>;
+    machine_ensures: |dynamic_buffer|::DynamicBuffer<ContractClauseRow>;
+    machine_memberships: |dynamic_buffer|::DynamicBuffer<ContractMembershipRow>;
+    boundary_contracts: |dynamic_buffer|::DynamicBuffer<BoundaryContractRow>;
+    boundary_clauses: |dynamic_buffer|::DynamicBuffer<u32>;
+    boundary_domain_reqs: |dynamic_buffer|::DynamicBuffer<BoundaryDomainReqRow>;
+    data_invariants: |dynamic_buffer|::DynamicBuffer<DataInvariantRow>;
+    domain_predicates: |dynamic_buffer|::DynamicBuffer<DomainPredicateRow>;
+    machine_ranks: |dynamic_buffer|::DynamicBuffer<MachineRankRow>;
+    math_signature: MathematicalSignatureArena;
+}
+
+public data SymbolicCatalogCreateOutcome {
+    case Ok(catalog: SymbolicCatalog);
+    case Failed;
+}
+
+// ---------------------------------------------------------------------------
+// Per-wave resettable `WaveCheckTables` row types (mirrors `tables/mod.rs`).
+// ---------------------------------------------------------------------------
+
+public data MachineWaveSpan [copy] {
+    machine_id: u32;
+    value_start: u32;
+    value_len: u32;
+    knowledge_start: u32;
+    knowledge_len: u32;
+    place_start: u32;
+    place_len: u32;
+    obligation_start: u32;
+    obligation_len: u32;
+    edge_start: u32;
+    edge_len: u32;
+    invocation_start: u32;
+    invocation_len: u32;
+    collection_start: u32;
+    collection_len: u32;
+    aux_flags: u32;
+}
+
+public data CollectionContractRow [copy] {
+    site_block: u32;
+    site_operation: u32;
+    primitive_kind: u8;
+    has_terminal_obligation: bool8;
+    has_collection_length: bool8;
+    has_extent: bool8;
+    has_result_place: bool8;
+    terminal_obligation_id: u32;
+    point: |lp_obl|::ProgramPoint;
+    collection_place_id: u32;
+    collection_length_value_id: u32;
+    extent_term_id: u32;
+    result_place_id: u32;
+    scalar_actual_start: u32;
+    scalar_actual_len: u32;
+    requires_start: u32;
+    requires_len: u32;
+    ensures_start: u32;
+    ensures_len: u32;
+    requirement_obl_start: u32;
+    requirement_obl_len: u32;
+}
+
+public data ErasedFieldTermRow [copy] {
+    operation_id: u32;
+    field_id: u32;
+    term_id: u32;
+}
+
+public data OperationPairRow [copy] {
+    literal_operation_id: u32;
+    store_operation_id: u32;
+}
+
+public data OmittedFieldInitRow [copy] {
+    literal_operation_id: u32;
+    init_operation_id: u32;
+    field_id: u32;
+}
+
+public data BlockPlaceRow [copy] {
+    block_id: u32;
+    place_id: u32;
+}
+
+public data QuotientSoundnessRow [copy] {
+    classes_identity_id: u32;
+    related_identity_id: u32;
+}
+
+public data AppliedOperationRow [copy] {
+    callee_machine_id: u32;
+    has_site: bool8;
+    site_block: u32;
+    site_operation: u32;
+    statement_prop_id: u32;
+}
+
+public data RestatedEnsureRow [copy] {
+    written_clause_index: u32;
+    unfolded_clause_index: u32;
+}
+
+public data RealizedGuaranteeRow [copy] {
+    callee_machine_id: u32;
+    clause_index: u32;
+    statement_prop_id: u32;
+}
+
+public data CpuObligationRow [copy] {
+    operation_id: u32;
+    feature_id: u32;
+    policy_kind: u8;
+}
+
+public data ForwardedSupplierRow [copy] {
+    param_position: u32;
+    supplier_symbol_id: u32;
+    trait_id: u32;
+}
+
+public data WaveAuxiliaryTables [linear] {
+    erased_field_terms: |dynamic_buffer|::DynamicBuffer<ErasedFieldTermRow>;
+    mutable_omission_constructions: |dynamic_buffer|::DynamicBuffer<u32>;
+    mutable_omission_stores: |dynamic_buffer|::DynamicBuffer<OperationPairRow>;
+    omitted_field_initializations: |dynamic_buffer|::DynamicBuffer<OmittedFieldInitRow>;
+    omission_scope_exits: |dynamic_buffer|::DynamicBuffer<BlockPlaceRow>;
+    quotient_soundness: |dynamic_buffer|::DynamicBuffer<QuotientSoundnessRow>;
+    applied_operations: |dynamic_buffer|::DynamicBuffer<AppliedOperationRow>;
+    restated_ensures: |dynamic_buffer|::DynamicBuffer<RestatedEnsureRow>;
+    realized_guarantees: |dynamic_buffer|::DynamicBuffer<RealizedGuaranteeRow>;
+    record_index_equalities: |dynamic_buffer|::DynamicBuffer<u32>;
+    cpu_obligations: |dynamic_buffer|::DynamicBuffer<CpuObligationRow>;
+    forwarded_suppliers: |dynamic_buffer|::DynamicBuffer<ForwardedSupplierRow>;
+}
+
+data WaveAuxiliaryOutcome {
+    case Ok(auxiliary: WaveAuxiliaryTables);
+    case Failed;
+}
+
+public data WaveCheckTables [linear] {
+    body_props: |sa|::SymbolicPropArena;
+    machine_spans: |dynamic_buffer|::DynamicBuffer<MachineWaveSpan>;
+    values: |dynamic_buffer|::DynamicBuffer<|lp_val|::ValueRow>;
+    knowledge: |lp_know|::KnowledgeTable;
+    places: |lp_bind|::PlaceTable;
+    obligations: |lp_obl|::ObligationTable;
+    edges: |lp_edges|::EdgeTable;
+    invocations: |lp_edges|::InvocationTable;
+    collection_contracts: |dynamic_buffer|::DynamicBuffer<CollectionContractRow>;
+    collection_u32_pool: |dynamic_buffer|::DynamicBuffer<u32>;
+    auxiliary: WaveAuxiliaryTables;
+}
+
+public data WaveCheckTablesCreateOutcome {
+    case Ok(tables: WaveCheckTables);
+    case Failed;
+}
+
+// ---------------------------------------------------------------------------
+// Generic lazy 4-buffer allocator for clean rollback.
+// ---------------------------------------------------------------------------
+
+data LazyQuad<First [copy], Second [copy], Third [copy], Fourth [copy]> [linear] {
+    first: |dynamic_buffer|::DynamicBuffer<First>;
+    second: |dynamic_buffer|::DynamicBuffer<Second>;
+    third: |dynamic_buffer|::DynamicBuffer<Third>;
+    fourth: |dynamic_buffer|::DynamicBuffer<Fourth>;
+}
+
+data LazyQuadOutcome<First [copy], Second [copy], Third [copy], Fourth [copy]> {
+    case Ok(quad: LazyQuad<First, Second, Third, Fourth>);
+    case Failed;
+}
+
+machine alloc_lazy_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+) -> LazyQuadOutcome<First, Second, Third, Fourth>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LazyQuadOutcome<First, Second, Third, Fourth> = match |dynamic_buffer|::allocate::<First>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> LazyQuadOutcome::<First,
+        Second, Third, Fourth>::Failed, |dynamic_buffer|::CreateOutcome::Ok { buffer as first } ->
+            match |dynamic_buffer|::allocate::<Second>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<First>(move first);
+                    LazyQuadOutcome::<First, Second, Third, Fourth>::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as second } ->
+                    match |dynamic_buffer|::allocate::<Third>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<Second>(move second);
+                            |dynamic_buffer|::release::<First>(move first);
+                            LazyQuadOutcome::<First, Second, Third, Fourth>::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as third } ->
+                            match |dynamic_buffer|::allocate::<Fourth>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<Third>(move third);
+                                    |dynamic_buffer|::release::<Second>(move second);
+                                    |dynamic_buffer|::release::<First>(move first);
+                                    LazyQuadOutcome::<First, Second, Third, Fourth>::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as fourth } -> LazyQuadOutcome::<First,
+                                Second, Third, Fourth>::Ok {
+                                    quad: LazyQuad::<First, Second, Third, Fourth> {
+                                        first: move first,
+                                        second: move second,
+                                        third: move third,
+                                        fourth: move fourth
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_lazy_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+    quad: LazyQuad<First, Second, Third, Fourth>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { first, second, third, fourth } = move quad;
+    |dynamic_buffer|::release::<Fourth>(move fourth);
+    |dynamic_buffer|::release::<Third>(move third);
+    |dynamic_buffer|::release::<Second>(move second);
+    |dynamic_buffer|::release::<First>(move first);
+}
+
+// ---------------------------------------------------------------------------
+// `MathematicalSignatureArena` lifecycle.
+// ---------------------------------------------------------------------------
+
+public machine math_integer_positions_empty(
+) -> MathIntegerPositionsRow
+    reaches none
+{
+    MathIntegerPositionsRow {
+        carrier: 0u32,
+        less_than: 0u32,
+        less_or_equal: 0u32,
+        add: 0u32,
+        subtract: 0u32,
+        multiply: 0u32,
+        numeral_zero: 0u32,
+        numeral_double: 0u32,
+        numeral_odd: 0u32,
+        numeral_negate: 0u32
+    }
+}
+
+public machine math_signature_create(
+) -> MathematicalSignatureCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MathematicalSignatureCreateOutcome = match alloc_lazy_quad::<MathDeclarationRow, MathSignatureEntryRow, MathLawRow, MathLicenseRow>() {
+        LazyQuadOutcome::Failed -> MathematicalSignatureCreateOutcome::Failed,
+        LazyQuadOutcome::Ok { quad as first_quad } ->
+            match alloc_lazy_quad::<MathIndexedFamilyRow,
+        MathIdentityTableRow, MathSigTermRow, u32>() {
+            LazyQuadOutcome::Failed -> {
+                release_lazy_quad::<MathDeclarationRow, MathSignatureEntryRow, MathLawRow, MathLicenseRow>(move first_quad);
+                MathematicalSignatureCreateOutcome::Failed
+            },
+            LazyQuadOutcome::Ok { quad as second_quad } -> {
+                let {
+                    first as declarations,
+                    second as entries,
+                    third as laws,
+                    fourth as licenses
+                } = move first_quad;
+                let {
+                    first as families,
+                    second as identities,
+                    third as term_nodes,
+                    fourth as handle_pool
+                } = move second_quad;
+                MathematicalSignatureCreateOutcome::Ok {
+                    signature: MathematicalSignatureArena {
+                        declarations: move declarations,
+                        entries: move entries,
+                        laws: move laws,
+                        licenses: move licenses,
+                        families: move families,
+                        identities: move identities,
+                        term_nodes: move term_nodes,
+                        handle_pool: move handle_pool,
+                        has_integers: false,
+                        integers: math_integer_positions_empty()
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine math_signature_release(
+    signature: MathematicalSignatureArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        declarations,
+        entries,
+        laws,
+        licenses,
+        families,
+        identities,
+        term_nodes,
+        handle_pool,
+        has_integers as _,
+        integers as _
+    } = move signature;
+    |dynamic_buffer|::release::<u32>(move handle_pool);
+    |dynamic_buffer|::release::<MathSigTermRow>(move term_nodes);
+    |dynamic_buffer|::release::<MathIdentityTableRow>(move identities);
+    |dynamic_buffer|::release::<MathIndexedFamilyRow>(move families);
+    |dynamic_buffer|::release::<MathLicenseRow>(move licenses);
+    |dynamic_buffer|::release::<MathLawRow>(move laws);
+    |dynamic_buffer|::release::<MathSignatureEntryRow>(move entries);
+    |dynamic_buffer|::release::<MathDeclarationRow>(move declarations);
+}
+
+public machine math_signature_clear(
+    signature: @mutable MathematicalSignatureArena
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<MathDeclarationRow>(@mutable signature.declarations);
+    |dynamic_buffer|::clear::<MathSignatureEntryRow>(@mutable signature.entries);
+    |dynamic_buffer|::clear::<MathLawRow>(@mutable signature.laws);
+    |dynamic_buffer|::clear::<MathLicenseRow>(@mutable signature.licenses);
+    |dynamic_buffer|::clear::<MathIndexedFamilyRow>(@mutable signature.families);
+    |dynamic_buffer|::clear::<MathIdentityTableRow>(@mutable signature.identities);
+    |dynamic_buffer|::clear::<MathSigTermRow>(@mutable signature.term_nodes);
+    |dynamic_buffer|::clear::<u32>(@mutable signature.handle_pool);
+    signature.has_integers = false;
+    signature.integers = math_integer_positions_empty();
+}
+
+// ---------------------------------------------------------------------------
+// Cross-wave `SymbolicCatalog` lifecycle & fail-closed append/get helpers.
+// ---------------------------------------------------------------------------
+
+public machine symbolic_catalog_create(
+) -> SymbolicCatalogCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicCatalogCreateOutcome = match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> SymbolicCatalogCreateOutcome::Failed,
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as contract_props } ->
+            match math_signature_create() {
+                MathematicalSignatureCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move contract_props);
+                    SymbolicCatalogCreateOutcome::Failed
+                },
+                MathematicalSignatureCreateOutcome::Ok { signature as math_signature } ->
+                    match alloc_lazy_quad::<MachineContractSpan,
+                ContractClauseRow, ContractClauseRow, ContractMembershipRow>() {
+                    LazyQuadOutcome::Failed -> {
+                        math_signature_release(move math_signature);
+                        |sa|::symbolic_arena_release(move contract_props);
+                        SymbolicCatalogCreateOutcome::Failed
+                    },
+                    LazyQuadOutcome::Ok { quad as first_quad } -> match alloc_lazy_quad::<BoundaryContractRow, u32, BoundaryDomainReqRow, DataInvariantRow>() {
+                        LazyQuadOutcome::Failed -> {
+                            release_lazy_quad::<MachineContractSpan, ContractClauseRow, ContractClauseRow, ContractMembershipRow>(move first_quad);
+                            math_signature_release(move math_signature);
+                            |sa|::symbolic_arena_release(move contract_props);
+                            SymbolicCatalogCreateOutcome::Failed
+                        },
+                        LazyQuadOutcome::Ok { quad as second_quad } ->
+                            match |dynamic_buffer|::allocate::<DomainPredicateRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    release_lazy_quad::<BoundaryContractRow, u32, BoundaryDomainReqRow, DataInvariantRow>(move second_quad);
+                                    release_lazy_quad::<MachineContractSpan, ContractClauseRow, ContractClauseRow, ContractMembershipRow>(move first_quad);
+                                    math_signature_release(move math_signature);
+                                    |sa|::symbolic_arena_release(move contract_props);
+                                    SymbolicCatalogCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_predicates } ->
+                                    match |dynamic_buffer|::allocate::<MachineRankRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
+                                            release_lazy_quad::<BoundaryContractRow, u32, BoundaryDomainReqRow, DataInvariantRow>(move second_quad);
+                                            release_lazy_quad::<MachineContractSpan, ContractClauseRow, ContractClauseRow, ContractMembershipRow>(move first_quad);
+                                            math_signature_release(move math_signature);
+                                            |sa|::symbolic_arena_release(move contract_props);
+                                            SymbolicCatalogCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_ranks } -> {
+                                            let {
+                                                first as machine_spans,
+                                                second as machine_requires,
+                                                third as machine_ensures,
+                                                fourth as machine_memberships
+                                            } = move first_quad;
+                                            let {
+                                                first as boundary_contracts,
+                                                second as boundary_clauses,
+                                                third as boundary_domain_reqs,
+                                                fourth as data_invariants
+                                            } = move second_quad;
+                                            SymbolicCatalogCreateOutcome::Ok {
+                                                catalog: SymbolicCatalog {
+                                                    contract_props: move contract_props,
+                                                    machine_spans: move machine_spans,
+                                                    machine_requires: move machine_requires,
+                                                    machine_ensures: move machine_ensures,
+                                                    machine_memberships: move machine_memberships,
+                                                    boundary_contracts: move boundary_contracts,
+                                                    boundary_clauses: move boundary_clauses,
+                                                    boundary_domain_reqs: move boundary_domain_reqs,
+                                                    data_invariants: move data_invariants,
+                                                    domain_predicates: move domain_predicates,
+                                                    machine_ranks: move machine_ranks,
+                                                    math_signature: move math_signature
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_catalog_release(
+    catalog: SymbolicCatalog
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        contract_props,
+        machine_spans,
+        machine_requires,
+        machine_ensures,
+        machine_memberships,
+        boundary_contracts,
+        boundary_clauses,
+        boundary_domain_reqs,
+        data_invariants,
+        domain_predicates,
+        machine_ranks,
+        math_signature
+    } = move catalog;
+    math_signature_release(move math_signature);
+    |dynamic_buffer|::release::<MachineRankRow>(move machine_ranks);
+    |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
+    |dynamic_buffer|::release::<DataInvariantRow>(move data_invariants);
+    |dynamic_buffer|::release::<BoundaryDomainReqRow>(move boundary_domain_reqs);
+    |dynamic_buffer|::release::<u32>(move boundary_clauses);
+    |dynamic_buffer|::release::<BoundaryContractRow>(move boundary_contracts);
+    |dynamic_buffer|::release::<ContractMembershipRow>(move machine_memberships);
+    |dynamic_buffer|::release::<ContractClauseRow>(move machine_ensures);
+    |dynamic_buffer|::release::<ContractClauseRow>(move machine_requires);
+    |dynamic_buffer|::release::<MachineContractSpan>(move machine_spans);
+    |sa|::symbolic_arena_release(move contract_props);
+}
+
+public machine symbolic_catalog_clear(
+    catalog: @mutable SymbolicCatalog
+)
+    reaches none
+{
+    |sa|::symbolic_arena_reset(@mutable catalog.contract_props);
+    |dynamic_buffer|::clear::<MachineContractSpan>(@mutable catalog.machine_spans);
+    |dynamic_buffer|::clear::<ContractClauseRow>(@mutable catalog.machine_requires);
+    |dynamic_buffer|::clear::<ContractClauseRow>(@mutable catalog.machine_ensures);
+    |dynamic_buffer|::clear::<ContractMembershipRow>(@mutable catalog.machine_memberships);
+    |dynamic_buffer|::clear::<BoundaryContractRow>(@mutable catalog.boundary_contracts);
+    |dynamic_buffer|::clear::<u32>(@mutable catalog.boundary_clauses);
+    |dynamic_buffer|::clear::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs);
+    |dynamic_buffer|::clear::<DataInvariantRow>(@mutable catalog.data_invariants);
+    |dynamic_buffer|::clear::<DomainPredicateRow>(@mutable catalog.domain_predicates);
+    |dynamic_buffer|::clear::<MachineRankRow>(@mutable catalog.machine_ranks);
+    math_signature_clear(@mutable catalog.math_signature);
+}
+
+public machine symbolic_catalog_push_machine_requires(
+    catalog: @mutable SymbolicCatalog,
+    row: ContractClauseRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = catalog.machine_requires.length;
+    let prop_ok: bool8 = row.prop_id != |sa|::SYMBOLIC_NONE && (row.prop_id as u64) <= catalog.contract_props.props.prop_nodes.length;
+    let outcome: u32 = match prop_ok && count < TABLES_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<ContractClauseRow>(
+            @mutable catalog.machine_requires,
+            row
+        ) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine symbolic_catalog_push_machine_ensures(
+    catalog: @mutable SymbolicCatalog,
+    row: ContractClauseRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = catalog.machine_ensures.length;
+    let prop_ok: bool8 = row.prop_id != |sa|::SYMBOLIC_NONE && (row.prop_id as u64) <= catalog.contract_props.props.prop_nodes.length;
+    let outcome: u32 = match prop_ok && count < TABLES_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<ContractClauseRow>(
+            @mutable catalog.machine_ensures,
+            row
+        ) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine symbolic_catalog_push_domain_predicate(
+    catalog: @mutable SymbolicCatalog,
+    row: DomainPredicateRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = catalog.domain_predicates.length;
+    let prop_ok: bool8 = row.prop_id != |sa|::SYMBOLIC_NONE && (row.prop_id as u64) <= catalog.contract_props.props.prop_nodes.length;
+    let outcome: u32 = match prop_ok && count < TABLES_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<DomainPredicateRow>(
+            @mutable catalog.domain_predicates,
+            row
+        ) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine symbolic_catalog_push_data_invariant(
+    catalog: @mutable SymbolicCatalog,
+    row: DataInvariantRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = catalog.data_invariants.length;
+    let prop_ok: bool8 = row.prop_id != |sa|::SYMBOLIC_NONE && (row.prop_id as u64) <= catalog.contract_props.props.prop_nodes.length;
+    let outcome: u32 = match prop_ok && count < TABLES_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<DataInvariantRow>(
+            @mutable catalog.data_invariants,
+            row
+        ) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine symbolic_catalog_push_machine_rank(
+    catalog: @mutable SymbolicCatalog,
+    row: MachineRankRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = catalog.machine_ranks.length;
+    let term_ok: bool8 = row.term_id != |sa|::SYMBOLIC_NONE && (row.term_id as u64) <= catalog.contract_props.scalars.scalar_nodes.length;
+    let prop_ok: bool8 = row.prop_id == |sa|::SYMBOLIC_NONE || (row.prop_id as u64) <= catalog.contract_props.props.prop_nodes.length;
+    let outcome: u32 = match term_ok && prop_ok && count < TABLES_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<MachineRankRow>(
+            @mutable catalog.machine_ranks,
+            row
+        ) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine symbolic_catalog_push_boundary_contract(
+    catalog: @mutable SymbolicCatalog,
+    boundary_id: u32,
+    requires_prop_ids: @[u32],
+    ensures_prop_ids: @[u32],
+    domain_reqs: @[BoundaryDomainReqRow],
+    crash_ceiling_kind: u8,
+    flags: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prop_limit: u64 = catalog.contract_props.props.prop_nodes.length;
+    let valid_clauses: bool8 = valid_contract_props_loop(requires_prop_ids, prop_limit, 0u64) && valid_contract_props_loop(ensures_prop_ids, prop_limit, 0u64)
+        && valid_domain_reqs_loop(domain_reqs, prop_limit, 0u64);
+    let contract_count: u64 = catalog.boundary_contracts.length;
+    let clause_mark: u64 = catalog.boundary_clauses.length;
+    let domain_mark: u64 = catalog.boundary_domain_reqs.length;
+    let reqs_fit: bool8 = clause_mark <= TABLES_HANDLE_LIMIT && requires_prop_ids.length <= TABLES_HANDLE_LIMIT - clause_mark;
+    let doms_fit: bool8 = domain_mark <= TABLES_HANDLE_LIMIT && domain_reqs.length <= TABLES_HANDLE_LIMIT - domain_mark;
+    let outcome: u32 = match valid_clauses && reqs_fit && doms_fit && contract_count < TABLES_HANDLE_LIMIT {
+        false -> 0u32,
+        true -> {
+            let reqs_ok: bool8 = match requires_prop_ids.length == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable catalog.boundary_clauses, requires_prop_ids)
+            };
+            let ensures_start: u64 = catalog.boundary_clauses.length;
+            let ens_fit: bool8 = ensures_start <= TABLES_HANDLE_LIMIT && ensures_prop_ids.length <= TABLES_HANDLE_LIMIT - ensures_start;
+            let ens_ok: bool8 = match reqs_ok && ens_fit {
+                false -> false,
+                true ->
+                    match ensures_prop_ids.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable catalog.boundary_clauses, ensures_prop_ids)
+                    }
+            };
+            let dom_ok: bool8 = match ens_ok {
+                false -> false,
+                true ->
+                    match domain_reqs.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs, domain_reqs)
+                    }
+            };
+            match dom_ok && ens_fit {
+                false -> {
+                    |dynamic_buffer|::truncate::<u32>(@mutable catalog.boundary_clauses, clause_mark);
+                    |dynamic_buffer|::truncate::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs, domain_mark);
+                    0u32
+                },
+                true -> {
+                    let row: BoundaryContractRow = BoundaryContractRow {
+                        boundary_id: boundary_id,
+                        requires_start: clause_mark as u32,
+                        requires_len: requires_prop_ids.length as u32,
+                        ensures_start: ensures_start as u32,
+                        ensures_len: ensures_prop_ids.length as u32,
+                        domain_req_start: domain_mark as u32,
+                        domain_req_len: domain_reqs.length as u32,
+                        crash_ceiling_kind: crash_ceiling_kind,
+                        flags: flags
+                    };
+                    match |dynamic_buffer|::push_in_place::<BoundaryContractRow>(@mutable catalog.boundary_contracts, row) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable catalog.boundary_clauses, clause_mark);
+                            |dynamic_buffer|::truncate::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs, domain_mark);
+                            0u32
+                        },
+                        true -> (contract_count + 1u64) as u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine valid_contract_props_loop(
+        prop_ids: @[u32],
+        limit: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= prop_ids.length
+        reaches none
+        terminates by prop_ids.length - entry_index
+    {
+        let valid: bool8 = match entry_index < prop_ids.length {
+            false -> true,
+            true -> {
+                let candidate: u32 = prop_ids[entry_index];
+                match candidate != |sa|::SYMBOLIC_NONE && (candidate as u64) <= limit {
+                    false -> false,
+                    true -> valid_contract_props_loop(prop_ids, limit, entry_index + 1u64)
+                }
+            }
+        };
+        valid
+    }
+
+    machine valid_domain_reqs_loop(
+        rows: @[BoundaryDomainReqRow],
+        limit: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let valid: bool8 = match entry_index < rows.length {
+            false -> true,
+            true -> {
+                let candidate: u32 = rows[entry_index].prop_id;
+                match candidate != |sa|::SYMBOLIC_NONE && (candidate as u64) <= limit {
+                    false -> false,
+                    true -> valid_domain_reqs_loop(rows, limit, entry_index + 1u64)
+                }
+            }
+        };
+        valid
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-wave `WaveAuxiliaryTables` and `WaveCheckTables` lifecycle & helpers.
+// ---------------------------------------------------------------------------
+
+machine wave_auxiliary_create(
+) -> WaveAuxiliaryOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WaveAuxiliaryOutcome = match alloc_lazy_quad::<ErasedFieldTermRow, u32, OperationPairRow, OmittedFieldInitRow>() {
+        LazyQuadOutcome::Failed -> WaveAuxiliaryOutcome::Failed,
+        LazyQuadOutcome::Ok { quad as first_quad } ->
+            match alloc_lazy_quad::<BlockPlaceRow,
+        QuotientSoundnessRow, AppliedOperationRow, RestatedEnsureRow>() {
+            LazyQuadOutcome::Failed -> {
+                release_lazy_quad::<ErasedFieldTermRow, u32, OperationPairRow, OmittedFieldInitRow>(move first_quad);
+                WaveAuxiliaryOutcome::Failed
+            },
+            LazyQuadOutcome::Ok { quad as second_quad } -> match alloc_lazy_quad::<RealizedGuaranteeRow, u32, CpuObligationRow, ForwardedSupplierRow>() {
+                LazyQuadOutcome::Failed -> {
+                    release_lazy_quad::<BlockPlaceRow, QuotientSoundnessRow, AppliedOperationRow, RestatedEnsureRow>(move second_quad);
+                    release_lazy_quad::<ErasedFieldTermRow, u32, OperationPairRow, OmittedFieldInitRow>(move first_quad);
+                    WaveAuxiliaryOutcome::Failed
+                },
+                LazyQuadOutcome::Ok { quad as third_quad } -> {
+                    let {
+                        first as erased_field_terms,
+                        second as mutable_omission_constructions,
+                        third as mutable_omission_stores,
+                        fourth as omitted_field_initializations
+                    } = move first_quad;
+                    let {
+                        first as omission_scope_exits,
+                        second as quotient_soundness,
+                        third as applied_operations,
+                        fourth as restated_ensures
+                    } = move second_quad;
+                    let {
+                        first as realized_guarantees,
+                        second as record_index_equalities,
+                        third as cpu_obligations,
+                        fourth as forwarded_suppliers
+                    } = move third_quad;
+                    WaveAuxiliaryOutcome::Ok {
+                        auxiliary: WaveAuxiliaryTables {
+                            erased_field_terms: move erased_field_terms,
+                            mutable_omission_constructions: move mutable_omission_constructions,
+                            mutable_omission_stores: move mutable_omission_stores,
+                            omitted_field_initializations: move omitted_field_initializations,
+                            omission_scope_exits: move omission_scope_exits,
+                            quotient_soundness: move quotient_soundness,
+                            applied_operations: move applied_operations,
+                            restated_ensures: move restated_ensures,
+                            realized_guarantees: move realized_guarantees,
+                            record_index_equalities: move record_index_equalities,
+                            cpu_obligations: move cpu_obligations,
+                            forwarded_suppliers: move forwarded_suppliers
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine wave_auxiliary_release(
+    auxiliary: WaveAuxiliaryTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        erased_field_terms,
+        mutable_omission_constructions,
+        mutable_omission_stores,
+        omitted_field_initializations,
+        omission_scope_exits,
+        quotient_soundness,
+        applied_operations,
+        restated_ensures,
+        realized_guarantees,
+        record_index_equalities,
+        cpu_obligations,
+        forwarded_suppliers
+    } = move auxiliary;
+    |dynamic_buffer|::release::<ForwardedSupplierRow>(move forwarded_suppliers);
+    |dynamic_buffer|::release::<CpuObligationRow>(move cpu_obligations);
+    |dynamic_buffer|::release::<u32>(move record_index_equalities);
+    |dynamic_buffer|::release::<RealizedGuaranteeRow>(move realized_guarantees);
+    |dynamic_buffer|::release::<RestatedEnsureRow>(move restated_ensures);
+    |dynamic_buffer|::release::<AppliedOperationRow>(move applied_operations);
+    |dynamic_buffer|::release::<QuotientSoundnessRow>(move quotient_soundness);
+    |dynamic_buffer|::release::<BlockPlaceRow>(move omission_scope_exits);
+    |dynamic_buffer|::release::<OmittedFieldInitRow>(move omitted_field_initializations);
+    |dynamic_buffer|::release::<OperationPairRow>(move mutable_omission_stores);
+    |dynamic_buffer|::release::<u32>(move mutable_omission_constructions);
+    |dynamic_buffer|::release::<ErasedFieldTermRow>(move erased_field_terms);
+}
+
+machine wave_auxiliary_clear(
+    auxiliary: @mutable WaveAuxiliaryTables
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ErasedFieldTermRow>(@mutable auxiliary.erased_field_terms);
+    |dynamic_buffer|::clear::<u32>(@mutable auxiliary.mutable_omission_constructions);
+    |dynamic_buffer|::clear::<OperationPairRow>(@mutable auxiliary.mutable_omission_stores);
+    |dynamic_buffer|::clear::<OmittedFieldInitRow>(@mutable auxiliary.omitted_field_initializations);
+    |dynamic_buffer|::clear::<BlockPlaceRow>(@mutable auxiliary.omission_scope_exits);
+    |dynamic_buffer|::clear::<QuotientSoundnessRow>(@mutable auxiliary.quotient_soundness);
+    |dynamic_buffer|::clear::<AppliedOperationRow>(@mutable auxiliary.applied_operations);
+    |dynamic_buffer|::clear::<RestatedEnsureRow>(@mutable auxiliary.restated_ensures);
+    |dynamic_buffer|::clear::<RealizedGuaranteeRow>(@mutable auxiliary.realized_guarantees);
+    |dynamic_buffer|::clear::<u32>(@mutable auxiliary.record_index_equalities);
+    |dynamic_buffer|::clear::<CpuObligationRow>(@mutable auxiliary.cpu_obligations);
+    |dynamic_buffer|::clear::<ForwardedSupplierRow>(@mutable auxiliary.forwarded_suppliers);
+}
+
+data WaveCoreTables [linear] {
+    knowledge: |lp_know|::KnowledgeTable;
+    places: |lp_bind|::PlaceTable;
+    obligations: |lp_obl|::ObligationTable;
+    edges: |lp_edges|::EdgeTable;
+    invocations: |lp_edges|::InvocationTable;
+}
+
+data WaveCoreTablesOutcome {
+    case Ok(core: WaveCoreTables);
+    case Failed;
+}
+
+machine wave_core_tables_create(
+) -> WaveCoreTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WaveCoreTablesOutcome = match |lp_know|::knowledge_table_create() {
+        |lp_know|::KnowledgeTableCreateOutcome::Failed -> WaveCoreTablesOutcome::Failed,
+        |lp_know|::KnowledgeTableCreateOutcome::Ok { table as knowledge } ->
+            match |lp_bind|::place_table_create() {
+                |lp_bind|::PlaceTableCreateOutcome::Failed -> {
+                    |lp_know|::knowledge_table_release(move knowledge);
+                    WaveCoreTablesOutcome::Failed
+                },
+                |lp_bind|::PlaceTableCreateOutcome::Ok { table as places } ->
+                    match |lp_obl|::obligation_table_create() {
+                        |lp_obl|::ObligationTableCreateOutcome::Failed -> {
+                            |lp_bind|::place_table_release(move places);
+                            |lp_know|::knowledge_table_release(move knowledge);
+                            WaveCoreTablesOutcome::Failed
+                        },
+                        |lp_obl|::ObligationTableCreateOutcome::Ok { table as obligations } ->
+                            match |lp_edges|::edge_table_create() {
+                                |lp_edges|::EdgeTableCreateOutcome::Failed -> {
+                                    |lp_obl|::obligation_table_release(move obligations);
+                                    |lp_bind|::place_table_release(move places);
+                                    |lp_know|::knowledge_table_release(move knowledge);
+                                    WaveCoreTablesOutcome::Failed
+                                },
+                                |lp_edges|::EdgeTableCreateOutcome::Ok { table as edges } ->
+                                    match |lp_edges|::invocation_table_create() {
+                                        |lp_edges|::InvocationTableCreateOutcome::Failed -> {
+                                            |lp_edges|::edge_table_release(move edges);
+                                            |lp_obl|::obligation_table_release(move obligations);
+                                            |lp_bind|::place_table_release(move places);
+                                            |lp_know|::knowledge_table_release(move knowledge);
+                                            WaveCoreTablesOutcome::Failed
+                                        },
+                                        |lp_edges|::InvocationTableCreateOutcome::Ok { table as invocations } ->
+                                            WaveCoreTablesOutcome::Ok {
+                                                core: WaveCoreTables {
+                                                    knowledge: move knowledge,
+                                                    places: move places,
+                                                    obligations: move obligations,
+                                                    edges: move edges,
+                                                    invocations: move invocations
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine wave_core_tables_release(
+    core: WaveCoreTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { knowledge, places, obligations, edges, invocations } = move core;
+    |lp_edges|::invocation_table_release(move invocations);
+    |lp_edges|::edge_table_release(move edges);
+    |lp_obl|::obligation_table_release(move obligations);
+    |lp_bind|::place_table_release(move places);
+    |lp_know|::knowledge_table_release(move knowledge);
+}
+
+public machine wave_check_tables_create(
+) -> WaveCheckTablesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WaveCheckTablesCreateOutcome = match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> WaveCheckTablesCreateOutcome::Failed,
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as body_props } ->
+            match wave_core_tables_create() {
+                WaveCoreTablesOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move body_props);
+                    WaveCheckTablesCreateOutcome::Failed
+                },
+                WaveCoreTablesOutcome::Ok { core } ->
+                    match wave_auxiliary_create() {
+                        WaveAuxiliaryOutcome::Failed -> {
+                            wave_core_tables_release(move core);
+                            |sa|::symbolic_arena_release(move body_props);
+                            WaveCheckTablesCreateOutcome::Failed
+                        },
+                        WaveAuxiliaryOutcome::Ok { auxiliary } ->
+                            match alloc_lazy_quad::<MachineWaveSpan,
+                        |lp_val|::ValueRow, CollectionContractRow, u32>() {
+                            LazyQuadOutcome::Failed -> {
+                                wave_auxiliary_release(move auxiliary);
+                                wave_core_tables_release(move core);
+                                |sa|::symbolic_arena_release(move body_props);
+                                WaveCheckTablesCreateOutcome::Failed
+                            },
+                            LazyQuadOutcome::Ok { quad } -> {
+                                let { knowledge, places, obligations, edges, invocations } = move core;
+                                let {
+                                    first as machine_spans,
+                                    second as values,
+                                    third as collection_contracts,
+                                    fourth as collection_u32_pool
+                                } = move quad;
+                                WaveCheckTablesCreateOutcome::Ok {
+                                    tables: WaveCheckTables {
+                                        body_props: move body_props,
+                                        machine_spans: move machine_spans,
+                                        values: move values,
+                                        knowledge: move knowledge,
+                                        places: move places,
+                                        obligations: move obligations,
+                                        edges: move edges,
+                                        invocations: move invocations,
+                                        collection_contracts: move collection_contracts,
+                                        collection_u32_pool: move collection_u32_pool,
+                                        auxiliary: move auxiliary
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine wave_check_tables_release(
+    tables: WaveCheckTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        body_props,
+        machine_spans,
+        values,
+        knowledge,
+        places,
+        obligations,
+        edges,
+        invocations,
+        collection_contracts,
+        collection_u32_pool,
+        auxiliary
+    } = move tables;
+    wave_auxiliary_release(move auxiliary);
+    |dynamic_buffer|::release::<u32>(move collection_u32_pool);
+    |dynamic_buffer|::release::<CollectionContractRow>(move collection_contracts);
+    |lp_edges|::invocation_table_release(move invocations);
+    |lp_edges|::edge_table_release(move edges);
+    |lp_obl|::obligation_table_release(move obligations);
+    |lp_bind|::place_table_release(move places);
+    |lp_know|::knowledge_table_release(move knowledge);
+    |dynamic_buffer|::release::<|lp_val|::ValueRow>(move values);
+    |dynamic_buffer|::release::<MachineWaveSpan>(move machine_spans);
+    |sa|::symbolic_arena_release(move body_props);
+}
+
+// O(1) per-wave reset called from `LoweredProgram::clear_wave`.
+public machine wave_check_tables_clear(
+    tables: @mutable WaveCheckTables
+)
+    reaches none
+{
+    |sa|::symbolic_arena_reset(@mutable tables.body_props);
+    |dynamic_buffer|::clear::<MachineWaveSpan>(@mutable tables.machine_spans);
+    |dynamic_buffer|::clear::<|lp_val|::ValueRow>(@mutable tables.values);
+    |lp_know|::knowledge_table_clear(@mutable tables.knowledge);
+    |lp_bind|::place_table_clear(@mutable tables.places);
+    |lp_obl|::obligation_table_clear(@mutable tables.obligations);
+    |lp_edges|::edge_table_clear(@mutable tables.edges);
+    |lp_edges|::invocation_table_clear(@mutable tables.invocations);
+    |dynamic_buffer|::clear::<CollectionContractRow>(@mutable tables.collection_contracts);
+    |dynamic_buffer|::clear::<u32>(@mutable tables.collection_u32_pool);
+    wave_auxiliary_clear(@mutable tables.auxiliary);
+}
+
+public machine wave_tables_push_value(
+    tables: @mutable WaveCheckTables,
+    row: |lp_val|::ValueRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = tables.values.length;
+    let valid_origin: bool8 = row.origin.kind < |lp_val|::ORIGIN_KIND_COUNT;
+    let outcome: u32 = match valid_origin && count < TABLES_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<|lp_val|::ValueRow>(@mutable tables.values, row) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine wave_tables_push_collection_contract(
+    tables: @mutable WaveCheckTables,
+    site_block: u32,
+    site_operation: u32,
+    primitive_kind: u8,
+    has_terminal_obligation: bool8,
+    terminal_obligation_id: u32,
+    point: |lp_obl|::ProgramPoint,
+    collection_place_id: u32,
+    has_collection_length: bool8,
+    collection_length_value_id: u32,
+    has_extent: bool8,
+    extent_term_id: u32,
+    has_result_place: bool8,
+    result_place_id: u32,
+    scalar_actuals: @[u32],
+    requires_props: @[u32],
+    ensures_props: @[u32],
+    requirement_obligations: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let contract_count: u64 = tables.collection_contracts.length;
+    let pool_mark: u64 = tables.collection_u32_pool.length;
+    let extent_ok: bool8 = !has_extent || (extent_term_id != |sa|::SYMBOLIC_NONE && (extent_term_id as u64) <= tables.body_props.scalars.scalar_nodes.length);
+    let place_ok: bool8 = collection_place_id != 0u32 && (collection_place_id as u64) <= tables.places.nodes.length;
+    let outcome: u32 = match extent_ok && place_ok && point.kind <= |lp_obl|::PT_AFTER_CLEANUP && contract_count < TABLES_HANDLE_LIMIT {
+        false -> 0u32,
+        true -> {
+            let actuals_start: u64 = tables.collection_u32_pool.length;
+            let actuals_fit: bool8 = actuals_start <= TABLES_HANDLE_LIMIT && scalar_actuals.length <= TABLES_HANDLE_LIMIT - actuals_start;
+            let actuals_ok: bool8 = match actuals_fit {
+                false -> false,
+                true ->
+                    match scalar_actuals.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable tables.collection_u32_pool, scalar_actuals)
+                    }
+            };
+            let reqs_start: u64 = tables.collection_u32_pool.length;
+            let reqs_fit: bool8 = reqs_start <= TABLES_HANDLE_LIMIT && requires_props.length <= TABLES_HANDLE_LIMIT - reqs_start;
+            let reqs_ok: bool8 = match actuals_ok && reqs_fit {
+                false -> false,
+                true ->
+                    match requires_props.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable tables.collection_u32_pool, requires_props)
+                    }
+            };
+            let ens_start: u64 = tables.collection_u32_pool.length;
+            let ens_fit: bool8 = ens_start <= TABLES_HANDLE_LIMIT && ensures_props.length <= TABLES_HANDLE_LIMIT - ens_start;
+            let ens_ok: bool8 = match reqs_ok && ens_fit {
+                false -> false,
+                true ->
+                    match ensures_props.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable tables.collection_u32_pool, ensures_props)
+                    }
+            };
+            let obls_start: u64 = tables.collection_u32_pool.length;
+            let obls_fit: bool8 = obls_start <= TABLES_HANDLE_LIMIT && requirement_obligations.length <= TABLES_HANDLE_LIMIT - obls_start;
+            let obls_ok: bool8 = match ens_ok && obls_fit {
+                false -> false,
+                true ->
+                    match requirement_obligations.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable tables.collection_u32_pool, requirement_obligations)
+                    }
+            };
+            match obls_ok && actuals_fit && reqs_fit && ens_fit && obls_fit {
+                false -> {
+                    |dynamic_buffer|::truncate::<u32>(@mutable tables.collection_u32_pool, pool_mark);
+                    0u32
+                },
+                true -> {
+                    let row: CollectionContractRow = CollectionContractRow {
+                        site_block: site_block,
+                        site_operation: site_operation,
+                        primitive_kind: primitive_kind,
+                        has_terminal_obligation: has_terminal_obligation,
+                        has_collection_length: has_collection_length,
+                        has_extent: has_extent,
+                        has_result_place: has_result_place,
+                        terminal_obligation_id: terminal_obligation_id,
+                        point: point,
+                        collection_place_id: collection_place_id,
+                        collection_length_value_id: collection_length_value_id,
+                        extent_term_id: extent_term_id,
+                        result_place_id: result_place_id,
+                        scalar_actual_start: actuals_start as u32,
+                        scalar_actual_len: scalar_actuals.length as u32,
+                        requires_start: reqs_start as u32,
+                        requires_len: requires_props.length as u32,
+                        ensures_start: ens_start as u32,
+                        ensures_len: ensures_props.length as u32,
+                        requirement_obl_start: obls_start as u32,
+                        requirement_obl_len: requirement_obligations.length as u32
+                    };
+                    match |dynamic_buffer|::push_in_place::<CollectionContractRow>(@mutable tables.collection_contracts, row) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable tables.collection_u32_pool, pool_mark);
+                            0u32
+                        },
+                        true -> (contract_count + 1u64) as u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
