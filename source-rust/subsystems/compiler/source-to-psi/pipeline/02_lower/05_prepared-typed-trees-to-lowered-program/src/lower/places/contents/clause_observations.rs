@@ -594,25 +594,37 @@ impl Lowering<'_> {
             .requires
             .iter()
             .chain(self.outputs.invariants.iter().map(|row| &row.predicate));
-        // An entry observation in an exit clause can be the only demand for
-        // this input cell. A completion-only read has no such implication
-        // (in particular, the result may not even exist at entry).
+        // A postcondition can be the only demand for a cell. Register the
+        // path on a readable input so snapshot placement can distinguish
+        // its entry value from values supplied by intervening calls. Result
+        // paths are named separately against the actual return operand.
         let postconditions = machine.contract.ensures.iter().map(|row| &row.proposition);
-        for (clause, entry_only) in premises
+        for (clause, at_exit) in premises
             .map(|clause| (clause, false))
             .chain(postconditions.map(|clause| (clause, true)))
         {
             clause.visit_scalar_terms(|term| {
                 let ScalarTerm::StructuralRead {
                     root,
-                    version,
                     path,
                     scalar_type,
+                    ..
                 } = term
                 else {
                     return;
                 };
-                if entry_only && *version != semantic_vocabulary::ContentPlaceVersion::Entry {
+                if at_exit
+                    && !terminal_psi::StructuralParameterDeclaration::find_by_place(
+                        &machine.contract.structural_parameters,
+                        *root,
+                    )
+                    .is_some_and(|formal| {
+                        terminal_psi::structural_access_covers(
+                            formal.access,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        )
+                    })
+                {
                     return;
                 }
                 use semantic_vocabulary::ScalarReadProjection as Read;

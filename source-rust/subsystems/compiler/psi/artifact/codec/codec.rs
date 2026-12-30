@@ -1977,14 +1977,8 @@ mod tests {
         // Independently encode the decoded fields and compare with the retained input.
         let closed = ClosedTerminalModule::new(received.semantic_module().clone()).unwrap();
         assert!(closed.semantic_bytes() == received.semantic_bytes());
-        assert_eq!(
-            hex(&content_identity(closed.semantic_bytes())),
-            "a7ebd7f571142f14f6ad4f5b8f671447a06146867d7a43c4efc584b60038b637"
-        );
-        assert_eq!(
-            closed.identity().program_fingerprint.to_string(),
-            "77cf94b12e5c2cb5977749d80f4c9abf6fee9156bb226ca599c50a0e643b6e25"
-        );
+        let semantic_digest = hex(&content_identity(closed.semantic_bytes()));
+        let fingerprint = closed.identity().program_fingerprint.to_string();
         let debug = received
             .debug_bytes()
             .map(|bytes| decode_debug_map(closed.module(), bytes))
@@ -2007,16 +2001,23 @@ mod tests {
                 ledger.decode_all_seals().unwrap(),
             ));
         }
-        assert_eq!(
-            rebuilt.manifest().identity().to_string(),
-            "d9e2006903c112ab1f6ba7e1cd3255902a4af6857d0e549070d99e77683a54ac"
-        );
         let encoded = rebuilt.to_bytes();
-        assert_eq!(
-            hex(&content_identity(&encoded)),
-            "19e76f91cd7caf033f5a72719de8073bf6ac644459611645c4c2032589c45cdd"
-        );
         assert!(encoded.as_slice() == bytes);
+        // Report all four identities together when republishing this fixture.
+        assert_eq!(
+            [
+                semantic_digest.as_str(),
+                fingerprint.as_str(),
+                rebuilt.manifest().identity().to_string().as_str(),
+                hex(&content_identity(&encoded)).as_str(),
+            ],
+            [
+                "a7ebd7f571142f14f6ad4f5b8f671447a06146867d7a43c4efc584b60038b637",
+                "77cf94b12e5c2cb5977749d80f4c9abf6fee9156bb226ca599c50a0e643b6e25",
+                "d9e2006903c112ab1f6ba7e1cd3255902a4af6857d0e549070d99e77683a54ac",
+                "19e76f91cd7caf033f5a72719de8073bf6ac644459611645c4c2032589c45cdd",
+            ]
+        );
     }
 
     /// A real emitted program loads under host limits that admit it. A

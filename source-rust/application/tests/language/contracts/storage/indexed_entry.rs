@@ -67,8 +67,5 @@ fn an_unguarded_selector_cannot_read_the_entry_array() {
     let missing_bound = PRESERVE.replace("earlier < index && ", "");
     let (output, report) = program::invoke(&missing_bound, &["--check", "--verify"]);
     assert!(!output.status.success(), "{report}");
-    assert!(
-        !report.contains("unresolved indexed projection"),
-        "{report}"
-    );
+    assert!(report.contains("contract index is not proved"), "{report}");
 }
