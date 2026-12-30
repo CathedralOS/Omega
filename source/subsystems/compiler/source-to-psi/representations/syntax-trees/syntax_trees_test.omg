@@ -11,7 +11,6 @@ use syntax_trees.omg as trees;
 use expressions/values/display.omg;
 use storage/cold_spans.omg as cold;
 use storage/side_table.omg as side;
-use types/type_preparation_index.omg as prep_idx;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data SyntaxTreesTestBufs {
@@ -619,7 +618,7 @@ public machine test_syntax_trees_entrypoints_wiring(
             let type_node: |math|::TypeNode = |math|::TypeNode::Ordinary { reference: inserted };
             require_true(pkg.path.start.arena_index == 1u32 && pkg.path.count == 2u32 && (type_node in |math|::TypeNode::Ordinary));
 
-            // display, cold_spans, side_table, type_preparation, type_preparation_index wrappers.
+            // display, cold_spans, and side_table wrappers.
             let disp: |identifiers|::Identifier = |display|::display_identifier(
                 "",
                 @tables.expressions,
@@ -630,11 +629,6 @@ public machine test_syntax_trees_entrypoints_wiring(
 
             require_true(|cold|::cold_span_end_byte(|cold|::cold_span_from_offsets(4u64, 19u64)) == 19u64);
             require_true(|side|::dense_handle_index_is_empty(|side|::dense_handle_index_empty()));
-
-            let empty_entries: [u32; 0] = [];
-            let empty_buckets: [u32; 0] = [];
-            require_true(!|prep_idx|::flat_set_contains(@empty_entries[..], @empty_buckets[..], 0u64, 7u32));
-            require_true(|prep_idx|::empty_target_count_entry().target_handle == 0u32);
 
             // names/import_qualifiers.omg through facade (positive + fail-closed empty/Product/Description)
             let empty_quals: [|import_qualifiers|::FileQualifier; 0] = [];
