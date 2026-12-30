@@ -1,0 +1,204 @@
+// One cursor over the four handle domains. End, malformed links and
+// projections with no scalar input are distinct outcomes.
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use facts.omg;
+use terms.omg;
+
+public const END: u8 = 1u8;
+public const CHILD: u8 = 2u8;
+public const STATIC_STEP: u8 = 3u8;
+
+public data Edge [copy] {
+    status: u8;
+    term: |facts|::Term;
+}
+
+machine single(
+    domain: u8,
+    handle: u32,
+    position: u32
+) -> Edge {
+    transition {
+        position > 0u32 -> Edge { status: END, .. },
+        handle == 0u32 -> Edge { .. },
+        _ -> Edge {
+                status: CHILD,
+                term: |facts|::Term { domain: domain, handle: handle }
+            }
+    }
+}
+
+machine pair(
+    domain: u8,
+    left: u32,
+    right: u32,
+    position: u32
+) -> Edge {
+    transition position == 0u32 {
+        true -> single(domain, left, 0u32),
+        false -> single(domain, right, position - 1u32)
+    }
+}
+
+machine prop_child(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    position: u32
+) -> Edge {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, handle);
+    let node: |arena|::PropositionNode = entry.node;
+    let kind: u8 = node.kind;
+    let outcome: Edge = match {
+        !entry.found -> Edge { .. },
+        position == 0u32 && |terms|::scalar_relation(kind) && !|terms|::valid_relation(storage, node) -> Edge { .. },
+        position == 0u32 && kind == |arena|::PROP_NODE_FLOAT_SCALARS && !|terms|::valid_float_relation(storage, node) -> Edge { .. },
+        |terms|::scalar_relation(kind) || kind == |arena|::PROP_NODE_FLOAT_SCALARS || kind == |arena|::PROP_NODE_PORT_WRITTEN || kind == |arena|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+            pair(|facts|::SCALAR, node.a, node.b, position),
+        |terms|::math_relation(kind) -> pair(|facts|::MATH, node.a, node.b, position),
+        kind == |arena|::PROP_NODE_CONJUNCTION || kind == |arena|::PROP_NODE_DISJUNCTION -> {
+            let member: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, node, position);
+            match {
+                position >= node.b -> Edge { status: END, .. },
+                !member.found || member.handle >= handle -> Edge { .. },
+                _ -> single(|facts|::PROPOSITION, member.handle, 0u32)
+            }
+        },
+        kind == |arena|::PROP_NODE_IMPLICATION -> pair(|facts|::PROPOSITION, node.a, node.b, position),
+        kind == |arena|::PROP_NODE_IS_MERE || kind == |arena|::PROP_NODE_SQUASH || kind == |arena|::PROP_NODE_BOXED ->
+            single(|facts|::PROPOSITION, node.a, position),
+        kind == |arena|::PROP_NODE_UNIVERSAL -> {
+            let universal: |arena|::UniversalLookup = |arena|::symbolic_arena_get_universal(storage, node.a);
+            match universal.found {
+                true -> single(|facts|::PROPOSITION, universal.row.body_prop_id, position),
+                false -> Edge { .. }
+            }
+        },
+        kind == |arena|::PROP_NODE_IDENTITY -> {
+            let identity: |arena|::IdentityLookup = |arena|::symbolic_arena_get_identity(storage, node.a);
+            match identity.found {
+                true -> pair(|facts|::IDENTITY_OPERAND, identity.row.left_operand_id, identity.row.right_operand_id, position),
+                false -> Edge { .. }
+            }
+        },
+        kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT -> single(|facts|::SCALAR, node.a, position),
+        kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+            let exact: |arena|::FloatIntExactLookup = |arena|::symbolic_arena_get_float_int_exact(storage, node.a);
+            match exact.found {
+                true -> single(|facts|::SCALAR, exact.row.source_term_id, position),
+                false -> Edge { .. }
+            }
+        },
+        kind == |arena|::PROP_NODE_CONVERSION -> {
+            let conversion: |arena|::FloatConversionLookup = |arena|::symbolic_arena_get_conversion(storage, node.a);
+            match conversion.found {
+                true -> pair(|facts|::SCALAR, conversion.row.source_term_id, conversion.row.result_term_id, position),
+                false -> Edge { .. }
+            }
+        },
+        kind == |arena|::PROP_NODE_TRUTH || kind == |arena|::PROP_NODE_FALSEHOOD || kind == |arena|::PROP_NODE_CPU_SUPPORTS || kind == |arena|::PROP_NODE_ATOM || kind == |arena|::PROP_NODE_CASE || kind == |arena|::PROP_NODE_CONTENT || kind == |arena|::PROP_NODE_FLOAT_FIELDS ->
+            Edge { status: END, .. },
+        _ -> Edge { .. }
+    };
+    outcome
+}
+
+machine scalar_child(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    position: u32
+) -> Edge {
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+    let node: |arena|::ScalarTermNode = entry.node;
+    let kind: u8 = node.kind;
+    let outcome: Edge = match {
+        !entry.found -> Edge { .. },
+        position == 0u32 && (|terms|::unary(kind) || |terms|::binary(kind)) && !|terms|::valid_operation(storage, node) -> Edge { .. },
+        |terms|::unary(kind) -> single(|facts|::SCALAR, node.a, position),
+        |terms|::binary(kind) -> pair(|facts|::SCALAR, node.a, node.b, position),
+        kind == |kinds|::SCALAR_KIND_DECL_APP || kind == |kinds|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE || kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ -> {
+            let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(storage, node.a);
+            let bytes: bool8 = kind == |kinds|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE;
+            let offset: u32 = match bytes {
+                true -> position -| 1u32,
+                false -> position
+            };
+            match {
+                !cold.found || cold.row.kind != kind -> Edge { .. },
+                bytes && position == 0u32 -> single(|facts|::SCALAR, cold.row.secondary_id, 0u32),
+                offset >= cold.row.span_len -> Edge { status: END, .. },
+                kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ -> {
+                    let step: |arena|::ReadStepLookup = |arena|::symbolic_arena_read_step_at(storage, cold.row, offset);
+                    match {
+                        !step.found || step.row.proj_kind > |kinds|::PROJ_INDEX -> Edge { .. },
+                        step.row.proj_kind == |kinds|::PROJ_INDEX -> single(|facts|::SCALAR, step.row.index_term_id, 0u32),
+                        _ -> Edge { status: STATIC_STEP, .. }
+                    }
+                },
+                _ -> single(|facts|::SCALAR, |facts|::get(@storage.scalars.cold_children, (cold.row.span_start as u64) + (offset as u64)), 0u32)
+            }
+        },
+        kind == |kinds|::SCALAR_KIND_APPLICATION || kind == |kinds|::SCALAR_KIND_VALUE || kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD || kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_FIELD || kind == |kinds|::SCALAR_KIND_VIEW_EXTENT || |terms|::literal_kind(kind) ->
+            Edge { status: END, .. },
+        _ -> Edge { .. }
+    };
+    outcome
+}
+
+machine math_child(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    position: u32
+) -> Edge {
+    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
+    let node: |arena|::MathTermNode = entry.node;
+    let valid: bool8 = entry.found && |terms|::valid_math_operand(storage, handle);
+    transition {
+        !valid -> Edge { .. },
+        node.kind == |kinds|::MATH_KIND_EMBED -> single(|facts|::SCALAR, node.a, position),
+        node.kind >= |kinds|::MATH_KIND_ADD && node.kind <= |kinds|::MATH_KIND_REMAINDER -> pair(|facts|::MATH, node.a, node.b, position),
+        node.kind == |kinds|::MATH_KIND_VALUE || node.kind == |kinds|::MATH_KIND_LITERAL -> Edge { status: END, .. },
+        _ -> Edge { .. }
+    }
+}
+
+machine operand_child(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    position: u32
+) -> Edge {
+    let entry: |arena|::IdentityOperandLookup = |arena|::symbolic_arena_get_identity_operand(storage, handle);
+    let row: |arena|::IdentityOperandRow = entry.row;
+    let child: u32 = |facts|::get(@storage.cold.identity_children, (row.arg_start as u64) + (position as u64));
+    transition {
+        !entry.found || row.kind >= |arena|::IDENTITY_OP_KIND_COUNT -> Edge { .. },
+        row.kind == |arena|::IDENTITY_OP_SCALAR && row.primary_id <= 4294967295u64 && row.arg_len == 0u32 ->
+            single(|facts|::SCALAR, row.primary_id as u32, position),
+        row.kind == |arena|::IDENTITY_OP_SCALAR -> Edge { .. },
+        position >= row.arg_len -> Edge { status: END, .. },
+        _ -> single(|facts|::IDENTITY_OPERAND, child, 0u32)
+    }
+}
+
+public machine child(
+    storage: @|arena|::SymbolicPropArena,
+    term: |facts|::Term,
+    position: u32
+) -> Edge {
+    transition {
+        term.domain == |facts|::PROPOSITION -> prop_child(storage, term.handle, position),
+        term.domain == |facts|::SCALAR -> scalar_child(storage, term.handle, position),
+        term.domain == |facts|::MATH -> math_child(storage, term.handle, position),
+        term.domain == |facts|::IDENTITY_OPERAND -> operand_child(storage, term.handle, position),
+        _ -> Edge { .. }
+    }
+}
+
+// A visited node has at most two inline edges, one definition and one
+// completion. Variable-arity children each occupy a separate pool slot.
+public machine walk_steps(
+    storage: @|arena|::SymbolicPropArena
+) -> u64 {
+    let nodes: u64 = storage.props.prop_nodes.length +| storage.scalars.scalar_nodes.length +| storage.maths.math_nodes.length +| storage.cold.identity_operands.length;
+    (nodes *| 5u64) +| storage.props.members.length +| storage.scalars.cold_children.length +| storage.scalars.read_steps.length +| storage.cold.identity_children.length
+}

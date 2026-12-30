@@ -1,0 +1,379 @@
+// Fold a node only after its children have been transported. A failed
+// arithmetic check preserves the original operation and its policy.
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use terms.omg;
+use limbs.omg;
+use wide_evaluation.omg as wide;
+
+machine divide(
+    kind: u8,
+    carrier: |integers|::IntegerType,
+    left: |integers|::IntegerVal,
+    right: |integers|::IntegerVal
+) -> |integers|::OptIntegerVal {
+    let remainder: bool8 = kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER || kind == |kinds|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |kinds|::SCALAR_KIND_SATURATING_REMAINDER;
+    let exact: |integers|::OptIntegerVal = |integers|::int_type_exact_div_rem(carrier, left, right, remainder);
+    let minimum: |integers|::OptIntegerVal = |integers|::int_type_minimum_value(carrier);
+    let overflow: bool8 = minimum.some && left.is_signed && right.is_signed && left.signed_val == minimum.value.signed_val && right.signed_val == -1i64;
+    let outcome: |integers|::OptIntegerVal = match {
+        exact.some || !overflow -> exact,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_DIVIDE -> minimum,
+        kind == |kinds|::SCALAR_KIND_SATURATING_DIVIDE -> |integers|::int_type_maximum_value(carrier),
+        kind == |kinds|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |kinds|::SCALAR_KIND_SATURATING_REMAINDER ->
+            |integers|::OptIntegerVal { some: true, value: |integers|::int_val_s(0i64) },
+        _ -> exact
+    };
+    outcome
+}
+
+machine product(
+    kind: u8,
+    carrier: |integers|::IntegerType,
+    left: |integers|::IntegerVal,
+    right: |integers|::IntegerVal
+) -> |integers|::OptIntegerVal {
+    let exact: |integers|::OptIntegerVal = |integers|::int_type_exact_mul(carrier, left, right);
+    let negative: bool8 = (left.is_signed && left.signed_val < 0i64) != (right.is_signed && right.signed_val < 0i64);
+    let outcome: |integers|::OptIntegerVal = match {
+        exact.some || carrier.width.bits == 0u16 || carrier.width.bits > 64u16 -> exact,
+        kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY ->
+            |integers|::int_type_from_bits(carrier, |integers|::int_val_bits(left) *% |integers|::int_val_bits(right)),
+        kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY && negative -> |integers|::int_type_minimum_value(carrier),
+        kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY -> |integers|::int_type_maximum_value(carrier),
+        _ -> |integers|::OptIntegerVal { .. }
+    };
+    outcome
+}
+
+public machine calculate(
+    kind: u8,
+    carrier: |integers|::IntegerType,
+    left: |integers|::IntegerVal,
+    count_type: |integers|::IntegerType,
+    right: |integers|::IntegerVal
+) -> |integers|::OptIntegerVal {
+    transition {
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND -> |integers|::int_type_bitwise_and(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR -> |integers|::int_type_bitwise_or(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR -> |integers|::int_type_bitwise_xor(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD -> |integers|::int_type_exact_add(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> |integers|::int_type_exact_sub(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY -> |integers|::int_type_exact_mul(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_WRAPPING_ADD -> |integers|::int_type_wrapping_add(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT -> |integers|::int_type_wrapping_sub(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_SATURATING_ADD -> |integers|::int_type_saturating_add(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT -> |integers|::int_type_saturating_sub(carrier, left, right),
+        kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_LEFT -> |integers|::int_type_wrapping_shift_left(carrier, left, count_type, right),
+        kind == |kinds|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> |integers|::int_type_wrapping_shift_right(carrier, left, count_type, right),
+        kind == |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT -> |integers|::int_type_exact_shift_left(carrier, left, count_type, right),
+        kind == |kinds|::SCALAR_KIND_EXACT_SHIFT_RIGHT -> |integers|::int_type_exact_shift_right(carrier, left, count_type, right),
+        kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY -> product(kind, carrier, left, right),
+        kind >= |kinds|::SCALAR_KIND_EXACT_DIVIDE && kind <= |kinds|::SCALAR_KIND_SATURATING_REMAINDER -> divide(kind, carrier, left, right),
+        _ -> |integers|::OptIntegerVal { .. }
+    }
+}
+
+machine integer_result(
+    storage: @mutable |arena|::SymbolicPropArena,
+    type_id: u32,
+    value: |integers|::OptIntegerVal
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let magnitude: u64 = |integers|::absolute_value(value.value);
+    let negative: bool8 = value.value.is_signed && value.value.signed_val < 0i64;
+    transition value.some {
+        true -> |arena|::symbolic_arena_intern_scalar_int(storage, type_id, magnitude, negative),
+        false -> 0u32
+    }
+}
+
+machine project_bits(
+    storage: @mutable |arena|::SymbolicPropArena,
+    operand: u32,
+    format: u16
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let literal: |arena|::FloatLitLookup = |terms|::float_literal(@$storage, operand, format);
+    let width: u16 = match format == (|terms|::BINARY32 as u16) {
+        true -> 32u16,
+        false -> 64u16
+    };
+    let destination: u32 = match literal.found {
+        true -> |arena|::symbolic_arena_intern_int_type(storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, sign: |terms|::UNSIGNED, bits: width }),
+        false -> 0u32
+    };
+    transition destination != 0u32 {
+        true -> |arena|::symbolic_arena_intern_scalar_int(storage, destination, literal.row.bits, false),
+        false -> 0u32
+    }
+}
+
+machine needs_limbs(
+    row: |arena|::IntTypeRow
+) -> bool8 {
+    row.bits > 64u16 || row.carrier == |terms|::UNBOUNDED
+}
+
+public machine fold_unary(
+    storage: @mutable |arena|::SymbolicPropArena,
+    work: @mutable |db|::DynamicBuffer<u64>,
+    node: |arena|::ScalarTermNode,
+    operand: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let term: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, operand);
+    let carrier: |terms|::Carrier = |terms|::carrier(@$storage, operand);
+    let source: |integers|::OptIntegerType = |terms|::int_type(carrier.integer);
+    let target: |terms|::Carrier = |terms|::from_int_type(@$storage, node.aux);
+    let destination: |integers|::OptIntegerType = |terms|::int_type(target.integer);
+    let literal: |terms|::Literal = |terms|::literal(@$storage, operand);
+    let value: |integers|::OptIntegerVal = |terms|::value_of(carrier.integer, literal);
+    let wide_operand: bool8 = needs_limbs(carrier.integer) || needs_limbs(target.integer);
+    let input: |limbs|::Number = |terms|::number(@$storage, operand);
+    let permitted: bool8 = match {
+        !input.valid || !source.some || !destination.some -> false,
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT -> node.aux == input.int_type && carrier.integer.carrier == |terms|::FIXED,
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN -> node.b == input.int_type && |integers|::int_type_can_widen_to(source.value, destination.value),
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST ->
+            node.b == input.int_type && |integers|::int_type_can_exact_cast_to(source.value, destination.value),
+        _ -> false
+    };
+    let folded: u32 = match wide_operand && permitted {
+        true ->
+            |wide|::fold(
+                storage,
+                work,
+                |wide|::Operation {
+                    kind: node.kind,
+                    left: input,
+                    right: |limbs|::small(0u32, false, 0u64),
+                    int_type: node.aux,
+                    carrier: target.integer
+                }
+            ),
+        false -> 0u32
+    };
+    let calculated: |integers|::OptIntegerVal = match {
+        wide_operand || !value.some || !source.some || !destination.some -> |integers|::OptIntegerVal { .. },
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT && node.aux == literal.int_type -> |integers|::int_type_bitwise_not(source.value, value.value),
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN && node.b == literal.int_type ->
+            |integers|::int_type_widen_val(source.value, destination.value, value.value),
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST && node.b == literal.int_type ->
+            |integers|::int_type_exact_cast_val(source.value, destination.value, value.value),
+        _ -> |integers|::OptIntegerVal { .. }
+    };
+    let primary: u32 = match {
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT -> node.aux,
+        node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS -> node.flags as u32,
+        _ -> node.b
+    };
+    transition {
+        !term.found -> 0u32,
+        node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS && (!carrier.valid || carrier.kind != |terms|::FLOAT || (carrier.format as u16) != node.flags) -> 0u32,
+        node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_BITS && term.node.kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_LITERAL ->
+            project_bits(storage, operand, node.flags),
+        node.kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT && term.node.kind == |kinds|::SCALAR_KIND_BOOLEAN ->
+            |arena|::symbolic_arena_intern_scalar_bool(storage, term.node.flags == 0u16),
+        node.kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT && term.node.kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT -> term.node.a,
+        folded != 0u32 -> folded,
+        calculated.some -> integer_result(storage, node.aux, calculated),
+        _ -> |arena|::symbolic_arena_intern_scalar_unary(storage, node.kind, operand, primary, node.aux)
+    }
+}
+
+public machine comparison_kind(
+    kind: u8
+) -> u8 {
+    transition {
+        kind == |kinds|::SCALAR_KIND_INTEGER_EQUAL || kind == |kinds|::SCALAR_KIND_BOOLEAN_EQUAL -> |arena|::PROP_NODE_EQUAL,
+        kind == |kinds|::SCALAR_KIND_INTEGER_LESS_THAN -> |arena|::PROP_NODE_LESS_THAN,
+        kind == |kinds|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL -> |arena|::PROP_NODE_LESS_OR_EQUAL,
+        _ -> 255u8
+    }
+}
+
+machine zero_identity(
+    kind: u8,
+    left: u32,
+    right: u32,
+    left_zero: bool8,
+    right_zero: bool8
+) -> u32 {
+    let symmetric: bool8 = kind == |kinds|::SCALAR_KIND_EXACT_ADD || kind == |kinds|::SCALAR_KIND_WRAPPING_ADD || kind == |kinds|::SCALAR_KIND_SATURATING_ADD
+        || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR;
+    let subtract: bool8 = kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT || kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT;
+    transition {
+        left_zero && symmetric -> right,
+        right_zero && (symmetric || subtract) -> left,
+        _ -> 0u32
+    }
+}
+
+public machine fold_binary(
+    storage: @mutable |arena|::SymbolicPropArena,
+    work: @mutable |db|::DynamicBuffer<u64>,
+    node: |arena|::ScalarTermNode,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let relation: u8 = comparison_kind(node.kind);
+    let decision: u8 = match relation != 255u8 {
+        true -> |terms|::scalar_judgment(@$storage, relation, left, right),
+        false -> |terms|::UNKNOWN
+    };
+    let shifted: bool8 = |terms|::shift(node.kind);
+    let pair: |arena|::IntTypePairLookup = |arena|::symbolic_arena_get_int_type_pair(@$storage, node.aux);
+    let primary: u32 = match shifted {
+        true -> pair.row.value_type_id,
+        false -> node.aux
+    };
+    let secondary: u32 = match shifted {
+        true -> pair.row.count_type_id,
+        false -> node.aux
+    };
+    let first: |terms|::Literal = |terms|::literal(@$storage, left);
+    let second: |terms|::Literal = |terms|::literal(@$storage, right);
+    let carrier: |terms|::Carrier = |terms|::from_int_type(@$storage, primary);
+    let count: |terms|::Carrier = |terms|::from_int_type(@$storage, secondary);
+    let compatible: bool8 = |terms|::same(carrier, |terms|::carrier(@$storage, left)) && |terms|::same(count, |terms|::carrier(@$storage, right));
+    let left_value: |integers|::OptIntegerVal = |terms|::value_of(carrier.integer, first);
+    let right_value: |integers|::OptIntegerVal = |terms|::value_of(count.integer, second);
+    let wide_operands: bool8 = needs_limbs(carrier.integer) || needs_limbs(count.integer);
+    let folded: u32 = match compatible && wide_operands && relation == 255u8 && carrier.integer.carrier != |terms|::ADDRESS {
+        true -> {
+            let operation: |wide|::Operation = |wide|::Operation {
+                kind: node.kind,
+                left: |terms|::number(@$storage, left),
+                right: |terms|::number(@$storage, right),
+                int_type: primary,
+                carrier: carrier.integer
+            };
+            |wide|::fold(storage, work, operation)
+        },
+        false -> 0u32
+    };
+    let calculated: |integers|::OptIntegerVal = match !wide_operands && compatible && left_value.some && right_value.some && relation == 255u8 {
+        true -> calculate(node.kind, |terms|::int_type(carrier.integer).value, left_value.value, |terms|::int_type(count.integer).value, right_value.value),
+        false -> |integers|::OptIntegerVal { .. }
+    };
+    let reduced: u32 = zero_identity(node.kind, left, right, first.valid && first.magnitude == 0u64, second.valid && second.magnitude == 0u64);
+    transition {
+        left == 0u32 || right == 0u32 -> 0u32,
+        decision != |terms|::UNKNOWN -> |arena|::symbolic_arena_intern_scalar_bool(storage, decision == |terms|::HOLDS),
+        folded != 0u32 -> folded,
+        calculated.some -> integer_result(storage, primary, calculated),
+        compatible && reduced != 0u32 -> reduced,
+        compatible && left == right && node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR && carrier.integer.carrier == |terms|::FIXED ->
+            |arena|::symbolic_arena_intern_scalar_int(storage, primary, 0u64, false),
+        _ -> |arena|::symbolic_arena_intern_scalar_binary(storage, node.kind, left, right, node.aux)
+    }
+}
+
+machine add(
+    left: |terms|::Literal,
+    right: |terms|::Literal,
+    subtract: bool8
+) -> |terms|::Literal {
+    let negative: bool8 = right.negative != subtract;
+    let first: u64 = left.magnitude;
+    let second: u64 = right.magnitude;
+    transition {
+        left.negative != negative && first >= second -> |terms|::Literal {
+                valid: true,
+                magnitude: first - second,
+                negative: left.negative,
+                ..
+            },
+        left.negative != negative -> |terms|::Literal {
+                valid: true,
+                magnitude: second - first,
+                negative: negative,
+                ..
+            },
+        first <= 18446744073709551615u64 - second -> |terms|::Literal {
+                valid: true,
+                magnitude: first + second,
+                negative: negative,
+                ..
+            },
+        _ -> |terms|::Literal { .. }
+    }
+}
+
+public machine math_result(
+    kind: u8,
+    left: |terms|::Literal,
+    right: |terms|::Literal
+) -> |terms|::Literal {
+    let first: u64 = left.magnitude;
+    let second: u64 = right.magnitude;
+    transition {
+        !left.valid || !right.valid -> |terms|::Literal { .. },
+        kind == |kinds|::MATH_KIND_ADD || kind == |kinds|::MATH_KIND_SUBTRACT -> add(left, right, kind == |kinds|::MATH_KIND_SUBTRACT),
+        kind == |kinds|::MATH_KIND_MULTIPLY && (second == 0u64 || first <= 18446744073709551615u64 / second) ->
+            |terms|::Literal {
+                valid: true,
+                magnitude: first *| second,
+                negative: left.negative != right.negative,
+                ..
+            },
+        kind == |kinds|::MATH_KIND_SHIFT_LEFT && !right.negative && second < 64u64 && first <= (18446744073709551615u64 >> second) ->
+            |terms|::Literal {
+                valid: true,
+                magnitude: first <<% second,
+                negative: left.negative,
+                ..
+            },
+        kind == |kinds|::MATH_KIND_QUOTIENT && second != 0u64 ->
+            |terms|::Literal {
+                valid: true,
+                magnitude: first / second,
+                negative: left.negative != right.negative && first >= second,
+                ..
+            },
+        kind == |kinds|::MATH_KIND_REMAINDER && second != 0u64 ->
+            |terms|::Literal {
+                valid: true,
+                magnitude: first % second,
+                negative: left.negative && first % second != 0u64,
+                ..
+            },
+        _ -> |terms|::Literal { .. }
+    }
+}
+
+public machine fold_math(
+    storage: @mutable |arena|::SymbolicPropArena,
+    work: @mutable |db|::DynamicBuffer<u64>,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let first: |terms|::Literal = |terms|::math_literal(@$storage, left);
+    let second: |terms|::Literal = |terms|::math_literal(@$storage, right);
+    let calculated: |terms|::Literal = math_result(kind, first, second);
+    let folded: u32 = match calculated.valid {
+        true -> 0u32,
+        false -> |wide|::mathematical(storage, work, kind, left, right)
+    };
+    transition {
+        left == 0u32 || right == 0u32 -> 0u32,
+        folded != 0u32 -> folded,
+        calculated.valid -> |arena|::symbolic_arena_intern_math_literal_inline(storage, calculated.magnitude, calculated.negative),
+        left == right && kind == |kinds|::MATH_KIND_SUBTRACT -> |arena|::symbolic_arena_intern_math_literal_inline(storage, 0u64, false),
+        kind == |kinds|::MATH_KIND_ADD && first.valid && first.magnitude == 0u64 -> right,
+        (kind == |kinds|::MATH_KIND_ADD || kind == |kinds|::MATH_KIND_SUBTRACT) && second.valid && second.magnitude == 0u64 -> left,
+        _ -> |arena|::symbolic_arena_intern_math_binary(storage, kind, left, right)
+    }
+}

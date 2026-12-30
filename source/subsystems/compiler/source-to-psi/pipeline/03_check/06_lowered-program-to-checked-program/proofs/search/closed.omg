@@ -1,0 +1,248 @@
+// Closed primitives over arena handles. IEEE equality is a predicate on
+// meanings. It differs from representation identity for NaNs and zeros.
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {compiler_foundation}/numerics/float_semantics.omg as semantics;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_known}/limbs.omg;
+
+public data FloatLiteral [copy] {
+    valid: bool8;
+    negative: bool8;
+    nan: bool8;
+    infinite: bool8;
+    magnitude: u64;
+    exponent: u64;
+    fraction: u64;
+    fraction_bits: u64;
+    bias: u64;
+}
+
+public machine float_literal(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32,
+    format: u16
+) -> FloatLiteral {
+    let narrow: bool8 = format == (|terms|::BINARY32 as u16);
+    let width: u64 = match narrow {
+        true -> 23u64,
+        false -> 52u64
+    };
+    let sign: u64 = match narrow {
+        true -> 2147483648u64,
+        false -> 9223372036854775808u64
+    };
+    let mask: u64 = match narrow {
+        true -> 8388607u64,
+        false -> 4503599627370495u64
+    };
+    let limit: u64 = match narrow {
+        true -> 255u64,
+        false -> 2047u64
+    };
+    let entry: |arena|::FloatLitLookup = |terms|::float_literal(storage, handle, format);
+    let bits: u64 = entry.row.bits;
+    let valid: bool8 = entry.found;
+    let magnitude: u64 = bits & (sign -| 1u64);
+    let exponent: u64 = magnitude >>(width & 63u64);
+    let fraction: u64 = magnitude & mask;
+    FloatLiteral {
+        valid: valid,
+        negative: (bits & sign) != 0u64,
+        nan: exponent == limit && fraction != 0u64,
+        infinite: exponent == limit && fraction == 0u64,
+        magnitude: magnitude,
+        exponent: exponent,
+        fraction: fraction,
+        fraction_bits: width,
+        bias: limit >> 1u64
+    }
+}
+
+machine ieee_relation(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> u8 {
+    let left: FloatLiteral = float_literal(storage, node.a, node.flags);
+    let right: FloatLiteral = float_literal(storage, node.b, node.flags);
+    let ordered: bool8 = !left.nan && !right.nan;
+    let zeros: bool8 = left.magnitude == 0u64 && right.magnitude == 0u64;
+    let equal: bool8 = ordered && (zeros || (left.negative == right.negative && left.magnitude == right.magnitude));
+    let precedes: bool8 = match {
+        left.negative != right.negative -> left.negative,
+        left.negative -> left.magnitude > right.magnitude,
+        _ -> left.magnitude < right.magnitude
+    };
+    let less: bool8 = ordered && !zeros && precedes;
+    let judgment: u8 = match {
+        !left.valid || !right.valid -> |terms|::UNKNOWN,
+        node.sub_kind == |kinds|::FLOAT_CMP_EQUAL -> |terms|::decided(equal),
+        node.sub_kind == |kinds|::FLOAT_CMP_NOT_EQUAL -> |terms|::decided(!equal),
+        node.sub_kind == |kinds|::FLOAT_CMP_LESS_THAN -> |terms|::decided(less),
+        node.sub_kind == |kinds|::FLOAT_CMP_LESS_OR_EQUAL -> |terms|::decided(less || equal),
+        node.sub_kind == |kinds|::FLOAT_CMP_NOT_LESS_THAN -> |terms|::decided(!less),
+        node.sub_kind == |kinds|::FLOAT_CMP_NOT_LESS_OR_EQUAL -> |terms|::decided(!less && !equal),
+        _ -> |terms|::UNKNOWN
+    };
+    judgment
+}
+
+// Rust's compact scalar integer is signed or unsigned 128-bit. The
+// arena stores the upper word in the limb column, so node kind alone
+// cannot decide whether a conversion has a compact witness.
+machine conversion_witness(
+    number: |limbs|::Number,
+    carrier: |terms|::Carrier
+) -> bool8 {
+    number.valid && carrier.valid && |limbs|::fits(128u64, carrier.integer.sign == |terms|::SIGNED, number.negative, number.width, number.trailing)
+}
+
+machine integer_float_exact(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> u8 {
+    let source: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, node.a);
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, node.a);
+    let literal: |limbs|::Number = |terms|::number(storage, node.a);
+    let variable: bool8 = source.node.kind == |kinds|::SCALAR_KIND_VALUE || source.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ;
+    let permitted: bool8 = source.found && carrier.valid && carrier.kind == |terms|::INTEGER && carrier.integer.carrier == |terms|::FIXED;
+    let precision: u64 = match node.flags == (|terms|::BINARY32 as u16) {
+        true -> 24u64,
+        false -> 53u64
+    };
+    let width: u64 = match node.flags == (|terms|::BINARY32 as u16) {
+        true -> 128u64,
+        false -> 1024u64
+    };
+    let inline_integer: bool8 = conversion_witness(literal, carrier);
+    let sign_bit: u64 = match carrier.integer.sign == |terms|::SIGNED {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let bits: u64 = carrier.integer.bits as u64;
+    let format_valid: bool8 = |terms|::valid_format(node.flags);
+    let representable: bool8 = match {
+        !permitted || !format_valid -> false,
+        inline_integer -> literal.width <= width && literal.width -| literal.trailing <= precision,
+        variable -> bits <= width && bits -| sign_bit <= precision,
+        _ -> false
+    };
+    transition {
+        representable -> |terms|::HOLDS,
+        permitted && inline_integer && format_valid -> |terms|::REFUTED,
+        _ -> |terms|::UNKNOWN
+    }
+}
+
+// Keep the binary exponent separate from the significand. A finite f64
+// can have a 1,024-bit integer part, even though its precision is 53 bits.
+data IntegerPart [copy] {
+    significand: u64;
+    shift: u64;
+    negative: bool8;
+    integral: bool8;
+    fits: bool8;
+}
+
+machine integer_part(
+    source: FloatLiteral,
+    target: |arena|::IntTypeRow
+) -> IntegerPart {
+    let significand: u64 = (1u64 <<% source.fraction_bits) | source.fraction;
+    let exponent: u64 = source.exponent -| source.bias;
+    let remove: u64 = source.fraction_bits -| exponent;
+    let shift: u64 = exponent -| source.fraction_bits;
+    let discarded: u64 = significand & ((1u64 <<% remove) -| 1u64);
+    let finite: bool8 = source.valid && !source.nan && !source.infinite;
+    let large: bool8 = finite && source.exponent >= source.bias;
+    let retained: u64 = match large {
+        true -> significand >>(remove & 63u64),
+        false -> 0u64
+    };
+    let exact: |limbs|::Number = |limbs|::small(0u32, source.negative, retained);
+    let signed: bool8 = target.sign == |terms|::SIGNED;
+    let fits: bool8 = finite && |limbs|::fits(target.bits as u64, signed, exact.negative, exact.width +| shift, exact.trailing +| shift);
+    IntegerPart {
+        significand: retained,
+        shift: shift,
+        negative: exact.negative,
+        fits: fits,
+        integral: source.magnitude == 0u64 || (large && discarded == 0u64)
+    }
+}
+
+machine float_integer_exact(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> u8 {
+    let row: |arena|::FloatIntExactLookup = |arena|::symbolic_arena_get_float_int_exact(storage, node.a);
+    let carrier: |terms|::Carrier = |terms|::from_int_type(storage, row.row.target_int_type_id);
+    let original: |terms|::Carrier = |terms|::carrier(storage, row.row.source_term_id);
+    let source: FloatLiteral = float_literal(storage, row.row.source_term_id, original.format as u16);
+    let part: IntegerPart = integer_part(source, carrier.integer);
+    let preserves_sign: bool8 = !source.negative || source.magnitude != 0u64;
+    transition row.found && source.valid && carrier.valid && carrier.integer.carrier == |terms|::FIXED {
+        true -> |terms|::decided(part.fits && part.integral && preserves_sign),
+        false -> |terms|::UNKNOWN
+    }
+}
+
+machine saturation_endpoint(
+    storage: @|arena|::SymbolicPropArena,
+    expected: |limbs|::Number,
+    source: FloatLiteral,
+    target: |arena|::IntTypeRow
+) -> bool8 {
+    let signed: bool8 = target.sign == |terms|::SIGNED;
+    let width: u64 = target.bits as u64;
+    let positive_bits: u64 = match signed {
+        true -> width -| 1u64,
+        false -> width
+    };
+    transition {
+        source.nan || (source.negative && !signed) -> expected.width == 0u64,
+        source.negative -> |limbs|::equals_shifted(storage, expected, true, 1u64, positive_bits),
+        _ -> |limbs|::equals_upper(storage, expected, positive_bits)
+    }
+}
+
+// Both named converters truncate toward zero. Only the independent
+// exactness predicate requires an integral input and rejects minus zero.
+machine conversion(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> u8 {
+    let entry: |arena|::FloatConversionLookup = |arena|::symbolic_arena_get_conversion(storage, node.a);
+    let row: |arena|::FloatConversionRow = entry.row;
+    let carrier: |terms|::Carrier = |terms|::from_int_type(storage, row.int_type_id);
+    let source: FloatLiteral = float_literal(storage, row.source_term_id, row.float_format as u16);
+    let expected: |limbs|::Number = |terms|::number(storage, row.result_term_id);
+    let exact: bool8 = row.conversion_kind == |semantics|::OP_ID_TO_INTEGER_EXACT;
+    let saturating: bool8 = row.conversion_kind == |semantics|::OP_ID_TO_INTEGER_SATURATING;
+    let part: IntegerPart = integer_part(source, carrier.integer);
+    let comparable: bool8 = entry.found && carrier.valid && carrier.integer.carrier == |terms|::FIXED && source.valid && conversion_witness(expected, carrier)
+        && expected.int_type == row.int_type_id && (exact || saturating);
+    let answer: u8 = match {
+        !comparable -> |terms|::UNKNOWN,
+        part.fits -> |terms|::decided(|limbs|::equals_shifted(storage, expected, part.negative, part.significand, part.shift)),
+        saturating -> |terms|::decided(saturation_endpoint(storage, expected, source, carrier.integer)),
+        _ -> |terms|::REFUTED
+    };
+    answer
+}
+
+public machine judgment(
+    storage: @|arena|::SymbolicPropArena,
+    proposition: u32
+) -> u8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, proposition);
+    let node: |arena|::PropositionNode = entry.node;
+    transition {
+        !entry.found -> |terms|::UNKNOWN,
+        node.kind == |arena|::PROP_NODE_FLOAT_SCALARS -> ieee_relation(storage, node),
+        node.kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT -> integer_float_exact(storage, node),
+        node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT -> float_integer_exact(storage, node),
+        node.kind == |arena|::PROP_NODE_CONVERSION -> conversion(storage, node),
+        _ -> |terms|::closed(storage, proposition)
+    }
+}

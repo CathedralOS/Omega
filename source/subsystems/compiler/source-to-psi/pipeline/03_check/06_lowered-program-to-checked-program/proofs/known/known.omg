@@ -1,13 +1,105 @@
-// Package entry point for Stage 06 `proofs/known`.
-//
-// Directory map:
-// - `known.omg`: package entry point wiring known-value normalization and sparse value rows.
-// - `normalization.omg`: premise normalization and parent declaration metadata.
-// - `value_rows.omg`: sparse known-value row storage and namespace queries.
-// - `known_test.omg`: Psi + native verification suite.
-
+// Prepare facts for one program point. The caller selects the live
+// knowledge IDs. Only those rows may enter a proof, even when other
+// machines share the wave's body arena.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/proofs/knowledge.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as wave;
+use assembly.omg;
+use facts.omg;
+use flattening.omg;
 use normalization.omg as norm;
 use value_rows.omg;
+
+public machine prepare(
+    storage: @mutable |arena|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let declarations: [|values|::ValueRow; 0] = [];
+    |assembly|::prepare(storage, assumptions, axioms, @declarations[..], context, scratch)
+}
+
+machine selected_rows(
+    tables: @|wave|::WaveCheckTables,
+    selected: @[u32],
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    axioms: bool8,
+    position: u64,
+    count: u64
+) -> bool8
+    requires position <= selected.length
+    reaches |vm|::OsPageMemory
+    terminates by selected.length - position
+{
+    let entry: |knowledge|::KnowledgeLookupResult = match position < selected.length {
+        true -> |knowledge|::knowledge_table_get(@tables.knowledge, selected[position]),
+        false -> |knowledge|::KnowledgeLookupResult { .. }
+    };
+    let operation: bool8 = entry.row.justification.kind == |values|::JUST_OPERATION_SEMANTICS;
+    let origin: u8 = match axioms {
+        true -> |facts|::SEMANTIC_AXIOM,
+        false -> |facts|::ASSUMPTION
+    };
+    let emitted: bool8 = match entry.found && operation == axioms && count < 4294967295u64 {
+        true ->
+            |flattening|::flatten(
+                @tables.body_props,
+                context,
+                scratch,
+                entry.row.proposition,
+                |facts|::ProofCell { rule: origin, ordinal: (count + 1u64) as u32, .. }
+            ) != 0u32,
+        false -> false
+    };
+    transition {
+        position == selected.length -> true,
+        !entry.found || entry.row.justification.kind >= |values|::JUST_KIND_COUNT -> false,
+        operation != axioms -> selected_rows(tables, selected, context, scratch, axioms, position + 1u64, count),
+        !emitted -> false,
+        _ -> selected_rows(tables, selected, context, scratch, axioms, position + 1u64, count +| 1u64)
+    }
+}
+
+public machine prepare_wave(
+    tables: @mutable |wave|::WaveCheckTables,
+    selected: @[u32],
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |facts|::clear_known(context);
+    |facts|::clear_scratch(scratch);
+    let assumed: bool8 = selected_rows(@$tables, selected, context, scratch, false, 0u64, 0u64);
+    context.assumptions = context.facts.length;
+    let declared: bool8 = assumed && selected_rows(@$tables, selected, context, scratch, true, 0u64, 0u64);
+    let ready: bool8 = declared && |assembly|::finish(@mutable tables.body_props, context, scratch, |db|::as_slice::<|values|::ValueRow>(@tables.values));
+    match ready {
+        true -> {},
+        false -> {
+            |facts|::clear_known(context);
+        }
+    };
+    ready
+}
+
+public machine trim_for_reuse(
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    |facts|::trim_known(context);
+    |facts|::trim_scratch(scratch);
+}
 
 public machine known_parent_declaration(
     child: |norm|::NormalizedPremisesMeta,
@@ -420,23 +512,20 @@ public machine update_application_index(
     requires state.entry_count <= entries.length
     ensures result.entry_count <= entries.length
 {
-    let outcome: ApplicationIndexState = match equation_count <=
-    state.indexed_equations {
-        true ->
-        state, false -> {
+    let outcome: ApplicationIndexState = match equation_count <= state.indexed_equations {
+        true -> state,
+        false -> {
             let appended_count: u64 = append_application_index_step(facts, equations, equation_count, state.indexed_equations, entries, state.entry_count);
-            let final_count: u64 = match appended_count !=
-            state.entry_count && appended_count > 1u64 {
-                false -> appended_count, true -> {
+            let final_count: u64 = match appended_count != state.entry_count && appended_count > 1u64 {
+                false -> appended_count,
+                true -> {
                     sort_application_entries_step(entries, appended_count, 1u64);
                     dedup_application_entries_step(entries, appended_count, 1u64, 1u64)
                 }
-            }
-            ;
+            };
             ApplicationIndexState { entry_count: final_count, indexed_equations: equation_count }
         }
-    }
-    ;
+    };
     outcome
 }
 

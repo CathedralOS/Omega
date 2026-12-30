@@ -1,0 +1,710 @@
+// Prepare one proof context. Preserve input order for proof construction,
+// then select operation definitions before scoped literals and arrivals.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {lowered_program_names}/values/values.omg;
+use facts.omg;
+use flattening.omg;
+use normalization.omg as norm;
+use terms.omg;
+use transport.omg;
+use value_rows.omg;
+
+// Only equations that admit an orientation enter a selection phase.
+// Facts without a defining side remain available for exact matching.
+const NO_DEFINITION: u8 = 0u8;
+const OPERATIONS: u8 = 1u8;
+const COPIES: u8 = 2u8;
+const BRANCH: u8 = 3u8;
+const STORAGE_ALIASES: u8 = 4u8;
+const APPLICATIONS: u8 = 5u8;
+const ARRIVALS: u8 = 6u8;
+
+machine storage_alias(
+    storage: @|arena|::SymbolicPropArena,
+    rows: @[|values|::ValueRow],
+    node: |arena|::PropositionNode
+) -> bool8 {
+    let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, node.a);
+    let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, node.b);
+    let namespace: |facts|::ProofValues = |facts|::ProofValues { first: 1u64, count: rows.length };
+    let first: |facts|::ValueLookup = |facts|::value_at(namespace, rows, left.node.a as u64);
+    let second: |facts|::ValueLookup = |facts|::value_at(namespace, rows, right.node.a as u64);
+    left.found && right.found && left.node.kind == |kinds|::SCALAR_KIND_VALUE && right.node.kind == |kinds|::SCALAR_KIND_VALUE && first.found
+        && second.found && |facts|::storage_content(first.row) && !|facts|::storage_content(second.row)
+}
+
+machine set_definition(
+    context: @mutable |facts|::Known,
+    subject: u32,
+    fact: u32,
+    arrival: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = subject as u64;
+    let size: u64 = match arrival {
+        true -> context.arrivals.length,
+        false -> context.equations.length
+    };
+    let reserved: bool8 = size < 4294967295u64 && slot > 0u64 && |db|::ensure_len_zeroed_in_place::<|facts|::Definition>(@mutable context.definitions, slot);
+    let definitions: @mutable [|facts|::Definition] = |db|::as_mut_slice::<|facts|::Definition>(@mutable context.definitions);
+    let outcome: bool8 = match reserved && slot != 0u64 && slot <= definitions.length && size < 4294967295u64 {
+        false -> false,
+        true -> {
+            let appended: bool8 = match arrival {
+                true -> |db|::push_in_place::<u32>(@mutable context.arrivals, fact),
+                false -> |db|::push_in_place::<u32>(@mutable context.equations, fact)
+            };
+            match appended {
+                false -> false,
+                true -> {
+                    match arrival {
+                        true -> {
+                            definitions[slot - 1u64].arrival = fact;
+                            definitions[slot - 1u64].arrival_ordinal = (size + 1u64) as u32;
+                        },
+                        false -> {
+                            definitions[slot - 1u64].equation = fact;
+                            definitions[slot - 1u64].ordinal = (size + 1u64) as u32;
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine choose_definition(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    equation: |arena|::PropositionNode,
+    fact: u32,
+    arrival: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let previous: |facts|::Definition = |facts|::definition(@$context, equation.a);
+    let occupied: bool8 = previous.equation != 0u32 || (arrival && previous.arrival != 0u32);
+    let outcome: bool8 = match occupied || equation.a == equation.b {
+        true -> true,
+        false -> {
+            let check: |transport|::Denotation = |transport|::check_definition(
+                storage,
+                @$context,
+                scratch,
+                equation.a,
+                equation.b,
+                arrival || context.arrivals.length != 0u64
+            );
+            match {
+                check.cycle -> true,
+                check.handle == 0u32 -> false,
+                _ -> set_definition(context, equation.a, fact, arrival) && (arrival || |transport|::wake(scratch, equation.a, false))
+            }
+        }
+    };
+    outcome
+}
+
+machine phase_for(
+    storage: @|arena|::SymbolicPropArena,
+    equation: |arena|::PropositionNode,
+    axiom: bool8
+) -> u8 {
+    let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, equation.a);
+    let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, equation.b);
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, equation.a);
+    let compatible: bool8 = left.found && right.found && |terms|::compatible_equality(carrier, |terms|::carrier(storage, equation.b));
+    let literal: bool8 = |terms|::literal_kind(right.node.kind);
+    transition {
+        !compatible || equation.a == equation.b -> NO_DEFINITION,
+        left.node.kind == |kinds|::SCALAR_KIND_APPLICATION -> APPLICATIONS,
+        left.node.kind != |kinds|::SCALAR_KIND_VALUE -> NO_DEFINITION,
+        axiom && (carrier.kind == |terms|::INTEGER || carrier.kind == |terms|::BOOLEAN || literal || right.node.kind == |kinds|::SCALAR_KIND_VALUE) ->
+            OPERATIONS,
+        right.node.kind == |kinds|::SCALAR_KIND_BOOLEAN -> BRANCH,
+        right.node.kind == |kinds|::SCALAR_KIND_VALUE || literal || carrier.kind == |terms|::BOOLEAN -> COPIES,
+        carrier.kind != |terms|::INTEGER || axiom -> NO_DEFINITION,
+        _ -> ARRIVALS
+    }
+}
+
+machine symmetric_fact(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    node: |arena|::PropositionNode,
+    source: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let proposition: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, node.b, node.a);
+    let existing: u32 = |facts|::find(@$context, proposition);
+    transition {
+        proposition == 0u32 -> 0u32,
+        existing != 0u32 -> existing,
+        _ -> |facts|::append(context, proposition, |facts|::ProofCell { rule: |facts|::SYMMETRY, source: source,.. })
+    }
+}
+
+machine orient(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    node: |arena|::PropositionNode,
+    source: u32,
+    deferred: bool8
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.a);
+    let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.b);
+    let application: bool8 = right.node.kind == |kinds|::SCALAR_KIND_APPLICATION && left.node.kind != |kinds|::SCALAR_KIND_APPLICATION;
+    let fixed_subject: bool8 = (right.node.kind == |kinds|::SCALAR_KIND_VALUE || application) && |terms|::literal_kind(left.node.kind);
+    let keep_storage: bool8 = deferred && |facts|::definition(@$context, node.b).equation == 0u32;
+    transition fixed_subject || application || keep_storage {
+        true -> symmetric_fact(storage, context, node, source),
+        false -> source
+    }
+}
+
+machine select_equation(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    rows: @[|values|::ValueRow],
+    source: u32,
+    phase: u8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let original: |facts|::Fact = |facts|::at(@$context, source);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, original.proposition);
+    let outcome: bool8 = match {
+        !entry.found -> false,
+        entry.node.kind != |arena|::PROP_NODE_EQUAL -> true,
+        _ -> {
+            // Retain a storage root only if ordinary definitions left
+            // its alias undefined. The answer must not depend on whether
+            // a copy appeared before the alias's literal definition.
+            let deferred: bool8 = original.axiom == 0u32 && rows.length != 0u64 && (phase == COPIES || phase == STORAGE_ALIASES || phase == 0u8)
+                && storage_alias(@$storage, rows, entry.node);
+            let reversible: bool8 = original.axiom == 0u32 && original.proof.rule != |facts|::SYMMETRY;
+            let oriented: u32 = match reversible {
+                true -> orient(storage, context, entry.node, source, deferred && phase != COPIES),
+                false -> source
+            };
+            let fact: |facts|::Fact = |facts|::at(@$context, oriented);
+            let equation: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, fact.proposition);
+            let category: u8 = phase_for(@$storage, equation.node, fact.axiom != 0u32);
+            let selected: u8 = match deferred && category == COPIES {
+                true -> STORAGE_ALIASES,
+                false -> category
+            };
+            match {
+                oriented == 0u32 || !equation.found -> false,
+                phase != 0u8 && phase != selected -> true,
+                phase == 0u8 && (selected == NO_DEFINITION || selected == ARRIVALS) -> true,
+                _ -> choose_definition(storage, context, scratch, equation.node, oriented, selected == ARRIVALS)
+            }
+        }
+    };
+    outcome
+}
+
+machine select_phase(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    rows: @[|values|::ValueRow],
+    phase: u8,
+    position: u64,
+    count: u64
+) -> bool8
+    requires position <= count
+    reaches |vm|::OsPageMemory
+    terminates by count - position
+{
+    let ok: bool8 = position < count && position < 4294967295u64 && select_equation(storage, context, scratch, rows, (position + 1u64) as u32, phase);
+    transition {
+        position == count -> true,
+        !ok -> false,
+        _ -> select_phase(storage, context, scratch, rows, phase, position + 1u64, count)
+    }
+}
+
+machine select_initial(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    rows: @[|values|::ValueRow],
+    phase: u8
+) -> bool8
+    requires phase <= APPLICATIONS
+    reaches |vm|::OsPageMemory
+    terminates by APPLICATIONS - phase
+{
+    let count: u64 = context.facts.length;
+    let ok: bool8 = select_phase(storage, context, scratch, rows, phase, 0u64, count);
+    transition {
+        !ok -> false,
+        phase == APPLICATIONS -> true,
+        _ -> select_initial(storage, context, scratch, rows, phase + 1u8)
+    }
+}
+
+machine discharge(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    source: u32,
+    implication: |arena|::PropositionNode
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let existing: u32 = |facts|::find(@$context, implication.a);
+    let judgment: u8 = |terms|::closed(@$storage, implication.a);
+    let premise: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, implication.a);
+    let reflexive: bool8 = (premise.node.kind == |arena|::PROP_NODE_EQUAL || premise.node.kind == |arena|::PROP_NODE_MATH_EQUAL) && premise.node.a == premise.node.b;
+    let rule: u8 = match reflexive {
+        true -> |facts|::REFLEXIVITY,
+        false -> |facts|::CLOSED
+    };
+    let outcome: bool8 = match {
+        !premise.found -> false,
+        |facts|::find(@$context, implication.b) != 0u32 -> true,
+        existing == 0u32 && judgment != |terms|::HOLDS -> |transport|::watch(@mutable scratch.marks, @mutable scratch.users, implication.a, source, true),
+        _ -> {
+            let proof: u32 = match existing != 0u32 {
+                true -> existing,
+                false -> |facts|::append(context, implication.a, |facts|::ProofCell { rule: rule,.. })
+            };
+            proof != 0u32 && |flattening|::flatten(
+                @$storage,
+                context,
+                scratch,
+                implication.b,
+                |facts|::ProofCell {
+                    rule: |facts|::IMPLICATION_ELIMINATION,
+                    source: source,
+                    premise: proof,
+                    ..
+                }
+            ) != 0u32
+        }
+    };
+    outcome
+}
+
+machine retain_transport(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    source: u32,
+    target: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, target);
+    let existing: u32 = |facts|::find(@$context, target);
+    let start: u64 = context.dependencies.length;
+    let count: u64 = scratch.selected.length;
+    let outcome: bool8 = match {
+        !entry.found -> false,
+        entry.node.kind == |arena|::PROP_NODE_TRUTH || existing == source -> true,
+        existing != 0u32 -> true,
+        count > 4294967295u64 -> false,
+        count != 0u64 && !|db|::extend_from_slice_in_place::<u32>(@mutable context.dependencies, |db|::as_slice::<u32>(@scratch.selected)) -> false,
+        _ -> {
+            let cell: |facts|::ProofCell = |facts|::ProofCell {
+                rule: |facts|::TRANSPORT,
+                source: source,
+                equation_start: start,
+                equation_len: count as u32,
+                ..
+            };
+            let derived: u32 = |flattening|::flatten(storage, context, scratch, target, cell);
+            derived != 0u32 && |norm|::record(storage, context, source, derived, start, count)
+        }
+    };
+    outcome
+}
+
+machine lift_equality(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    source: u32,
+    proposition: u32,
+    node: |arena|::PropositionNode
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let definition: |facts|::Definition = |facts|::definition(@$context, node.a);
+    let defining: u32 = |facts|::at(@$context, definition.equation).proposition;
+    let outcome: bool8 = match defining == proposition {
+        true -> true,
+        false -> {
+            let lifted: u32 = |flattening|::integer_equality(storage, proposition);
+            lifted == 0u32 || |facts|::find(@$context, lifted) != 0u32 || |facts|::append(
+                context,
+                lifted,
+                |facts|::ProofCell { rule: |facts|::INTEGER_EQUALITY, source: source, .. }
+            ) != 0u32
+        }
+    };
+    outcome
+}
+
+machine unpack_identity(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    source: u32,
+    node: |arena|::PropositionNode
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let equality: u32 = |flattening|::integer_identity(storage, node);
+    equality == 0u32 || |facts|::find(@$context, equality) != 0u32 || |facts|::append(
+        context,
+        equality,
+        |facts|::ProofCell { rule: |facts|::TYPED_IDENTITY, source: source, .. }
+    ) != 0u32
+}
+
+// The order and split providers only need the first occurrence of each fact.
+// Negative facts are indexed by the premise so a failed probe never
+// has to intern a new implication in the shared arena.
+machine index_premise(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    source: u32,
+    proposition: u32,
+    node: |arena|::PropositionNode
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let indexed: bool8 = match {
+        node.kind == |arena|::PROP_NODE_FLOAT_SCALARS || node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT ->
+            |db|::push_in_place::<u32>(@mutable context.float_propositions, proposition),
+        node.kind == |arena|::PROP_NODE_DISJUNCTION -> |db|::push_in_place::<u32>(@mutable context.disjunctions, source),
+        node.kind == |arena|::PROP_NODE_IMPLICATION -> {
+            let result_node: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, node.b);
+            result_node.found && node.a != 0u32 && (result_node.node.kind != |arena|::PROP_NODE_FALSEHOOD || (|db|::ensure_len_zeroed_in_place::<u32>(
+                @mutable context.negations,
+                (node.a as u64) + 1u64
+            ) && |facts|::set(@mutable context.negations, node.a as u64, source)))
+        },
+        _ -> node.kind < |arena|::PROP_NODE_KIND_COUNT
+    };
+    indexed
+}
+
+machine normalize_fact(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    rows: @[|values|::ValueRow],
+    source: u32,
+    fresh: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let fact: |facts|::Fact = |facts|::at(@$context, source);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, fact.proposition);
+    let first: bool8 = |facts|::find(@$context, fact.proposition) == source;
+    let registered: bool8 = entry.found && (!fresh || !first || (index_premise(@$storage, context, source, fact.proposition, entry.node) && |transport|::wake(
+        scratch,
+        fact.proposition,
+        true
+    )));
+    let accepted: bool8 = match {
+        !registered -> false,
+        !first -> true,
+        entry.node.kind == |arena|::PROP_NODE_EQUAL && fresh ->
+            select_equation(storage, context, scratch, rows, source, 0u8) && lift_equality(storage, context, source, fact.proposition, entry.node),
+        entry.node.kind == |arena|::PROP_NODE_IDENTITY && fresh -> unpack_identity(storage, context, source, entry.node),
+        entry.node.kind == |arena|::PROP_NODE_IMPLICATION -> discharge(storage, context, scratch, source, entry.node),
+        _ -> entry.node.kind < |arena|::PROP_NODE_KIND_COUNT
+    };
+    let outcome: bool8 = match {
+        !accepted -> false,
+        !first -> true,
+        _ -> {
+            scratch.checks = scratch.checks +| 1u64;
+            let target: u32 = |transport|::transported_goal(storage, @$context, scratch, fact.proposition, false);
+            let visited: u64 = scratch.changed.length;
+            target != 0u32 && |transport|::record_users(@$storage, context, scratch, source, visited) && retain_transport(
+                @$storage,
+                context,
+                scratch,
+                source,
+                target
+            )
+        }
+    };
+    outcome
+}
+
+// Consume fresh rows in order, then only the users woken by a newly
+// installed equation or a discharged implication. A revisit can append
+// new facts, which have priority over the next pending user.
+machine normalize(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    rows: @[|values|::ValueRow],
+    cursor: u64,
+    pending: u64,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let fresh: bool8 = cursor < context.facts.length;
+    let finished: bool8 = !fresh && pending >= scratch.pending.length;
+    let source: u32 = match {
+        fresh && cursor < 4294967295u64 -> (cursor + 1u64) as u32,
+        !fresh && !finished -> |transport|::take_next(scratch, pending),
+        _ -> 0u32
+    };
+    let accepted: bool8 = source > 0u32 && remaining != 0u64 && normalize_fact(storage, context, scratch, rows, source, fresh);
+    transition {
+        finished -> true,
+        !accepted || remaining == 0u64 -> false,
+        fresh -> normalize(storage, context, scratch, rows, cursor +| 1u64, pending, remaining - 1u64),
+        _ -> normalize(storage, context, scratch, rows, cursor, pending +| 1u64, remaining - 1u64)
+    }
+}
+
+public machine finish(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    rows: @[|values|::ValueRow]
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    context.declarations = context.facts.length;
+    // Each fresh fact and every link woken by a new definition has a u32 handle.
+    let normalized: bool8 = select_initial(storage, context, scratch, rows, OPERATIONS) && normalize(storage, context, scratch, rows, 0u64, 0u64, 8589934590u64);
+    let count: u64 = context.facts.length;
+    let ready: bool8 = normalized && select_phase(storage, context, scratch, rows, ARRIVALS, 0u64, count);
+    |value_rows|::finish_members(@mutable context.members);
+    context.ready = ready;
+    ready
+}
+
+public machine prepare(
+    storage: @mutable |arena|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    rows: @[|values|::ValueRow],
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |facts|::clear_known(context);
+    |facts|::clear_scratch(scratch);
+    let begun: bool8 = |flattening|::append_premises(@$storage, context, scratch, assumptions, |facts|::ASSUMPTION, 0u64, 0u64);
+    context.assumptions = context.facts.length;
+    let declared: bool8 = begun && |flattening|::append_premises(@$storage, context, scratch, axioms, |facts|::SEMANTIC_AXIOM, 0u64, 0u64);
+    let ok: bool8 = declared && finish(storage, context, scratch, rows);
+    match ok {
+        true -> {},
+        false -> {
+            |facts|::clear_known(context);
+        }
+    };
+    ok
+}
+
+// Save column lengths, never a copy of the parent facts. A child's proof
+// positions extend the same slab. Removing them also removes exactly the
+// users and definitions that the child installed.
+public data IncrementalBranchState [copy] {
+    facts: u64;
+    disjunctions: u64;
+    float_propositions: u64;
+    equations: u64;
+    arrivals: u64;
+    dependencies: u64;
+    normalizations: u64;
+    users: u64;
+    pending: u64;
+    ready: bool8;
+}
+
+public machine branch_state(
+    context: @|facts|::Known,
+    scratch: @|facts|::KnownScratch
+) -> IncrementalBranchState {
+    IncrementalBranchState {
+        facts: context.facts.length,
+        disjunctions: context.disjunctions.length,
+        float_propositions: context.float_propositions.length,
+        equations: context.equations.length,
+        arrivals: context.arrivals.length,
+        dependencies: context.dependencies.length,
+        normalizations: context.normalizations.length,
+        users: scratch.users.length,
+        pending: scratch.pending.length,
+        ready: context.ready
+    }
+}
+
+machine restore_users(
+    scratch: @mutable |facts|::KnownScratch,
+    mark: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let links: @[|facts|::UserLink] = |db|::as_slice::<|facts|::UserLink>(@scratch.users);
+    let row: |facts|::UserLink = match count > mark && count <= links.length {
+        true -> links[count - 1u64],
+        false -> |facts|::UserLink { .. }
+    };
+    let restored: bool8 = match {
+        row.key == 0u32 -> false,
+        row.implication -> |facts|::set(@mutable scratch.marks, row.key as u64, row.next),
+        _ -> |facts|::set(@mutable scratch.heads, row.key as u64, row.next)
+    };
+    transition {
+        count == mark -> true,
+        count == 0u64 || !restored -> false,
+        _ -> restore_users(scratch, mark, count - 1u64)
+    }
+}
+
+machine restore_definitions(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    arrival: bool8,
+    mark: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let equation: u32 = match {
+        count <= mark -> 0u32,
+        arrival -> |facts|::get(@context.arrivals, count - 1u64),
+        _ -> |facts|::get(@context.equations, count - 1u64)
+    };
+    let fact: |facts|::Fact = |facts|::at(@$context, equation);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact.proposition);
+    let slot: u64 = entry.node.a as u64;
+    let definitions: @mutable [|facts|::Definition] = |db|::as_mut_slice::<|facts|::Definition>(@mutable context.definitions);
+    let restored: bool8 = match {
+        !entry.found || entry.node.kind != |arena|::PROP_NODE_EQUAL || slot == 0u64 || slot > definitions.length -> false,
+        arrival && definitions[slot - 1u64].arrival == equation -> {
+            definitions[slot - 1u64].arrival = 0u32;
+            definitions[slot - 1u64].arrival_ordinal = 0u32;
+            true
+        },
+        !arrival && definitions[slot - 1u64].equation == equation -> {
+            definitions[slot - 1u64].equation = 0u32;
+            definitions[slot - 1u64].ordinal = 0u32;
+            true
+        },
+        _ -> false
+    };
+    transition {
+        count == mark -> true,
+        !restored || count == 0u64 -> false,
+        _ -> restore_definitions(storage, context, arrival, mark, count - 1u64)
+    }
+}
+
+machine restore_facts(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    mark: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let proposition: u32 = match count > mark && count <= 4294967295u64 {
+        true -> |facts|::at(@$context, count as u32).proposition,
+        false -> 0u32
+    };
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, proposition);
+    let clear_negative: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_IMPLICATION && (|facts|::get(@context.negations, entry.node.a as u64) as u64) == count;
+    let restored: bool8 = proposition != 0u32 && (!clear_negative || |facts|::set(@mutable context.negations, entry.node.a as u64, 0u32)) && ((|facts|::get(
+        @context.by_proposition,
+        proposition as u64
+    ) as u64) != count || |facts|::set(@mutable context.by_proposition, proposition as u64, 0u32));
+    transition {
+        count == mark -> true,
+        !restored || count == 0u64 -> false,
+        _ -> restore_facts(storage, context, mark, count - 1u64)
+    }
+}
+
+public machine rewind(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    parent: IncrementalBranchState
+) -> bool8 {
+    let current: IncrementalBranchState = branch_state(@$context, @$scratch);
+    let valid: bool8 = parent.ready && parent.facts <= current.facts && parent.equations <= current.equations && parent.float_propositions <= current.float_propositions
+        && parent.disjunctions <= current.disjunctions && parent.arrivals <= current.arrivals && parent.dependencies <= current.dependencies && parent.normalizations <= current.normalizations
+        && parent.users <= current.users && parent.pending <= current.pending;
+    let restored: bool8 = valid && restore_users(scratch, parent.users, current.users) && restore_definitions(
+        storage,
+        context,
+        true,
+        parent.arrivals,
+        current.arrivals
+    ) && restore_definitions(storage, context, false, parent.equations, current.equations) && restore_facts(storage, context, parent.facts, current.facts);
+    match restored {
+        true -> {
+            |db|::truncate::<|facts|::Fact>(@mutable context.facts, parent.facts);
+            |db|::truncate::<u32>(@mutable context.disjunctions, parent.disjunctions);
+            |db|::truncate::<u32>(@mutable context.float_propositions, parent.float_propositions);
+            |db|::truncate::<u32>(@mutable context.equations, parent.equations);
+            |db|::truncate::<u32>(@mutable context.arrivals, parent.arrivals);
+            |db|::truncate::<u32>(@mutable context.dependencies, parent.dependencies);
+            |db|::truncate::<|facts|::Normalization>(@mutable context.normalizations, parent.normalizations);
+            |db|::truncate::<|facts|::UserLink>(@mutable scratch.users, parent.users);
+            |db|::truncate::<u32>(@mutable scratch.pending, parent.pending);
+            |db|::clear::<u32>(@mutable scratch.selected);
+            context.ready = true;
+        },
+        false -> {
+            |facts|::clear_known(context);
+            |facts|::clear_scratch(scratch);
+        }
+    };
+    restored
+}
+
+public machine append_branch_premises(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    premises: @[u32],
+    base: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let parent: IncrementalBranchState = branch_state(@$context, @$scratch);
+    let rows: [|values|::ValueRow; 0] = [];
+    let augmented: bool8 = parent.ready && |flattening|::append_premises(@$storage, context, scratch, premises, |facts|::ASSUMPTION, base, 0u64);
+    let normalized: bool8 = augmented && normalize(storage, context, scratch, @rows[..], parent.facts, parent.pending, 8589934590u64);
+    let count: u64 = context.facts.length;
+    let accepted: bool8 = normalized && parent.facts <= count && select_phase(storage, context, scratch, @rows[..], ARRIVALS, parent.facts, count);
+    match accepted {
+        true -> {},
+        false -> {
+            |db|::clear::<bool8>(@mutable scratch.queued);
+            _ = rewind(@$storage, context, scratch, parent);
+        }
+    };
+    accepted
+}

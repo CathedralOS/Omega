@@ -1,0 +1,242 @@
+// Emit every occurrence in postorder, including duplicates. While an outer
+// conjunction is still open, its immediate children's source slots form a
+// temporary list. Sealing that conjunction patches just those children.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use terms.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use facts.omg;
+
+machine seal_children(
+    rows: @mutable [|facts|::Fact],
+    child: u32,
+    parent: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = child as u64;
+    let previous: u32 = match index > 0u64 && index <= rows.length && child < parent {
+        true -> {
+            let saved: u32 = rows[index - 1u64].proof.source;
+            rows[index - 1u64].proof.source = parent;
+            saved
+        },
+        false -> 0u32
+    };
+    transition {
+        child == 0u32 -> remaining == 0u64,
+        remaining == 0u64 || child >= parent || index > rows.length -> false,
+        _ -> seal_children(rows, previous, parent, remaining - 1u64)
+    }
+}
+
+machine descend(
+    storage: @|arena|::SymbolicPropArena,
+    stack: @mutable |db|::DynamicBuffer<|facts|::ConjunctFrame>,
+    top: |facts|::ConjunctFrame,
+    node: |arena|::PropositionNode
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let child: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, node, top.next);
+    let frames: @mutable [|facts|::ConjunctFrame] = |db|::as_mut_slice::<|facts|::ConjunctFrame>(stack);
+    let advanced: bool8 = match frames.length > 0u64 && top.next < node.b && child.found && child.handle > 0u32 && child.handle < top.proposition {
+        false -> false,
+        true -> {
+            frames[frames.length - 1u64].next = top.next + 1u32;
+            true
+        }
+    };
+    let proof: |facts|::ProofCell = |facts|::ProofCell {
+        rule: |facts|::CONJUNCT,
+        source: top.children,
+        ordinal: top.next,
+        last_assumption: top.proof.last_assumption,
+        ..
+    };
+    advanced && |db|::push_in_place::<|facts|::ConjunctFrame>(stack, |facts|::ConjunctFrame { proposition: child.handle, proof: proof,.. })
+}
+
+machine finish_frame(
+    context: @mutable |facts|::Known,
+    stack: @mutable |db|::DynamicBuffer<|facts|::ConjunctFrame>,
+    top: |facts|::ConjunctFrame
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let parent: u32 = |facts|::append(context, top.proposition, top.proof);
+    let sealed: bool8 = parent != 0u32 && seal_children(|db|::as_mut_slice::<|facts|::Fact>(@mutable context.facts), top.children, parent, top.next as u64);
+    let mark: u64 = stack.length -| 1u64;
+    |db|::truncate::<|facts|::ConjunctFrame>(stack, mark);
+    let frames: @mutable [|facts|::ConjunctFrame] = |db|::as_mut_slice::<|facts|::ConjunctFrame>(stack);
+    match frames.length > 0u64 {
+        true -> {
+            frames[frames.length - 1u64].children = parent;
+        },
+        false -> {}
+    };
+    sealed
+}
+
+machine flatten_step(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    stack: @mutable |db|::DynamicBuffer<|facts|::ConjunctFrame>
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let frames: @[|facts|::ConjunctFrame] = |db|::as_slice::<|facts|::ConjunctFrame>(@$stack);
+    let top: |facts|::ConjunctFrame = match frames.length > 0u64 {
+        true -> frames[frames.length - 1u64],
+        false -> |facts|::ConjunctFrame { .. }
+    };
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, top.proposition);
+    transition {
+        !entry.found || entry.node.kind >= |arena|::PROP_NODE_KIND_COUNT -> false,
+        entry.node.kind == |arena|::PROP_NODE_CONJUNCTION && top.next < entry.node.b -> descend(storage, stack, top, entry.node),
+        _ -> finish_frame(context, stack, top)
+    }
+}
+
+machine flatten_loop(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    stack: @mutable |db|::DynamicBuffer<|facts|::ConjunctFrame>,
+    remaining: u64
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let done: bool8 = stack.length == 0u64;
+    let advanced: bool8 = !done && remaining > 0u64 && flatten_step(storage, context, stack);
+    transition {
+        done && context.facts.length <= 4294967295u64 -> context.facts.length as u32,
+        remaining == 0u64 || !advanced -> 0u32,
+        _ -> flatten_loop(storage, context, stack, remaining - 1u64)
+    }
+}
+
+public machine flatten(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    proposition: u32,
+    proof: |facts|::ProofCell
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<|facts|::ConjunctFrame>(@mutable scratch.conjuncts);
+    let origin: |facts|::ProofCell = |facts|::scoped_cell(@$context, proof);
+    let root: |facts|::ConjunctFrame = |facts|::ConjunctFrame { proposition: proposition, proof: origin, .. };
+    // Every representable fact has at most one push and one pop.
+    let remaining: u64 = (4294967295u64 -| context.facts.length) * 2u64;
+    let started: bool8 = origin.rule != 0u8 && |db|::push_in_place::<|facts|::ConjunctFrame>(@mutable scratch.conjuncts, root);
+    transition started {
+        false -> 0u32,
+        true -> flatten_loop(storage, context, @mutable scratch.conjuncts, remaining)
+    }
+}
+
+public machine append_premises(
+    storage: @|arena|::SymbolicPropArena,
+    context: @mutable |facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    premises: @[u32],
+    origin: u8,
+    base: u64,
+    position: u64
+) -> bool8
+    terminates by premises.length - position
+    requires position <= premises.length
+    reaches |vm|::OsPageMemory
+{
+    let ordinal: u64 = base +| position +| 1u64;
+    let accepted: bool8 = match position < premises.length && ordinal <= 4294967295u64 {
+        true -> flatten(storage, context, scratch, premises[position], |facts|::ProofCell { rule: origin, ordinal: ordinal as u32,.. }) != 0u32,
+        false -> false
+    };
+    transition {
+        position == premises.length -> true,
+        !accepted -> false,
+        _ -> append_premises(storage, context, scratch, premises, origin, base, position + 1u64)
+    }
+}
+
+public machine derives_from_assumption(
+    context: @|facts|::Known,
+    handle: u32,
+    first_local: u32
+) -> bool8 {
+    let fact: |facts|::Fact = |facts|::at(context, handle);
+    fact.proposition != 0u32 && fact.proof.last_assumption != 0u32 && fact.proof.last_assumption >= first_local
+}
+
+public machine is_branch_fact(
+    storage: @|arena|::SymbolicPropArena,
+    proposition: u32
+) -> bool8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, proposition);
+    let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, entry.node.a);
+    let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, entry.node.b);
+    let declared: |terms|::Carrier = |terms|::carrier(storage, entry.node.a);
+    entry.found && entry.node.kind == |arena|::PROP_NODE_EQUAL && left.found && left.node.kind == |kinds|::SCALAR_KIND_VALUE && right.found && right.node.kind == |kinds|::SCALAR_KIND_BOOLEAN
+        && declared.valid && declared.kind == |terms|::BOOLEAN
+}
+
+public machine integer_equality(
+    storage: @mutable |arena|::SymbolicPropArena,
+    proposition: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, proposition);
+    let first: |terms|::Carrier = |terms|::carrier(@$storage, entry.node.a);
+    let second: |terms|::Carrier = |terms|::carrier(@$storage, entry.node.b);
+    let result_id: u32 = match entry.found && entry.node.kind == |arena|::PROP_NODE_EQUAL && |terms|::same(first, second) && first.kind == |terms|::INTEGER
+            && first.integer.carrier == |terms|::FIXED {
+        false -> 0u32,
+        true -> {
+            let left: u32 = |arena|::symbolic_arena_intern_math_embed(storage, entry.node.a);
+            let right: u32 = |arena|::symbolic_arena_intern_math_embed(storage, entry.node.b);
+            match left <= right {
+                true -> |arena|::symbolic_arena_intern_math_relation(storage, |arena|::PROP_NODE_MATH_EQUAL, left, right),
+                false -> |arena|::symbolic_arena_intern_math_relation(storage, |arena|::PROP_NODE_MATH_EQUAL, right, left)
+            }
+        }
+    };
+    result_id
+}
+
+// Identity elimination and introduction have the same carrier check.
+// Addresses, formals, and applications grant no scalar equality.
+public machine integer_identity(
+    storage: @mutable |arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let identity: |arena|::IdentityLookup = |arena|::symbolic_arena_get_identity(@$storage, node.a);
+    let first: |arena|::IdentityOperandLookup = |arena|::symbolic_arena_get_identity_operand(@$storage, identity.row.left_operand_id);
+    let second: |arena|::IdentityOperandLookup = |arena|::symbolic_arena_get_identity_operand(@$storage, identity.row.right_operand_id);
+    let operands: bool8 = node.kind == |arena|::PROP_NODE_IDENTITY && identity.found && first.found && second.found && first.row.kind == |arena|::IDENTITY_OP_SCALAR
+        && second.row.kind == |arena|::IDENTITY_OP_SCALAR && first.row.arg_len == 0u32 && second.row.arg_len == 0u32;
+    let comparison: u32 = match operands && first.row.primary_id <= 4294967295u64 && second.row.primary_id <= 4294967295u64 {
+        false -> 0u32,
+        true -> {
+            let left: u32 = first.row.primary_id as u32;
+            let right: u32 = second.row.primary_id as u32;
+            let carrier: |terms|::Carrier = |terms|::carrier(@$storage, left);
+            let numeric: bool8 = carrier.kind == |terms|::INTEGER && carrier.integer.carrier != |terms|::ADDRESS && |terms|::same(
+                carrier,
+                |terms|::carrier(@$storage, right)
+            );
+            match numeric {
+                true -> |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, left, right),
+                false -> 0u32
+            }
+        }
+    };
+    comparison
+}

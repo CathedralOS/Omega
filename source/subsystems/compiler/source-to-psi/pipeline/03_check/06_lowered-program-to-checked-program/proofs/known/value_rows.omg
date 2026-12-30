@@ -1,3 +1,8 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+
 // Stage 06 sparse per-context `ValueFamily` and `ValueRows` tables.
 //
 // 1:1 port of `proofs/known/value_rows.rs`, upgraded with an O(1) contiguous
@@ -676,4 +681,61 @@ public machine value_rows_set(
         }
     };
     outcome
+}
+
+// Keep the actual namespace identities, even when the arena is dense and
+// the source values start at a large offset.
+public machine collect_member(
+    storage: @|arena|::SymbolicPropArena,
+    members: @mutable |db|::DynamicBuffer<u64>,
+    term: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term);
+    transition {
+        !entry.found -> false,
+        entry.node.kind == |kinds|::SCALAR_KIND_APPLICATION -> true,
+        entry.node.kind == |kinds|::SCALAR_KIND_VALUE && entry.node.a > 0u32 -> |db|::push_in_place::<u64>(members, entry.node.a as u64),
+        _ -> false
+    }
+}
+
+public machine sort_equations(
+    positions: @mutable [u64]
+) {
+    let count: u64 = positions.length;
+    sort_u64_slice(positions, 0u64, count);
+}
+
+public machine finish_members(
+    members: @mutable |db|::DynamicBuffer<u64>
+) {
+    let rows: @mutable [u64] = |db|::as_mut_slice::<u64>(members);
+    let count: u64 = rows.length;
+    sort_u64_slice(rows, 0u64, count);
+    let unique: u64 = dedup_sorted_u64(rows, 0u64, count, 0u64);
+    |db|::truncate::<u64>(members, unique);
+}
+
+public machine arena_value_index(
+    members: @|db|::DynamicBuffer<u64>,
+    value_id: u64
+) -> u64 {
+    let rows: @[u64] = |db|::as_slice::<u64>(members);
+    let family: ValueFamilyMeta = match rows.length == 0u64 {
+        true -> ValueFamilyMeta { .. },
+        false -> {
+            let first: u64 = rows[0u64];
+            let last: u64 = rows[rows.length - 1u64];
+            ValueFamilyMeta {
+                ns_start: first,
+                ns_end: last +| 1u64,
+                member_count: rows.length,
+                is_contiguous: last >= first && last - first == rows.length - 1u64,
+                first_member: first
+            }
+        }
+    };
+    value_family_index(family, rows, value_id)
 }

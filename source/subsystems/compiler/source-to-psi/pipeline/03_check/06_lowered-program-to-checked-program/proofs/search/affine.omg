@@ -1,0 +1,580 @@
+// An affine form is a checked integer constant and a sorted span of
+// nonzero coefficients. The arena guarantees a child precedes its parent.
+// Memoize each reachable node once, even for a DAG with shared subterms.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/terms.omg;
+use {stage06_proof_arithmetic}/linear.omg;
+use fact_tables.omg as tables;
+
+public data Coefficient [copy] {
+    atom: u64;
+    amount: i64;
+}
+
+public data Form [copy] {
+    valid: bool8;
+    start: u64;
+    length: u64;
+    constant: i64;
+}
+
+public data NormalForms [linear] {
+    scalars: |db|::DynamicBuffer<Form>;
+    maths: |db|::DynamicBuffer<Form>;
+    coefficients: |db|::DynamicBuffer<Coefficient>;
+    pending: |db|::DynamicBuffer<|facts|::Term>;
+}
+
+public machine create_normal_forms(
+) -> NormalForms
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    NormalForms {
+        scalars: |facts|::empty::<Form>(),
+        maths: |facts|::empty::<Form>(),
+        coefficients: |facts|::empty::<Coefficient>(),
+        pending: |facts|::empty::<|facts|::Term>()
+    }
+}
+
+public machine release_normal_forms(
+    owned: NormalForms
+)
+    reaches |vm|::OsPageMemory
+{
+    let { scalars, maths, coefficients, pending } = move owned;
+
+    |db|::release::<Form>(move scalars);
+    |db|::release::<Form>(move maths);
+    |db|::release::<Coefficient>(move coefficients);
+    |db|::release::<|facts|::Term>(move pending);
+}
+
+public machine clear_normal_forms(
+    storage: @mutable NormalForms
+)
+    reaches none
+{
+    |db|::clear::<Form>(@mutable storage.scalars);
+    |db|::clear::<Form>(@mutable storage.maths);
+    |db|::clear::<Coefficient>(@mutable storage.coefficients);
+    |db|::clear::<|facts|::Term>(@mutable storage.pending);
+}
+
+public machine trim_normal_forms(
+    storage: @mutable NormalForms
+)
+    reaches |vm|::OsPageMemory
+{
+    clear_normal_forms(storage);
+    |facts|::trim_column::<Form>(@mutable storage.scalars, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<Form>(@mutable storage.maths, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<Coefficient>(@mutable storage.coefficients, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|facts|::Term>(@mutable storage.pending, |tables|::PROVER_RETAINED_EXACT_TRIM);
+}
+
+public machine compact(
+    number: |terms|::Literal
+) -> |linear|::OptionalI64 {
+    let outcome: |linear|::OptionalI64 = match {
+        !number.valid -> |linear|::OptionalI64 { .. },
+        number.magnitude == 9223372036854775808u64 && number.negative -> |linear|::OptionalI64 { present: true, value: |linear|::I64_MIN_VALUE },
+        number.magnitude > 9223372036854775807u64 -> |linear|::OptionalI64 { .. },
+        number.negative -> |linear|::OptionalI64 { present: true, value: 0i64 - number.magnitude as i64 },
+        _ -> |linear|::OptionalI64 { present: true, value: number.magnitude as i64 }
+    };
+    outcome
+}
+
+// Scalar values and MathValue share a namespace only with identical
+// carrier, signedness and width. Other atoms are domain-tagged handles.
+// A non-affine operation is indivisible, including modular arithmetic.
+machine atom_key(
+    domain: u8,
+    handle: u32,
+    integer: |arena|::IntTypeRow
+) -> u64 {
+    (handle as u64) | ((domain as u64) <<% 32u64) | ((integer.bits as u64) <<% 40u64) | ((integer.sign as u64) <<% 56u64) | ((integer.carrier as u64) <<% 58u64)
+}
+
+machine atom(
+    forms: @mutable NormalForms,
+    key: u64
+) -> Form
+    reaches |vm|::OsPageMemory
+{
+    let start: u64 = forms.coefficients.length;
+    let stored: bool8 = |db|::push_in_place::<Coefficient>(@mutable forms.coefficients, Coefficient { atom: key, amount: 1i64 });
+    Form { valid: stored, start: start, length: 1u64, .. }
+}
+
+public machine item(
+    forms: @NormalForms,
+    form: Form,
+    offset: u64
+) -> Coefficient {
+    let rows: @[Coefficient] = |db|::as_slice::<Coefficient>(@forms.coefficients);
+    let index: u64 = form.start +| offset;
+    transition form.valid && offset < form.length && index < rows.length {
+        true -> rows[index],
+        false -> Coefficient { .. }
+    }
+}
+
+machine cached_at(
+    column: @|db|::DynamicBuffer<Form>,
+    handle: u32
+) -> Form {
+    let rows: @[Form] = |db|::as_slice::<Form>(column);
+    transition (handle as u64) < rows.length {
+        true -> rows[handle as u64],
+        false -> Form { .. }
+    }
+}
+
+public machine cached(
+    forms: @NormalForms,
+    term: |facts|::Term
+) -> Form {
+    transition term.domain {
+        |facts|::SCALAR -> cached_at(@forms.scalars, term.handle),
+        |facts|::MATH -> cached_at(@forms.maths, term.handle),
+        _ -> Form { .. }
+    }
+}
+
+machine store(
+    column: @mutable |db|::DynamicBuffer<Form>,
+    handle: u32,
+    form: Form
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let index: u64 = handle as u64;
+    let extended: bool8 = |db|::ensure_len_zeroed_in_place::<Form>(column, index +| 1u64);
+    let rows: @mutable [Form] = |db|::as_mut_slice::<Form>(column);
+    let outcome: bool8 = match extended && index < rows.length && form.valid {
+        true -> {
+            rows[index] = form;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine save(
+    forms: @mutable NormalForms,
+    term: |facts|::Term,
+    form: Form
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    transition term.domain {
+        |facts|::SCALAR -> store(@mutable forms.scalars, term.handle, form),
+        |facts|::MATH -> store(@mutable forms.maths, term.handle, form),
+        _ -> false
+    }
+}
+
+machine combine_values(
+    left: i64,
+    left_scale: i64,
+    right: i64,
+    right_scale: i64
+) -> |linear|::OptionalI64 {
+    let first: |linear|::OptionalI64 = |linear|::checked_mul_i64(left, left_scale);
+    let second: |linear|::OptionalI64 = |linear|::checked_mul_i64(right, right_scale);
+    transition first.present && second.present {
+        true -> |linear|::checked_add_i64(first.value, second.value),
+        false -> |linear|::OptionalI64 { .. }
+    }
+}
+
+data Operand [copy] {
+    form: Form;
+    scale: i64;
+    offset: u64;
+}
+
+machine merge(
+    forms: @mutable NormalForms,
+    left: Operand,
+    right: Operand,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let first: Coefficient = item(@$forms, left.form, left.offset);
+    let second: Coefficient = item(@$forms, right.form, right.offset);
+    let finished: bool8 = left.offset == left.form.length && right.offset == right.form.length;
+    let use_left: bool8 = first.atom != 0u64 && (second.atom == 0u64 || first.atom <= second.atom);
+    let use_right: bool8 = second.atom != 0u64 && (first.atom == 0u64 || second.atom <= first.atom);
+    let left_part: i64 = match use_left {
+        true -> first.amount,
+        false -> 0i64
+    };
+    let right_part: i64 = match use_right {
+        true -> second.amount,
+        false -> 0i64
+    };
+    let value: |linear|::OptionalI64 = combine_values(left_part, left.scale, right_part, right.scale);
+    let key: u64 = match use_left {
+        true -> first.atom,
+        false -> second.atom
+    };
+    let ok: bool8 = value.present && (value.value == 0i64 || |db|::push_in_place::<Coefficient>(
+        @mutable forms.coefficients,
+        Coefficient { atom: key, amount: value.value }
+    ));
+    let next_left: u64 = match use_left {
+        true -> left.offset +| 1u64,
+        false -> left.offset
+    };
+    let next_right: u64 = match use_right {
+        true -> right.offset +| 1u64,
+        false -> right.offset
+    };
+    transition {
+        finished -> true,
+        remaining == 0u64 || key == 0u64 || !ok -> false,
+        _ ->
+            merge(
+                forms,
+                Operand { form: left.form, scale: left.scale, offset: next_left },
+                Operand { form: right.form, scale: right.scale, offset: next_right },
+                remaining - 1u64
+            )
+    }
+}
+
+public machine combine(
+    forms: @mutable NormalForms,
+    left: Form,
+    left_scale: i64,
+    right: Form,
+    right_scale: i64
+) -> Form
+    reaches |vm|::OsPageMemory
+{
+    let start: u64 = forms.coefficients.length;
+    let constant: |linear|::OptionalI64 = combine_values(left.constant, left_scale, right.constant, right_scale);
+    let ok: bool8 = left.valid && right.valid && constant.present && merge(
+        forms,
+        Operand { form: left, scale: left_scale, .. },
+        Operand { form: right, scale: right_scale, .. },
+        left.length +| right.length
+    );
+    let length: u64 = forms.coefficients.length -| start;
+    match ok {
+        true -> {},
+        false -> |db|::truncate::<Coefficient>(@mutable forms.coefficients, start)
+    };
+    Form {
+        valid: ok,
+        start: start,
+        length: length,
+        constant: constant.value
+    }
+}
+
+machine equal_coefficients(
+    forms: @NormalForms,
+    left: Form,
+    right: Form,
+    negate: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let offset: u64 = remaining -| 1u64;
+    let first: Coefficient = item(forms, left, offset);
+    let second: Coefficient = item(forms, right, offset);
+    let negative: |linear|::OptionalI64 = |linear|::checked_neg_i64(second.amount);
+    let same: bool8 = match negate {
+        true -> negative.present && first.amount == negative.value,
+        false -> first.amount == second.amount
+    };
+    transition {
+        remaining == 0u64 -> true,
+        first.atom == 0u64 || first.atom != second.atom || !same -> false,
+        _ -> equal_coefficients(forms, left, right, negate, remaining - 1u64)
+    }
+}
+
+public machine parallel(
+    forms: @NormalForms,
+    left: Form,
+    right: Form,
+    negate: bool8
+) -> bool8 {
+    left.valid && right.valid && left.length == right.length && equal_coefficients(forms, left, right, negate, left.length)
+}
+
+public machine equal(
+    forms: @NormalForms,
+    left: Form,
+    right: Form
+) -> bool8 {
+    left.constant == right.constant && parallel(forms, left, right, false)
+}
+
+const OPAQUE: u8 = 1u8;
+const LITERAL: u8 = 2u8;
+const VALUE: u8 = 3u8;
+const EMBED: u8 = 4u8;
+const ADD: u8 = 5u8;
+const SUBTRACT: u8 = 6u8;
+const MULTIPLY: u8 = 7u8;
+const SHIFT_LEFT: u8 = 8u8;
+const DIVIDE: u8 = 9u8;
+const REMAINDER: u8 = 10u8;
+
+data Expression [copy] {
+    operation: u8;
+    left: |facts|::Term;
+    right: |facts|::Term;
+    key: u64;
+    constant: i64;
+}
+
+machine literal_expression(
+    literal: |terms|::Literal,
+    key: u64
+) -> Expression {
+    let number: |linear|::OptionalI64 = compact(literal);
+    transition number.present {
+        true -> Expression { operation: LITERAL, constant: number.value, .. },
+        false -> Expression { operation: OPAQUE, key: key, .. }
+    }
+}
+
+machine binary_expression(
+    operation: u8,
+    domain: u8,
+    left: u32,
+    right: u32,
+    key: u64
+) -> Expression {
+    Expression {
+        operation: operation,
+        key: key,
+        left: |facts|::Term { domain: domain, handle: left },
+        right: |facts|::Term { domain: domain, handle: right },
+        ..
+    }
+}
+
+machine scalar_expression(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32
+) -> Expression {
+    let lookup: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+    let node: |arena|::ScalarTermNode = lookup.node;
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, handle);
+    let kind: u8 = node.kind;
+    let key: u64 = atom_key(|facts|::SCALAR, handle, |arena|::IntTypeRow { .. });
+    let cast: bool8 = kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST;
+    let exact: bool8 = kind >= |kinds|::SCALAR_KIND_EXACT_ADD && kind <= |kinds|::SCALAR_KIND_EXACT_REMAINDER;
+    let outcome: Expression = match {
+        !lookup.found || !carrier.valid || carrier.kind != |terms|::INTEGER || carrier.integer.carrier == |terms|::ADDRESS -> Expression { .. },
+        kind == |kinds|::SCALAR_KIND_VALUE && node.a != 0u32 -> Expression {
+                operation: VALUE,
+                key: atom_key(0u8, node.a, carrier.integer),
+                ..
+            },
+        |terms|::integer_literal(kind) -> literal_expression(|terms|::literal(storage, handle), key),
+        cast -> {
+            let source: |terms|::Carrier = |terms|::from_int_type(storage, node.b);
+            let compatible: bool8 = |terms|::same(source, |terms|::carrier(storage, node.a)) && source.integer.carrier != |terms|::ADDRESS;
+            match compatible {
+                true -> Expression {
+                        operation: EMBED,
+                        left: |facts|::Term { domain: |facts|::SCALAR, handle: node.a },
+                        ..
+                    },
+                false -> Expression { .. }
+            }
+        },
+        exact && (!|terms|::same(carrier, |terms|::carrier(storage, node.a)) || !|terms|::same(carrier, |terms|::carrier(storage, node.b))) -> Expression { .. },
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD -> binary_expression(ADD, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> binary_expression(SUBTRACT, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY -> binary_expression(MULTIPLY, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_DIVIDE -> binary_expression(DIVIDE, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER -> binary_expression(REMAINDER, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT ->
+            match |terms|::valid_operation(storage, node) {
+                true -> binary_expression(SHIFT_LEFT, |facts|::SCALAR, node.a, node.b, key),
+                false -> Expression { .. }
+            },
+        // Casts, arithmetic over the mathematical integers and scalar values
+        // have been handled above. Policy arithmetic, projections, applications,
+        // bit operations and reads have only their typed, interned identity.
+        kind < |arena|::SCALAR_KIND_COUNT -> Expression { operation: OPAQUE, key: key, .. },
+        _ -> Expression { .. }
+    };
+    outcome
+}
+
+machine math_expression(
+    storage: @|arena|::SymbolicPropArena,
+    handle: u32
+) -> Expression {
+    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
+    let node: |arena|::MathTermNode = entry.node;
+    let key: u64 = atom_key(|facts|::MATH, handle, |arena|::IntTypeRow { .. });
+    let outcome: Expression = match {
+        !entry.found -> Expression { .. },
+        node.kind == |kinds|::MATH_KIND_VALUE -> {
+            let carrier: |terms|::Carrier = |terms|::from_int_type(storage, node.a);
+            match carrier.valid && carrier.integer.carrier != |terms|::ADDRESS && node.b != 0u32 {
+                true -> Expression {
+                        operation: VALUE,
+                        key: atom_key(0u8, node.b, carrier.integer),
+                        ..
+                    },
+                false -> Expression { .. }
+            }
+        },
+        node.kind == |kinds|::MATH_KIND_LITERAL -> literal_expression(|terms|::math_literal(storage, handle), key),
+        node.kind == |kinds|::MATH_KIND_EMBED -> Expression {
+                operation: EMBED,
+                left: |facts|::Term { domain: |facts|::SCALAR, handle: node.a },
+                ..
+            },
+        node.kind == |kinds|::MATH_KIND_ADD -> binary_expression(ADD, |facts|::MATH, node.a, node.b, key),
+        node.kind == |kinds|::MATH_KIND_SUBTRACT -> binary_expression(SUBTRACT, |facts|::MATH, node.a, node.b, key),
+        node.kind == |kinds|::MATH_KIND_MULTIPLY -> binary_expression(MULTIPLY, |facts|::MATH, node.a, node.b, key),
+        node.kind == |kinds|::MATH_KIND_SHIFT_LEFT -> binary_expression(SHIFT_LEFT, |facts|::MATH, node.a, node.b, key),
+        node.kind == |kinds|::MATH_KIND_QUOTIENT -> binary_expression(DIVIDE, |facts|::MATH, node.a, node.b, key),
+        node.kind == |kinds|::MATH_KIND_REMAINDER -> binary_expression(REMAINDER, |facts|::MATH, node.a, node.b, key),
+        _ -> Expression { .. }
+    };
+    outcome
+}
+
+machine expression(
+    storage: @|arena|::SymbolicPropArena,
+    term: |facts|::Term
+) -> Expression {
+    transition term.domain {
+        |facts|::SCALAR -> scalar_expression(storage, term.handle),
+        |facts|::MATH -> math_expression(storage, term.handle),
+        _ -> Expression { .. }
+    }
+}
+
+machine calculate(
+    forms: @mutable NormalForms,
+    operation: Expression,
+    first: Form,
+    second: Form
+) -> Form
+    reaches |vm|::OsPageMemory
+{
+    let kind: u8 = operation.operation;
+    let zero: Form = Form { valid: true, .. };
+    let unit: bool8 = second.valid && second.length == 0u64 && (second.constant == 1i64 || second.constant == -1i64);
+    let result_form: Form = match {
+        kind == LITERAL -> Form { valid: true, constant: operation.constant, .. },
+        kind == VALUE || kind == OPAQUE -> atom(forms, operation.key),
+        kind == EMBED -> first,
+        !first.valid || !second.valid -> Form { .. },
+        kind == ADD -> combine(forms, first, 1i64, second, 1i64),
+        kind == SUBTRACT -> combine(forms, first, 1i64, second, -1i64),
+        kind == MULTIPLY && first.length == 0u64 -> combine(forms, second, first.constant, zero, 0i64),
+        kind == MULTIPLY && second.length == 0u64 -> combine(forms, first, second.constant, zero, 0i64),
+        kind == SHIFT_LEFT && second.length == 0u64 && second.constant >= 0i64 && second.constant < 63i64 -> {
+            let amount: u64 = second.constant as u64;
+            let factor: u64 = 1u64 <<% amount;
+            match factor > 0u64 && factor <= 9223372036854775807u64 {
+                true -> combine(forms, first, factor as i64, zero, 0i64),
+                false -> Form { .. }
+            }
+        },
+        kind == DIVIDE && unit -> combine(forms, first, second.constant, zero, 0i64),
+        kind == REMAINDER && unit -> zero,
+        kind == MULTIPLY || kind == SHIFT_LEFT || kind == DIVIDE || kind == REMAINDER -> atom(forms, operation.key),
+        _ -> Form { .. }
+    };
+    result_form
+}
+
+machine top(
+    forms: @NormalForms
+) -> |facts|::Term {
+    let stack: @[|facts|::Term] = |db|::as_slice::<|facts|::Term>(@forms.pending);
+    transition stack.length != 0u64 {
+        true -> stack[stack.length - 1u64],
+        false -> |facts|::Term { .. }
+    }
+}
+
+machine form_step(
+    storage: @|arena|::SymbolicPropArena,
+    forms: @mutable NormalForms
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let root: |facts|::Term = top(@$forms);
+    let operation: Expression = expression(storage, root);
+    let left: Form = cached(@$forms, operation.left);
+    let right: Form = cached(@$forms, operation.right);
+    let count: u64 = forms.pending.length;
+    let outcome: bool8 = match {
+        operation.operation == 0u8 || count == 0u64 -> false,
+        operation.left.handle != 0u32 && !left.valid -> |db|::push_in_place::<|facts|::Term>(@mutable forms.pending, operation.left),
+        operation.right.handle != 0u32 && !right.valid -> |db|::push_in_place::<|facts|::Term>(@mutable forms.pending, operation.right),
+        _ -> {
+            |db|::truncate::<|facts|::Term>(@mutable forms.pending, count - 1u64);
+            let built: Form = calculate(forms, operation, left, right);
+            save(forms, root, built)
+        }
+    };
+    outcome
+}
+
+machine normalize_walk(
+    storage: @|arena|::SymbolicPropArena,
+    forms: @mutable NormalForms,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let complete: bool8 = forms.pending.length == 0u64;
+    let ok: bool8 = !complete && remaining != 0u64 && form_step(storage, forms);
+    transition {
+        complete -> true,
+        !ok || remaining == 0u64 -> false,
+        _ -> normalize_walk(storage, forms, remaining - 1u64)
+    }
+}
+
+public machine normalize(
+    storage: @|arena|::SymbolicPropArena,
+    forms: @mutable NormalForms,
+    term: |facts|::Term
+) -> Form
+    reaches |vm|::OsPageMemory
+{
+    let existing: Form = cached(@$forms, term);
+    let nodes: u64 = storage.scalars.scalar_nodes.length +| storage.maths.math_nodes.length;
+    |db|::clear::<|facts|::Term>(@mutable forms.pending);
+    let normalized: bool8 = existing.valid || (term.handle != 0u32 && |db|::push_in_place::<|facts|::Term>(@mutable forms.pending, term) && normalize_walk(
+        storage,
+        forms,
+        nodes *| 2u64
+    ));
+    let outcome: Form = match normalized {
+        true -> cached(@$forms, term),
+        false -> Form { .. }
+    };
+    outcome
+}
