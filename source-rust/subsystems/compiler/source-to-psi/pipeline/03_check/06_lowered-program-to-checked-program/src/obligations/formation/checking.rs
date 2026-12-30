@@ -1,7 +1,7 @@
 // Runs whole-module declaration formation (predicates, machines, boundaries,
 // and domains) and seeds projected inline-carrier default invariants.
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, MachineId, PlaceId,
@@ -244,13 +244,24 @@ pub(crate) fn module(
                 .with_source_span(source.and_then(|source| source.source_span))
         })?;
     }
-    for machine in &module.machines {
-        super::contract_indexed(module, &type_index, machine.id, &machine.contract, activity)?;
-    }
-    for declared in &module.execution.declaration_contracts {
-        super::contract_indexed(module, &type_index, diagnostic, declared, activity)?;
-    }
-    for boundary in &module.interfaces.boundary_machines {
+    let ordered = OrderedDeclarations::new(module);
+    let contracts = &module.execution.declaration_contracts;
+    let machine_count = module.machines.len();
+    super::check_in_order(
+        machine_count + contracts.len(),
+        activity,
+        |slot, activity| {
+            let (owner, contract) = if let Some(machine) = module.machines.get(slot) {
+                (machine.id, &machine.contract)
+            } else {
+                (diagnostic, &contracts[slot - machine_count])
+            };
+            super::contract_indexed(module, &type_index, &ordered, owner, contract, activity)
+        },
+    )?;
+    let boundaries = &module.interfaces.boundary_machines;
+    super::check_in_order(boundaries.len(), activity, |slot, activity| {
+        let boundary = &boundaries[slot];
         content_guarantees::boundary(module, boundary).map_err(|detail| {
             crate::refusal(
                 RefusalReason::ForeignIdentity,
@@ -267,7 +278,7 @@ pub(crate) fn module(
                 .chain(&boundary.scalar_ensures)
                 .chain(guards.iter().copied()),
         ) {
-            continue;
+            return Ok(());
         }
         let mut scope = Scope {
             module,
@@ -307,8 +318,9 @@ pub(crate) fn module(
         }
         scope.completion = true;
         scope.clauses(&boundary.scalar_ensures, "boundary ensures")?;
-    }
-    data_domains(module, &type_index, diagnostic, activity)?;
+        Ok(())
+    })?;
+    data_domains(module, &type_index, &ordered, diagnostic, activity)?;
     content_projections::form(module, &type_index, diagnostic, activity)?;
     for domain in &module.types.scalar_qualifications.domains {
         if let Some(predicate) = &domain.predicate
@@ -341,17 +353,28 @@ pub(crate) fn module(
     Ok(())
 }
 
-fn ordered_declarations<'cell, 'types>(
-    ordered: &'cell OnceCell<Vec<&'types StructuralTypeDeclaration>>,
+pub(super) struct OrderedDeclarations<'types> {
     types: &'types [StructuralTypeDeclaration],
-) -> &'cell [&'types StructuralTypeDeclaration] {
-    ordered.get_or_init(|| {
-        let mut rows = types.iter().collect::<Vec<_>>();
-        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.id) {
-            rows.sort_unstable_by_key(|row| row.id);
+    rows: OnceLock<Box<[&'types StructuralTypeDeclaration]>>,
+}
+
+impl<'types> OrderedDeclarations<'types> {
+    pub(super) fn new(module: &'types TerminalModule) -> Self {
+        Self {
+            types: &module.types.structural_types,
+            rows: OnceLock::new(),
         }
-        rows
-    })
+    }
+
+    fn rows(&self) -> &[&'types StructuralTypeDeclaration] {
+        self.rows.get_or_init(|| {
+            let mut rows = self.types.iter().collect::<Box<[_]>>();
+            if !rows.is_sorted_by_key(|row| row.id) {
+                rows.sort_unstable_by_key(|row| row.id);
+            }
+            rows
+        })
+    }
 }
 
 fn lookup_unique_declaration<'types>(
@@ -380,15 +403,14 @@ fn lookup_unique_declaration<'types>(
 /// structural root (and any nested inline carriers observed in the contract or
 /// its invariants) before checking `requires`/`ensures` totality.
 pub(super) fn add_contract_root_defaults<'types>(
-    scope: &mut Scope<'types, '_>,
-    ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
+    scope: &mut Scope<'_, '_>,
+    ordered: &OrderedDeclarations<'types>,
     root_index: usize,
     qualifications: &[semantic_vocabulary::StructuralDomainId],
     contract_clauses: &[Proposition],
 ) -> Checked<()> {
     let root = scope.roots[root_index];
-    let types = &scope.module.types.structural_types;
-    let declarations = ordered_declarations(ordered, types);
+    let declarations = ordered.rows();
     let Some(carrier) = lookup_unique_declaration(declarations, root.ty) else {
         return Ok(());
     };
@@ -627,8 +649,8 @@ impl DataSubject<'_, '_> {
 /// nested value. Form deeper declarations first, before any enclosing clause
 /// can contribute assumptions.
 fn add_projected_defaults<'types, 'clauses>(
-    scope: &mut Scope<'types, '_>,
-    ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
+    scope: &mut Scope<'_, '_>,
+    ordered: &OrderedDeclarations<'types>,
     mut pending: Vec<DataSubject<'types, 'clauses>>,
     default_subject: PlaceId,
 ) -> Checked<()>
@@ -649,7 +671,7 @@ where
         }
         subject.observed_inline_paths_into(&mut observed_paths);
         for path in observed_paths.iter() {
-            let declarations = ordered_declarations(ordered, types);
+            let declarations = ordered.rows();
             let lookup = |id| lookup_unique_declaration(declarations, id);
             let selected = terminal_semantics::visit_canonical_inline_carriers(
                 declarations.iter().copied(),
@@ -710,6 +732,7 @@ where
 fn data_domains<'a>(
     module: &'a TerminalModule,
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+    ordered: &OrderedDeclarations<'a>,
     diagnostic: MachineId,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
@@ -719,7 +742,7 @@ fn data_domains<'a>(
         .iter()
         .filter_map(|domain| {
             let predicate = domain.predicate.as_ref()?;
-            owes([&predicate.proposition]).then_some((domain.carrier, domain.id, Some(predicate)))
+            owes([&predicate.proposition]).then_some((domain.carrier, domain.id, predicate))
         })
         .collect::<Vec<_>>();
     if predicates.len() > 1
@@ -736,15 +759,23 @@ fn data_domains<'a>(
         )
     };
     let mut remaining = predicates.len();
-    let ordered = OnceCell::new();
+    let mut claimed = vec![false; predicates.len()];
+    let mut carriers = Vec::new();
     let default_subject = PlaceId::new(1).expect("one is a place");
     for declared in &module.types.structural_types {
         let first = predicates.partition_point(|row| row.0 < declared.id);
         let end = predicates.partition_point(|row| row.0 <= declared.id);
-        let domains = &mut predicates[first..end];
-        if domains.is_empty() && !owes(&declared.requires) {
-            continue;
+        if first != end || owes(&declared.requires) {
+            let duplicate = first != end && std::mem::replace(&mut claimed[first], true);
+            if !duplicate {
+                remaining -= end - first;
+            }
+            carriers.push((declared, first..end, duplicate));
         }
+    }
+    super::check_in_order(carriers.len(), activity, |slot, activity| {
+        let (declared, range, duplicate) = &carriers[slot];
+        let domains = &predicates[range.clone()];
         let mut scope = Scope::data_subject(
             module,
             type_index,
@@ -753,14 +784,20 @@ fn data_domains<'a>(
             declared.id,
             activity,
         );
+        // A duplicate carrier has no remaining predicate subjects. As in the
+        // serial walk, form its own requires before reporting ambiguity.
         let subjects = std::iter::once((default_subject, declared.requires.as_slice()))
-            .chain(domains.iter().filter_map(|(_, _, predicate)| {
-                let predicate = predicate.as_ref()?;
-                Some((
-                    predicate.subject,
-                    std::slice::from_ref(&predicate.proposition),
-                ))
-            }))
+            .chain(
+                domains
+                    .iter()
+                    .filter(|_| !duplicate)
+                    .map(|(_, _, predicate)| {
+                        (
+                            predicate.subject,
+                            std::slice::from_ref(&predicate.proposition),
+                        )
+                    }),
+            )
             .map(|(subject, clauses)| DataSubject {
                 carrier: declared,
                 subject,
@@ -768,21 +805,21 @@ fn data_domains<'a>(
                 clauses,
             })
             .collect();
-        add_projected_defaults(&mut scope, &ordered, subjects, default_subject)?;
+        add_projected_defaults(&mut scope, ordered, subjects, default_subject)?;
         scope.clauses(&declared.requires, "data domain")?;
         let carrier_facts = std::mem::take(&mut scope.facts);
+        if *duplicate {
+            return Err(carrier_error("record domain has an ambiguous carrier"));
+        }
         for (_, _, predicate) in domains {
-            let predicate = predicate
-                .take()
-                .ok_or_else(|| carrier_error("record domain has an ambiguous carrier"))?;
             // Both clauses constrain the same occupied carrier. Rebind its
             // source subject while observations keep the same scope slot.
             scope.roots[0].place = predicate.subject;
             scope.facts = carrier_facts.clone();
             scope.clauses(std::slice::from_ref(&predicate.proposition), "data domain")?;
-            remaining -= 1;
         }
-    }
+        Ok(())
+    })?;
     if remaining != 0 {
         return Err(carrier_error("record domain has no declared carrier"));
     }
@@ -857,4 +894,41 @@ impl VisitedCarrierPrefixes {
         let _ = self.entries.push_unchecked(hash, (new_start, new_len));
         Some((new_start, new_len))
     }
+}
+
+#[test]
+fn parallel_formation_preserves_first_contract_refusal() {
+    let mut lowered = crate::test_pipeline::lower_entry_with_core(
+        "machine leaf(input: u64) -> u64 { input } machine entry(input: u64) -> u64 { leaf(input) }",
+    );
+    let run = |workers, input: &crate::Elaboration| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let mut activity = crate::ProofSearchActivity::default();
+                let verdict = module(&input.module, &input.predicate_sources, &mut activity);
+                (verdict, activity.started(), activity.exhausted_steps())
+            })
+    };
+    assert_eq!(run(1, &lowered), run(16, &lowered));
+    assert!(run(1, &lowered).0.is_ok());
+    for machine in &mut lowered.module.machines {
+        machine.contract.requires.push(Proposition::Equal(
+            ScalarTerm::byte_sequence_predicate(
+                semantic_vocabulary::ByteSequencePredicate::ValidUtf8,
+                PlaceId::new(99).unwrap(),
+                Vec::new(),
+            ),
+            ScalarTerm::Boolean(true),
+        ));
+    }
+    let serial = run(1, &lowered);
+    assert_eq!(
+        serial.0.as_ref().unwrap_err().site,
+        terminal_check_tables::RefusalSite::Machine(
+            lowered.module.machines[0].id,
+            Construct::Machine
+        )
+    );
+    assert_eq!(serial, run(16, &lowered));
 }

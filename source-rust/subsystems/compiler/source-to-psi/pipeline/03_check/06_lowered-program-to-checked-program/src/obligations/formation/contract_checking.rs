@@ -17,6 +17,7 @@ pub(crate) struct CarriedPreparedAnalyses {
 }
 
 pub struct ContractCheckingScope<'a> {
+    reuse_refinements: Option<Box<[bool]>>,
     structures: Option<crate::MachineStructures>, // Per-machine inference inputs, taken at discharge.
     reusable_analyses: Option<CarriedPreparedAnalyses>, // Warm `ModuleAnalyses` from write-frame/shape validation with matching provisional table lengths.
     elaboration: &'a mut terminal_check_tables::program::Elaboration, // Exclusive borrow ensures no unsynchronized edits while a `FormedModule` view is live.
@@ -149,18 +150,42 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         &elaboration.tables.evidence_field_citations,
         activity,
     )?;
-    let filter_changed_bodies = pass_one_reuse
-        .is_some_and(|reuse| reuse.machine_count() == elaboration.module.machines.len());
-    let skip_unchanged_non_scalar = pass_one_reuse.is_some_and(|reuse| {
-        reuse.changed_cfg_or_non_scalar.len() == elaboration.module.machines.len()
-            && reuse
-                .changed_cfg_or_non_scalar
+    // Only the accepted closure enters Pass 2. apply_closure edits bodies,
+    // checking tables and suspension frontiers, leaving declaration namespaces
+    // and the callable catalog intact. Reject misaligned reuse at this boundary.
+    let pass_one_reuse = pass_one_reuse.filter(|reuse| {
+        let machines = &elaboration.module.machines;
+        reuse.machine_count() == machines.len()
+            && reuse.changed_cfg_or_non_scalar.len() == machines.len()
+            && machines
                 .iter()
-                .all(|&changed| !changed)
+                .enumerate()
+                .all(|(slot, machine)| usize::try_from(machine.id.get() - 1) == Ok(slot))
+    });
+    let reuse_refinements = pass_one_reuse.map(|reuse| {
+        elaboration
+            .module
+            .execution
+            .callables
+            .descriptors
+            .iter()
+            .map(|descriptor| {
+                let slot = (descriptor.machine.get() - 1) as usize;
+                reuse.machine_changed(slot) == Some(false)
+                    && reuse.changed_cfg_or_non_scalar.get(slot) == Some(&false)
+                    && descriptor.refinement_evidence.len()
+                        == descriptor.refinement_obligations.len()
+            })
+            .collect()
+    });
+    let skip_unchanged_non_scalar = pass_one_reuse.is_some_and(|reuse| {
+        reuse
+            .changed_cfg_or_non_scalar
+            .iter()
+            .all(|&changed| !changed)
     });
     let should_recheck = |slot: usize| {
-        !(filter_changed_bodies
-            && pass_one_reuse.is_some_and(|reuse| reuse.machine_changed(slot) == Some(false)))
+        !pass_one_reuse.is_some_and(|reuse| reuse.machine_changed(slot) == Some(false))
     };
     let bodies = if elaboration.requirements.is_empty() {
         elaboration
@@ -359,6 +384,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 )
             };
             match generic_shape_result {
+                Ok(()) if pass_one_reuse.is_some() => Ok(Ok(())),
                 Ok(()) => {
                     let _sub = monitor.phase("prepare_contract_checking/formation_module");
                     Ok(module(
@@ -392,9 +418,6 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         } else {
             None
         };
-        if elaboration.module.machines.len() >= 512 {
-            worker_budget::purge_phase_memory();
-        }
         match shape_result {
             Ok(formed) => Ok((formed, write_frames_res, reusable_analyses)),
             Err(error) => Err(error),
@@ -457,6 +480,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         }
     }
     Ok(ContractCheckingScope {
+        reuse_refinements,
         structures: Some(structures),
         reusable_analyses,
         elaboration,
@@ -553,6 +577,7 @@ impl ContractCheckingScope<'_> {
             invalidated.dedup();
         }
         crate::effects::crashes::publish_routes(self.elaboration, id, routes, incoming, activity)?;
+        self.reuse_refinements = None;
         for machine in invalidated {
             self.discard_contract_facts_for_machine(machine);
         }
@@ -594,7 +619,15 @@ impl ContractCheckingScope<'_> {
                 self.discard_contract_facts_for_machine(machine);
             }
         }
-        crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
+        if let Some(retained) = &self.reuse_refinements {
+            crate::refinement::finalize_descriptors(
+                &mut self.elaboration.module,
+                activity,
+                retained,
+            )?;
+        } else {
+            crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
+        }
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)
     }
 
