@@ -674,7 +674,7 @@ mod tests {
     use source_provenance::DependencyScope;
     use source_text::{SourceSpan, Span};
 
-    fn compile_build_fixture(source: &str) -> source_compiler::SideTableBuildJudgment {
+    pub(super) fn compile_build_fixture(source: &str) -> source_compiler::SideTableBuildJudgment {
         compile_with_prelude(source, fixture_build_prelude())
     }
 

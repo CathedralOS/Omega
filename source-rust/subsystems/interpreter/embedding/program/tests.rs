@@ -90,6 +90,70 @@ mod assembly_return_tests {
     }
 
     #[test]
+    fn checked_installation_is_reused_but_removing_its_target_is_refused() {
+        let artifact = artifact("eax");
+        let program = TerminalProgram::borrow(artifact.view()).unwrap();
+        let target = psi_target_layouts::terminal_target_context(artifact.view(), "linux_x86_64");
+        let supplies = program
+            .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+                entry: None,
+                installation: None,
+                host_imports: &[],
+                external_completions: &[],
+                target_machines: Some(&target),
+                target_layouts: None,
+                native_code_layouts: None,
+                memory_ordering: None,
+                x86_flags: None,
+            })
+            .unwrap();
+        let mut paths = crate::TerminalImportPaths::default();
+        program
+            .execution_requirements(crate::TerminalExecutionRequirementsRequest {
+                installation: Some(&supplies),
+                import_paths: Some(&mut paths),
+                ..Default::default()
+            })
+            .unwrap();
+        let checked = program.program.checked_requirements.get().unwrap();
+        assert_eq!(checked.0.as_ref(), Some(&supplies));
+        let execute = |installation: &TerminalRuntimeSupplies| {
+            let mut instance = program
+                .instantiate(TerminalInstantiation {
+                    installation: Some(installation),
+                    ..Default::default()
+                })
+                .unwrap();
+            let crate::TerminalExecutionStatus::Complete(result) = instance
+                .invoke(&mut terminal_work::WorkMeter::unbounded())
+                .unwrap()
+            else {
+                panic!("expected the register return")
+            };
+            result
+        };
+        assert_eq!(execute(&supplies), execute(&supplies.clone()));
+        assert!(std::ptr::eq(
+            checked,
+            program.program.checked_requirements.get().unwrap()
+        ));
+
+        let mut changed = supplies.clone();
+        changed.target_machines = None;
+        assert!(matches!(
+            program.instantiate(TerminalInstantiation {
+                installation: Some(&changed),
+                ..Default::default()
+            }),
+            Err(TerminalArtifactInterpretError::Execution(
+                TerminalInterpretError::UnsupportedSemanticVariant(
+                    "assembly catalog target requirement is not established by the target environment"
+                )
+            ))
+        ));
+    }
+
+    #[test]
     fn with_execution_context_reuses_admitted_program_and_supplies_for_entry_validates() {
         let artifact = artifact("eax");
         let program = TerminalProgram::borrow(artifact.view()).unwrap();

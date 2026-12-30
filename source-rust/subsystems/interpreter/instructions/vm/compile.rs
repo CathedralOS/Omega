@@ -327,6 +327,14 @@ impl CompiledMachinePoolsBuilder {
     }
 }
 
+// One scratch row per block for lowering and edge construction.
+struct BlockPlan {
+    scalar_parameters: Option<VmPoolRange>,
+    operation_places: std::ops::Range<usize>,
+    has_primitive_local: bool,
+    retire: (VmPoolRange, bool),
+}
+
 impl CompiledProgram {
     pub(crate) fn compile(program: &AdmittedTerminalProgram<'_>) -> Self {
         let module = &*program.catalogs;
@@ -641,45 +649,16 @@ impl CompiledProgram {
         let module = &*program.catalogs;
         let machine = &module.machines[machine_index];
         let types = program.structural_types();
-        let needs_package_sites = machine.blocks.iter().any(|block| {
-            block.operations.iter().any(|op| {
-                matches!(
-                    &op.kind,
-                    OperationKind::StructuralScalarFieldStore { path, .. }
-                        if path
-                            .iter()
-                            .all(|segment| matches!(segment, StructuralPathSegment::Field(_)))
-                ) || matches!(
-                    &op.kind,
-                    OperationKind::PrimitiveScalarRead { path, .. } if matches!(path.len(), 1 | 2)
-                ) || matches!(&op.kind, OperationKind::EstablishRecord { .. })
-                    || matches!(
-                        &op.kind,
-                        OperationKind::StructuralLeafCopy { path, .. } if path.len() <= 1
-                    )
-                    || matches!(&op.kind, OperationKind::StoreStructuralField { .. })
-                    || matches!(&op.kind, OperationKind::MoveStructuralValue { .. })
-            })
-        });
-        let package_sites = if needs_package_sites {
-            program.package_sites().ok()
-        } else {
-            None
-        };
+        let mut needs_package_sites = false;
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
         let mut pools = CompiledMachinePoolsBuilder::new();
         let mut has_primitive_locals = false;
         let mut primitive_local_places_vec: Vec<PlaceId> = Vec::new();
-        let mut block_scalar_parameters: Vec<VmPoolRange> =
-            Vec::with_capacity(machine.blocks.len());
-        let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
-        let mut all_op_places: Vec<PlaceId> = Vec::new();
-        let mut block_op_ranges: Vec<(usize, usize)> = Vec::with_capacity(machine.blocks.len());
-        let mut block_has_primitive_local: Vec<bool> = Vec::with_capacity(machine.blocks.len());
-        let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
+        let mut plans = Vec::with_capacity(machine.blocks.len());
+        let mut all_op_places = Vec::new();
         let mut has_block_structural_params = false;
-        for (block_index, block) in machine.blocks.iter().enumerate() {
+        for block in &machine.blocks {
             let parameter_start =
                 u32::try_from(pools.param_slots.len()).expect("VM pool index fits");
             let mut all_dense = true;
@@ -693,18 +672,36 @@ impl CompiledProgram {
             let parameter_length =
                 u32::try_from(pools.param_slots.len() - parameter_start as usize)
                     .expect("VM pool len fits");
-            block_scalar_parameters.push(if parameter_length == 0 {
+            let scalar_parameters = if parameter_length == 0 {
                 VmPoolRange::EMPTY
             } else {
                 VmPoolRange {
                     start: parameter_start,
                     len: parameter_length,
                 }
-            });
-            block_scalar_params_dense.push(all_dense);
+            };
             let op_places_start = all_op_places.len();
             let mut primitive_local = false;
             for op in &block.operations {
+                needs_package_sites = needs_package_sites
+                    || matches!(
+                        &op.kind,
+                        OperationKind::StructuralScalarFieldStore { path, .. }
+                            if path
+                                .iter()
+                                .all(|segment| matches!(segment, StructuralPathSegment::Field(_)))
+                    )
+                    || matches!(
+                        &op.kind,
+                        OperationKind::PrimitiveScalarRead { path, .. } if matches!(path.len(), 1 | 2)
+                    )
+                    || matches!(&op.kind, OperationKind::EstablishRecord { .. })
+                    || matches!(
+                        &op.kind,
+                        OperationKind::StructuralLeafCopy { path, .. } if path.len() <= 1
+                    )
+                    || matches!(&op.kind, OperationKind::StoreStructuralField { .. })
+                    || matches!(&op.kind, OperationKind::MoveStructuralValue { .. });
                 if let Some(result) = op.result.structural() {
                     all_op_places.push(result.place);
                     if matches!(op.kind, OperationKind::EstablishPrimitiveLocal { .. }) {
@@ -714,22 +711,26 @@ impl CompiledProgram {
                     }
                 }
             }
-            let op_places_end = all_op_places.len();
-            if !block.structural_parameters.is_empty() {
-                has_block_structural_params = true;
-            }
-            if op_places_end > op_places_start || !block.structural_parameters.is_empty() {
-                structural_blocks.push((block_index, block.id));
-            }
-            block_op_ranges.push((op_places_start, op_places_end));
-            block_has_primitive_local.push(primitive_local);
+            has_block_structural_params |= !block.structural_parameters.is_empty();
+            plans.push(BlockPlan {
+                scalar_parameters: all_dense.then_some(scalar_parameters),
+                operation_places: op_places_start..all_op_places.len(),
+                has_primitive_local: primitive_local,
+                retire: (VmPoolRange::EMPTY, false),
+            });
         }
-
-        let block_retire_places: Vec<(VmPoolRange, bool)> = if structural_blocks.is_empty() {
-            (0..machine.blocks.len())
-                .map(|_| (VmPoolRange::EMPTY, false))
-                .collect()
+        let package_sites = if needs_package_sites {
+            program.package_sites().ok()
         } else {
+            None
+        };
+
+        // Without structural values there is nothing to retire. A single
+        // returning block also has no incoming edge, even with locals.
+        if (has_block_structural_params || !all_op_places.is_empty())
+            && !matches!(&machine.blocks[..], [block] if matches!(block.terminator,
+                Terminator::Return { .. } | Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. }))
+        {
             let block_count = machine.blocks.len();
             let find_block_index = |id: BlockId| -> Option<usize> {
                 let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
@@ -856,8 +857,12 @@ impl CompiledProgram {
                 }
             }
             let mut structural_mask = vec![0u64; words_per_row];
-            for &(other_idx, _other_id) in &structural_blocks {
-                structural_mask[other_idx >> 6] |= 1u64 << (other_idx & 63);
+            for (index, plan) in plans.iter().enumerate() {
+                if !plan.operation_places.is_empty()
+                    || !machine.blocks[index].structural_parameters.is_empty()
+                {
+                    structural_mask[index >> 6] |= 1u64 << (index & 63);
+                }
             }
             let reaches = |from_idx: usize, to_idx: usize| -> bool {
                 let row_offset = to_idx * words_per_row;
@@ -891,62 +896,56 @@ impl CompiledProgram {
             }
             let mut dom_bits = vec![0u64; words_per_row];
             let mut retire = Vec::new();
-            machine
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(block_index, _block)| {
-                    retire.clear();
-                    let mut retire_primitive_local = false;
-                    if reaches(block_index, block_index) {
-                        let (start, end) = block_op_ranges[block_index];
-                        retire.extend_from_slice(&all_op_places[start..end]);
-                        retire_primitive_local |= block_has_primitive_local[block_index];
-                    }
-                    if let Some(dominators) = &dominators {
-                        dom_bits.fill(0);
-                        let mut cursor = dom_positions[block_index];
-                        while let Some(pos) = cursor {
-                            if let Some(dom_block_idx) = pos_to_block.get(pos).copied().flatten() {
-                                dom_bits[dom_block_idx >> 6] |= 1u64 << (dom_block_idx & 63);
-                            }
-                            cursor = dominators.immediate_dominator_position(pos);
+            for block_index in 0..block_count {
+                retire.clear();
+                let mut retire_primitive_local = false;
+                if reaches(block_index, block_index) {
+                    let plan = &plans[block_index];
+                    retire.extend_from_slice(&all_op_places[plan.operation_places.clone()]);
+                    retire_primitive_local |= plan.has_primitive_local;
+                }
+                if let Some(dominators) = &dominators {
+                    dom_bits.fill(0);
+                    let mut cursor = dom_positions[block_index];
+                    while let Some(pos) = cursor {
+                        if let Some(dom_block_idx) = pos_to_block.get(pos).copied().flatten() {
+                            dom_bits[dom_block_idx >> 6] |= 1u64 << (dom_block_idx & 63);
                         }
-                        dom_bits[block_index >> 6] |= 1u64 << (block_index & 63);
-                        let row_offset = block_index * words_per_row;
-                        for word in 0..words_per_row {
-                            let mut bits = can_reach[row_offset + word]
-                                & structural_mask[word]
-                                & !dom_bits[word];
-                            while bits != 0 {
-                                let bit = bits.trailing_zeros() as usize;
-                                bits &= bits - 1;
-                                let other_idx = (word << 6) + bit;
-                                retire.extend(
-                                    machine.blocks[other_idx]
-                                        .structural_parameters
-                                        .iter()
-                                        .map(|parameter| parameter.place),
-                                );
-                                let (other_start, other_end) = block_op_ranges[other_idx];
-                                retire.extend_from_slice(&all_op_places[other_start..other_end]);
-                                retire_primitive_local |= block_has_primitive_local[other_idx];
-                            }
+                        cursor = dominators.immediate_dominator_position(pos);
+                    }
+                    dom_bits[block_index >> 6] |= 1u64 << (block_index & 63);
+                    let row_offset = block_index * words_per_row;
+                    for word in 0..words_per_row {
+                        let mut bits =
+                            can_reach[row_offset + word] & structural_mask[word] & !dom_bits[word];
+                        while bits != 0 {
+                            let bit = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let other_idx = (word << 6) + bit;
+                            retire.extend(
+                                machine.blocks[other_idx]
+                                    .structural_parameters
+                                    .iter()
+                                    .map(|parameter| parameter.place),
+                            );
+                            let plan = &plans[other_idx];
+                            retire.extend_from_slice(&all_op_places[plan.operation_places.clone()]);
+                            retire_primitive_local |= plan.has_primitive_local;
                         }
                     }
-                    if retire.len() > 1 && !retire.windows(2).all(|pair| pair[0] < pair[1]) {
-                        if !retire.is_sorted() {
-                            retire.sort_unstable();
-                        }
-                        retire.dedup();
+                }
+                if retire.len() > 1 && !retire.windows(2).all(|pair| pair[0] < pair[1]) {
+                    if !retire.is_sorted() {
+                        retire.sort_unstable();
                     }
-                    (
-                        CompiledMachinePoolsBuilder::push_slice(&mut pools.places, &retire),
-                        retire_primitive_local,
-                    )
-                })
-                .collect()
-        };
+                    retire.dedup();
+                }
+                plans[block_index].retire = (
+                    CompiledMachinePoolsBuilder::push_slice(&mut pools.places, &retire),
+                    retire_primitive_local,
+                );
+            }
+        }
 
         let mut loan_completion_ops_vec: Vec<semantic_vocabulary::OperationId> = machine
             .loan_completions
@@ -1046,15 +1045,13 @@ impl CompiledProgram {
                     &qual_change_edges,
                     &types,
                     &find_block_index,
-                    &block_scalar_parameters,
-                    &block_scalar_params_dense,
-                    &block_retire_places,
+                    &plans,
                     has_primitive_locals,
                     return_type_is_claim_free,
                     &mut pools,
                 )
             };
-            let &(retire_places, retire_has_primitive_locals) = &block_retire_places[block_index];
+            let (retire_places, retire_has_primitive_locals) = plans[block_index].retire;
             compiled_blocks.push(CompiledBlock {
                 ops,
                 straight_line_op_units,
@@ -3625,7 +3622,7 @@ pub(super) fn compile_int_binop(
     }
 }
 
-pub(super) fn compile_fast_edge(
+fn compile_fast_edge(
     edge: EdgeId,
     target: BlockId,
     arguments: &[ValueId],
@@ -3640,9 +3637,7 @@ pub(super) fn compile_fast_edge(
         terminal_psi::StructuralTypeDeclaration,
     >,
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
-    block_scalar_parameters: &[VmPoolRange],
-    block_scalar_params_dense: &[bool],
-    block_retire_places: &[(VmPoolRange, bool)],
+    plans: &[BlockPlan],
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> Option<FastEdge> {
     if !machine.block_entry_claims.is_empty() {
@@ -3650,10 +3645,8 @@ pub(super) fn compile_fast_edge(
     }
     let fast_cleanups = compile_fast_cleanup_actions(cleanup_actions, pools)?;
     let target_block = find_block_idx(target)?;
-    let &(retire_places, retire_has_primitive_locals) = &block_retire_places[target_block];
-    if !block_scalar_params_dense[target_block] {
-        return None;
-    }
+    let (retire_places, retire_has_primitive_locals) = plans[target_block].retire;
+    let param_slots = plans[target_block].scalar_parameters?;
     let target_declaration = &machine.blocks[target_block];
     if arguments.len() != target_declaration.parameters.len()
         || structural_arguments.len() != target_declaration.structural_parameters.len()
@@ -3703,7 +3696,6 @@ pub(super) fn compile_fast_edge(
         }
     }
 
-    let param_slots = block_scalar_parameters[target_block];
     let has_self_rebind = param_slots
         .slice(pools.param_slots.values().as_slice())
         .iter()
@@ -3738,7 +3730,7 @@ pub(super) fn compile_fast_edge(
     })
 }
 
-pub(super) fn compile_terminator(
+fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,
     program: &AdmittedTerminalProgram<'_>,
@@ -3749,9 +3741,7 @@ pub(super) fn compile_terminator(
         terminal_psi::StructuralTypeDeclaration,
     >,
     find_block_index: &impl Fn(BlockId) -> Option<usize>,
-    block_scalar_parameters: &[VmPoolRange],
-    block_scalar_params_dense: &[bool],
-    block_retire_places: &[(VmPoolRange, bool)],
+    plans: &[BlockPlan],
     has_primitive_locals: bool,
     return_type_is_claim_free: bool,
     pools: &mut CompiledMachinePoolsBuilder,
@@ -3770,9 +3760,7 @@ pub(super) fn compile_terminator(
             qual_change_edges,
             types,
             find_block_index,
-            block_scalar_parameters,
-            block_scalar_params_dense,
-            block_retire_places,
+            plans,
             pools,
         )?;
         compiled.edge_units = terminator_units;
@@ -3909,4 +3897,108 @@ pub(super) fn compile_terminator(
         | Terminator::PrivilegeExit { .. } => {}
     }
     CompiledTerminator::Generic
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::engine::calls::frames::tests::{empty_program, publish_fixture};
+
+    fn machines() -> crate::TerminalProgram<'static> {
+        let mut program = empty_program();
+        let module = std::sync::Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut();
+        for number in 2..=512 {
+            let mut machine = module.machines[0].clone();
+            machine.id = MachineId::new(number).unwrap();
+            machine.contract.id = semantic_vocabulary::ContractId::new(number).unwrap();
+            module.machines.push(machine);
+        }
+        publish_fixture(&program)
+    }
+
+    fn lower(
+        compiled: &CompiledProgram,
+        program: &AdmittedTerminalProgram<'_>,
+        workers: usize,
+    ) -> Result<(), (usize, TerminalInterpretError)> {
+        // Join contiguous chunks in module order, regardless of which worker
+        // reaches the verifier first.
+        let count = program.catalogs.machines.len();
+        let width = count.div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles = (0..count)
+                .step_by(width)
+                .map(|start| {
+                    scope.spawn(move || {
+                        for index in start..(start + width).min(count) {
+                            compiled
+                                .machine(program, index)
+                                .map_err(|error| (index, error))?;
+                        }
+                        Ok(())
+                    })
+                })
+                .collect::<Vec<_>>();
+            for handle in handles {
+                handle.join().unwrap()?;
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn concurrent_machine_lowering_preserves_execution_and_first_refusal() {
+        for workers in [1, 4] {
+            let program = machines();
+            lower(
+                program.program.compiled().unwrap(),
+                &program.program,
+                workers,
+            )
+            .unwrap();
+            let mut instance = program.instantiate(Default::default()).unwrap();
+            assert!(matches!(
+                instance.invoke(&mut terminal_work::WorkMeter::unbounded()),
+                Ok(crate::TerminalExecutionStatus::Complete(
+                    crate::TerminalExecutionResult::Unit
+                ))
+            ));
+        }
+        let mut fixture = empty_program();
+        let module = std::sync::Arc::get_mut(&mut fixture)
+            .unwrap()
+            .fixture_module_mut();
+        module.machines = machines().module().machines.clone();
+        for index in [7, 300] {
+            module.machines[index].entry = BlockId::new(99).unwrap();
+        }
+        let serial = lower(&CompiledProgram::compile(&fixture), &fixture, 1);
+        assert!(matches!(
+            serial,
+            Err((7, TerminalInterpretError::VerifiedOperationMalformed { .. }))
+        ));
+        assert_eq!(
+            lower(&CompiledProgram::compile(&fixture), &fixture, 4),
+            serial
+        );
+    }
+
+    #[test]
+    fn measure_machine_startup() {
+        let program = machines();
+        let admitted = &program.program;
+        let mut samples = [0; 101];
+        for sample in &mut samples {
+            let start = std::time::Instant::now();
+            let compiled = CompiledProgram::compile(admitted);
+            for index in 0..512 {
+                std::hint::black_box(compiled.machine(admitted, index).unwrap());
+            }
+            *sample = start.elapsed().as_nanos();
+        }
+        samples.sort_unstable();
+        eprintln!("512 machines median {} ns", samples[50]);
+    }
 }

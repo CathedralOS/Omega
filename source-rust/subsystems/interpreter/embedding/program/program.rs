@@ -65,6 +65,12 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
     /// first time an owned value's claims are checked.
     claim_roster:
         std::sync::OnceLock<Result<terminal_semantics::owned_structure::ClaimRoster, &'static str>>,
+    // The projection borrows its program. Keep the owned result of the
+    // complete capability walk instead, scoped to this immutable context.
+    checked_requirements: std::sync::OnceLock<(
+        Option<TerminalRuntimeSupplies>,
+        crate::engine::capabilities::TerminalExecutionRequirements,
+    )>,
     /// Pre-compiled flat VM representation of this program, built lazily once.
     compiled: std::sync::OnceLock<crate::instructions::vm::CompiledProgram>,
     /// Module-level callable-value rows prepared on first capability check or
@@ -215,6 +221,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             primitive_stores: std::sync::OnceLock::new(),
             park_sites: Default::default(),
             claim_roster: std::sync::OnceLock::new(),
+            checked_requirements: std::sync::OnceLock::new(),
             compiled: std::sync::OnceLock::new(),
             callable_values: std::sync::Arc::new(std::sync::OnceLock::new()),
             reserved_structural_identities: std::sync::Arc::new(std::sync::OnceLock::new()),
@@ -237,6 +244,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             primitive_stores: std::sync::OnceLock::new(),
             park_sites: Default::default(),
             claim_roster: std::sync::OnceLock::new(),
+            checked_requirements: std::sync::OnceLock::new(),
             compiled: std::sync::OnceLock::new(),
             callable_values: std::sync::Arc::clone(&self.callable_values),
             reserved_structural_identities: std::sync::Arc::clone(

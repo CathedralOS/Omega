@@ -517,6 +517,9 @@ impl BuildProviderScope {
         // Only compute per-import call paths when the Build actually contains
         // live datagram requests that need a call-path diagnostic on refusal.
         let mut import_paths = terminal_interpreter::TerminalImportPaths::default();
+        // Keep the checked closure on the same layout-bound program that
+        // TerminalBuildHost will instantiate, including for network imports.
+        let terminal_program = terminal_program.with_execution_context(Some(&supplies), None);
         let demand = terminal_program
             .execution_requirements(terminal_interpreter::TerminalExecutionRequirementsRequest {
                 installation: Some(&supplies),

@@ -519,8 +519,14 @@ impl TerminalBuildHost {
     }
 
     fn instantiate(self: &Arc<Self>) -> Result<TerminalInstance<'static, 'static>, String> {
+        self.instantiate_program(&self.providers.program)
+    }
+
+    fn instantiate_program(
+        self: &Arc<Self>,
+        program: &TerminalProgram<'static>,
+    ) -> Result<TerminalInstance<'static, 'static>, String> {
         let artifact = self.produced.view();
-        let program = &self.providers.program;
         let proof_override = default_proof_policy_override(program, self.original.structural_type)?;
         let argument_override =
             arguments::initial_values(program, self.original.structural_type, &self.arguments)?;
@@ -1184,6 +1190,50 @@ mod tests {
     use super::*;
     use package_compilation::build_declarations::DependencyPurpose;
     use semantic_vocabulary::PackageKeyIdentity;
+
+    #[test]
+    fn checked_build_host_matches_fresh_program_execution() {
+        use crate::build_execution::{
+            BuildEvaluationRequest, prepare_build_evaluation, tests::compile_build_fixture,
+        };
+        let judgment = compile_build_fixture(
+            r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "demo" };
+}
+"#,
+        );
+        let mut prepared =
+            prepare_build_evaluation(BuildEvaluationRequest::standalone(judgment)).unwrap();
+        let host = prepared.execution().host().unwrap();
+        let fresh = TerminalProgram::retain(host.produced.retain_code()).unwrap();
+        let run = |mut instance: TerminalInstance<'static, 'static>| {
+            let mut meter = build_model::work::sponsored_meter(host.account.clone(), None).unwrap();
+            let TerminalExecutionStatus::Complete(result) = instance.invoke(&mut meter).unwrap()
+            else {
+                panic!("expected a self-contained Build to return")
+            };
+            let destination = project::destination(
+                &instance,
+                terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
+                &[],
+                &host.requests,
+            )
+            .unwrap()
+            .unwrap();
+            let Some(package_compilation::build_declarations::BuildDeclaration::Package(package)) =
+                destination.project()
+            else {
+                panic!("expected the selected package")
+            };
+            assert_eq!(package.name.as_str(), "demo");
+            (result, package.name.clone())
+        };
+        assert_eq!(
+            run(host.instantiate().unwrap()),
+            run(host.instantiate_program(&fresh).unwrap())
+        );
+    }
 
     #[test]
     fn query_dependency_ordinals_require_product_purpose_within_issued_count() {
