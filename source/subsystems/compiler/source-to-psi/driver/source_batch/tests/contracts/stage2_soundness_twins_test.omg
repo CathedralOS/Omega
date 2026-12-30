@@ -24,6 +24,7 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {symbol_table}/source_selection.omg as sources;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {wire}/codec_bytes.omg;
 
 public trait Stage2SoundnessTwinsTests {
@@ -871,6 +872,321 @@ public machine test_multifile_windows_transfer_requires_twins(
     |test_helpers|::require_true(
         match transfer_bad_res {
             MultifileVerdict::PrepareRefused { kind } -> kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+            _ -> false
+        }
+    );
+}
+
+// 4. `WD-FC-54`: `ensures result in Domain`, immutable call-local provenance,
+//    free-machine `satisfies Trait::req` realizations, and content-conservation laws.
+//    Positive twins pass end-to-end Stages 01-06; forged literals, rogue
+//    non-issuer `ensures result in Domain` machines, missing `satisfies`, and
+//    unconserved domains fail closed with `LOWER_REFUSAL_INVALID_POLICY`.
+public machine test_wdfc54_policy_issuance_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    // 4a. Direct boundary-trait call with `ensures result in Domain` + immutable call-local (`foreign_nested_record_backing` shape)
+    expect_complete(
+        "data Capacity [copy] { id: u64; } data Pending [copy] { id: u64; } domain Capacity::Available access IssuedByAny<2, [callable(Writer::acquire), callable(Writer::complete)]>; domain Pending::Retained access IssuedBy<callable(Writer::register)>; boundary trait Writer { machine acquire() -> Capacity reaches none ensures result in Capacity::Available; machine register(cap: Capacity in Capacity::Available) -> Pending reaches none ensures result in Pending::Retained; machine complete(pending: Pending in Pending::Retained) -> Capacity reaches none ensures result in Capacity::Available; } machine run() -> u64 reaches Writer invokes Writer { let cap: Capacity in Capacity::Available = Writer::acquire() as + Capacity::Available; let pending: Pending = Writer::register(cap); let ret: Capacity in Capacity::Available = Writer::complete(pending as + Pending::Retained) as + Capacity::Available; ret.id } machine main() {}",
+        workspace
+    );
+
+    // 4b. Negative twin: forging raw literal into `Capacity::Available` fails closed
+    expect_lower_refusal(
+        "data Capacity [copy] { id: u64; } domain Capacity::Available access IssuedByAny<2, [callable(Writer::acquire), callable(Writer::complete)]>; boundary trait Writer { machine acquire() -> Capacity reaches none ensures result in Capacity::Available; machine complete(cap: Capacity in Capacity::Available) -> Capacity reaches none ensures result in Capacity::Available; } machine main() -> u64 { let forged: Capacity in Capacity::Available = Capacity { id: 1u64 } as + Capacity::Available; forged.id }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4c. Negative twin: immutable local initialized from raw literal fails closed
+    expect_lower_refusal(
+        "data Pending [copy] { id: u64; } domain Pending::Retained access IssuedBy<callable(Writer::register)>; boundary trait Writer { machine register() -> Pending reaches none ensures result in Pending::Retained; } machine main() -> u64 { let raw: Pending = Pending { id: 7u64 }; let forged: Pending in Pending::Retained = raw as + Pending::Retained; forged.id }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4d. Negative twin: rogue non-issuer machine declaring `ensures result in Domain` cannot forge direct call or call-local `as + Domain`
+    expect_lower_refusal(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine rogue(v: u64) -> Token ensures result in Token::Issued { Token { value: v } } machine main() -> u64 { let forged: Token in Issued = rogue(9u64) as + Issued; forged.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine rogue(v: u64) -> Token ensures result in Token::Issued { Token { value: v } } machine main() -> u64 { let raw: Token = rogue(9u64); let forged: Token in Issued = raw as + Issued; forged.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4e. Free machine `satisfies Trait::req` realization (`domain_erasure_established` shape) vs missing `satisfies`
+    expect_complete(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(TokenIssuer::issue)>; trait TokenIssuer { machine issue(v: u64) -> Token in Issued reaches none; } machine issue(v: u64) -> Token in Issued satisfies TokenIssuer::issue { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = issue(42u64); t.value }",
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(TokenIssuer::issue)>; trait TokenIssuer { machine issue(v: u64) -> Token in Issued reaches none; } machine issue(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = issue(42u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4f. Content-conservation law (`Identity(...First::content(old(@whole))...)`):
+    //     conserved domain clears Stage 05 policy lowering; unconserved sibling domain fails closed with `LOWER_REFUSAL_INVALID_POLICY`
+    let conserved_res: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(
+        "data Region [copy] { length: u64; } domain Region::First access IssuedBy<callable(RegionRoots::grant)>; boundary trait RegionRoots { machine grant(root: Region) -> Region reaches none ensures result in First; } machine Identity<T>(left: T, right: T) -> bool8 { left == right } machine First::content(r: @Region) -> u64 { r.length } machine split(whole: Region in First) -> Region in First ensures Identity::<u64>(First::content(old(@whole)), First::content(@result)) { Region { length: whole.length } as + First } machine run() -> u64 reaches RegionRoots invokes RegionRoots { let granted: Region in First = RegionRoots::grant(Region { length: 10u64 }) as + First; let part: Region in First = split(granted); part.length } machine main() {}",
+        workspace
+    );
+    let conserved_policy_ok: bool8 = match conserved_res {
+        |pipeline|::ParseThroughCheckResult::Complete -> true,
+        |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> true,
+        _ -> false
+    };
+    |test_helpers|::require_true(conserved_policy_ok);
+    expect_lower_refusal(
+        "data Region [copy] { length: u64; } domain Region::First access IssuedBy<callable(RegionRoots::grant)>; domain Region::Second access IssuedBy<callable(RegionRoots::grant)>; boundary trait RegionRoots { machine grant(root: Region) -> Region reaches none ensures result in First, result in Second; } machine Identity<T>(left: T, right: T) -> bool8 { left == right } machine First::content(r: @Region) -> u64 { r.length } machine split(whole: Region in First) -> Region in Second ensures Identity::<u64>(First::content(old(@whole)), First::content(@result)) { Region { length: whole.length } as + Second } machine run() -> u64 reaches RegionRoots invokes RegionRoots { let granted: Region in First = RegionRoots::grant(Region { length: 10u64 }) as + First; let bad: Region in Second = split(granted); bad.length } machine main() {}",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+}
+
+machine tag_access_policy_vocabulary(
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    slot: u64,
+    limit: u64
+)
+    requires slot <= limit
+    terminates by limit - slot
+{
+    match slot == limit || slot >= symbols.symbol_kind.length || slot >= symbols.symbol_name.length || slot >= symbols.core_vocabulary.length {
+        true -> {},
+        false -> {
+            let is_access_policy_trait: bool8 = |resolved_table|::symbol_kind_get(symbols, slot) == |resolved_table|::KIND_TRAIT && |resolved_table|::name_equals(
+                @symbols.names,
+                |resolved_table|::symbol_name_get(symbols, slot),
+                "AccessPolicy"
+            );
+            match is_access_policy_trait {
+                true -> {
+                    |resolved_table|::mark_cold(symbols, |resolved_table|::COLD_CORE_VOCABULARY, slot);
+                    |resolved_table|::core_vocabulary_set(
+                        symbols,
+                        slot,
+                        |vocabulary|::CoreVocabularyResult {
+                            found: true,
+                            vocab: |vocabulary|::CoreVocabulary { tag: |vocabulary|::CV_ACCESS_POLICY, .. }
+                        }
+                    );
+                },
+                false -> {}
+            };
+            tag_access_policy_vocabulary(symbols, slot + 1u64, limit)
+        }
+    };
+}
+
+machine run_multifile_with_pages_access_policy(
+    entry_src: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_page: u32,
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    pages: @mutable |packed|::Block
+) -> MultifileVerdict
+    requires files.length > 0u64
+    crashes? Trap
+{
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_selected_entry(files, bytes, first_page, pages, @mutable pages_entry);
+    let outcome: MultifileVerdict = run_tagged(
+        entry_src,
+        files[0u64],
+        bytes,
+        @pages_entry,
+        |packed|::tail(|packed|::view(pages)),
+        imports,
+        deferred,
+        bindings,
+        @mutable symbols
+    );
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    outcome
+
+    machine run_tagged(
+        entry_src: @[u8],
+        entry_file: |custody|::SourceFile,
+        bytes: @[u8],
+        pages_entry: @|syntax|::ParsedText,
+        tail: |packed|::View,
+        imports: @[|sources|::SourceImportBinding],
+        deferred: |sources|::DeferredBodies,
+        bindings: @mutable [|resolve_batch|::ResolvedPage],
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+    ) -> MultifileVerdict
+        crashes? Trap
+    {
+        mutable first: |resolve_batch|::ResolvedPage;
+        let resolution_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+            entry_src,
+            entry_file,
+            @pages_entry.roots,
+            bytes,
+            tail,
+            |sources|::SourceRoots { deferred_bodies: deferred, .. },
+            imports,
+            @mutable first,
+            bindings,
+            symbols
+        );
+        tag_access_policy_vocabulary(symbols, 0u64, symbols.symbol_count as u64);
+        finish_multifile_pipeline(resolution_result, entry_src, bytes, pages_entry, @first, tail, @bindings[..], symbols)
+    }
+}
+
+machine run_multifile_five_with_access_policy(
+    entry_src: @[u8],
+    file1_src: @[u8],
+    file2_src: @[u8],
+    file3_src: @[u8],
+    file4_src: @[u8],
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies
+) -> MultifileVerdict
+    crashes? Trap
+{
+    mutable storage: [u8; 4096];
+    let off1: u64 = entry_src.length;
+    let off2: u64 = off1 +| file1_src.length;
+    let off3: u64 = off2 +| file2_src.length;
+    let off4: u64 = off3 +| file3_src.length;
+    let limit: u64 = off4 +| file4_src.length;
+    |test_helpers|::require_true(limit <= storage.length);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0u64, entry_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off1, file1_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off2, file2_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off3, file3_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off4, file4_src);
+    let files: [|custody|::SourceFile; 5] = [
+        |test_helpers|::source_file_span(0u64, 0u64, entry_src.length),
+        |test_helpers|::source_file_span(1u64, off1, file1_src.length),
+        |test_helpers|::source_file_span(2u64, off2, file2_src.length),
+        |test_helpers|::source_file_span(3u64, off3, file3_src.length),
+        |test_helpers|::source_file_span(4u64, off4, file4_src.length)
+    ];
+    let bytes: @[u8] = @storage[..limit];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 4];
+    let outcome: MultifileVerdict = run_multifile_with_pages_access_policy(
+        entry_src,
+        @files[..],
+        bytes,
+        23u32,
+        imports,
+        deferred,
+        @mutable bindings[..],
+        @mutable pages
+    );
+    |packed|::block_release(move pages);
+    outcome
+}
+
+// 5. Multi-file `#838`/`#839` `DirectoryCursorAccess` / `Filesystem::open_dir` twins:
+//    `filesystem.omg` declares BOTH `public trait Filesystem` (forcing
+//    `MASK_NO_EXPR_NO_FLOW` in `Pass::Declarations`) AND custom `DirectoryCursorAccess
+//    satisfies |layout|::AccessPolicy` whose `plan` body is `MachineBody::Deferred`
+//    under `DeferredBodies::Imported`. Stage 04 `Pass::Bodies` (`MASK_ALL`) MUST
+//    classify `DirectoryCursorAccess` and extract `Filesystem::open_dir` so valid
+//    `Filesystem` conformances succeed while wrong-trait / free-machine casts fail closed.
+public machine test_multifile_deferred_access_policy_directory_cursor_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let access_mod: @[u8] = "use layout.omg as layout; public machine new_plan(schema: u64, issuance: |layout|::Issuance) -> |layout|::AccessPlan { |layout|::AccessPlan { issuance: issuance } }";
+    let fs_mod: @[u8] = "use reflect.omg as reflect; use layout.omg as layout; use access.omg as access; public data DirectoryCursor [copy] { handle: u64; } public domain DirectoryCursor::Open access DirectoryCursorAccess; DirectoryCursorAccess satisfies |layout|::AccessPolicy { machine plan() -> |layout|::AccessPlan reaches none { mutable plan: |layout|::AccessPlan = |access|::new_plan(0u64, |layout|::Issuance::Only { routes: [|reflect|::callable(Filesystem::open_dir)] }); plan } } public trait Filesystem { machine open_dir(handle: u64) -> DirectoryCursor in DirectoryCursor::Open reaches none; }";
+    let fs_imports: [|sources|::SourceImportBinding; 6] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 4u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 3u64
+        }
+    ];
+
+    // 5a. Positive twin: `PosixFs satisfies |fs|::Filesystem { machine open_dir(...) { ... as + |fs|::DirectoryCursor::Open } }`
+    let entry_valid: @[u8] = "use fs.omg as fs; PosixFs satisfies |fs|::Filesystem { machine open_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::DirectoryCursor { handle: handle } as + |fs|::DirectoryCursor::Open } } machine run_open<const F: |fs|::Filesystem>(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::Filesystem::open_dir::<F>(handle) } machine main() -> u64 { let cur: |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open = run_open::<PosixFs>(7u64); cur.handle }";
+    |test_helpers|::require_true(run_multifile_five_with_access_policy(
+        entry_valid,
+        reflect_mod_source(),
+        layout_mod_source(),
+        access_mod,
+        fs_mod,
+        @fs_imports[..],
+        |sources|::DeferredBodies::Imported
+    ) in MultifileVerdict::Admitted);
+
+    // 5b. Negative twin: wrong trait `FakeFs` implementing `open_dir` fails closed
+    let entry_wrong_trait: @[u8] = "use fs.omg as fs; trait FakeFs { machine open_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open reaches none; } WrongFs satisfies FakeFs { machine open_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::DirectoryCursor { handle: handle } as + |fs|::DirectoryCursor::Open } } machine run_fake<const F: FakeFs>(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { FakeFs::open_dir::<F>(handle) } machine main() -> u64 { let cur: |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open = run_fake::<WrongFs>(7u64); cur.handle }";
+    let wrong_trait_res: MultifileVerdict = run_multifile_five_with_access_policy(
+        entry_wrong_trait,
+        reflect_mod_source(),
+        layout_mod_source(),
+        access_mod,
+        fs_mod,
+        @fs_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match wrong_trait_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+
+    // 5c. Negative twin: unrelated free machine forging `as + |fs|::DirectoryCursor::Open` fails closed
+    let entry_forged: @[u8] = "use fs.omg as fs; machine forge_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::DirectoryCursor { handle: handle } as + |fs|::DirectoryCursor::Open } machine main() -> u64 { let cur: |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open = forge_dir(7u64); cur.handle }";
+    let forged_res: MultifileVerdict = run_multifile_five_with_access_policy(
+        entry_forged,
+        reflect_mod_source(),
+        layout_mod_source(),
+        access_mod,
+        fs_mod,
+        @fs_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match forged_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
             _ -> false
         }
     );

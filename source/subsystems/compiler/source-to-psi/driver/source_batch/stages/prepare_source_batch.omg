@@ -280,6 +280,118 @@ machine prepare_page(
     }
 }
 
+machine lookup_policy_alias_scope(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias_name_id: u32
+) -> u32 {
+    let outcome: u32 = match alias_name_id == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let indexed: bool8 = resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length
+                && resolved.first_file_alias.length > 0u64;
+            let first: u64 = match indexed && resolved.file_alias_count != 0u64 {
+                true -> |resolved_syntax_side_table|::first_file_alias_get(resolved, source_id % resolved.first_file_alias.length) as u64,
+                false ->
+                    match resolved.file_alias_count != 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            let aliases: @[|resolved_syntax_side_table|::FileAlias] = |resolved_syntax_side_table|::file_aliases_slice(resolved);
+            let next_aliases: @[u32] = |resolved_syntax_side_table|::next_file_alias_slice(resolved);
+            walk(aliases, next_aliases, resolved.file_alias_count, source_id, alias_name_id, first, indexed, aliases.length)
+        }
+    };
+    outcome
+
+    machine walk(
+        aliases: @[|resolved_syntax_side_table|::FileAlias],
+        next_aliases: @[u32],
+        alias_count: u64,
+        source_id: u64,
+        alias_name_id: u32,
+        cursor: u64,
+        indexed: bool8,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match {
+            cursor == 0u64 || cursor > alias_count || cursor > aliases.length || remaining == 0u64 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            _ -> {
+                let slot: u64 = cursor - 1u64;
+                let entry: |resolved_syntax_side_table|::FileAlias = aliases[slot];
+                match entry.importer == source_id && entry.name == alias_name_id {
+                    true -> entry.scope,
+                    false -> {
+                        let next: u64 = match indexed {
+                            true ->
+                                match slot < next_aliases.length {
+                                    true -> next_aliases[slot] as u64,
+                                    false -> 0u64
+                                },
+                            false ->
+                                match cursor < 18446744073709551615u64 {
+                                    true -> cursor + 1u64,
+                                    false -> 0u64
+                                }
+                        };
+                        walk(aliases, next_aliases, alias_count, source_id, alias_name_id, next, indexed, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine resolve_policy_conformance_trait(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    conformance_sym: u32
+) -> u32 {
+    let symbol_id: u64 = conformance_sym as u64;
+    let outcome: u32 = match symbol_id > 0u64 && symbol_id <= resolved.implementation_heads.length {
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        true -> {
+            let head: |resolved_syntax_side_table|::ImplementationHead = |resolved_syntax_side_table|::implementation_heads_get(resolved, symbol_id - 1u64);
+            match {
+                head.selected_trait != 0u32 -> head.selected_trait,
+                head.name == 0u32 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                head.qualifier != 0u32 -> {
+                    let module_scope: u32 = lookup_policy_alias_scope(resolved, head.source_id, head.qualifier);
+                    match module_scope == |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        false ->
+                            |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                resolved,
+                                module_scope,
+                                head.name,
+                                |resolved_syntax_side_table|::KIND_TRAIT
+                            )
+                    }
+                },
+                _ -> |resolved_syntax_side_table|::lookup_lexical(resolved, conformance_sym, head.name, |resolved_syntax_side_table|::NS_TYPE)
+            }
+        }
+    };
+    outcome
+}
+
+machine is_unclassified_access_policy_plan(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    conformance_sym: u32,
+    member_symbol: u32
+) -> bool8 {
+    let trait_sym: u32 = resolve_policy_conformance_trait(resolved, conformance_sym);
+    |prepared_syntax_side_table|::get_const_eval_state(prepared, conformance_sym) == 0u8 && |resolved_syntax_side_table|::is_compile_time_policy_plan(
+        resolved,
+        trait_sym,
+        member_symbol
+    )
+}
+
 machine prepare_roots(
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -314,6 +426,7 @@ machine prepare_roots(
                         _ -> {
                             let first: u32 = prepared.open_count;
                             |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared);
+                            |stage04_prepare|::record_machine_requires_policy(@roots.tables, resolved, @roots.clauses, declaration, sym, prepared);
                             check_callback_premises(roots, resolved, sym, declaration.clauses, first, prepared.open_count, prepared);
                         }
                     }
@@ -355,7 +468,8 @@ machine prepare_roots(
                     let dom_sym: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN, prepared);
                     match declarations {
                         true -> |stage04_prepare|::record_domain_access_issuers(@roots.tables, resolved, typed, dom_sym, prepared),
-                        false ->
+                        false -> {
+                            |stage04_prepare|::record_domain_access_issuers(@roots.tables, resolved, typed, dom_sym, prepared);
                             |stage04_prepare|::prepare_predicates(
                                 dom_sym,
                                 @roots.tables,
@@ -364,7 +478,8 @@ machine prepare_roots(
                                 declaration.requires_facts,
                                 declaration.index_arguments.count > 0,
                                 prepared
-                            )
+                            );
+                        }
                     }
                 },
                 |parser|::Root::Trait { declaration } -> {
@@ -541,6 +656,23 @@ machine prepare_roots(
                                     slot as u32,
                                     |resolved_syntax_side_table|::KIND_MACHINE
                                 );
+                                match member_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && phase in Pass::Bodies && is_unclassified_access_policy_plan(
+                                        resolved,
+                                        prepared,
+                                        owner,
+                                        member_symbol
+                                    ) {
+                                    true ->
+                                        |stage04_prepare|::record_machine_requires_policy(
+                                            @roots.tables,
+                                            resolved,
+                                            @roots.clauses,
+                                            member_decl,
+                                            member_symbol,
+                                            prepared
+                                        ),
+                                    false -> {}
+                                };
                                 match {
                                     member_symbol == |resolved_syntax_side_table|::SYMBOL_NONE ->
                                         |prepared_syntax_side_table|::record_refusal(
@@ -588,7 +720,7 @@ machine prepare_roots(
                                         );
                                     },
                                     !take_body(resolved, member_symbol, phase, prepared) -> {},
-                                    _ ->
+                                    _ -> {
                                         |stage04_prepare|::prepare_machine_body(
                                             @roots.tables,
                                             resolved,
@@ -597,7 +729,16 @@ machine prepare_roots(
                                             member_decl,
                                             member_symbol,
                                             prepared
-                                        )
+                                        );
+                                        |stage04_prepare|::record_machine_requires_policy(
+                                            @roots.tables,
+                                            resolved,
+                                            @roots.clauses,
+                                            member_decl,
+                                            member_symbol,
+                                            prepared
+                                        );
+                                    }
                                 };
                             },
                             |machine_decl|::ConformanceMember::Selection { .. } -> {}
@@ -1917,7 +2058,14 @@ public machine prepare_with_scratch(
         phase: Pass
     ) -> bool8 {
         let symbol_id: u64 = symbol as u64;
+        let parent_sym: u32 = match symbol_id > 0u64 && symbol_id <= resolved.symbol_parent.length {
+            true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64),
+            false -> |resolved_syntax_side_table|::SYMBOL_NONE
+        };
+        let parent_is_conformance: bool8 = parent_sym != |resolved_syntax_side_table|::SYMBOL_NONE && (parent_sym as u64) <= resolved.symbol_kind.length
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, (parent_sym - 1u32) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE;
         let outcome: bool8 = match {
+            phase in Pass::Bodies && parent_is_conformance && is_unclassified_access_policy_plan(resolved, prepared, parent_sym, symbol) -> true,
             |resolved_syntax_side_table|::body_deferred(resolved, symbol) -> false,
             !|prepared_syntax_side_table|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
             symbol_id == 0u64 || symbol_id > prepared.bodies.length -> true,
