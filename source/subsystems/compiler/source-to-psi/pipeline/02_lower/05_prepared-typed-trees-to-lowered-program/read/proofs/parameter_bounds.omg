@@ -12,6 +12,7 @@ use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -1117,7 +1118,10 @@ public machine collect(
                                         left_operand,
                                         right_operand,
                                         program
-                                    )) || (postcondition && |embed_equations|::retain_plain_ensures_sub_bound(
+                                    )) || (postcondition && !expression.negation && id > 0u64 && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
+                                        typed,
+                                        id - 1u64
+                                    ) == 0u32 && |embed_equations|::retain_plain_ensures_sub_bound(
                                         tables,
                                         resolved,
                                         typed,
@@ -1969,9 +1973,13 @@ machine compare(
         },
         _ -> |prepared_syntax_side_table|::expr_const_get(prepared, constant)
     };
-    let bound: |prepared_syntax_side_table|::ConstValue = match raw_bound.kind == |prepared_syntax_side_table|::CONST_NONE {
-        true -> fold_const_sub_i128(tables, resolved, typed, prepared, target, constant, program),
+    let decoded_bound: |prepared_syntax_side_table|::ConstValue = match builtin && raw_bound.kind == |prepared_syntax_side_table|::CONST_NONE {
+        true -> decode_literal_integer128(source, tables, typed, constant),
         false -> raw_bound
+    };
+    let bound: |prepared_syntax_side_table|::ConstValue = match decoded_bound.kind == |prepared_syntax_side_table|::CONST_NONE {
+        true -> fold_const_sub_i128(tables, resolved, typed, prepared, target, constant, program),
+        false -> decoded_bound
     };
     let receiver: u64 = match (target in Target::Machine || target in Target::Boundary) && builtin {
         true -> |pb_bool|::length_receiver(tables, typed, variable, true),
@@ -4905,6 +4913,61 @@ machine widened_unsigned_member_fits(
                 }
             }
         }
+    };
+    outcome
+}
+
+machine decode_literal_integer128(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    slot: u64
+) -> |prepared_syntax_side_table|::ConstValue {
+    let outcome: |prepared_syntax_side_table|::ConstValue = match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+        true -> |prepared_syntax_side_table|::const_none(),
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                    let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64);
+                    let ty: u32 = |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, slot));
+                    let is_i128_carrier: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, ty) == |typed_syntax_side_table|::TY_KIND_INT
+                        && |typed_syntax_side_table|::type_data_b(@typed.pool, ty) == 128u32;
+                    let sign: u8 = match |typed_syntax_side_table|::type_data_a(@typed.pool, ty) == 1u32 {
+                        true -> |carrier|::SIGN_SIGNED,
+                        false -> |carrier|::SIGN_UNSIGNED
+                    };
+                    let landed_value: |numbers|::IntegerLiteral = match !entry.value.has_landing && !entry.value.negative && sign == |carrier|::SIGN_UNSIGNED {
+                        true ->
+                            |numbers|::IntegerLiteral {
+                                magnitude: entry.value.magnitude,
+                                is_large: entry.value.is_large,
+                                radix: entry.value.radix,
+                                negative: entry.value.negative,
+                                has_landing: true,
+                                landing: |numbers|::IntegerLanding {
+                                    landed_type: |numbers|::LandedIntegerType {
+                                        kind: |numbers|::LANDED_FIXED,
+                                        carrier: |carrier|::FixedInteger { sign: |carrier|::SIGN_UNSIGNED, width: 128u64 }
+                                    },
+                                    domain: |numeric|::ARITH_EXACT
+                                }
+                            },
+                        false -> entry.value
+                    };
+                    let valid_landing: bool8 = |numbers|::needs_integer128(entry.value) && is_i128_carrier && entry.digits.start < entry.digits.end
+                        && (entry.digits.end as u64) <= source.length && landed_value.has_landing && landed_value.landing.landed_type.kind == |numbers|::LANDED_FIXED
+                        && landed_value.landing.landed_type.carrier.width == 128u64 && landed_value.landing.landed_type.carrier.sign == sign && landed_value.landing.domain == |numeric|::ARITH_EXACT;
+                    match valid_landing {
+                        false -> |prepared_syntax_side_table|::const_none(),
+                        true ->
+                            match |numbers|::integer128(landed_value, |spelling_pool|::spelling(source, entry.digits.start as u64, entry.digits.end as u64)) {
+                                |numbers|::Integer128::Bits { low, high } -> |prepared_syntax_side_table|::const_integer128(low, high),
+                                |numbers|::Integer128::Invalid -> |prepared_syntax_side_table|::const_none()
+                            }
+                    }
+                },
+                _ -> |prepared_syntax_side_table|::const_none()
+            }
     };
     outcome
 }

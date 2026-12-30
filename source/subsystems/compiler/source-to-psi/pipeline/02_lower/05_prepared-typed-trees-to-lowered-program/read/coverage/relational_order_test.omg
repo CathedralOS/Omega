@@ -3,16 +3,23 @@
 // earlier conjunctions (including the exact `packing.omg:88` shape).
 use read/coverage/relational_order.omg as relational;
 use read/coverage/w_s2p5_read_test.omg as w_s2p5_read;
+use read/proofs/parameter_bounds.omg;
 use lower/lower_syntax.omg as syntax_lowerer;
 use lower/lower_test_support.omg as support;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/storage/spelling_fixtures.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as preparation;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait RelationalOrderTests {
@@ -507,4 +514,607 @@ machine test_slice_length_constant_interval_twins()
     run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, machine_declaration, @mutable program, false);
 
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+machine find_embed_term_coeff(
+    terms: @[|lowered_program|::EmbedMonomial],
+    term_start: u64,
+    term_count: u64,
+    atom_kind: u8,
+    atom_local: u32,
+    atom_field: u32
+) -> i64
+    reaches none
+{
+    scan_terms(terms, term_start, term_count, atom_kind, atom_local, atom_field, 0u64)
+
+    machine scan_terms(
+        terms: @[|lowered_program|::EmbedMonomial],
+        term_start: u64,
+        term_count: u64,
+        atom_kind: u8,
+        atom_local: u32,
+        atom_field: u32,
+        offset: u64
+    ) -> i64
+        requires offset <= term_count
+        reaches none
+        terminates by term_count - offset
+    {
+        let outcome: i64 = match offset >= term_count || term_start >= terms.length || offset >= terms.length - term_start {
+            true -> 0i64,
+            false -> {
+                let monomial: |lowered_program|::EmbedMonomial = terms[term_start + offset];
+                let matches_linear: bool8 = monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && monomial.second.kind == atom_kind && monomial.second.local == atom_local
+                    && monomial.second.field == atom_field;
+                match matches_linear {
+                    true -> monomial.coeff,
+                    false -> scan_terms(terms, term_start, term_count, atom_kind, atom_local, atom_field, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine reset_sub_bound_program(
+    program: @mutable |lowered_program|::LoweredProgram,
+    owner: u32,
+    proposal_bytes_sym: u32,
+    ref_bytes_type: u32,
+    signed_first_sym: u32,
+    signed_second_sym: u32,
+    signed_third_sym: u32,
+    span_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(program);
+    |support|::require_ok(|lowered_program|::append_local(program, proposal_bytes_sym, ref_bytes_type, true, false) == 1u32);
+    |support|::require_ok(|lowered_program|::append_local(program, signed_first_sym, |types|::TYPE_I64, true, false) == 2u32);
+    |support|::require_ok(|lowered_program|::append_local(program, signed_second_sym, |types|::TYPE_I64, true, false) == 3u32);
+    |support|::require_ok(|lowered_program|::append_local(program, signed_third_sym, |types|::TYPE_I64, true, false) == 4u32);
+    let target: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine {
+        sym_id: owner,
+        param_start: 0u32,
+        param_count: 4u32,
+        local_start: 0u32,
+        local_count: 4u32,
+        return_type: span_type,
+        ..
+    };
+    |support|::require_ok(|lowered_program|::append_machine(program, target) == 1u32);
+}
+
+// Positive and fail-closed negative twins for mirrored plain unsigned subtraction
+// postconditions (`proposal_recovery.omg:160-161`:
+// `ensures result.length <= proposal_bytes.length - result.start`, plus `<`, `>=`,
+// `> 0u64`, and rejection of wrapping/saturating/signed/impossible `< 0u64`).
+public machine test_mirrored_plain_ensures_sub_bound_twins()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |preparation|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let span_symbol: u32 = |support|::declare_data(@mutable resolved, "TextSpan", 0u32, 0u64, 0u64);
+    let field_start: u32 = |support|::declare_field(@mutable resolved, span_symbol, "start", 0u32, 0u64, 0u64);
+    let field_length: u32 = |support|::declare_field(@mutable resolved, span_symbol, "length", 1u32, 0u64, 0u64);
+    let span_type: u32 = |support|::intern_data_type(@mutable typed, span_symbol);
+    |support|::set_symbol_type(@mutable typed, field_start, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, field_length, |types|::TYPE_U64);
+    |support|::set_field_offset(@mutable prepared, field_start, 0u32);
+    |support|::set_field_offset(@mutable prepared, field_length, 8u32);
+
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "read_line", 0u32, 0u64, 0u64);
+    let proposal_bytes_sym: u32 = |support|::declare_parameter(@mutable resolved, owner, "proposal_bytes", 0u32, 0u64, 0u64);
+    let signed_first_sym: u32 = |support|::declare_parameter(@mutable resolved, owner, "signed_first", 1u32, 0u64, 0u64);
+    let signed_second_sym: u32 = |support|::declare_parameter(@mutable resolved, owner, "signed_second", 2u32, 0u64, 0u64);
+    let signed_third_sym: u32 = |support|::declare_parameter(@mutable resolved, owner, "signed_third", 3u32, 0u64, 0u64);
+
+    let slice_u8: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_bytes: u32 = |support|::intern_reference_type(@mutable typed, slice_u8, |types|::REF_ACCESS_SHARED);
+    |support|::set_symbol_type(@mutable typed, proposal_bytes_sym, ref_bytes);
+    |support|::set_symbol_type(@mutable typed, signed_first_sym, |types|::TYPE_I64);
+    |support|::set_symbol_type(@mutable typed, signed_second_sym, |types|::TYPE_I64);
+    |support|::set_symbol_type(@mutable typed, signed_third_sym, |types|::TYPE_I64);
+
+    // Slots 0..12: operands and exact/wrapping/saturating/signed subtractions.
+    |support|::set_result_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, owner, span_type);
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 1u64, |support|::make_handle(0u64), field_start, |types|::TYPE_U64);
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 2u64, |support|::make_handle(0u64), field_length, |types|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 3u64, proposal_bytes_sym, ref_bytes);
+    |support|::set_length_member_expression(@mutable tables, @mutable typed, 4u64, |support|::make_handle(3u64));
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        5u64,
+        |exprs|::BinaryOperator::Subtract,
+        |support|::make_handle(4u64),
+        |support|::make_handle(1u64),
+        |types|::TYPE_U64
+    );
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 6u64, 0u64);
+    |support|::set_binary_node(
+        @mutable tables.expressions,
+        7u64,
+        |exprs|::BinaryOperator::Subtract,
+        |support|::make_handle(4u64),
+        |support|::make_handle(1u64),
+        |numeric|::ARITH_WRAPPING
+    );
+    |types|::expr_types_set(@mutable typed, 7u64, |types|::TYPE_U64);
+    |support|::set_binary_node(
+        @mutable tables.expressions,
+        8u64,
+        |exprs|::BinaryOperator::Subtract,
+        |support|::make_handle(4u64),
+        |support|::make_handle(1u64),
+        |numeric|::ARITH_SATURATING
+    );
+    |types|::expr_types_set(@mutable typed, 8u64, |types|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 9u64, signed_first_sym, |types|::TYPE_I64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 10u64, signed_second_sym, |types|::TYPE_I64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 11u64, signed_third_sym, |types|::TYPE_I64);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        12u64,
+        |exprs|::BinaryOperator::Subtract,
+        |support|::make_handle(9u64),
+        |support|::make_handle(10u64),
+        |types|::TYPE_I64
+    );
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, |support|::make_handle(13u64), owner);
+    clauses.fact_count = 1u32;
+    tables.expressions.count = 14u64;
+
+    let start_encoded: u32 = |lowered_program|::embed_field_encode_1(0u32);
+    let length_encoded: u32 = |lowered_program|::embed_field_encode_1(8u32);
+
+    // Positive twin 1: `ensures result.length <= proposal_bytes.length - result.start`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(2u64),
+        |support|::make_handle(5u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 2u64);
+    let le_no_underflow: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 0u64);
+    let le_bound: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 1u64);
+    let le_terms: @[|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_slice::<|lowered_program|::EmbedMonomial>(@program.embed_terms);
+    |support|::require_ok(le_no_underflow.is_ensures && le_no_underflow.relation == |lowered_program|::EMBED_REL_LE && le_no_underflow.term_count == 2u64);
+    |support|::require_ok(find_embed_term_coeff(
+        le_terms,
+        le_no_underflow.term_start,
+        le_no_underflow.term_count,
+        |lowered_program|::EMBED_ATOM_RESULT,
+        0u32,
+        start_encoded
+    ) == 1i64);
+    |support|::require_ok(find_embed_term_coeff(
+        le_terms,
+        le_no_underflow.term_start,
+        le_no_underflow.term_count,
+        |lowered_program|::EMBED_ATOM_PARAM_LENGTH,
+        1u32,
+        0u32
+    ) == -1i64);
+    |support|::require_ok(le_bound.is_ensures && le_bound.relation == |lowered_program|::EMBED_REL_LE && le_bound.term_count == 3u64);
+    |support|::require_ok(find_embed_term_coeff(le_terms, le_bound.term_start, le_bound.term_count, |lowered_program|::EMBED_ATOM_RESULT, 0u32, start_encoded) == 1i64);
+    |support|::require_ok(find_embed_term_coeff(le_terms, le_bound.term_start, le_bound.term_count, |lowered_program|::EMBED_ATOM_RESULT, 0u32, length_encoded) == 1i64);
+    |support|::require_ok(find_embed_term_coeff(le_terms, le_bound.term_start, le_bound.term_count, |lowered_program|::EMBED_ATOM_PARAM_LENGTH, 1u32, 0u32) == -1i64);
+
+    // Positive twin 2: `ensures result.length < proposal_bytes.length - result.start` (+1 strict shift).
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::Less,
+        |support|::make_handle(2u64),
+        |support|::make_handle(5u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 2u64);
+    let lt_bound: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 1u64);
+    let lt_terms: @[|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_slice::<|lowered_program|::EmbedMonomial>(@program.embed_terms);
+    |support|::require_ok(lt_bound.is_ensures && lt_bound.relation == |lowered_program|::EMBED_REL_LE && lt_bound.term_count == 4u64);
+    |support|::require_ok(find_embed_term_coeff(lt_terms, lt_bound.term_start, lt_bound.term_count, |lowered_program|::EMBED_ATOM_NONE, 0u32, 0u32) == 1i64);
+
+    // Positive twin 3: `ensures proposal_bytes.length - result.start >= result.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(5u64),
+        |support|::make_handle(2u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 2u64);
+    let ge_bound: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 1u64);
+    let ge_terms: @[|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_slice::<|lowered_program|::EmbedMonomial>(@program.embed_terms);
+    |support|::require_ok(ge_bound.term_count == 3u64);
+    |support|::require_ok(find_embed_term_coeff(ge_terms, ge_bound.term_start, ge_bound.term_count, |lowered_program|::EMBED_ATOM_RESULT, 0u32, length_encoded) == 1i64);
+
+    // Positive twin 4: `ensures proposal_bytes.length - result.start > 0u64` (strict zero lower bound is valid).
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::Greater,
+        |support|::make_handle(5u64),
+        |support|::make_handle(6u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 2u64);
+    let gt_zero_bound: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 1u64);
+    let gt_zero_terms: @[|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_slice::<|lowered_program|::EmbedMonomial>(@program.embed_terms);
+    |support|::require_ok(gt_zero_bound.term_count == 3u64);
+    |support|::require_ok(find_embed_term_coeff(
+        gt_zero_terms,
+        gt_zero_bound.term_start,
+        gt_zero_bound.term_count,
+        |lowered_program|::EMBED_ATOM_NONE,
+        0u32,
+        0u32
+    ) == 1i64);
+
+    // Negative twin 1: wrapping subtraction `-%` stays residual.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(2u64),
+        |support|::make_handle(7u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 0u64);
+
+    // Negative twin 2: saturating subtraction `-|` stays residual.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(2u64),
+        |support|::make_handle(8u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 0u64);
+
+    // Negative twin 3: signed `i64` subtraction stays residual.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(11u64),
+        |support|::make_handle(12u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 0u64);
+
+    // Negative twin 4: impossible unsigned `A - B < 0u64` stays residual.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::Less,
+        |support|::make_handle(5u64),
+        |support|::make_handle(6u64),
+        |types|::TYPE_BOOL
+    );
+    reset_sub_bound_program(@mutable program, owner, proposal_bytes_sym, ref_bytes, signed_first_sym, signed_second_sym, signed_third_sym, span_type);
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, true, @mutable program);
+    |support|::require_ok(|lowered_program|::residual_ensures_at(@program, 0u64) && program.embed_equation_count == 0u64);
+
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}
+
+machine set_wide_integer128_expression(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    prepared: @mutable |preparation|::PreparedSyntaxSideTable,
+    expression_slot: u64,
+    digit_start: u32,
+    digit_end: u32,
+    negative: bool8,
+    has_landing: bool8,
+    landing_sign: u8,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        magnitude: 0u64,
+        is_large: true,
+        radix: 10u8,
+        negative: negative,
+        has_landing: has_landing,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::LandedIntegerType {
+                kind: |numbers|::LANDED_FIXED,
+                carrier: |carrier|::FixedInteger { sign: landing_sign, width: 128u64 }
+            },
+            domain: |numeric|::ARITH_EXACT
+        }
+    };
+    let literal_slot: u32 = |exprs|::store_integer(
+        @mutable tables.expressions,
+        literal,
+        |relocation|::SyntaxSpan { start: digit_start, end: digit_end },
+        digit_end as u64
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, expression_slot, |exprs|::ExpressionNode::Integer { slot: literal_slot });
+    |types|::expr_types_set(typed, expression_slot, expression_type);
+    |preparation|::expr_const_set(prepared, expression_slot, |preparation|::const_none());
+}
+
+machine reset_integer128_program(
+    program: @mutable |lowered_program|::LoweredProgram,
+    owner: u32,
+    numerator_sym: u32,
+    signed_value_sym: u32,
+    type_u128: u32,
+    type_i128: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(program);
+    |support|::require_ok(|lowered_program|::append_local(program, numerator_sym, type_u128, true, false) == 1u32);
+    |support|::require_ok(|lowered_program|::append_local(program, signed_value_sym, type_i128, true, false) == 2u32);
+    let target: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine {
+        sym_id: owner,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        ..
+    };
+    |support|::require_ok(|lowered_program|::append_machine(program, target) == 1u32);
+}
+
+// Positive and fail-closed negative twins for decoding wide `CONST_NONE` 128-bit
+// integer literals from source text in contract bounds (`measurements.omg:789-790`:
+// `requires numerator <= 100000000000000000000000000000000u128`).
+public machine test_integer128_literal_requires_bound_twins()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |preparation|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    // Span [0, 33) = 10^32; span [34, 73) = 2 * 10^38 (> i128::MAX, < u128::MAX).
+    |spelling_fixtures|::prepare(@mutable tables.spellings, "100000000000000000000000000000000 200000000000000000000000000000000000000");
+
+    let type_u128: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_INT, 0u32, 128u32, 0u32);
+    let type_i128: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_INT, 1u32, 128u32, 0u32);
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "ratio_to_percent_hundredths", 0u32, 0u64, 0u64);
+    let numerator_sym: u32 = |support|::declare_parameter(@mutable resolved, owner, "numerator", 0u32, 0u64, 0u64);
+    let signed_value_sym: u32 = |support|::declare_parameter(@mutable resolved, owner, "signed_value", 1u32, 0u64, 0u64);
+    |support|::set_symbol_type(@mutable typed, numerator_sym, type_u128);
+    |support|::set_symbol_type(@mutable typed, signed_value_sym, type_i128);
+
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, numerator_sym, type_u128);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, signed_value_sym, type_i128);
+    // Slot 2: landed `100000000000000000000000000000000u128`.
+    set_wide_integer128_expression(@mutable tables, @mutable typed, @mutable prepared, 2u64, 0u32, 33u32, false, true, |carrier|::SIGN_UNSIGNED, type_u128);
+    // Slot 3: unlanded non-negative unsigned `100000000000000000000000000000000` with carrier `u128`.
+    set_wide_integer128_expression(@mutable tables, @mutable typed, @mutable prepared, 3u64, 0u32, 33u32, false, false, |carrier|::SIGN_UNSIGNED, type_u128);
+    // Slot 4: landed negative `-100000000000000000000000000000000i128`.
+    set_wide_integer128_expression(@mutable tables, @mutable typed, @mutable prepared, 4u64, 0u32, 33u32, true, true, |carrier|::SIGN_SIGNED, type_i128);
+    // Slot 5: overflowing unsigned `200000000000000000000000000000000000000u128` (> i128::MAX).
+    set_wide_integer128_expression(@mutable tables, @mutable typed, @mutable prepared, 5u64, 34u32, 73u32, false, true, |carrier|::SIGN_UNSIGNED, type_u128);
+    // Slot 6: mismatched landing sign (`SIGN_SIGNED` literal on `u128`).
+    set_wide_integer128_expression(@mutable tables, @mutable typed, @mutable prepared, 6u64, 0u32, 33u32, false, true, |carrier|::SIGN_SIGNED, type_u128);
+    // Slot 7: out-of-bounds digit span.
+    set_wide_integer128_expression(@mutable tables, @mutable typed, @mutable prepared, 7u64, 0u32, 500u32, false, true, |carrier|::SIGN_UNSIGNED, type_u128);
+
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, |support|::make_handle(8u64), owner);
+    clauses.fact_count = 1u32;
+    tables.expressions.count = 9u64;
+
+    let expected_limit: i128 = 100000000000000000000000000000000i128;
+
+    // Positive twin 1: `requires numerator <= 100000000000000000000000000000000u128`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(2u64),
+        |types|::TYPE_BOOL
+    );
+    reset_integer128_program(@mutable program, owner, numerator_sym, signed_value_sym, type_u128, type_i128);
+    |parameter_bounds|::lower_with_source(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        |support|::make_span(0u64, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    |support|::require_ok(!|lowered_program|::residual_requires_at(@program, 0u64));
+    let numerator_range: |lowered_program|::EntryRange = |lowered_program|::local_entry_range_at(@program, 0u64);
+    |support|::require_ok(
+        match numerator_range {
+            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == expected_limit,
+            |lowered_program|::EntryRange::Unrestricted -> false
+        }
+    );
+
+    // Positive twin 2: reversed `requires 100000000000000000000000000000000 >= numerator` (unlanded u128).
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(3u64),
+        |support|::make_handle(0u64),
+        |types|::TYPE_BOOL
+    );
+    reset_integer128_program(@mutable program, owner, numerator_sym, signed_value_sym, type_u128, type_i128);
+    |parameter_bounds|::lower_with_source(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        |support|::make_span(0u64, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    |support|::require_ok(!|lowered_program|::residual_requires_at(@program, 0u64));
+    let reversed_range: |lowered_program|::EntryRange = |lowered_program|::local_entry_range_at(@program, 0u64);
+    |support|::require_ok(
+        match reversed_range {
+            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == expected_limit,
+            |lowered_program|::EntryRange::Unrestricted -> false
+        }
+    );
+
+    // Positive twin 3: `requires signed_value >= -100000000000000000000000000000000i128`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(1u64),
+        |support|::make_handle(4u64),
+        |types|::TYPE_BOOL
+    );
+    reset_integer128_program(@mutable program, owner, numerator_sym, signed_value_sym, type_u128, type_i128);
+    |parameter_bounds|::lower_with_source(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        |support|::make_span(0u64, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    |support|::require_ok(!|lowered_program|::residual_requires_at(@program, 0u64));
+    let signed_range: |lowered_program|::EntryRange = |lowered_program|::local_entry_range_at(@program, 1u64);
+    |support|::require_ok(
+        match signed_range {
+            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == -expected_limit && maximum == 170141183460469231731687303715884105727i128,
+            |lowered_program|::EntryRange::Unrestricted -> false
+        }
+    );
+
+    // Negative twin 1: `u128 >= 2^127` fails closed via `const_i128_fits`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(5u64),
+        |types|::TYPE_BOOL
+    );
+    reset_integer128_program(@mutable program, owner, numerator_sym, signed_value_sym, type_u128, type_i128);
+    |parameter_bounds|::lower_with_source(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        |support|::make_span(0u64, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0u64));
+    |support|::require_ok(|lowered_program|::local_entry_range_at(@program, 0u64) in |lowered_program|::EntryRange::Unrestricted);
+
+    // Negative twin 2: mismatched landing sign fails closed.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(6u64),
+        |types|::TYPE_BOOL
+    );
+    reset_integer128_program(@mutable program, owner, numerator_sym, signed_value_sym, type_u128, type_i128);
+    |parameter_bounds|::lower_with_source(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        |support|::make_span(0u64, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0u64));
+    |support|::require_ok(|lowered_program|::local_entry_range_at(@program, 0u64) in |lowered_program|::EntryRange::Unrestricted);
+
+    // Negative twin 3: out-of-bounds digit span fails closed.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(7u64),
+        |types|::TYPE_BOOL
+    );
+    reset_integer128_program(@mutable program, owner, numerator_sym, signed_value_sym, type_u128, type_i128);
+    |parameter_bounds|::lower_with_source(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        |support|::make_span(0u64, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0u64));
+    |support|::require_ok(|lowered_program|::local_entry_range_at(@program, 0u64) in |lowered_program|::EntryRange::Unrestricted);
+
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
 }
