@@ -1,0 +1,48 @@
+data Ticket [linear] {
+    number: u64;
+}
+
+data Tickets [linear] {
+    current: Ticket;
+    spare: Ticket;
+}
+
+machine bump(
+    ticket: @mutable Ticket
+) -> bool8 {
+    ticket.number = 4u64;
+    true
+}
+
+machine choose_field(
+    condition: bool8
+) -> bool8 {
+    mutable tickets: Tickets = Tickets {
+        current: Ticket { number: 3u64 },
+        spare: Ticket { number: 5u64 }
+    };
+    let changed: bool8 = match condition {
+        true -> bump(@mutable tickets.current),
+        false -> false
+    };
+    let { current, spare } = move tickets;
+    let { number as selected } = move current;
+    let { number as untouched } = move spare;
+    let expected: u64 = match changed {
+        true -> 4u64,
+        false -> 3u64
+    };
+    changed == condition && selected == expected && untouched == 5u64
+}
+
+public machine main()
+    crashes? Trap
+{
+    let passed: bool8 = choose_field(true) && choose_field(false);
+    transition passed {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
