@@ -4,7 +4,7 @@
 use super::{
     ModuleAnalyses, ReusableModuleAnalyses, StructuralTypeIndex, TerminalMachine, TerminalModule,
 };
-use terminal_psi::{OperationKind, StructuralArgument, StructuralPathSegment, Terminator};
+use terminal_psi::{OperationKind, StructuralPathSegment, StructuralStorageUse, Terminator};
 
 #[repr(align(64))]
 pub struct MachineTileScratch {
@@ -495,22 +495,43 @@ impl MachineTileScratch {
                 }
                 scalar = false;
                 let mut has_repr_view = false;
-                visit_operation_inputs(&operation.kind, |root, path| {
-                    if !has_repr_view
-                        && path.iter().any(|segment| {
-                            matches!(segment, StructuralPathSegment::RepresentationView { .. })
-                        })
-                    {
-                        has_repr_view = true;
-                    }
-                    if inline {
-                        if let Some(mask) = bit(root) {
-                            self.place_borrowed |= mask & !self.place_written;
-                        } else {
-                            inline = false;
+                operation.kind.visit_storage_uses_with_arguments(
+                    |_| true,
+                    |storage, _| {
+                        let (root, first_path, second_path): (
+                            Option<semantic_vocabulary::PlaceId>,
+                            &[StructuralPathSegment],
+                            &[StructuralPathSegment],
+                        ) = match storage {
+                            StructuralStorageUse::Place(root)
+                            | StructuralStorageUse::Canonical { root, .. }
+                            | StructuralStorageUse::ObservedField { root, .. } => {
+                                (Some(root), &[], &[])
+                            }
+                            StructuralStorageUse::Projection(projection) => {
+                                (Some(projection.root), projection.path, &[])
+                            }
+                            StructuralStorageUse::Element { descriptor, path } => {
+                                (Some(descriptor.root), descriptor.path, path)
+                            }
+                            StructuralStorageUse::Type(_) => (None, &[], &[]),
+                        };
+                        if !has_repr_view
+                            && first_path.iter().chain(second_path.iter()).any(|segment| {
+                                matches!(segment, StructuralPathSegment::RepresentationView { .. })
+                            })
+                        {
+                            has_repr_view = true;
                         }
-                    }
-                });
+                        if inline && let Some(root) = root {
+                            if let Some(mask) = bit(root) {
+                                self.place_borrowed |= mask & !self.place_written;
+                            } else {
+                                inline = false;
+                            }
+                        }
+                    },
+                );
                 if has_repr_view {
                     summary.flags |= MachineSummary::REPRESENTATION_VIEW;
                 }
@@ -812,260 +833,6 @@ fn operation_has_call_claims(kind: &OperationKind) -> bool {
             claim_transfers, ..
         } => !claim_transfers.is_empty(),
         _ => false,
-    }
-}
-
-fn visit_operation_inputs(
-    kind: &OperationKind,
-    mut visit: impl FnMut(semantic_vocabulary::PlaceId, &[StructuralPathSegment]),
-) {
-    let mut argument = |value: &StructuralArgument| visit(value.place, &value.path);
-    match kind {
-        OperationKind::CallUnit {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallStructuralScalar {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallStructural {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallStructuralWithScalarArguments {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallMachine {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::BoundaryCall {
-            structural_arguments,
-            ..
-        } => structural_arguments.iter().for_each(argument),
-        OperationKind::ReleaseReference { source, path }
-        | OperationKind::StructuralLeafCopy { source, path } => visit(*source, path),
-        OperationKind::ActivateTaskRegister {
-            gdt,
-            task_state,
-            scratch,
-            ..
-        } => [gdt, task_state, scratch].into_iter().for_each(argument),
-        OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
-            [gdt, scratch].into_iter().for_each(argument)
-        }
-        OperationKind::PackedIntegerBinary { left, right, .. }
-        | OperationKind::PackedFloatBinary { left, right, .. }
-        | OperationKind::MergeActivationClaim {
-            lower: left,
-            upper: right,
-            ..
-        } => [left, right].into_iter().for_each(argument),
-        OperationKind::PackedIntegerTernary {
-            a: first,
-            b: second,
-            c: third,
-            ..
-        }
-        | OperationKind::PackedFloatTernary {
-            a: first,
-            b: second,
-            c: third,
-            ..
-        } => [first, second, third].into_iter().for_each(argument),
-        OperationKind::PackedIntegerUnary { source, .. }
-        | OperationKind::PackedFloatUnary { source, .. }
-        | OperationKind::UpgradeMutability { source }
-        | OperationKind::StorageAddress { source }
-        | OperationKind::StorageAlignment { source }
-        | OperationKind::FixedArrayLength { source }
-        | OperationKind::GlobalDescriptorTable { source, .. }
-        | OperationKind::FxState { source, .. }
-        | OperationKind::EstablishAccessReference { source, .. }
-        | OperationKind::EstablishReference { source, .. }
-        | OperationKind::ReleaseActivationClaim { source, .. }
-        | OperationKind::SplitActivationClaim { source, .. }
-        | OperationKind::MoveStructuralValue { source }
-        | OperationKind::DecomposeStructuralValue { subject: source }
-        | OperationKind::ByteSequenceLength { source }
-        | OperationKind::ByteSequenceRead { source, .. }
-        | OperationKind::ByteSequenceWrite {
-            destination: source,
-            ..
-        }
-        | OperationKind::ByteSequenceSubslice { source, .. }
-        | OperationKind::EstablishElementView { source, .. }
-        | OperationKind::EstablishMutableElementView { source, .. }
-        | OperationKind::ElementViewLength { source }
-        | OperationKind::ElementViewSubslice { source, .. }
-        | OperationKind::ElementViewFixedArray { source, .. } => argument(source),
-        OperationKind::ElementViewRead { source, path, .. }
-        | OperationKind::ElementViewWrite {
-            destination: source,
-            path,
-            ..
-        } => {
-            let selected_path = if path
-                .iter()
-                .any(|segment| matches!(segment, StructuralPathSegment::RepresentationView { .. }))
-            {
-                path.as_slice()
-            } else {
-                source.path.as_slice()
-            };
-            visit(source.place, selected_path);
-        }
-        OperationKind::EstablishStructuralArray { elements } => elements.iter().for_each(argument),
-        OperationKind::TransformContent {
-            source, parents, ..
-        } => {
-            argument(source);
-            parents.iter().for_each(argument);
-        }
-        OperationKind::EstablishRecord { fields }
-        | OperationKind::EstablishStructuralCase { fields, .. } => {
-            for field in fields {
-                if let terminal_psi::RecordFieldValue::Structural(value) = &field.value {
-                    argument(value);
-                }
-            }
-        }
-        OperationKind::StructuralByteSequenceFieldLength { source, path, .. }
-        | OperationKind::StructuralByteSequenceFieldRead { source, path, .. }
-        | OperationKind::MoveStructuralField { source, path, .. }
-        | OperationKind::StructuralCaseMembership { source, path, .. }
-        | OperationKind::AtomicAccess {
-            place: source,
-            path,
-            ..
-        }
-        | OperationKind::StructuralByteSequenceFieldByteStore {
-            destination: source,
-            path,
-            ..
-        }
-        | OperationKind::StructuralScalarFieldStore {
-            destination: source,
-            path,
-            ..
-        }
-        | OperationKind::WriteOnlyPrimitiveStore {
-            destination: source,
-            path,
-            ..
-        } => visit(*source, path),
-        OperationKind::StoreStructuralField {
-            destination,
-            path,
-            value,
-            ..
-        } => {
-            visit(*destination, path);
-            visit(value.place, &value.path);
-        }
-        OperationKind::StructuralByteSequenceFieldStore {
-            destination,
-            path,
-            source,
-            ..
-        }
-        | OperationKind::StructuralByteViewFieldStore {
-            destination,
-            path,
-            source,
-            ..
-        } => {
-            visit(*destination, path);
-            visit(*source, &[]);
-        }
-        OperationKind::ByteSequenceStore {
-            destination,
-            source,
-            ..
-        } => {
-            visit(*destination, &[]);
-            visit(*source, &[]);
-        }
-        OperationKind::StructuralCaseLeafCopy { source, .. }
-        | OperationKind::BooleanStructuralField { source, .. }
-        | OperationKind::ScalarStructuralField { source, .. } => visit(*source, &[]),
-        OperationKind::EstablishByteSequenceConcatenation { left, right, .. }
-        | OperationKind::ByteSequenceEqual { left, right } => {
-            for operand in [left, right] {
-                let projection = operand.storage_projection();
-                visit(projection.root, projection.path);
-            }
-        }
-        OperationKind::ByteSequencePredicate { operand, .. } => {
-            let projection = operand.storage_projection();
-            visit(projection.root, projection.path);
-        }
-        OperationKind::RegisterAccess { event, .. } => {
-            if let terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. } = event {
-                visit(*source, &[]);
-            }
-        }
-        OperationKind::Call { .. }
-        | OperationKind::CpuSupports { .. }
-        | OperationKind::ReadTaskRegister { .. }
-        | OperationKind::ReadSegmentSelector { .. }
-        | OperationKind::ReadScalarApplication { .. }
-        | OperationKind::EstablishNativeCodeLayout { .. }
-        | OperationKind::MachineAddress { .. }
-        | OperationKind::BorrowAt { .. }
-        | OperationKind::EstablishScalarArray { .. }
-        | OperationKind::EstablishActivationClaim { .. }
-        | OperationKind::EstablishZeroedStructural {}
-        | OperationKind::EstablishStructuralLocal {}
-        | OperationKind::EstablishPrimitiveLocal { .. }
-        | OperationKind::PrimitiveScalarRead { .. }
-        | OperationKind::EstablishScalarCase { .. }
-        | OperationKind::EstablishByteSequenceLiteral { .. }
-        | OperationKind::EstablishTrivialAffineLocal { .. }
-        | OperationKind::SelectMachine { .. }
-        | OperationKind::PortWrite { .. }
-        | OperationKind::IntegerConstant { .. }
-        | OperationKind::BooleanConstant { .. }
-        | OperationKind::IeeeFloatConstant { .. }
-        | OperationKind::FloatResultPolicy { .. }
-        | OperationKind::IeeeFloatCompare { .. }
-        | OperationKind::ScalarRepresentationView { .. }
-        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanNot { .. }
-        | OperationKind::BooleanEqual { .. }
-        | OperationKind::IntegerEqual { .. }
-        | OperationKind::IntegerLessThan { .. }
-        | OperationKind::IntegerLessOrEqual { .. }
-        | OperationKind::IntegerBitwiseNot { .. }
-        | OperationKind::IntegerBitOp { .. }
-        | OperationKind::IntegerWiden { .. }
-        | OperationKind::IntegerExactCast { .. }
-        | OperationKind::IntegerBitwiseAnd { .. }
-        | OperationKind::IntegerBitwiseOr { .. }
-        | OperationKind::IntegerBitwiseXor { .. }
-        | OperationKind::WrappingIntegerShiftLeft { .. }
-        | OperationKind::WrappingIntegerShiftRight { .. }
-        | OperationKind::ExactIntegerShiftLeft { .. }
-        | OperationKind::ExactIntegerShiftRight { .. }
-        | OperationKind::ExactIntegerAdd { .. }
-        | OperationKind::ExactIntegerSubtract { .. }
-        | OperationKind::ExactIntegerMultiply { .. }
-        | OperationKind::ExactIntegerDivide { .. }
-        | OperationKind::ExactIntegerRemainder { .. }
-        | OperationKind::WrappingIntegerDivide { .. }
-        | OperationKind::WrappingIntegerRemainder { .. }
-        | OperationKind::SaturatingIntegerDivide { .. }
-        | OperationKind::SaturatingIntegerRemainder { .. }
-        | OperationKind::WrappingIntegerAdd { .. }
-        | OperationKind::SaturatingIntegerAdd { .. }
-        | OperationKind::WrappingIntegerSubtract { .. }
-        | OperationKind::SaturatingIntegerSubtract { .. }
-        | OperationKind::WrappingIntegerMultiply { .. }
-        | OperationKind::SaturatingIntegerMultiply { .. }
-        | OperationKind::TrappingInteger { .. }
-        | OperationKind::AtomicFence { .. } => {}
     }
 }
 
