@@ -400,7 +400,14 @@ public machine entry_cell(
         false -> refuse()
     };
     let result_term: u32 = match checked.stable_for_entry_read && leaf.depth != 0u64 {
-        true -> |sa|::symbolic_arena_intern_scalar_structural_read(arena, leaf.root, read.scalar_type, |db|::as_slice::<|sa|::ReadStepRow>(@$scratch)),
+        true ->
+            |sa|::symbolic_arena_intern_scalar_structural_read(
+                arena,
+                |st|::PLACE_VERSION_CURRENT,
+                leaf.root,
+                read.scalar_type,
+                |db|::as_slice::<|sa|::ReadStepRow>(@$scratch)
+            ),
         false -> 0u32
     };
     Entry { cell: checked, term: result_term }

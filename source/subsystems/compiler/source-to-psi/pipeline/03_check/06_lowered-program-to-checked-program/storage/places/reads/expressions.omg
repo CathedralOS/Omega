@@ -135,7 +135,14 @@ machine read(
         |db|::CreateOutcome::Ok { buffer as init } -> {
             mutable steps: |db|::DynamicBuffer<|sa|::ReadStepRow> = move init;
             let term: u32 = match projections(@$arena, row, slots, layout, @mutable steps, 0u32) {
-                true -> |sa|::symbolic_arena_intern_scalar_structural_read(arena, row.primary_id, row.secondary_id, |db|::as_slice::<|sa|::ReadStepRow>(@steps)),
+                true ->
+                    |sa|::symbolic_arena_intern_scalar_structural_read(
+                        arena,
+                        row.sub_tag,
+                        row.primary_id,
+                        row.secondary_id,
+                        |db|::as_slice::<|sa|::ReadStepRow>(@steps)
+                    ),
                 false -> 0u32
             };
             |db|::release::<|sa|::ReadStepRow>(move steps);

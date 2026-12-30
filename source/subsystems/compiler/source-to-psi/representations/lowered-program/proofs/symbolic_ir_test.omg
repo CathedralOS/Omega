@@ -304,7 +304,7 @@ public machine test_all_44_scalar_terms_and_all_9_math_terms()
             // Intern ALL 44 SCALAR_KIND_* (0..=43):
             let s0: u32 = |sa|::symbolic_arena_intern_scalar_decl_app(@mutable arena, 70u64, scalar_type_id, @decl_args[..]);
             let s1: u32 = |sa|::symbolic_arena_intern_scalar_application(@mutable arena, 71u64, scalar_type_id);
-            let s2: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 5u64, scalar_type_id, @read_steps[..]);
+            let s2: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, |st|::PLACE_VERSION_CURRENT, 5u64, scalar_type_id, @read_steps[..]);
             let s3: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, 1u8, 0x3FF0_0000_0000_0000u64);
             let s4: u32 = t_value;
             let s5: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -431,7 +431,16 @@ public machine test_all_44_scalar_terms_and_all_9_math_terms()
 
             // Hash-cons deduplication across hot & cold scalar forms.
             require_true(|sa|::symbolic_arena_intern_scalar_decl_app(@mutable arena, 70u64, scalar_type_id, @decl_args[..]) == s0);
-            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 5u64, scalar_type_id, @read_steps[..]) == s2);
+            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, |st|::PLACE_VERSION_CURRENT, 5u64, scalar_type_id, @read_steps[..]) == s2);
+            let original: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                @mutable arena,
+                |st|::PLACE_VERSION_ENTRY,
+                5u64,
+                scalar_type_id,
+                @read_steps[..]
+            );
+            require_true(original != 0u32 && original != s2);
+            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 2u8, 5u64, scalar_type_id, @read_steps[..]) == 0u32);
             require_true(|sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, 1u8, 0x3FF0_0000_0000_0000u64) == s3);
             require_true(|sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, t_value, t_int, int_u64_id) == s25);
             require_true(|sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, int_u64_id, true, @wide_limbs[..]) == s42);
@@ -479,7 +488,7 @@ public machine test_all_44_scalar_terms_and_all_9_math_terms()
             let empty_limbs: [u64; 0] = [];
             require_true(|sa|::symbolic_arena_intern_scalar_value(@mutable arena, 0u32, scalar_type_id) == 0u32);
             require_true(|sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, 99u32) == 0u32);
-            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 1u64, scalar_type_id, @empty_steps[..]) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, |st|::PLACE_VERSION_CURRENT, 1u64, scalar_type_id, @empty_steps[..]) == 0u32);
             require_true(|sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, int_u64_id, false, @empty_limbs[..]) == 0u32);
             require_true(|sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, false, @empty_limbs[..]) == 0u32);
             require_true(|sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_LITERAL, m1, m0) == 0u32);

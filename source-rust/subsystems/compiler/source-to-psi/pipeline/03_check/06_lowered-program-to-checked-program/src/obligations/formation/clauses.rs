@@ -160,6 +160,11 @@ impl ClauseBindings for Scope<'_, '_> {
                 "contract result or data subject has no entry observation",
             ));
         }
+        if version == Version::Entry && root.access == StructuralAccess::WriteOnlyBorrow {
+            return Err(BindingError::Violation(
+                "an indexed entry observation requires a readable storage root",
+            ));
+        }
         let path = self
             .subject_prefix
             .iter()

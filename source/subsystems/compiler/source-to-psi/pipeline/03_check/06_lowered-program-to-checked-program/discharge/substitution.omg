@@ -271,6 +271,7 @@ public data ExtentBindingRow [copy] {
 }
 
 public data StructuralReadBindingRow [copy] {
+    version: u8;
     root_place: u64;
     step_start: u32;
     step_len: u32;
@@ -2743,6 +2744,7 @@ public machine substitute_scalar_term(
     machine lookup_structural_read_binding(
         arena: @|sa|::SymbolicPropArena,
         bindings: @SubstBindings,
+        version: u8,
         root_place: u64,
         rewritten_steps: @[|sa|::ReadStepRow],
         expected_scalar_type_id: u32
@@ -2754,7 +2756,7 @@ public machine substitute_scalar_term(
             bindings.mode == BINDING_MODE_STORAGE -> {
                 let rows: @[StructuralReadBindingRow] = |dynamic_buffer|::as_slice::<StructuralReadBindingRow>(@bindings.read_bindings);
                 let pool: @[|sa|::ReadStepRow] = |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@bindings.step_pool);
-                lookup_read_loop(arena, rows, pool, root_place, rewritten_steps, expected_scalar_type_id, 0u64)
+                lookup_read_loop(arena, rows, pool, version, root_place, rewritten_steps, expected_scalar_type_id, 0u64)
             },
             _ -> SubstScalarOutcome { status: SUBST_REFUSED_FOREIGN, term_id: |sa|::SYMBOLIC_NONE }
         };
@@ -2764,6 +2766,7 @@ public machine substitute_scalar_term(
             arena: @|sa|::SymbolicPropArena,
             rows: @[StructuralReadBindingRow],
             pool: @[|sa|::ReadStepRow],
+            version: u8,
             root_place: u64,
             rewritten_steps: @[|sa|::ReadStepRow],
             expected_scalar_type_id: u32,
@@ -2777,13 +2780,13 @@ public machine substitute_scalar_term(
                 false -> SubstScalarOutcome { status: SUBST_UNPROVED, term_id: |sa|::SYMBOLIC_NONE },
                 true -> {
                     let row: StructuralReadBindingRow = rows[entry_index];
-                    match row.root_place == root_place && (row.step_len as u64) == rewritten_steps.length && read_steps_slice_equals_pool(
+                    match row.version == version && row.root_place == root_place && (row.step_len as u64) == rewritten_steps.length && read_steps_slice_equals_pool(
                             pool,
                             row.step_start as u64,
                             rewritten_steps,
                             0u64
                         ) {
-                        false -> lookup_read_loop(arena, rows, pool, root_place, rewritten_steps, expected_scalar_type_id, entry_index + 1u64),
+                        false -> lookup_read_loop(arena, rows, pool, version, root_place, rewritten_steps, expected_scalar_type_id, entry_index + 1u64),
                         true -> {
                             let expected_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, expected_scalar_type_id);
                             let bound_ty: |sa|::ScalarTypeLookup = scalar_term_type_row(arena, row.replacement_term_id);
@@ -3181,6 +3184,7 @@ public machine substitute_scalar_term(
                                                 let bound: SubstScalarOutcome = lookup_structural_read_binding(
                                                     @$arena,
                                                     bindings,
+                                                    cold_lookup.row.sub_tag,
                                                     cold_lookup.row.primary_id,
                                                     rewritten_steps,
                                                     cold_lookup.row.secondary_id
@@ -3197,6 +3201,7 @@ public machine substitute_scalar_term(
                                                                     false -> {
                                                                         let interned: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
                                                                             arena,
+                                                                            cold_lookup.row.sub_tag,
                                                                             mapped_place,
                                                                             cold_lookup.row.secondary_id,
                                                                             rewritten_steps

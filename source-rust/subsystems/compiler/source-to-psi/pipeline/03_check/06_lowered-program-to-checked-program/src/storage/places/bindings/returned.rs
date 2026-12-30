@@ -354,13 +354,14 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         if version == semantic_vocabulary::ContentPlaceVersion::Entry {
-            if self.result_place(root).is_some() {
+            // The root is in the contract namespace. A caller's result
+            // place may have the same numeric ID as an unrelated formal.
+            if self.formal_access(root)? == terminal_psi::StructuralAccess::WriteOnlyBorrow {
                 return Err(crate::Unbound::Refused(self.storage.foreign(
                     self.concerns,
-                    "a result has no invocation-entry contents",
+                    "a write-only borrow cannot supply entry contents",
                 )));
             }
-            self.formal_access(root)?;
             return self.inputs.structural_read(version, root, path, value_type);
         }
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =

@@ -1048,8 +1048,20 @@ public machine test_direct_premise_index_wide_conjunction_and_observation_axioms
                     // `extra_observation_axioms`: PROJ_ALIGNMENT unsigned read emits `1 <= read` once; PROJ_EXTENT emits 0.
                     let align_step: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_ALIGNMENT, path_seg_kind: 0u8, payload: 0u64, index_term_id: 0u32 }];
                     let extent_step: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_EXTENT, path_seg_kind: 0u8, payload: 0u64, index_term_id: 0u32 }];
-                    let align_read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable prop_arena, 50u64, u64_tys.second, @align_step[..]);
-                    let extent_read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable prop_arena, 50u64, u64_tys.second, @extent_step[..]);
+                    let align_read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable prop_arena,
+                        |st|::PLACE_VERSION_CURRENT,
+                        50u64,
+                        u64_tys.second,
+                        @align_step[..]
+                    );
+                    let extent_read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable prop_arena,
+                        |st|::PLACE_VERSION_CURRENT,
+                        50u64,
+                        u64_tys.second,
+                        @extent_step[..]
+                    );
                     let align_goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, align_read, align_read);
                     let extent_goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, extent_read, ten_u64);
                     let one_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_tys.first, 1u64, false);
