@@ -876,3 +876,238 @@ public machine test_live_publish_enforces_unsafe_policy_twins()
         }
     };
 }
+
+// Positive and fail-closed negative twins for wave-registered services (such as
+// `Build::service::<|unsafe|::ForeignCodeExecution>(builder)` in `window/build.omg`),
+// which enter `input.services` during `translate_wave` after `open_stream` has run.
+public machine test_wave_registered_service_parents_and_build_unsafe_service_twins()
+    satisfies WcXtaskSpawnAndUnsafeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lowered_ir|::lowered_program_create() {
+        |lowered_ir|::LoweredProgramCreateOutcome::Failed -> require_ok(false),
+        |lowered_ir|::LoweredProgramCreateOutcome::Ok { program as owned_prog } -> {
+            mutable program: |lowered_ir|::LoweredProgram = move owned_prog;
+            // Symbol 1: root module; 2: `build` entry machine;
+            // 3: Core `Unsafe` parent boundary trait; 4: Core `ForeignCodeExecution` atom.
+            let total_syms: u64 = 5u64;
+            program.types.publication.symbol_count = total_syms as u32;
+            program.types.symbol_count = total_syms;
+            require_ok(|resolved|::ensure_publication_symbol_capacity(@mutable program.types.publication, total_syms));
+            require_ok(|typed|::ensure_sym_types_capacity(@mutable program.types, total_syms));
+            require_ok(|typed|::ensure_type_pool_capacity(@mutable program.types.pool, 17u64));
+            program.types.pool.count = 17u32;
+            set_test5_pool_kind(@mutable program.types.pool, 0u64, |typed|::TY_KIND_UNIT);
+
+            let build_name: u32 = |resolved|::intern_name(@mutable program.types.publication.names, "build");
+            let unsafe_name: u32 = |resolved|::intern_name(@mutable program.types.publication.names, "Unsafe");
+            let foreign_name: u32 = |resolved|::intern_name(@mutable program.types.publication.names, "ForeignCodeExecution");
+            require_ok(build_name != 0u32 && unsafe_name != 0u32 && foreign_name != 0u32);
+
+            set_test5_pub_symbol(@mutable program.types.publication, 1u64, |resolved|::KIND_MACHINE, build_name, 1u32);
+            set_test5_pub_symbol(@mutable program.types.publication, 2u64, |resolved|::KIND_TRAIT, unsafe_name, 1u32);
+            set_test5_pub_symbol(@mutable program.types.publication, 3u64, |resolved|::KIND_TRAIT, foreign_name, 1u32);
+            seed_boundary_trait(@mutable program.types.publication, 3u32, |vocabulary|::CV_UNSAFE_SERVICE, 0u8, true);
+            seed_boundary_trait(@mutable program.types.publication, 4u32, |vocabulary|::CV_UNSAFE_ATOM, |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION, true);
+
+            require_ok(|lowered_ir|::append_machine(
+                @mutable program,
+                |lowered_ir|::LoweredMachine {
+                    sym_id: 2u32,
+                    spec_id: 17u32,
+                    return_type: |typed|::TYPE_UNIT,
+                    block_start: 0u32,
+                    entry_block: 1u32,
+                    block_count: 1u32,
+                    ..
+                }
+            ) == 1u32);
+            let blk_id: u32 = |lowered_ir|::append_block(@mutable program);
+            require_ok(blk_id == 1u32);
+            |lowered_ir|::set_block_terminator(@mutable program, blk_id, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            program.total_instructions = 0u64;
+
+            // Stage 05 `service_parents::close` retains `ForeignCodeExecution -> [3, 4]` and `Unsafe -> [3]`
+            // while machine 0's `reach` and `entries` remain empty (matching `Build::service::<ForeignCodeExecution>`).
+            let foreign_closure: [u64; 2] = [3u64, 4u64];
+            let unsafe_closure: [u64; 1] = [3u64];
+            require_ok(|lowered_ir|::append_service_closure(@mutable program, 4u64, @foreign_closure[..]));
+            require_ok(|lowered_ir|::append_service_closure(@mutable program, 3u64, @unsafe_closure[..]));
+
+            match |checked_verdict|::verdict_create() {
+                |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                    |lowered_ir|::lowered_program_release(move program);
+                    require_ok(false);
+                },
+                |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                    mutable verdict_obj: |checked_verdict|::CheckedProgramVerdict = move owned_verdict;
+                    |checked_verdict|::init_checked_verdict_for_values(@mutable verdict_obj, 0u64);
+                    verdict_obj.admitted = true;
+                    verdict_obj.checked_machine_count = 1u32;
+                    |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
+
+                    match |stage07|::create_arena() {
+                        |stage07|::CreateArenaOutcome::Failed -> {
+                            |checked_verdict|::verdict_release(move verdict_obj);
+                            |lowered_ir|::lowered_program_release(move program);
+                            require_ok(false);
+                        },
+                        |stage07|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+                            mutable arena: |stage07|::CanonicalPublishArena = move owned_arena;
+                            let base_custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                            let strict_zero: |stage07|::CanonicalPublicationCustody = |stage07|::custody_with_unsafe_policy(base_custody, 0u8, 0u8, false);
+
+                            // Positive twin: `ForeignCodeExecution` registered during wave translation (after
+                            // `begin_waves`) gets its `Unsafe` parent appended in `complete_stream`, passes
+                            // `verify_published_unsafe_services`, and seals into a verified v4 artifact.
+                            let pos_res: |stage07|::CanonicalPsiPublishResult = run_wave_with_service(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                4u32,
+                                @mutable arena
+                            );
+                            require_ok(pos_res.ok && pos_res.entry_machine_id == 1u64 && pos_res.machine_count == 1u64);
+                            verify_published_parents(@mutable arena);
+                            mutable out_bytes: [u8; 16384];
+                            let sealed: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::seal_publication(
+                                @strict_zero,
+                                |stage07|::CallablePurpose::Application,
+                                pos_res.entry_machine_id,
+                                pos_res.machine_count,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(sealed.result.ok && sealed.result.written > 0u64 && sealed.result.written <= out_bytes.length);
+                            require_ok(|stage07|::verify_canonical_psiart_v4_bytes(@out_bytes[..sealed.result.written]) == 1u64);
+
+                            // Negative twin 1: even with `Unsafe` parent published, an entry reaching
+                            // `ForeignCodeExecution` under zero-unsafe policy still fails closed.
+                            |checked_verdict|::set_machine_unsafe_atoms(
+                                @mutable verdict_obj,
+                                0u64,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION
+                            );
+                            let neg_exec: |stage07|::CanonicalPsiPublishResult = run_wave_with_service(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                4u32,
+                                @mutable arena
+                            );
+                            require_ok(!neg_exec.ok && neg_exec.error_code == |stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+                            |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
+
+                            // Negative twin 2: if Stage 05 closure omits the `Unsafe` parent, `verify_published_unsafe_services`
+                            // still refuses with `MissingPublishedUnsafeParent` (`CANONICAL_PUB_CUSTODY_REFUSED`).
+                            program.service_closure_count = 0u64;
+                            |dynamic_buffer|::clear::<|lowered_ir|::ServiceClosure>(@mutable program.service_closures);
+                            |dynamic_buffer|::clear::<u64>(@mutable program.service_closure_symbols);
+                            let orphan_closure: [u64; 1] = [4u64];
+                            require_ok(|lowered_ir|::append_service_closure(@mutable program, 4u64, @orphan_closure[..]));
+                            let neg_no_parent: |stage07|::CanonicalPsiPublishResult = run_wave_with_service(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                4u32,
+                                @mutable arena
+                            );
+                            require_ok(!neg_no_parent.ok && neg_no_parent.error_code == |stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+                            // Negative twin 3: if a wave-registered service has no `ServiceClosure` row at all
+                            // while `service_closure_count > 0`, `complete_stream` fails closed with `CANONICAL_PUB_INVALID_OPERAND`.
+                            program.service_closure_count = 0u64;
+                            |dynamic_buffer|::clear::<|lowered_ir|::ServiceClosure>(@mutable program.service_closures);
+                            |dynamic_buffer|::clear::<u64>(@mutable program.service_closure_symbols);
+                            require_ok(|lowered_ir|::append_service_closure(@mutable program, 3u64, @unsafe_closure[..]));
+                            let neg_missing_row: |stage07|::CanonicalPsiPublishResult = run_wave_with_service(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                4u32,
+                                @mutable arena
+                            );
+                            require_ok(!neg_missing_row.ok && neg_missing_row.error_code == |stage07|::CANONICAL_PUB_INVALID_OPERAND);
+
+                            |stage07|::release_arena(move arena);
+                        }
+                    };
+                    |checked_verdict|::verdict_release(move verdict_obj);
+                }
+            };
+            |lowered_ir|::lowered_program_release(move program);
+        }
+    };
+
+    machine verify_published_parents(
+        arena: @mutable |stage07|::CanonicalPublishArena
+    )
+        crashes? Trap
+    {
+        let ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(arena);
+        require_ok(ws.input.service_count == 2u64 && ws.input.service_parent_count == 1u64);
+        require_ok(ws.input.services.length >= 2u64 && ws.input.service_parents.length >= 1u64);
+        let first_parent: u64 = ws.input.services[0u64].first_parent;
+        require_ok(first_parent < ws.input.service_parents.length);
+        require_ok(ws.input.services[0u64].id == 1u64 && ws.input.services[0u64].parent_count == 1u64 && ws.input.service_parents[first_parent] == 2u64);
+        require_ok(ws.input.services[1u64].id == 2u64 && ws.input.services[1u64].parent_count == 0u64);
+    }
+
+    machine register_wave_service(
+        resolved_pub: @|resolved|::Publication,
+        service_sym: u32,
+        arena: @mutable |stage07|::CanonicalPublishArena
+    )
+        crashes? Trap
+    {
+        mutable ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(arena);
+        let registered: u64 = |boundary_calls|::service(resolved_pub, service_sym, 0u32, @mutable ws.boundaries, @mutable ws.input);
+        require_ok(registered == 1u64);
+        let snap: |stage07|::WorkspaceScalarSnapshot = |stage07|::snapshot_workspace(@ws);
+        |stage07|::apply_workspace_snapshot(arena, @snap);
+    }
+
+    machine run_wave_with_service(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict_obj: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @|stage07|::CanonicalPublicationCustody,
+        service_sym: u32,
+        arena: @mutable |stage07|::CanonicalPublishArena
+    ) -> |stage07|::CanonicalPsiPublishResult
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |stage07|::CanonicalPsiPublishResult = match |stage07|::begin_waves(
+                program,
+                custody,
+                1u64,
+                |typed|::TYPE_NONE,
+                |stage07|::CallablePurpose::Application,
+                arena
+            ) {
+            |stage07|::WaveStart::Refused { status } -> |stage07|::CanonicalPsiPublishResult { ok: false, error_code: status, .. },
+            |stage07|::WaveStart::Ready { stream as opened } -> {
+                mutable active: |stage07|::WaveStream = move opened;
+                match |requests|::companion_name_pools_create() {
+                    |requests|::CompanionNamePoolsOutcome::Failed -> {
+                        |stage07|::release_waves(move active);
+                        require_ok(false);
+                        |stage07|::CanonicalPsiPublishResult { ok: false, error_code: |stage07|::CANONICAL_PUB_CAPACITY, .. }
+                    },
+                    |requests|::CompanionNamePoolsOutcome::Ok { pools as created_names } -> {
+                        mutable cnames: |requests|::CompanionNamePools = move created_names;
+                        let append_code: u8 = |stage07|::append_wave(program, verdict_obj, custody, arena, @mutable active, @mutable cnames);
+                        |requests|::companion_name_pools_release(move cnames);
+                        require_ok(append_code == |stage07|::CANONICAL_PUB_OK);
+                        // Register the service after `open_stream` / `append_wave`, matching `Build::service::<T>`.
+                        register_wave_service(@program.types.publication, service_sym, arena);
+                        |stage07|::finish_waves(program, verdict_obj, custody, arena, move active)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

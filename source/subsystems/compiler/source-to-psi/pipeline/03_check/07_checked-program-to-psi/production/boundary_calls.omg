@@ -1369,7 +1369,7 @@ public machine publish_reach(
 {
     let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
     let outcome: bool8 = match {
-        slot == input.machine_count -> publish_parents(program, resolved, catalog, input, 0),
+        slot == input.machine_count -> true,
         source >= program.machine_count as u64 || slot >= input.machine_count || slot >= input.machines.length -> false,
         _ -> {
             let first: u64 = input.machine_service_id_count;
@@ -1486,7 +1486,10 @@ machine append_services(
     outcome
 }
 
-machine publish_parents(
+// Close every published service's parent edges after all waves finish translating
+// so call-site services (e.g. Build::service::<T>, boundary call owners, and
+// hardware ops) receive their parent closures alongside machine reach rows.
+public machine publish_parents(
     program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::Publication,
     catalog: @mutable Catalog,
