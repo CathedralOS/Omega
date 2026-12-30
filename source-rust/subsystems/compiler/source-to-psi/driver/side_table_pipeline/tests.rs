@@ -2465,6 +2465,11 @@ fn disjunctive_guard_preserves_indexed_record_bounds_on_fallthrough() {
         assert_pipeline_accepts(program);
         let unchecked = program.replace(" || span.stop > bytes.length", "");
         assert_pipeline_refuses(&unchecked, "requires contract for call read from probe");
+        let wrong_edge = program.replace(
+            "-> 0,\n        _ -> read(bytes, span.stop)",
+            "-> read(bytes, span.stop),\n        _ -> 0",
+        );
+        assert_pipeline_refuses(&wrong_edge, "requires contract for call read from probe");
     }
 }
 
