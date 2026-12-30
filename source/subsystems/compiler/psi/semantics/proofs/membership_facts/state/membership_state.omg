@@ -1100,6 +1100,19 @@ public machine domain_supplies_into(
     }
 }
 
+/// Uniform `_with_scratch` entrypoint delegating to `domain_supplies_into`
+/// over caller-owned `visited` storage (fails closed with `ok: false` if full).
+public machine domain_supplies_with_scratch(
+    edges: @[DomainEdge],
+    actual_kind: u8,
+    actual_id: u32,
+    required_kind: u8,
+    required_id: u32,
+    visited: @mutable [u32]
+) -> DomainSupplyResult {
+    domain_supplies_into(edges, actual_kind, actual_id, required_kind, required_id, visited)
+}
+
 /// 1:1 port of `domains::domain_supplies`: rejects cross-kind queries in O(1),
 /// otherwise checks transitive required-domain reachability within the kind.
 public machine domain_supplies(

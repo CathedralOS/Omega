@@ -328,3 +328,75 @@ public machine test_unbounded_csr_liveness_past_64_blocks_and_multiword_loans()
     // Negative twin: mismatched word-slice lengths fail closed (return true).
     require_true(|suspension_frontier|::call_needs_loans_words(@live_w[..], @roots_short[..], false));
 }
+
+public machine test_compute_live_in_with_scratch_twins()
+    satisfies SuspensionFrontierTests::run
+    crashes? Trap
+{
+    let uses: [u64; 3] = [
+        0u64,
+        |suspension_frontier|::bit_u64(1u64),
+        |suspension_frontier|::bit_u64(2u64)
+    ];
+    let defs: [u64; 3] = [0u64, |suspension_frontier|::bit_u64(2u64), 0u64];
+    let succs: [u64; 3] = [
+        |suspension_frontier|::bit_u64(1u64),
+        |suspension_frontier|::bit_u64(2u64),
+        0u64
+    ];
+    mutable live_in: [u64; 3];
+    // Dirty pre-filled scratch slices must be cleared safely on entry.
+    mutable pred_masks: [u64; 4] = [
+        18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64
+    ];
+    mutable worklist: [u64; 4] = [99u64, 99u64, 99u64, 99u64];
+    mutable in_worklist: [bool8; 4] = [true, true, true, true];
+    require_true(|suspension_frontier|::compute_live_in_with_scratch(
+        3u64,
+        @uses[..],
+        @defs[..],
+        @succs[..],
+        @mutable live_in[..],
+        @mutable pred_masks[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    ));
+    require_true(live_in[0u64] == |suspension_frontier|::bit_u64(1u64));
+    require_true(live_in[1u64] == |suspension_frontier|::bit_u64(1u64));
+    require_true(live_in[2u64] == |suspension_frontier|::bit_u64(2u64));
+
+    // Negative twins: undersized caller scratch slices fail closed (false).
+    mutable short_pred: [u64; 2];
+    mutable short_work: [u64; 2];
+    mutable short_in: [bool8; 2];
+    require_true(!|suspension_frontier|::compute_live_in_with_scratch(
+        3u64,
+        @uses[..],
+        @defs[..],
+        @succs[..],
+        @mutable live_in[..],
+        @mutable short_pred[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    ));
+    require_true(!|suspension_frontier|::compute_live_in_with_scratch(
+        3u64,
+        @uses[..],
+        @defs[..],
+        @succs[..],
+        @mutable live_in[..],
+        @mutable pred_masks[..],
+        @mutable short_work[..],
+        @mutable in_worklist[..]
+    ));
+    require_true(!|suspension_frontier|::compute_live_in_with_scratch(
+        3u64,
+        @uses[..],
+        @defs[..],
+        @succs[..],
+        @mutable live_in[..],
+        @mutable pred_masks[..],
+        @mutable worklist[..],
+        @mutable short_in[..]
+    ));
+}

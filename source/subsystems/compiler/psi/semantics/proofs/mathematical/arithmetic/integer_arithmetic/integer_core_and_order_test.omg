@@ -11,6 +11,7 @@ use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction
 use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use {psi_mathematical_term_arena}/core/levels.omg;
 use integer_theory.omg as theory;
+use ieee/basic.omg as ieee_basic;
 
 public data IntegerArithmeticTestBufs {
     arena: |integer_core_and_order|::IntegerProofState;
@@ -981,4 +982,112 @@ public machine test_integer_emission_preserves_the_last_complete_prefix(
     require_true(buffers.arena.declaration_count == 92 && buffers.theory.has_order_laws);
     require_true(!ensure_order_laws_with_decl_limit(buffers, 91u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_INVALID_HANDLE);
+}
+
+public machine test_ieee_basic_emit_with_scratch_twins(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    reset_arena_and_theory(buffers);
+    require_true(|theory|::ensure_ieee_ops(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        @mutable buffers.theory
+    ));
+    require_true(|theory|::ensure_binary_arith_ops(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        @mutable buffers.theory
+    ));
+
+    // Negative twins: undersized (127-slot) and empty (0-slot) narrow_cases slices fail closed.
+    let saved_terms: u64 = buffers.arena.term_count;
+    let saved_decls: u64 = buffers.arena.declaration_count;
+    mutable short_cases: [u32; 127];
+    _ = |ieee_basic|::emit_with_scratch(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        buffers.theory.binary_ops,
+        buffers.theory.binary_arith_ops,
+        buffers.theory.ieee_ops,
+        @mutable short_cases[..]
+    );
+    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_STACK_OVERFLOW);
+    require_true(buffers.arena.term_count == saved_terms && buffers.arena.declaration_count == saved_decls);
+
+    buffers.arena.status = |integer_core_and_order|::ARITH_STATUS_OK;
+    mutable empty_cases: [u32; 0] = [];
+    _ = |ieee_basic|::emit_with_scratch(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        buffers.theory.binary_ops,
+        buffers.theory.binary_arith_ops,
+        buffers.theory.ieee_ops,
+        @mutable empty_cases[..]
+    );
+    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_STACK_OVERFLOW);
+
+    // Positive twin 1: caller-owned 256-slot (>= 128) narrow_cases slice emits cleanly.
+    buffers.arena.status = |integer_core_and_order|::ARITH_STATUS_OK;
+    mutable large_cases: [u32; 256];
+    let ops_scratch: |integer_core_and_order|::IeeeBasicOps = |ieee_basic|::emit_with_scratch(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        buffers.theory.binary_ops,
+        buffers.theory.binary_arith_ops,
+        buffers.theory.ieee_ops,
+        @mutable large_cases[..]
+    );
+    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_OK);
+    let scratch_narrow_decl: u32 = ops_scratch.ieee_narrow_64_to_32;
+    let scratch_decl_count: u64 = buffers.arena.declaration_count;
+
+    // Positive twin 2: stackless top-down `emit` produces the exact same declaration offset & structure.
+    reset_arena_and_theory(buffers);
+    require_true(|theory|::ensure_ieee_ops(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        @mutable buffers.theory
+    ));
+    require_true(|theory|::ensure_binary_arith_ops(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        @mutable buffers.theory
+    ));
+    let ops_direct: |integer_core_and_order|::IeeeBasicOps = |ieee_basic|::emit(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        buffers.theory.binary_ops,
+        buffers.theory.binary_arith_ops,
+        buffers.theory.ieee_ops
+    );
+    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_OK);
+    require_true(ops_direct.ieee_narrow_64_to_32 == scratch_narrow_decl);
+    require_true(buffers.arena.declaration_count == scratch_decl_count);
 }

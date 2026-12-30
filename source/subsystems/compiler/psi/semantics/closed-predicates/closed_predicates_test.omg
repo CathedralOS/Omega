@@ -631,3 +631,261 @@ public machine test_wired_closed_predicates_entrypoints(
     require_true(evaluator.limb_work == 0u64);
     let _buffers_used: u64 = buffers.val_stack.length;
 }
+
+public machine test_closed_predicates_and_integer_evaluator_with_scratch_twins(
+    buffers: @mutable ClosedTestBufs
+)
+    satisfies ClosedPredicatesTests::run
+    crashes? Trap
+{
+    let no_scalars: [|budget|::ScalarNode; 0] = [];
+    let no_wide: [|bignum|::BigInt; 0] = [];
+    let no_fm_rows: [|ieee|::FloatMeaningRow; 0] = [];
+
+    // 1. Deep 80-level nested conjunction (> 65 legacy PropFrame stack cap):
+    //    node 0 = PROP_TRUTH; node k (1..=80) = CONJUNCTION([k - 1]).
+    mutable deep_props: [|budget|::PropNode; 81];
+    mutable deep_children: [u32; 80];
+    build_deep_conjunction(@mutable deep_props[..], @mutable deep_children[..], 0u64);
+    let no_maths: [|budget|::MathNode; 0] = [];
+    mutable prop_frames_ok: [|closed_predicates|::PropFrame; 96];
+    mutable prop_frames_short: [|closed_predicates|::PropFrame; 16];
+    mutable prop_frames_empty: [|closed_predicates|::PropFrame; 0] = [];
+    mutable size_stack_ok: [|integer_evaluator|::SizeWorkItem; 300];
+    mutable size_stack_short: [|integer_evaluator|::SizeWorkItem; 260];
+    mutable size_stack_empty: [|integer_evaluator|::SizeWorkItem; 0] = [];
+    mutable eval_frames_ok: [|integer_evaluator|::EvalFrame; 600];
+    mutable eval_frames_short: [|integer_evaluator|::EvalFrame; 264];
+    mutable eval_frames_empty: [|integer_evaluator|::EvalFrame; 0] = [];
+
+    mutable guard_eval_ok: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let deep_ok: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard_with_scratch(
+        @deep_props[..],
+        @deep_children[..],
+        @no_scalars[..],
+        @no_maths[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @no_fm_rows[..],
+        @mutable buffers.fm_scratch[..],
+        @mutable guard_eval_ok,
+        @mutable prop_frames_ok[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_ok[..],
+        80u32
+    );
+    require_true(deep_ok.status == |integer_evaluator|::EVAL_OK && deep_ok.truth == |ieee|::TRI_TRUE);
+
+    // Negative twins: insufficient or empty prop_frames fail closed with EVAL_RESOURCE_LIMIT.
+    mutable guard_eval_short: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let deep_short: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard_with_scratch(
+        @deep_props[..],
+        @deep_children[..],
+        @no_scalars[..],
+        @no_maths[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @no_fm_rows[..],
+        @mutable buffers.fm_scratch[..],
+        @mutable guard_eval_short,
+        @mutable prop_frames_short[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_ok[..],
+        80u32
+    );
+    require_true(deep_short.status == |integer_evaluator|::EVAL_RESOURCE_LIMIT);
+
+    mutable guard_eval_empty: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let deep_empty: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard_with_scratch(
+        @deep_props[..],
+        @deep_children[..],
+        @no_scalars[..],
+        @no_maths[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @no_fm_rows[..],
+        @mutable buffers.fm_scratch[..],
+        @mutable guard_eval_empty,
+        @mutable prop_frames_empty[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_ok[..],
+        80u32
+    );
+    require_true(deep_empty.status == |integer_evaluator|::EVAL_RESOURCE_LIMIT);
+
+    // 2. Deep 270-level left-leaning MATH_ADD chain (> 128 depth, > 260 size_stack, > 264 eval_frames):
+    //    math 0 = lit 1; math k (1..=270) = math(k-1) + lit 1; math 271 = lit 271.
+    mutable deep_maths: [|budget|::MathNode; 272];
+    build_deep_math_add_chain(@mutable deep_maths[..], 0u64);
+    deep_maths[271u64] = math_literal_u64(271u64);
+
+    require_true(|integer_evaluator|::check_integer_math_term_size_with_scratch(@deep_maths[..], @no_scalars[..], 270u32, 271u32, @mutable size_stack_ok[..]));
+    require_true(!|integer_evaluator|::check_integer_math_term_size_with_scratch(
+        @deep_maths[..],
+        @no_scalars[..],
+        270u32,
+        271u32,
+        @mutable size_stack_short[..]
+    ));
+    require_true(!|integer_evaluator|::check_integer_math_term_size_with_scratch(
+        @deep_maths[..],
+        @no_scalars[..],
+        270u32,
+        271u32,
+        @mutable size_stack_empty[..]
+    ));
+
+    mutable int_eval_ok: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let cmp_ok: |integer_evaluator|::EvalCompareResult = |integer_evaluator|::evaluator_compare_with_scratch(
+        @mutable int_eval_ok,
+        @deep_maths[..],
+        @no_scalars[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_ok[..],
+        270u32,
+        271u32
+    );
+    require_true(cmp_ok.status == |integer_evaluator|::EVAL_OK && cmp_ok.ordering == |bignum|::CMP_EQ);
+
+    // Negative twins: undersized or empty eval_frames fail closed with EVAL_RESOURCE_LIMIT.
+    mutable int_eval_short_frames: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let cmp_short_frames: |integer_evaluator|::EvalCompareResult = |integer_evaluator|::evaluator_compare_with_scratch(
+        @mutable int_eval_short_frames,
+        @deep_maths[..],
+        @no_scalars[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_short[..],
+        270u32,
+        271u32
+    );
+    require_true(cmp_short_frames.status == |integer_evaluator|::EVAL_RESOURCE_LIMIT);
+
+    mutable int_eval_empty_frames: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let cmp_empty_frames: |integer_evaluator|::EvalCompareResult = |integer_evaluator|::evaluator_compare_with_scratch(
+        @mutable int_eval_empty_frames,
+        @deep_maths[..],
+        @no_scalars[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_empty[..],
+        270u32,
+        271u32
+    );
+    require_true(cmp_empty_frames.status == |integer_evaluator|::EVAL_RESOURCE_LIMIT);
+
+    // End-to-end closed_guard_with_scratch evaluating the 270-deep math equality leaf.
+    let math_eq_prop: [|budget|::PropNode; 1] = [|budget|::PropNode { kind: |budget|::PROP_INT_MATH_EQ, cmp_kind: 0u8, format: 0u8, left: 270u32, right: 271u32, extra_a: 0u32, extra_b: 0u32 }];
+    let no_children: [u32; 0] = [];
+    mutable leaf_eval_ok: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let leaf_ok: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard_with_scratch(
+        @math_eq_prop[..],
+        @no_children[..],
+        @no_scalars[..],
+        @deep_maths[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @no_fm_rows[..],
+        @mutable buffers.fm_scratch[..],
+        @mutable leaf_eval_ok,
+        @mutable prop_frames_ok[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_ok[..],
+        0u32
+    );
+    require_true(leaf_ok.status == |integer_evaluator|::EVAL_OK && leaf_ok.truth == |ieee|::TRI_TRUE);
+
+    mutable leaf_eval_bad: |integer_evaluator|::ClosedIntegerEvaluator = |integer_evaluator|::evaluator_new();
+    let leaf_bad: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard_with_scratch(
+        @math_eq_prop[..],
+        @no_children[..],
+        @no_scalars[..],
+        @deep_maths[..],
+        @no_wide[..],
+        @mutable buffers.val_stack[..],
+        @no_fm_rows[..],
+        @mutable buffers.fm_scratch[..],
+        @mutable leaf_eval_bad,
+        @mutable prop_frames_ok[..],
+        @mutable size_stack_ok[..],
+        @mutable eval_frames_short[..],
+        0u32
+    );
+    require_true(leaf_bad.status == |integer_evaluator|::EVAL_RESOURCE_LIMIT);
+
+    machine build_deep_conjunction(
+        props: @mutable [|budget|::PropNode],
+        children: @mutable [u32],
+        index: u64
+    )
+        requires props.length == 81u64 && children.length == 80u64 && index <= 81u64
+        terminates by 81u64 - index
+    {
+        match index < 81u64 {
+            false -> {},
+            true -> {
+                match index == 0u64 {
+                    true -> {
+                        props[0u64] = |budget|::PropNode {
+                            kind: |budget|::PROP_TRUTH,
+                            cmp_kind: 0u8,
+                            format: 0u8,
+                            left: 0u32,
+                            right: 0u32,
+                            extra_a: 0u32,
+                            extra_b: 0u32
+                        };
+                    },
+                    false -> {
+                        let child_slot: u64 = index - 1u64;
+                        children[child_slot] = child_slot as u32;
+                        props[index] = |budget|::PropNode {
+                            kind: |budget|::PROP_CONJUNCTION,
+                            cmp_kind: 0u8,
+                            format: 0u8,
+                            left: child_slot as u32,
+                            right: 1u32,
+                            extra_a: 0u32,
+                            extra_b: 0u32
+                        };
+                    }
+                };
+                build_deep_conjunction(props, children, index + 1u64)
+            }
+        };
+    }
+
+    machine build_deep_math_add_chain(
+        maths: @mutable [|budget|::MathNode],
+        index: u64
+    )
+        requires maths.length == 272u64 && index <= 271u64
+        terminates by 271u64 - index
+    {
+        match index < 271u64 {
+            false -> {},
+            true -> {
+                match index == 0u64 {
+                    true -> {
+                        maths[0u64] = math_literal_u64(1u64);
+                    },
+                    false -> {
+                        maths[index] = |budget|::MathNode {
+                            kind: |budget|::MATH_ADD,
+                            neg: false,
+                            mag_lo: 0u64,
+                            mag_hi: 0u64,
+                            left: (index - 1u64) as u32,
+                            right: 0u32
+                        };
+                    }
+                };
+                build_deep_math_add_chain(maths, index + 1u64)
+            }
+        };
+    }
+}

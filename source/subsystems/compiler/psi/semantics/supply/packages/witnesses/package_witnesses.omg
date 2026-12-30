@@ -727,11 +727,23 @@ machine bind_opened_witnesses_loop(
     outcome
 }
 
-const PW_PROBE_LINEAR: u64 = 12u64;
-const PW_PROBE_SMALL_CAP: u64 = 256u64;
-const PW_PROBE_SMALL_MASK: u64 = 511u64;
-const PW_PROBE_WIDE_CAP: u64 = 2048u64;
-const PW_PROBE_WIDE_MASK: u64 = 4095u64;
+const PW_PROBE_U32_BOUND: u64 = 4294967295u64;
+
+machine pw_zero_u32_slots(
+    slots: @mutable [u32],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        true -> {
+            slots[index] = 0u32;
+            pw_zero_u32_slots(slots, index + 1u64)
+        },
+        false -> {}
+    };
+}
 
 machine hash_pw_u64_slot(
     value: u64,
@@ -752,10 +764,10 @@ machine hash_pw_u64_slot(
 machine pw_u64_probe_insert(
     items: @[u64],
     index: u64,
-    slots: @mutable [u16],
+    slots: @mutable [u32],
     mask: u64
 )
-    requires index < items.length && index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    requires index < items.length && index < PW_PROBE_U32_BOUND && slots.length > 0u64 && mask == slots.length - 1u64
 {
     let value: u64 = items[index];
     let start: u64 = hash_pw_u64_slot(value, mask);
@@ -765,13 +777,13 @@ machine pw_u64_probe_insert(
         items: @[u64],
         index: u64,
         value: u64,
-        slots: @mutable [u16],
+        slots: @mutable [u32],
         mask: u64,
         slot: u64,
         probes: u64
     )
         requires index < items.length
-            && index < PW_PROBE_WIDE_CAP
+            && index < PW_PROBE_U32_BOUND
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -780,13 +792,13 @@ machine pw_u64_probe_insert(
     {
         match probes < slots.length {
             true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
+                let encoded: u32 = slots[slot];
+                match encoded > 0u32 {
                     false -> {
-                        slots[slot] = (index as u16) + 1u16;
+                        slots[slot] = (index as u32) + 1u32;
                     },
                     true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
+                        let stored: u64 = (encoded - 1u32) as u64;
                         match stored < index && items[stored] == value {
                             true -> {},
                             false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
@@ -802,10 +814,10 @@ machine pw_u64_probe_insert(
 machine pw_u64_probe_build(
     items: @[u64],
     index: u64,
-    slots: @mutable [u16],
+    slots: @mutable [u32],
     mask: u64
 )
-    requires index <= items.length && items.length <= PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    requires index <= items.length && items.length <= PW_PROBE_U32_BOUND && slots.length > 0u64 && mask == slots.length - 1u64
     terminates by items.length - index
 {
     match index < items.length {
@@ -819,7 +831,7 @@ machine pw_u64_probe_build(
 
 machine pw_u64_probe_contains(
     items: @[u64],
-    slots: @[u16],
+    slots: @[u32],
     mask: u64,
     target: u64
 ) -> bool8
@@ -830,7 +842,7 @@ machine pw_u64_probe_contains(
 
     machine step(
         items: @[u64],
-        slots: @[u16],
+        slots: @[u32],
         mask: u64,
         target: u64,
         slot: u64,
@@ -841,11 +853,11 @@ machine pw_u64_probe_contains(
     {
         let outcome: bool8 = match probes < slots.length {
             true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
+                let encoded: u32 = slots[slot];
+                match encoded > 0u32 {
                     false -> false,
                     true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
+                        let stored: u64 = (encoded - 1u32) as u64;
                         match stored < items.length && items[stored] == target {
                             true -> true,
                             false -> step(items, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
@@ -862,7 +874,7 @@ machine pw_u64_probe_contains(
 machine pw_binding_lookup(
     bindings: @[WitnessBinding],
     count: u64,
-    slots: @[u16],
+    slots: @[u32],
     mask: u64,
     formal: u64
 ) -> u64
@@ -874,7 +886,7 @@ machine pw_binding_lookup(
     machine step(
         bindings: @[WitnessBinding],
         count: u64,
-        slots: @[u16],
+        slots: @[u32],
         mask: u64,
         formal: u64,
         slot: u64,
@@ -885,11 +897,11 @@ machine pw_binding_lookup(
     {
         let outcome: u64 = match probes < slots.length {
             true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
+                let encoded: u32 = slots[slot];
+                match encoded > 0u32 {
                     false -> count,
                     true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
+                        let stored: u64 = (encoded - 1u32) as u64;
                         match stored < count && bindings[stored].formal == formal {
                             true -> stored,
                             false -> step(bindings, count, slots, mask, formal, (slot + 1u64) & mask, probes + 1u64)
@@ -906,30 +918,30 @@ machine pw_binding_lookup(
 machine pw_binding_insert(
     entry_index: u64,
     formal: u64,
-    slots: @mutable [u16],
+    slots: @mutable [u32],
     mask: u64
 )
-    requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    requires entry_index < PW_PROBE_U32_BOUND && slots.length > 0u64 && mask == slots.length - 1u64
 {
     let start: u64 = hash_pw_u64_slot(formal, mask);
     step(entry_index, slots, mask, start, 0u64);
 
     machine step(
         entry_index: u64,
-        slots: @mutable [u16],
+        slots: @mutable [u32],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        requires entry_index < PW_PROBE_U32_BOUND && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
         terminates by slots.length - probes
     {
         match probes < slots.length {
             true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
+                let encoded: u32 = slots[slot];
+                match encoded > 0u32 {
                     false -> {
-                        slots[slot] = (entry_index as u16) + 1u16;
+                        slots[slot] = (entry_index as u32) + 1u32;
                     },
                     true -> step(entry_index, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                 }
@@ -941,18 +953,18 @@ machine pw_binding_insert(
 
 machine bind_opened_witnesses_with_slots(
     opened_witnesses: @[u64],
-    opened_slots: @mutable [u16],
+    opened_slots: @mutable [u32],
     opened_mask: u64,
     known_types: @[u64],
-    known_slots: @mutable [u16],
+    known_slots: @mutable [u32],
     known_mask: u64,
     required_params: @[u64],
     supplied_params: @[u64],
     bindings_out: @mutable [WitnessBinding],
-    binding_slots: @mutable [u16],
+    binding_slots: @mutable [u32],
     binding_mask: u64
 ) -> CallableBindResult
-    requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP
+    requires opened_witnesses.length <= PW_PROBE_U32_BOUND && known_types.length <= PW_PROBE_U32_BOUND && bindings_out.length <= PW_PROBE_U32_BOUND
     requires opened_slots.length > 0u64 && opened_mask == opened_slots.length - 1u64
     requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
     requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
@@ -979,11 +991,11 @@ machine bind_opened_witnesses_with_slots(
         from: u64,
         to: u64,
         bindings_out: @mutable [WitnessBinding],
-        binding_slots: @mutable [u16],
+        binding_slots: @mutable [u32],
         binding_mask: u64,
         binding_count: u64
     ) -> CallableBindResult
-        requires bindings_out.length <= PW_PROBE_WIDE_CAP && binding_count <= bindings_out.length
+        requires bindings_out.length <= PW_PROBE_U32_BOUND && binding_count <= bindings_out.length
         requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
         ensures result.binding_count <= bindings_out.length
     {
@@ -1009,20 +1021,20 @@ machine bind_opened_witnesses_with_slots(
 
     machine bind_loop(
         opened_witnesses: @[u64],
-        opened_slots: @[u16],
+        opened_slots: @[u32],
         opened_mask: u64,
         known_types: @[u64],
-        known_slots: @[u16],
+        known_slots: @[u32],
         known_mask: u64,
         required_params: @[u64],
         supplied_params: @[u64],
         index: u64,
         bindings_out: @mutable [WitnessBinding],
-        binding_slots: @mutable [u16],
+        binding_slots: @mutable [u32],
         binding_mask: u64,
         binding_count: u64
     ) -> CallableBindResult
-        requires bindings_out.length <= PW_PROBE_WIDE_CAP && binding_count <= bindings_out.length
+        requires bindings_out.length <= PW_PROBE_U32_BOUND && binding_count <= bindings_out.length
         requires opened_slots.length > 0u64 && opened_mask == opened_slots.length - 1u64
         requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
         requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
@@ -1099,31 +1111,49 @@ machine bind_opened_witnesses_with_slots(
     }
 }
 
-machine bind_opened_witnesses_wide(
+// Caller-scratch variant of `bind_opened_witnesses` accepting caller-owned
+// power-of-two `opened_slots`, `known_slots`, and `binding_slots` (`u32` slots,
+// lifting the former 2048/4096 stack caps). Zeroes all three slices on entry
+// and fails closed (`admitted: false`) if any scratch slice is non-power-of-two
+// or shorter than `2 * count`.
+public machine bind_opened_witnesses_with_scratch(
     opened_witnesses: @[u64],
     known_types: @[u64],
     required_parameters: @[u64],
     supplied_parameters: @[u64],
-    bindings_out: @mutable [WitnessBinding]
-) -> CallableBindResult
-    requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP
-{
-    mutable opened_slots: [u16; 4096];
-    mutable known_slots: [u16; 4096];
-    mutable binding_slots: [u16; 4096];
-    bind_opened_witnesses_with_slots(
-        opened_witnesses,
-        @mutable opened_slots[..],
-        PW_PROBE_WIDE_MASK,
-        known_types,
-        @mutable known_slots[..],
-        PW_PROBE_WIDE_MASK,
-        required_parameters,
-        supplied_parameters,
-        bindings_out,
-        @mutable binding_slots[..],
-        PW_PROBE_WIDE_MASK
-    )
+    bindings_out: @mutable [WitnessBinding],
+    opened_slots: @mutable [u32],
+    known_slots: @mutable [u32],
+    binding_slots: @mutable [u32]
+) -> CallableBindResult {
+    let opened_ok: bool8 = opened_slots.length > 0u64 && (opened_slots.length & (opened_slots.length - 1u64)) == 0u64 && opened_witnesses.length <= opened_slots.length / 2u64
+        && opened_witnesses.length <= PW_PROBE_U32_BOUND;
+    let known_ok: bool8 = known_slots.length > 0u64 && (known_slots.length & (known_slots.length - 1u64)) == 0u64 && known_types.length <= known_slots.length / 2u64
+        && known_types.length <= PW_PROBE_U32_BOUND;
+    let binding_ok: bool8 = binding_slots.length > 0u64 && (binding_slots.length & (binding_slots.length - 1u64)) == 0u64 && bindings_out.length <= binding_slots.length / 2u64
+        && bindings_out.length <= PW_PROBE_U32_BOUND;
+    let outcome: CallableBindResult = match required_parameters.length != supplied_parameters.length || !opened_ok || !known_ok || !binding_ok {
+        true -> CallableBindResult { admitted: false, binding_count: 0u64 },
+        false -> {
+            pw_zero_u32_slots(opened_slots, 0u64);
+            pw_zero_u32_slots(known_slots, 0u64);
+            pw_zero_u32_slots(binding_slots, 0u64);
+            bind_opened_witnesses_with_slots(
+                opened_witnesses,
+                opened_slots,
+                opened_slots.length - 1u64,
+                known_types,
+                known_slots,
+                known_slots.length - 1u64,
+                required_parameters,
+                supplied_parameters,
+                bindings_out,
+                binding_slots,
+                binding_slots.length - 1u64
+            )
+        }
+    };
+    outcome
 }
 
 public machine bind_opened_witnesses(
@@ -1135,34 +1165,7 @@ public machine bind_opened_witnesses(
 ) -> CallableBindResult {
     let outcome: CallableBindResult = match required_parameters.length != supplied_parameters.length {
         true -> CallableBindResult { admitted: false, binding_count: 0u64 },
-        false ->
-            match required_parameters.length > PW_PROBE_LINEAR && opened_witnesses.length <= PW_PROBE_SMALL_CAP && known_types.length <= PW_PROBE_SMALL_CAP
-                    && bindings_out.length <= PW_PROBE_SMALL_CAP {
-                true -> {
-                    mutable opened_slots: [u16; 512];
-                    mutable known_slots: [u16; 512];
-                    mutable binding_slots: [u16; 512];
-                    bind_opened_witnesses_with_slots(
-                        opened_witnesses,
-                        @mutable opened_slots[..],
-                        PW_PROBE_SMALL_MASK,
-                        known_types,
-                        @mutable known_slots[..],
-                        PW_PROBE_SMALL_MASK,
-                        required_parameters,
-                        supplied_parameters,
-                        bindings_out,
-                        @mutable binding_slots[..],
-                        PW_PROBE_SMALL_MASK
-                    )
-                },
-                false ->
-                    match required_parameters.length > PW_PROBE_LINEAR && opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP
-                            && bindings_out.length <= PW_PROBE_WIDE_CAP {
-                        true -> bind_opened_witnesses_wide(opened_witnesses, known_types, required_parameters, supplied_parameters, bindings_out),
-                        false -> bind_opened_witnesses_loop(opened_witnesses, known_types, required_parameters, supplied_parameters, 0u64, bindings_out, 0u64)
-                    }
-            }
+        false -> bind_opened_witnesses_loop(opened_witnesses, known_types, required_parameters, supplied_parameters, 0u64, bindings_out, 0u64)
     };
     outcome
 }

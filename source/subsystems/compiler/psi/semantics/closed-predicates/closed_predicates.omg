@@ -20,7 +20,7 @@ const PFRAME_CONNECTIVE: u8 = 0u8;
 const PFRAME_IMP_PREMISE: u8 = 1u8;
 const PFRAME_IMP_CONCL: u8 = 2u8;
 
-data PropFrame [copy] {
+public data PropFrame [copy] {
     kind: u8;
     identity: u8; // TRI_TRUE for conjunction, TRI_FALSE for disjunction
     start: u64;
@@ -62,6 +62,8 @@ machine eval_ordered_scalar_cmp(
     scalars: @[|budget|::ScalarNode],
     wide_pool: @[|bignum|::BigInt],
     val_stack: @mutable [|bignum|::BigInt],
+    eval_frames: @mutable [|int_eval|::EvalFrame],
+    use_caller_scratch: bool8,
     left_id: u32,
     right_id: u32
 ) -> GuardResult {
@@ -77,16 +79,16 @@ machine eval_ordered_scalar_cmp(
                         true -> {
                             match ls.kind == |budget|::SCALAR_BOOL && rs.kind == |budget|::SCALAR_BOOL {
                                 true -> guard_ok(|ieee|::tri_from_bool(ls.bool_val == rs.bool_val)),
-                                _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                                false -> guard_ok(|ieee|::TRI_UNKNOWN)
                             }
                         },
-                        _ -> compare_int_scalars(prop_kind, scalars, wide_pool, val_stack, left_id, right_id)
+                        false -> compare_int_scalars(prop_kind, scalars, wide_pool, val_stack, eval_frames, use_caller_scratch, left_id, right_id)
                     }
                 },
-                _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                false -> guard_ok(|ieee|::TRI_UNKNOWN)
             }
         },
-        _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+        false -> guard_ok(|ieee|::TRI_UNKNOWN)
     };
     outcome
 
@@ -95,13 +97,21 @@ machine eval_ordered_scalar_cmp(
         scalars: @[|budget|::ScalarNode],
         wide_pool: @[|bignum|::BigInt],
         val_stack: @mutable [|bignum|::BigInt],
+        eval_frames: @mutable [|int_eval|::EvalFrame],
+        use_caller_scratch: bool8,
         left_id: u32,
         right_id: u32
     ) -> GuardResult {
-        let lv: |int_eval|::EvalValueResult = |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, left_id);
+        let lv: |int_eval|::EvalValueResult = match use_caller_scratch {
+            true -> |int_eval|::scalar_integer_big_with_scratch(scalars, wide_pool, val_stack, eval_frames, left_id),
+            false -> |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, left_id)
+        };
         let outcome: GuardResult = match lv.status == |int_eval|::EVAL_OK {
             true -> {
-                let rv: |int_eval|::EvalValueResult = |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, right_id);
+                let rv: |int_eval|::EvalValueResult = match use_caller_scratch {
+                    true -> |int_eval|::scalar_integer_big_with_scratch(scalars, wide_pool, val_stack, eval_frames, right_id),
+                    false -> |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, right_id)
+                };
                 match rv.status == |int_eval|::EVAL_OK {
                     true -> {
                         let ord: u8 = |bignum|::bi_cmp(lv.value, rv.value);
@@ -112,17 +122,17 @@ machine eval_ordered_scalar_cmp(
                         };
                         guard_ok(|ieee|::tri_from_bool(matched))
                     },
-                    _ ->
+                    false ->
                         match rv.status == |int_eval|::EVAL_RESOURCE_LIMIT {
                             true -> guard_limit(),
-                            _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                            false -> guard_ok(|ieee|::TRI_UNKNOWN)
                         }
                 }
             },
-            _ ->
+            false ->
                 match lv.status == |int_eval|::EVAL_RESOURCE_LIMIT {
                     true -> guard_limit(),
-                    _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                    false -> guard_ok(|ieee|::TRI_UNKNOWN)
                 }
         };
         outcome
@@ -136,18 +146,16 @@ machine eval_math_cmp(
     scalars: @[|budget|::ScalarNode],
     wide_pool: @[|bignum|::BigInt],
     value_stack: @mutable [|bignum|::BigInt],
+    size_stack: @mutable [|int_eval|::SizeWorkItem],
+    eval_frames: @mutable [|int_eval|::EvalFrame],
+    use_caller_scratch: bool8,
     left_id: u32,
     right_id: u32
 ) -> GuardResult {
-    let evaluation_compare_result: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(
-        eval,
-        maths,
-        scalars,
-        wide_pool,
-        value_stack,
-        left_id,
-        right_id
-    );
+    let evaluation_compare_result: |int_eval|::EvalCompareResult = match use_caller_scratch {
+        true -> |int_eval|::evaluator_compare_with_scratch(eval, maths, scalars, wide_pool, value_stack, size_stack, eval_frames, left_id, right_id),
+        false -> |int_eval|::evaluator_compare(eval, maths, scalars, wide_pool, value_stack, left_id, right_id)
+    };
     let outcome: GuardResult = match evaluation_compare_result.status {
         0u8 -> {
             let matched: bool8 = match prop_kind {
@@ -171,17 +179,20 @@ machine eval_leaf(
     value_stack: @mutable [|bignum|::BigInt],
     fm_rows: @[|ieee|::FloatMeaningRow],
     fm_scratch: @mutable [|bignum|::ExactFloat],
-    eval: @mutable |int_eval|::ClosedIntegerEvaluator
+    eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+    size_stack: @mutable [|int_eval|::SizeWorkItem],
+    eval_frames: @mutable [|int_eval|::EvalFrame],
+    use_caller_scratch: bool8
 ) -> GuardResult {
     let outcome: GuardResult = match position.kind {
         0u8 -> guard_ok(|ieee|::TRI_TRUE),
         1u8 -> guard_ok(|ieee|::TRI_FALSE),
-        3u8 -> eval_ordered_scalar_cmp(3u8, scalars, wide_pool, value_stack, position.left, position.right),
-        4u8 -> eval_ordered_scalar_cmp(4u8, scalars, wide_pool, value_stack, position.left, position.right),
-        5u8 -> eval_ordered_scalar_cmp(5u8, scalars, wide_pool, value_stack, position.left, position.right),
-        6u8 -> eval_math_cmp(6u8, eval, maths, scalars, wide_pool, value_stack, position.left, position.right),
-        7u8 -> eval_math_cmp(7u8, eval, maths, scalars, wide_pool, value_stack, position.left, position.right),
-        8u8 -> eval_math_cmp(8u8, eval, maths, scalars, wide_pool, value_stack, position.left, position.right),
+        3u8 -> eval_ordered_scalar_cmp(3u8, scalars, wide_pool, value_stack, eval_frames, use_caller_scratch, position.left, position.right),
+        4u8 -> eval_ordered_scalar_cmp(4u8, scalars, wide_pool, value_stack, eval_frames, use_caller_scratch, position.left, position.right),
+        5u8 -> eval_ordered_scalar_cmp(5u8, scalars, wide_pool, value_stack, eval_frames, use_caller_scratch, position.left, position.right),
+        6u8 -> eval_math_cmp(6u8, eval, maths, scalars, wide_pool, value_stack, size_stack, eval_frames, use_caller_scratch, position.left, position.right),
+        7u8 -> eval_math_cmp(7u8, eval, maths, scalars, wide_pool, value_stack, size_stack, eval_frames, use_caller_scratch, position.left, position.right),
+        8u8 -> eval_math_cmp(8u8, eval, maths, scalars, wide_pool, value_stack, size_stack, eval_frames, use_caller_scratch, position.left, position.right),
         13u8 -> guard_ok(|ieee|::closed_ieee_relation(position.cmp_kind, position.format, scalars, position.left, position.right)),
         15u8 -> guard_ok(|ieee|::raw_float_literal_identity(scalars, position.left, position.right)),
         16u8 ->
@@ -210,7 +221,7 @@ data WalkStep [copy] {
     res: GuardResult;
 }
 
-public machine closed_guard(
+machine closed_guard_core(
     props: @[|budget|::PropNode],
     prop_children: @[u32],
     scalars: @[|budget|::ScalarNode],
@@ -220,26 +231,45 @@ public machine closed_guard(
     fm_rows: @[|ieee|::FloatMeaningRow],
     fm_scratch: @mutable [|bignum|::ExactFloat],
     eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+    prop_frames: @mutable [PropFrame],
+    size_stack: @mutable [|int_eval|::SizeWorkItem],
+    eval_frames: @mutable [|int_eval|::EvalFrame],
+    use_caller_scratch: bool8,
+    depth_limit: u64,
     root_id: u32
 ) -> GuardResult {
-    mutable frames: [PropFrame; 65];
-    walk_loop(
-        props,
-        prop_children,
-        scalars,
-        maths,
-        wide_pool,
-        val_stack,
-        fm_rows,
-        fm_scratch,
-        eval,
-        @mutable frames[..],
-        WALK_ENTER,
-        0u64,
-        root_id,
-        guard_ok(|ieee|::TRI_UNKNOWN),
-        |budget|::NODE_LIMIT * 4u64
-    )
+    let base_steps: u64 = |budget|::NODE_LIMIT * 4u64;
+    let scaled_steps: u64 = (props.length *| 4u64) +| 16u64;
+    let step_budget: u64 = match use_caller_scratch && scaled_steps > base_steps {
+        true -> scaled_steps,
+        false -> base_steps
+    };
+    let outcome: GuardResult = match prop_frames.length > 0u64 {
+        false -> guard_limit(),
+        true ->
+            walk_loop(
+                props,
+                prop_children,
+                scalars,
+                maths,
+                wide_pool,
+                val_stack,
+                fm_rows,
+                fm_scratch,
+                eval,
+                prop_frames,
+                size_stack,
+                eval_frames,
+                use_caller_scratch,
+                depth_limit,
+                WALK_ENTER,
+                0u64,
+                root_id,
+                guard_ok(|ieee|::TRI_UNKNOWN),
+                step_budget
+            )
+    };
+    outcome
 
     machine walk_loop(
         props: @[|budget|::PropNode],
@@ -252,6 +282,10 @@ public machine closed_guard(
         fm_scratch: @mutable [|bignum|::ExactFloat],
         eval: @mutable |int_eval|::ClosedIntegerEvaluator,
         frames: @mutable [PropFrame],
+        size_stack: @mutable [|int_eval|::SizeWorkItem],
+        eval_frames: @mutable [|int_eval|::EvalFrame],
+        use_caller_scratch: bool8,
+        depth_limit: u64,
         mode: u8,
         fp: u64,
         node_id: u32,
@@ -263,17 +297,35 @@ public machine closed_guard(
     {
         let outcome: GuardResult = match mode == WALK_DONE {
             true -> current_res,
-            _ -> {
+            false -> {
                 match remaining_steps > 0u64 {
                     false -> guard_limit(),
                     true -> {
                         let next_step: WalkStep = match mode == WALK_ENTER {
-                            true -> enter_node(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, fp, node_id),
-                            _ -> deliver_value(prop_children, frames, fp, current_res)
+                            true ->
+                                enter_node(
+                                    props,
+                                    prop_children,
+                                    scalars,
+                                    maths,
+                                    wide_pool,
+                                    val_stack,
+                                    fm_rows,
+                                    fm_scratch,
+                                    eval,
+                                    frames,
+                                    size_stack,
+                                    eval_frames,
+                                    use_caller_scratch,
+                                    depth_limit,
+                                    fp,
+                                    node_id
+                                ),
+                            false -> deliver_value(prop_children, frames, fp, current_res)
                         };
                         match next_step.mode == WALK_DONE {
                             true -> next_step.res,
-                            _ -> {
+                            false -> {
                                 match next_step.fp <= frames.length {
                                     true ->
                                         walk_loop(
@@ -287,13 +339,17 @@ public machine closed_guard(
                                             fm_scratch,
                                             eval,
                                             frames,
+                                            size_stack,
+                                            eval_frames,
+                                            use_caller_scratch,
+                                            depth_limit,
                                             next_step.mode,
                                             next_step.fp,
                                             next_step.next_id,
                                             next_step.res,
                                             remaining_steps - 1u64
                                         ),
-                                    _ -> guard_limit()
+                                    false -> guard_limit()
                                 }
                             }
                         }
@@ -315,13 +371,17 @@ public machine closed_guard(
         fm_scratch: @mutable [|bignum|::ExactFloat],
         eval: @mutable |int_eval|::ClosedIntegerEvaluator,
         frames: @mutable [PropFrame],
+        size_stack: @mutable [|int_eval|::SizeWorkItem],
+        eval_frames: @mutable [|int_eval|::EvalFrame],
+        use_caller_scratch: bool8,
+        depth_limit: u64,
         fp: u64,
         id: u32
     ) -> WalkStep
         requires fp <= frames.length
     {
         let prop_index: u64 = id as u64;
-        let selected_outcome: WalkStep = match fp < |budget|::DEPTH_LIMIT && fp < frames.length && prop_index < props.length {
+        let selected_outcome: WalkStep = match fp < depth_limit && fp < frames.length && prop_index < props.length {
             true -> {
                 let position: |budget|::PropNode = props[prop_index];
                 match position.kind == |budget|::PROP_CONJUNCTION || position.kind == |budget|::PROP_DISJUNCTION {
@@ -390,7 +450,19 @@ public machine closed_guard(
                                 }
                             },
                             _ -> {
-                                let outcome: GuardResult = eval_leaf(position, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval);
+                                let outcome: GuardResult = eval_leaf(
+                                    position,
+                                    scalars,
+                                    maths,
+                                    wide_pool,
+                                    val_stack,
+                                    fm_rows,
+                                    fm_scratch,
+                                    eval,
+                                    size_stack,
+                                    eval_frames,
+                                    use_caller_scratch
+                                );
                                 WalkStep { mode: WALK_DELIVER, fp: fp, next_id: 0u32, res: outcome }
                             }
                         }
@@ -543,6 +615,78 @@ public machine closed_guard(
             res: output_guard_result
         }
     }
+}
+
+// Caller-scratch proposition guard evaluator supporting unbounded nesting depth
+// bounded only by caller-owned `prop_frames`, `size_stack`, and `eval_frames`.
+// Fails closed (`EVAL_RESOURCE_LIMIT`) when any caller scratch slice is insufficient.
+public machine closed_guard_with_scratch(
+    props: @[|budget|::PropNode],
+    prop_children: @[u32],
+    scalars: @[|budget|::ScalarNode],
+    maths: @[|budget|::MathNode],
+    wide_pool: @[|bignum|::BigInt],
+    val_stack: @mutable [|bignum|::BigInt],
+    fm_rows: @[|ieee|::FloatMeaningRow],
+    fm_scratch: @mutable [|bignum|::ExactFloat],
+    eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+    prop_frames: @mutable [PropFrame],
+    size_stack: @mutable [|int_eval|::SizeWorkItem],
+    eval_frames: @mutable [|int_eval|::EvalFrame],
+    root_id: u32
+) -> GuardResult {
+    let caller_depth_limit: u64 = prop_frames.length;
+    closed_guard_core(
+        props,
+        prop_children,
+        scalars,
+        maths,
+        wide_pool,
+        val_stack,
+        fm_rows,
+        fm_scratch,
+        eval,
+        prop_frames,
+        size_stack,
+        eval_frames,
+        true,
+        caller_depth_limit,
+        root_id
+    )
+}
+
+public machine closed_guard(
+    props: @[|budget|::PropNode],
+    prop_children: @[u32],
+    scalars: @[|budget|::ScalarNode],
+    maths: @[|budget|::MathNode],
+    wide_pool: @[|bignum|::BigInt],
+    val_stack: @mutable [|bignum|::BigInt],
+    fm_rows: @[|ieee|::FloatMeaningRow],
+    fm_scratch: @mutable [|bignum|::ExactFloat],
+    eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+    root_id: u32
+) -> GuardResult {
+    mutable frames: [PropFrame; 65];
+    mutable empty_size_stack: [|int_eval|::SizeWorkItem; 0] = [];
+    mutable empty_eval_frames: [|int_eval|::EvalFrame; 0] = [];
+    closed_guard_core(
+        props,
+        prop_children,
+        scalars,
+        maths,
+        wide_pool,
+        val_stack,
+        fm_rows,
+        fm_scratch,
+        eval,
+        @mutable frames[..],
+        @mutable empty_size_stack[..],
+        @mutable empty_eval_frames[..],
+        false,
+        |budget|::DEPTH_LIMIT,
+        root_id
+    )
 }
 
 public machine closed_predicates_admits_literal_bits(

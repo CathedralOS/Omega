@@ -287,11 +287,12 @@ public machine decide_bitwise_relation_into(
     }
 }
 
-// Carry/borrow LSB-to-MSB reachable-state DFA for fixed-width wrapping
-// addition/subtraction guarded comparisons, using a caller-owned `vals`
-// buffer of at least `terms.length` entries.
-// Mirrors `kernel/additive_comparison/additive_comparison.rs::establishes` 1:1.
-public machine decide_additive_dfa_into(
+// Caller-scratch carry/borrow LSB-to-MSB reachable-state DFA for fixed-width
+// wrapping addition/subtraction guarded comparisons. Accepts caller-owned
+// `vals`, `cur_states`, `next_states`, and `seen_bits` slices supporting up to
+// all 16 bits of `u16` state (`state_bits <= 16`, 65,536 states). Fails closed
+// (`KERNEL_DECIDE_LIMIT`) when any caller scratch slice is undersized.
+public machine decide_additive_dfa_with_scratch(
     width: u16,
     signed: bool8,
     num_atoms: u8,
@@ -300,38 +301,45 @@ public machine decide_additive_dfa_into(
     cmps: @[AdditiveCmp],
     required_mask: u16,
     goal_bit: u16,
-    vals: @mutable [bool8]
+    vals: @mutable [bool8],
+    cur_states: @mutable [u16],
+    next_states: @mutable [u16],
+    seen_bits: @mutable [u64]
 ) -> u8 {
-    let outcome: u8 = match width < 1u16 || width > 64u16 || num_atoms > 6u8 || state_bits == 0u8 || state_bits > 10u8 {
+    let outcome: u8 = match width < 1u16 || width > 64u16 || num_atoms > 6u8 || state_bits == 0u8 || state_bits > 16u8 {
         true -> KERNEL_DECIDE_LIMIT,
-        false ->
-            match terms.length == 0u64 || vals.length < terms.length || cmps.length == 0u64 || cmps.length > 10u64 {
+        false -> {
+            let state_capacity: u64 = 1u64 << (state_bits as u32);
+            let seen_words: u64 = (state_capacity + 63u64) >> 6u32;
+            match terms.length == 0u64 || state_capacity == 0u64 || cur_states.length == 0u64 || vals.length < terms.length || cmps.length == 0u64
+                    || cmps.length > 16u64 || cur_states.length < state_capacity || next_states.length < state_capacity || seen_bits.length < seen_words {
                 true -> KERNEL_DECIDE_LIMIT,
                 false -> {
-                    let state_mask: u16 = ((1u32 << (state_bits as u32)) - 1u32) as u16;
+                    let state_mask_u32: u32 = (1u32 << (state_bits as u32)) - 1u32;
+                    let state_mask: u16 = state_mask_u32 as u16;
                     let masks_ok: bool8 = (required_mask & state_mask) == required_mask && goal_bit != 0u16 && (goal_bit & state_mask) == goal_bit;
                     match !masks_ok || !terms_valid(terms, num_atoms, state_mask, 0u64) || !cmps_valid(cmps, terms.length, state_mask, 0u64) {
                         true -> KERNEL_DECIDE_LIMIT,
                         false -> {
                             let init_state: u16 = compute_initial_state(cmps, 0u64, 0u16);
                             let rows: u64 = 1u64 << (num_atoms as u32);
-                            mutable cur_states: [u16; 1024];
-                            mutable next_states: [u16; 1024];
-                            mutable seen_bits: [u64; 16];
                             zero_bool(vals, terms.length, 0u64);
-                            cur_states[0] = init_state;
+                            zero_u64_words(seen_bits, seen_words, 0u64);
+                            cur_states[0u64] = init_state;
                             run_positions(
                                 width,
                                 signed,
                                 rows,
+                                state_capacity,
+                                state_mask,
                                 terms,
                                 cmps,
                                 required_mask,
                                 goal_bit,
-                                @mutable cur_states[..],
+                                cur_states,
                                 1u64,
-                                @mutable next_states[..],
-                                @mutable seen_bits[..],
+                                next_states,
+                                seen_bits,
                                 vals,
                                 0u16
                             )
@@ -339,8 +347,26 @@ public machine decide_additive_dfa_into(
                     }
                 }
             }
+        }
     };
     outcome
+
+    machine zero_u64_words(
+        buffer: @mutable [u64],
+        word_count: u64,
+        index: u64
+    )
+        requires word_count <= buffer.length && index <= word_count
+        terminates by word_count - index
+    {
+        match index < word_count {
+            true -> {
+                buffer[index] = 0u64;
+                zero_u64_words(buffer, word_count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 
     machine terms_valid(
         terms: @[AdditiveOp],
@@ -562,6 +588,8 @@ public machine decide_additive_dfa_into(
         before: u16,
         rows: u64,
         row: u64,
+        state_capacity: u64,
+        state_mask: u16,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
         next_states: @mutable [u16],
@@ -570,27 +598,90 @@ public machine decide_additive_dfa_into(
         vals: @mutable [bool8]
     ) -> u64
         requires position < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
-        requires next_states.length == 1024u64 && seen_bits.length == 16u64
-        requires rows <= 64u64 && row <= rows && next_len <= 1024u64
-        ensures result <= 1024u64
+        requires state_capacity <= next_states.length && rows <= 64u64 && row <= rows && next_len <= state_capacity
+        ensures result <= state_capacity
         terminates by rows - row
     {
         let outcome: u64 = match row < rows {
             true -> {
                 let after: u16 = eval_step(position, sign_bit, row, before, terms, cmps, vals);
-                let after_masked: u64 = (after as u64) & 1023u64;
+                let after_masked_u16: u16 = after & state_mask;
+                let after_masked: u64 = after_masked_u16 as u64;
                 let word_index: u64 = after_masked >> 6u32;
                 let bit_mask: u64 = 1u64 << ((after_masked & 63u64) as u32);
-                match (seen_bits[word_index] & bit_mask) != 0u64 {
-                    true -> expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals),
+                match word_index < seen_bits.length {
                     false ->
-                        match next_len < 1024u64 {
-                            true -> {
-                                seen_bits[word_index] = seen_bits[word_index] | bit_mask;
-                                next_states[next_len] = after_masked as u16;
-                                expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len + 1u64, seen_bits, vals)
-                            },
-                            false -> expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals)
+                        expand_rows(
+                            position,
+                            sign_bit,
+                            before,
+                            rows,
+                            row + 1u64,
+                            state_capacity,
+                            state_mask,
+                            terms,
+                            cmps,
+                            next_states,
+                            next_len,
+                            seen_bits,
+                            vals
+                        ),
+                    true ->
+                        match (seen_bits[word_index] & bit_mask) != 0u64 {
+                            true ->
+                                expand_rows(
+                                    position,
+                                    sign_bit,
+                                    before,
+                                    rows,
+                                    row + 1u64,
+                                    state_capacity,
+                                    state_mask,
+                                    terms,
+                                    cmps,
+                                    next_states,
+                                    next_len,
+                                    seen_bits,
+                                    vals
+                                ),
+                            false ->
+                                match next_len < state_capacity {
+                                    true -> {
+                                        seen_bits[word_index] = seen_bits[word_index] | bit_mask;
+                                        next_states[next_len] = after_masked_u16;
+                                        expand_rows(
+                                            position,
+                                            sign_bit,
+                                            before,
+                                            rows,
+                                            row + 1u64,
+                                            state_capacity,
+                                            state_mask,
+                                            terms,
+                                            cmps,
+                                            next_states,
+                                            next_len + 1u64,
+                                            seen_bits,
+                                            vals
+                                        )
+                                    },
+                                    false ->
+                                        expand_rows(
+                                            position,
+                                            sign_bit,
+                                            before,
+                                            rows,
+                                            row + 1u64,
+                                            state_capacity,
+                                            state_mask,
+                                            terms,
+                                            cmps,
+                                            next_states,
+                                            next_len,
+                                            seen_bits,
+                                            vals
+                                        )
+                                }
                         }
                 }
             },
@@ -603,6 +694,8 @@ public machine decide_additive_dfa_into(
         position: u16,
         sign_bit: bool8,
         rows: u64,
+        state_capacity: u64,
+        state_mask: u16,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
         cur_states: @[u16],
@@ -614,15 +707,44 @@ public machine decide_additive_dfa_into(
         vals: @mutable [bool8]
     ) -> u64
         requires position < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
-        requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
-        requires rows <= 64u64 && cur_len <= 1024u64 && index <= cur_len && next_len <= 1024u64
-        ensures result <= 1024u64
+        requires state_capacity <= cur_states.length && state_capacity <= next_states.length
+        requires rows <= 64u64 && cur_len <= state_capacity && index <= cur_len && next_len <= state_capacity
+        ensures result <= state_capacity
         terminates by cur_len - index
     {
         let outcome: u64 = match index < cur_len {
             true -> {
-                let updated_length: u64 = expand_rows(position, sign_bit, cur_states[index], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
-                expand_layer(position, sign_bit, rows, terms, cmps, cur_states, cur_len, index + 1u64, next_states, updated_length, seen_bits, vals)
+                let updated_length: u64 = expand_rows(
+                    position,
+                    sign_bit,
+                    cur_states[index],
+                    rows,
+                    0u64,
+                    state_capacity,
+                    state_mask,
+                    terms,
+                    cmps,
+                    next_states,
+                    next_len,
+                    seen_bits,
+                    vals
+                );
+                expand_layer(
+                    position,
+                    sign_bit,
+                    rows,
+                    state_capacity,
+                    state_mask,
+                    terms,
+                    cmps,
+                    cur_states,
+                    cur_len,
+                    index + 1u64,
+                    next_states,
+                    updated_length,
+                    seen_bits,
+                    vals
+                )
             },
             false -> next_len
         };
@@ -633,20 +755,25 @@ public machine decide_additive_dfa_into(
         source: @[u16],
         destination: @mutable [u16],
         seen_bits: @mutable [u64],
-        byte_length: u64,
+        state_mask: u16,
+        state_count: u64,
         index: u64
     )
-        requires source.length == 1024u64 && destination.length == 1024u64 && seen_bits.length == 16u64
-        requires byte_length <= 1024u64 && index <= byte_length
-        terminates by byte_length - index
+        requires state_count <= source.length && state_count <= destination.length && index <= state_count
+        terminates by state_count - index
     {
-        match index < byte_length {
+        match index < state_count {
             true -> {
-                let st: u16 = source[index];
-                destination[index] = st;
-                let width: u64 = ((st as u64) & 1023u64) >> 6u32;
-                seen_bits[width] = 0u64;
-                copy_and_clear(source, destination, seen_bits, byte_length, index + 1u64)
+                let state_value: u16 = source[index];
+                destination[index] = state_value;
+                let word_index: u64 = ((state_value & state_mask) as u64) >> 6u32;
+                match word_index < seen_bits.length {
+                    true -> {
+                        seen_bits[word_index] = 0u64;
+                    },
+                    false -> {}
+                };
+                copy_and_clear(source, destination, seen_bits, state_mask, state_count, index + 1u64)
             },
             false -> {}
         };
@@ -654,20 +781,20 @@ public machine decide_additive_dfa_into(
 
     machine verify_final_states(
         states: @[u16],
-        byte_length: u64,
+        state_count: u64,
         index: u64,
         required_mask: u16,
         goal_bit: u16
     ) -> u8
-        requires states.length == 1024u64 && byte_length <= 1024u64 && index <= byte_length
-        terminates by byte_length - index
+        requires state_count <= states.length && index <= state_count
+        terminates by state_count - index
     {
-        let outcome: u8 = match index < byte_length {
+        let outcome: u8 = match index < state_count {
             true -> {
                 let state: u16 = states[index];
                 match (state & required_mask) == required_mask && (state & goal_bit) == 0u16 {
                     true -> KERNEL_DECIDE_FALSE,
-                    false -> verify_final_states(states, byte_length, index + 1u64, required_mask, goal_bit)
+                    false -> verify_final_states(states, state_count, index + 1u64, required_mask, goal_bit)
                 }
             },
             false -> KERNEL_DECIDE_TRUE
@@ -679,6 +806,8 @@ public machine decide_additive_dfa_into(
         width: u16,
         signed: bool8,
         rows: u64,
+        state_capacity: u64,
+        state_mask: u16,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
         required_mask: u16,
@@ -692,21 +821,91 @@ public machine decide_additive_dfa_into(
     ) -> u8
         requires width >= 1u16 && width <= 64u16 && position <= width && rows <= 64u64
         requires terms.length >= 1u64 && terms.length <= vals.length
-        requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
-        requires cur_len <= 1024u64
+        requires state_capacity <= cur_states.length && state_capacity <= next_states.length && cur_len <= state_capacity
         terminates by width - position
     {
         let outcome: u8 = match position < width {
             true -> {
                 let sign_bit: bool8 = (position + 1u16 == width) && signed;
-                let nlen: u64 = expand_layer(position, sign_bit, rows, terms, cmps, cur_states, cur_len, 0u64, next_states, 0u64, seen_bits, vals);
-                copy_and_clear(next_states, cur_states, seen_bits, nlen, 0u64);
-                run_positions(width, signed, rows, terms, cmps, required_mask, goal_bit, cur_states, nlen, next_states, seen_bits, vals, position + 1u16)
+                let next_count: u64 = expand_layer(
+                    position,
+                    sign_bit,
+                    rows,
+                    state_capacity,
+                    state_mask,
+                    terms,
+                    cmps,
+                    cur_states,
+                    cur_len,
+                    0u64,
+                    next_states,
+                    0u64,
+                    seen_bits,
+                    vals
+                );
+                copy_and_clear(next_states, cur_states, seen_bits, state_mask, next_count, 0u64);
+                run_positions(
+                    width,
+                    signed,
+                    rows,
+                    state_capacity,
+                    state_mask,
+                    terms,
+                    cmps,
+                    required_mask,
+                    goal_bit,
+                    cur_states,
+                    next_count,
+                    next_states,
+                    seen_bits,
+                    vals,
+                    position + 1u16
+                )
             },
             false -> verify_final_states(cur_states, cur_len, 0u64, required_mask, goal_bit)
         };
         outcome
     }
+}
+
+// Carry/borrow LSB-to-MSB reachable-state DFA for fixed-width wrapping
+// addition/subtraction guarded comparisons, using a caller-owned `vals`
+// buffer of at least `terms.length` entries.
+// Mirrors `kernel/additive_comparison/additive_comparison.rs::establishes` 1:1.
+public machine decide_additive_dfa_into(
+    width: u16,
+    signed: bool8,
+    num_atoms: u8,
+    state_bits: u8,
+    terms: @[AdditiveOp],
+    cmps: @[AdditiveCmp],
+    required_mask: u16,
+    goal_bit: u16,
+    vals: @mutable [bool8]
+) -> u8 {
+    let outcome: u8 = match state_bits > 10u8 || cmps.length > 10u64 {
+        true -> KERNEL_DECIDE_LIMIT,
+        false -> {
+            mutable cur_states: [u16; 1024];
+            mutable next_states: [u16; 1024];
+            mutable seen_bits: [u64; 16];
+            decide_additive_dfa_with_scratch(
+                width,
+                signed,
+                num_atoms,
+                state_bits,
+                terms,
+                cmps,
+                required_mask,
+                goal_bit,
+                vals,
+                @mutable cur_states[..],
+                @mutable next_states[..],
+                @mutable seen_bits[..]
+            )
+        }
+    };
+    outcome
 }
 
 machine abs_minus_one_i64(
@@ -925,27 +1124,37 @@ machine no_reconstruction(
     }
 }
 
-machine imt_equal(
+machine imt_equal_with_scratch(
     nodes: @[IntMathTermNode],
     first: u16,
     second: u16,
-    max_steps: u64
+    max_steps: u64,
+    stack_a: @mutable [u16],
+    stack_b: @mutable [u16]
 ) -> bool8 {
-    mutable stack_a: [u16; 32];
-    mutable stack_b: [u16; 32];
-    stack_a[0u64] = first;
-    stack_b[0u64] = second;
-    step(nodes, @mutable stack_a[..], @mutable stack_b[..], 1u64, max_steps)
+    let stack_capacity: u64 = match stack_a.length <= stack_b.length {
+        true -> stack_a.length,
+        false -> stack_b.length
+    };
+    let outcome: bool8 = match stack_capacity == 0u64 {
+        true -> false,
+        false -> {
+            stack_a[0u64] = first;
+            stack_b[0u64] = second;
+            step(nodes, stack_a, stack_b, stack_capacity, 1u64, max_steps)
+        }
+    };
+    outcome
 
     machine step(
         nodes: @[IntMathTermNode],
         sa: @mutable [u16],
         sb: @mutable [u16],
+        stack_capacity: u64,
         sp: u64,
         steps_left: u64
     ) -> bool8
-        requires sa.length == 32u64 && sb.length == 32u64
-        requires sp <= 32u64
+        requires stack_capacity <= sa.length && stack_capacity <= sb.length && sp <= stack_capacity
         terminates by steps_left
     {
         let outcome: bool8 = match sp == 0u64 {
@@ -963,7 +1172,7 @@ machine imt_equal(
                             false -> false,
                             true ->
                                 match ca == cb {
-                                    true -> step(nodes, sa, sb, top, steps_left - 1u64),
+                                    true -> step(nodes, sa, sb, stack_capacity, top, steps_left - 1u64),
                                     false -> {
                                         let na: IntMathTermNode = nodes[ai];
                                         let nb: IntMathTermNode = nodes[bi];
@@ -973,14 +1182,14 @@ machine imt_equal(
                                                 match na.kind == IMT_ATOM {
                                                     true ->
                                                         match na.atom_id == nb.atom_id {
-                                                            true -> step(nodes, sa, sb, top, steps_left - 1u64),
+                                                            true -> step(nodes, sa, sb, stack_capacity, top, steps_left - 1u64),
                                                             false -> false
                                                         },
                                                     false ->
                                                         match na.kind == IMT_LIT {
                                                             true ->
                                                                 match na.lit_val == nb.lit_val {
-                                                                    true -> step(nodes, sa, sb, top, steps_left - 1u64),
+                                                                    true -> step(nodes, sa, sb, stack_capacity, top, steps_left - 1u64),
                                                                     false -> false
                                                                 },
                                                             false ->
@@ -988,18 +1197,19 @@ machine imt_equal(
                                                                     true -> {
                                                                         sa[top] = na.left;
                                                                         sb[top] = nb.left;
-                                                                        step(nodes, sa, sb, top + 1u64, steps_left - 1u64)
+                                                                        step(nodes, sa, sb, stack_capacity, top + 1u64, steps_left - 1u64)
                                                                     },
                                                                     false ->
                                                                         match (na.kind == IMT_ADD || na.kind == IMT_SUB || na.kind == IMT_MUL
-                                                                                || na.kind == IMT_QUOT || na.kind == IMT_REM) && top + 2u64 <= 32u64 {
+                                                                                || na.kind == IMT_QUOT || na.kind == IMT_REM) && stack_capacity >= 2u64
+                                                                                && top <= stack_capacity - 2u64 {
                                                                             false -> false,
                                                                             true -> {
                                                                                 sa[top] = na.left;
                                                                                 sb[top] = nb.left;
                                                                                 sa[top + 1u64] = na.right;
                                                                                 sb[top + 1u64] = nb.right;
-                                                                                step(nodes, sa, sb, top + 2u64, steps_left - 1u64)
+                                                                                step(nodes, sa, sb, stack_capacity, top + 2u64, steps_left - 1u64)
                                                                             }
                                                                         }
                                                                 }
@@ -1094,31 +1304,46 @@ machine checked_mul_i64(
     outcome
 }
 
-machine eval_closed_imt(
+machine eval_closed_imt_with_scratch(
     nodes: @[IntMathTermNode],
     root: u16,
-    max_steps: u64
+    max_steps: u64,
+    frame_node: @mutable [u16],
+    frame_stage: @mutable [u8],
+    frame_lhs: @mutable [i64]
 ) -> ClosedEvalResult {
-    mutable frame_node: [u16; 32];
-    mutable frame_stage: [u8; 32];
-    mutable frame_lhs: [i64; 32];
-    frame_node[0u64] = root;
-    frame_stage[0u64] = 0u8;
-    frame_lhs[0u64] = 0i64;
-    step(nodes, @mutable frame_node[..], @mutable frame_stage[..], @mutable frame_lhs[..], 1u64, false, 0i64, max_steps)
+    let first_pair_cap: u64 = match frame_node.length <= frame_stage.length {
+        true -> frame_node.length,
+        false -> frame_stage.length
+    };
+    let stack_capacity: u64 = match first_pair_cap <= frame_lhs.length {
+        true -> first_pair_cap,
+        false -> frame_lhs.length
+    };
+    let outcome: ClosedEvalResult = match stack_capacity == 0u64 {
+        true -> ClosedEvalResult { ok: false, value: 0i64 },
+        false -> {
+            frame_node[0u64] = root;
+            frame_stage[0u64] = 0u8;
+            frame_lhs[0u64] = 0i64;
+            step(nodes, frame_node, frame_stage, frame_lhs, stack_capacity, 1u64, false, 0i64, max_steps)
+        }
+    };
+    outcome
 
     machine step(
         nodes: @[IntMathTermNode],
         fnodes: @mutable [u16],
         fstages: @mutable [u8],
         flhs: @mutable [i64],
+        stack_capacity: u64,
         sp: u64,
         has_child_val: bool8,
         child_val: i64,
         steps_left: u64
     ) -> ClosedEvalResult
-        requires fnodes.length == 32u64 && fstages.length == 32u64 && flhs.length == 32u64
-        requires sp <= 32u64
+        requires stack_capacity <= fnodes.length && stack_capacity <= fstages.length && stack_capacity <= flhs.length
+        requires sp <= stack_capacity
         terminates by steps_left
     {
         let selected_outcome: ClosedEvalResult = match sp == 0u64 {
@@ -1137,17 +1362,17 @@ machine eval_closed_imt(
                                 match stage == 0u8 {
                                     true ->
                                         match node.kind == IMT_LIT {
-                                            true -> step(nodes, fnodes, fstages, flhs, top, true, node.lit_val, steps_left - 1u64),
+                                            true -> step(nodes, fnodes, fstages, flhs, stack_capacity, top, true, node.lit_val, steps_left - 1u64),
                                             false ->
                                                 match (node.kind == IMT_NEG || node.kind == IMT_ADD || node.kind == IMT_SUB || node.kind == IMT_MUL
-                                                        || node.kind == IMT_QUOT || node.kind == IMT_REM) && sp < 32u64 {
+                                                        || node.kind == IMT_QUOT || node.kind == IMT_REM) && sp < stack_capacity {
                                                     false -> ClosedEvalResult { ok: false, value: 0i64 },
                                                     true -> {
                                                         fstages[top] = 1u8;
                                                         fnodes[sp] = node.left;
                                                         fstages[sp] = 0u8;
                                                         flhs[sp] = 0i64;
-                                                        step(nodes, fnodes, fstages, flhs, sp + 1u64, false, 0i64, steps_left - 1u64)
+                                                        step(nodes, fnodes, fstages, flhs, stack_capacity, sp + 1u64, false, 0i64, steps_left - 1u64)
                                                     }
                                                 }
                                         },
@@ -1160,11 +1385,22 @@ machine eval_closed_imt(
                                                         match node.kind == IMT_NEG {
                                                             true ->
                                                                 match child_val >= -9223372036854775807i64 {
-                                                                    true -> step(nodes, fnodes, fstages, flhs, top, true, 0i64 - child_val, steps_left - 1u64),
+                                                                    true ->
+                                                                        step(
+                                                                            nodes,
+                                                                            fnodes,
+                                                                            fstages,
+                                                                            flhs,
+                                                                            stack_capacity,
+                                                                            top,
+                                                                            true,
+                                                                            0i64 - child_val,
+                                                                            steps_left - 1u64
+                                                                        ),
                                                                     false -> ClosedEvalResult { ok: false, value: 0i64 }
                                                                 },
                                                             false ->
-                                                                match sp < 32u64 {
+                                                                match sp < stack_capacity {
                                                                     false -> ClosedEvalResult { ok: false, value: 0i64 },
                                                                     true -> {
                                                                         flhs[top] = child_val;
@@ -1172,7 +1408,17 @@ machine eval_closed_imt(
                                                                         fnodes[sp] = node.right;
                                                                         fstages[sp] = 0u8;
                                                                         flhs[sp] = 0i64;
-                                                                        step(nodes, fnodes, fstages, flhs, sp + 1u64, false, 0i64, steps_left - 1u64)
+                                                                        step(
+                                                                            nodes,
+                                                                            fnodes,
+                                                                            fstages,
+                                                                            flhs,
+                                                                            stack_capacity,
+                                                                            sp + 1u64,
+                                                                            false,
+                                                                            0i64,
+                                                                            steps_left - 1u64
+                                                                        )
                                                                     }
                                                                 }
                                                         },
@@ -1209,7 +1455,8 @@ machine eval_closed_imt(
                                                                 }
                                                         };
                                                         match outcome.ok {
-                                                            true -> step(nodes, fnodes, fstages, flhs, top, true, outcome.value, steps_left - 1u64),
+                                                            true ->
+                                                                step(nodes, fnodes, fstages, flhs, stack_capacity, top, true, outcome.value, steps_left - 1u64),
                                                             false -> ClosedEvalResult { ok: false, value: 0i64 }
                                                         }
                                                     }
@@ -1232,7 +1479,10 @@ machine try_match_product_and_remainder(
     product: u16,
     remainder: u16,
     dividend_first: bool8,
-    remainder_first: bool8
+    remainder_first: bool8,
+    max_steps: u64,
+    stack_a: @mutable [u16],
+    stack_b: @mutable [u16]
 ) -> QuotientReconstruction {
     let pi: u64 = product as u64;
     let ri: u64 = remainder as u64;
@@ -1241,7 +1491,14 @@ machine try_match_product_and_remainder(
         true -> {
             let remainder_node: IntMathTermNode = nodes[ri];
             let prod_node: IntMathTermNode = nodes[pi];
-            match remainder_node.kind == IMT_REM && prod_node.kind == IMT_MUL && imt_equal(nodes, remainder_node.left, dividend, 32u64) {
+            match remainder_node.kind == IMT_REM && prod_node.kind == IMT_MUL && imt_equal_with_scratch(
+                    nodes,
+                    remainder_node.left,
+                    dividend,
+                    max_steps,
+                    stack_a,
+                    stack_b
+                ) {
                 false -> no_reconstruction(),
                 true -> {
                     let divisor: u16 = remainder_node.right;
@@ -1251,8 +1508,14 @@ machine try_match_product_and_remainder(
                         false -> false,
                         true -> {
                             let qn: IntMathTermNode = nodes[fi];
-                            qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, remainder_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
-                                && imt_equal(nodes, prod_node.right, divisor, 32u64)
+                            qn.kind == IMT_QUOT && imt_equal_with_scratch(nodes, qn.left, remainder_node.left, max_steps, stack_a, stack_b) && imt_equal_with_scratch(
+                                nodes,
+                                qn.right,
+                                divisor,
+                                max_steps,
+                                stack_a,
+                                stack_b
+                            ) && imt_equal_with_scratch(nodes, prod_node.right, divisor, max_steps, stack_a, stack_b)
                         }
                     };
                     match match_quot_first {
@@ -1270,8 +1533,15 @@ machine try_match_product_and_remainder(
                                 false -> false,
                                 true -> {
                                     let qn: IntMathTermNode = nodes[si];
-                                    qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, remainder_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
-                                        && imt_equal(nodes, prod_node.left, divisor, 32u64)
+                                    qn.kind == IMT_QUOT && imt_equal_with_scratch(nodes, qn.left, remainder_node.left, max_steps, stack_a, stack_b)
+                                        && imt_equal_with_scratch(nodes, qn.right, divisor, max_steps, stack_a, stack_b) && imt_equal_with_scratch(
+                                        nodes,
+                                        prod_node.left,
+                                        divisor,
+                                        max_steps,
+                                        stack_a,
+                                        stack_b
+                                    )
                                 }
                             };
                             match match_div_first {
@@ -1299,7 +1569,10 @@ machine try_match_reconstruction_side(
     nodes: @[IntMathTermNode],
     dividend: u16,
     expression: u16,
-    dividend_first: bool8
+    dividend_first: bool8,
+    max_steps: u64,
+    stack_a: @mutable [u16],
+    stack_b: @mutable [u16]
 ) -> QuotientReconstruction {
     let ei: u64 = expression as u64;
     let outcome: QuotientReconstruction = match ei < nodes.length {
@@ -1315,17 +1588,48 @@ machine try_match_reconstruction_side(
                         expression_node.left,
                         expression_node.right,
                         dividend_first,
-                        false
+                        false,
+                        max_steps,
+                        stack_a,
+                        stack_b
                     );
                     match first_try.matched {
                         true -> first_try,
-                        false -> try_match_product_and_remainder(nodes, dividend, expression_node.right, expression_node.left, dividend_first, true)
+                        false ->
+                            try_match_product_and_remainder(
+                                nodes,
+                                dividend,
+                                expression_node.right,
+                                expression_node.left,
+                                dividend_first,
+                                true,
+                                max_steps,
+                                stack_a,
+                                stack_b
+                            )
                     }
                 }
             }
         }
     };
     outcome
+}
+
+// Caller-scratch variant of `match_quotient_reconstruction_parts` supporting
+// arbitrary term-equality stack depths (fails closed when scratch is insufficient).
+public machine match_quotient_reconstruction_parts_with_scratch(
+    nodes: @[IntMathTermNode],
+    left_root: u16,
+    right_root: u16,
+    max_steps: u64,
+    stack_a: @mutable [u16],
+    stack_b: @mutable [u16]
+) -> QuotientReconstruction {
+    let direct: QuotientReconstruction = try_match_reconstruction_side(nodes, left_root, right_root, true, max_steps, stack_a, stack_b);
+    transition direct.matched {
+        true -> direct,
+        false -> try_match_reconstruction_side(nodes, right_root, left_root, false, max_steps, stack_a, stack_b)
+    }
 }
 
 // Preserves the written orientation of `a == (a / d) * d + a % d` across all
@@ -1335,11 +1639,33 @@ public machine match_quotient_reconstruction_parts(
     left_root: u16,
     right_root: u16
 ) -> QuotientReconstruction {
-    let direct: QuotientReconstruction = try_match_reconstruction_side(nodes, left_root, right_root, true);
-    transition direct.matched {
-        true -> direct,
-        false -> try_match_reconstruction_side(nodes, right_root, left_root, false)
-    }
+    mutable stack_a: [u16; 32];
+    mutable stack_b: [u16; 32];
+    match_quotient_reconstruction_parts_with_scratch(nodes, left_root, right_root, 32u64, @mutable stack_a[..], @mutable stack_b[..])
+}
+
+// Caller-scratch variant of `decide_quotient_reconstruction` supporting arbitrary
+// term-equality and closed-divisor evaluation stack depths (fails closed on insufficient scratch).
+public machine decide_quotient_reconstruction_with_scratch(
+    nodes: @[IntMathTermNode],
+    left_root: u16,
+    right_root: u16,
+    max_steps: u64,
+    stack_a: @mutable [u16],
+    stack_b: @mutable [u16],
+    frame_node: @mutable [u16],
+    frame_stage: @mutable [u8],
+    frame_lhs: @mutable [i64]
+) -> bool8 {
+    let parts: QuotientReconstruction = match_quotient_reconstruction_parts_with_scratch(nodes, left_root, right_root, max_steps, stack_a, stack_b);
+    let outcome: bool8 = match parts.matched {
+        false -> false,
+        true -> {
+            let eval: ClosedEvalResult = eval_closed_imt_with_scratch(nodes, parts.divisor, max_steps, frame_node, frame_stage, frame_lhs);
+            eval.ok && eval.value != 0i64
+        }
+    };
+    outcome
 }
 
 // Mirrors `kernel/quotient_remainder.rs::reconstruction`: matches the quotient
@@ -1349,13 +1675,20 @@ public machine decide_quotient_reconstruction(
     left_root: u16,
     right_root: u16
 ) -> bool8 {
-    let parts: QuotientReconstruction = match_quotient_reconstruction_parts(nodes, left_root, right_root);
-    let outcome: bool8 = match parts.matched {
-        false -> false,
-        true -> {
-            let eval: ClosedEvalResult = eval_closed_imt(nodes, parts.divisor, 32u64);
-            eval.ok && eval.value != 0i64
-        }
-    };
-    outcome
+    mutable stack_a: [u16; 32];
+    mutable stack_b: [u16; 32];
+    mutable frame_node: [u16; 32];
+    mutable frame_stage: [u8; 32];
+    mutable frame_lhs: [i64; 32];
+    decide_quotient_reconstruction_with_scratch(
+        nodes,
+        left_root,
+        right_root,
+        32u64,
+        @mutable stack_a[..],
+        @mutable stack_b[..],
+        @mutable frame_node[..],
+        @mutable frame_stage[..],
+        @mutable frame_lhs[..]
+    )
 }

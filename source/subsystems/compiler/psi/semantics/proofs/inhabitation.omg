@@ -153,7 +153,7 @@ const EVAL_FRAME_NARY: u8 = 0u8;
 const EVAL_FRAME_IMPL_PREM: u8 = 1u8;
 const EVAL_FRAME_IMPL_CONCL: u8 = 2u8;
 
-data EvalPredFrame [copy] {
+public data EvalPredFrame [copy] {
     kind: u8;
     start: u64;
     count: u64;
@@ -234,33 +234,25 @@ machine literals_compare(
     outcome
 }
 
-// Three-valued Kleene evaluation of a proposition tree matching `closed_predicates.rs`.
-// When `match_case` is true, `self in case` at `subject_root` with empty path decides
-// true for `selected_case` and false for any other case.
-public machine eval_predicate_tri(
+// Caller-scratch three-valued Kleene evaluation of a proposition tree matching
+// `closed_predicates.rs`. Supports arbitrary caller-owned `stack` depth and fails
+// closed (`TRI_UNKNOWN`) when `stack` is insufficient.
+public machine eval_predicate_tri_with_scratch(
     pred_nodes: @[PredNode],
     pred_children: @[u32],
     node_handle: u32,
     match_case: bool8,
     subject_root: u64,
     selected_case: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    stack: @mutable [EvalPredFrame]
 ) -> u8 {
-    mutable stack: [EvalPredFrame; 256];
-    eval_step(
-        pred_nodes,
-        pred_children,
-        match_case,
-        subject_root,
-        selected_case,
-        @mutable stack[..],
-        0u64,
-        true,
-        node_handle,
-        remaining_steps,
-        TRI_UNKNOWN,
-        1048576u64
-    )
+    let scaled_budget: u64 = remaining_steps *| 4u64;
+    let step_budget: u64 = match scaled_budget > 1048576u64 {
+        true -> scaled_budget,
+        false -> 1048576u64
+    };
+    eval_step(pred_nodes, pred_children, match_case, subject_root, selected_case, stack, 0u64, true, node_handle, remaining_steps, TRI_UNKNOWN, step_budget)
 
     machine eval_step(
         pred_nodes: @[PredNode],
@@ -276,7 +268,7 @@ public machine eval_predicate_tri(
         cur_val: u8,
         budget: u64
     ) -> u8
-        requires stack.length == 256u64 && sp <= 256u64
+        requires sp <= stack.length
         terminates by budget
     {
         let outcome: u8 = match {
@@ -415,7 +407,7 @@ public machine eval_predicate_tri(
                                             identity,
                                             budget - 1u64
                                         ),
-                                    nary_remaining == 0u64 || sp >= 256u64 || start >= pred_children.length ->
+                                    nary_remaining == 0u64 || sp >= stack.length || start >= pred_children.length ->
                                         eval_step(
                                             pred_nodes,
                                             pred_children,
@@ -461,7 +453,7 @@ public machine eval_predicate_tri(
                                 }
                             },
                             node.tag == PRED_IMPLICATION ->
-                                match sp >= 256u64 {
+                                match sp >= stack.length {
                                     true ->
                                         eval_step(
                                             pred_nodes,
@@ -723,13 +715,52 @@ public machine eval_predicate_tri(
     }
 }
 
+// Three-valued Kleene evaluation of a proposition tree matching `closed_predicates.rs`.
+// When `match_case` is true, `self in case` at `subject_root` with empty path decides
+// true for `selected_case` and false for any other case.
+public machine eval_predicate_tri(
+    pred_nodes: @[PredNode],
+    pred_children: @[u32],
+    node_handle: u32,
+    match_case: bool8,
+    subject_root: u64,
+    selected_case: u64,
+    remaining_steps: u64
+) -> u8 {
+    mutable stack: [EvalPredFrame; 256];
+    eval_predicate_tri_with_scratch(pred_nodes, pred_children, node_handle, match_case, subject_root, selected_case, remaining_steps, @mutable stack[..])
+}
+
+public machine predicates_are_false_with_scratch(
+    pred_nodes: @[PredNode],
+    pred_children: @[u32],
+    require_roots: @[u32],
+    max_steps: u64,
+    pred_stack: @mutable [EvalPredFrame]
+) -> bool8 {
+    any_false_with_scratch(pred_nodes, pred_children, require_roots, false, 0u64, 0u64, 0u64, max_steps, pred_stack)
+}
+
 public machine predicates_are_false(
     pred_nodes: @[PredNode],
     pred_children: @[u32],
     require_roots: @[u32],
     max_steps: u64
 ) -> bool8 {
-    any_false(pred_nodes, pred_children, require_roots, false, 0u64, 0u64, 0u64, max_steps)
+    mutable pred_stack: [EvalPredFrame; 256];
+    predicates_are_false_with_scratch(pred_nodes, pred_children, require_roots, max_steps, @mutable pred_stack[..])
+}
+
+public machine predicates_exclude_case_with_scratch(
+    pred_nodes: @[PredNode],
+    pred_children: @[u32],
+    require_roots: @[u32],
+    subject_root: u64,
+    selected_case: u64,
+    max_steps: u64,
+    pred_stack: @mutable [EvalPredFrame]
+) -> bool8 {
+    any_false_with_scratch(pred_nodes, pred_children, require_roots, true, subject_root, selected_case, 0u64, max_steps, pred_stack)
 }
 
 public machine predicates_exclude_case(
@@ -740,10 +771,11 @@ public machine predicates_exclude_case(
     selected_case: u64,
     max_steps: u64
 ) -> bool8 {
-    any_false(pred_nodes, pred_children, require_roots, true, subject_root, selected_case, 0u64, max_steps)
+    mutable pred_stack: [EvalPredFrame; 256];
+    predicates_exclude_case_with_scratch(pred_nodes, pred_children, require_roots, subject_root, selected_case, max_steps, @mutable pred_stack[..])
 }
 
-machine any_false(
+machine any_false_with_scratch(
     pred_nodes: @[PredNode],
     pred_children: @[u32],
     require_roots: @[u32],
@@ -751,7 +783,8 @@ machine any_false(
     subject_root: u64,
     selected_case: u64,
     index: u64,
-    max_steps: u64
+    max_steps: u64,
+    pred_stack: @mutable [EvalPredFrame]
 ) -> bool8
     requires index <= require_roots.length
     terminates by require_roots.length - index
@@ -759,9 +792,29 @@ machine any_false(
     let outcome: bool8 = match index < require_roots.length {
         false -> false,
         true ->
-            match eval_predicate_tri(pred_nodes, pred_children, require_roots[index], match_case, subject_root, selected_case, max_steps) == TRI_FALSE {
+            match eval_predicate_tri_with_scratch(
+                    pred_nodes,
+                    pred_children,
+                    require_roots[index],
+                    match_case,
+                    subject_root,
+                    selected_case,
+                    max_steps,
+                    pred_stack
+                ) == TRI_FALSE {
                 true -> true,
-                false -> any_false(pred_nodes, pred_children, require_roots, match_case, subject_root, selected_case, index + 1u64, max_steps)
+                false ->
+                    any_false_with_scratch(
+                        pred_nodes,
+                        pred_children,
+                        require_roots,
+                        match_case,
+                        subject_root,
+                        selected_case,
+                        index + 1u64,
+                        max_steps,
+                        pred_stack
+                    )
             }
     };
     outcome
@@ -937,9 +990,9 @@ machine unique_case_id_at(
     }
 }
 
-// Extend prepared inhabitation state with a strictly increasing declaration catalog.
-// On error, restores `state` to its previous prefix (`sparse_count`, `type_count`, `case_count`).
-public machine inhabitation_extend(
+// Caller-scratch variant of `inhabitation_extend` accepting a caller-owned
+// `pred_stack` for proposition evaluation (no hardcoded 256-frame ceiling).
+public machine inhabitation_extend_with_scratch(
     state: @mutable InhabitationState,
     decls: @[StructuralTypeDecl],
     fields: @[StructuralFieldDecl],
@@ -954,7 +1007,8 @@ public machine inhabitation_extend(
     case_owners: @mutable [u64],
     heads: @mutable [u64],
     links: @mutable [ReverseLink],
-    queue: @mutable [u64]
+    queue: @mutable [u64],
+    pred_stack: @mutable [EvalPredFrame]
 ) -> InhabitationError {
     let start: u64 = state.type_count;
     let total: u64 = decls.length;
@@ -998,7 +1052,8 @@ public machine inhabitation_extend(
                         case_owners,
                         heads,
                         links,
-                        queue
+                        queue,
+                        pred_stack
                     );
                     match err.code != INHAB_OK {
                         true -> {
@@ -1034,7 +1089,8 @@ public machine inhabitation_extend(
         case_owners: @mutable [u64],
         heads: @mutable [u64],
         links: @mutable [ReverseLink],
-        queue: @mutable [u64]
+        queue: @mutable [u64],
+        pred_stack: @mutable [EvalPredFrame]
     ) -> InhabitationError
         requires start < total && total <= decls.length && total <= type_entries.length && (total - start) <= heads.length
     {
@@ -1054,7 +1110,8 @@ public machine inhabitation_extend(
                     start,
                     total,
                     type_entries,
-                    case_owners
+                    case_owners,
+                    pred_stack
                 );
                 match init_err.code != INHAB_OK {
                     true -> init_err,
@@ -1188,7 +1245,8 @@ public machine inhabitation_extend(
         index: u64,
         total: u64,
         type_entries: @mutable [TypeEntry],
-        case_owners: @mutable [u64]
+        case_owners: @mutable [u64],
+        pred_stack: @mutable [EvalPredFrame]
     ) -> InhabitationError
         requires index <= total && total <= decls.length && total <= type_entries.length
         terminates by total - index
@@ -1207,7 +1265,13 @@ public machine inhabitation_extend(
                     true -> InhabitationError { code: INHAB_ERR_CAPACITY, type_id: decl.id, case_index: 0u64 },
                     false -> {
                         let req_slice: @[u32] = @require_roots[requirement_start..requirement_start + requirement_count];
-                        let excluded: bool8 = requirement_count > 0u64 && predicates_are_false(pred_nodes, pred_children, req_slice, max_pred_steps);
+                        let excluded: bool8 = requirement_count > 0u64 && predicates_are_false_with_scratch(
+                            pred_nodes,
+                            pred_children,
+                            req_slice,
+                            max_pred_steps,
+                            pred_stack
+                        );
                         let remaining: u64 = match requirement_count == 0u64 || excluded || count == 0u64 {
                             true -> {
                                 fill_case_owners(case_owners, first_case, count, owner_token, 0u64);
@@ -1227,7 +1291,8 @@ public machine inhabitation_extend(
                                     first_case,
                                     owner_token,
                                     0u64,
-                                    count
+                                    count,
+                                    pred_stack
                                 )
                         };
                         state.case_count = first_case + count;
@@ -1248,7 +1313,8 @@ public machine inhabitation_extend(
                             index + 1u64,
                             total,
                             type_entries,
-                            case_owners
+                            case_owners,
+                            pred_stack
                         )
                     }
                 }
@@ -1289,7 +1355,8 @@ public machine inhabitation_extend(
         first_case: u64,
         owner_token: u64,
         offset: u64,
-        remaining: u64
+        remaining: u64,
+        pred_stack: @mutable [EvalPredFrame]
     ) -> u64
         requires first_case <= case_owners.length && count <= case_owners.length - first_case && offset <= count
         terminates by count - offset
@@ -1298,13 +1365,14 @@ public machine inhabitation_extend(
             false -> remaining,
             true -> {
                 let unique_id: u64 = unique_case_id_at(cases, decl_case_start, count, offset);
-                let case_excluded: bool8 = unique_id != 0u64 && predicates_exclude_case(
+                let case_excluded: bool8 = unique_id != 0u64 && predicates_exclude_case_with_scratch(
                     pred_nodes,
                     pred_children,
                     req_slice,
                     subject_root,
                     unique_id,
-                    max_pred_steps
+                    max_pred_steps,
+                    pred_stack
                 );
                 let next_remaining: u64 = match case_excluded {
                     true -> {
@@ -1329,7 +1397,8 @@ public machine inhabitation_extend(
                     first_case,
                     owner_token,
                     offset + 1u64,
-                    next_remaining
+                    next_remaining,
+                    pred_stack
                 )
             }
         };
@@ -1947,6 +2016,46 @@ public machine inhabitation_extend(
     }
 }
 
+// Extend prepared inhabitation state with a strictly increasing declaration catalog.
+// On error, restores `state` to its previous prefix (`sparse_count`, `type_count`, `case_count`).
+public machine inhabitation_extend(
+    state: @mutable InhabitationState,
+    decls: @[StructuralTypeDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    pred_nodes: @[PredNode],
+    pred_children: @[u32],
+    require_roots: @[u32],
+    subject_root: u64,
+    max_pred_steps: u64,
+    sparse_ids: @mutable [u64],
+    type_entries: @mutable [TypeEntry],
+    case_owners: @mutable [u64],
+    heads: @mutable [u64],
+    links: @mutable [ReverseLink],
+    queue: @mutable [u64]
+) -> InhabitationError {
+    mutable pred_stack: [EvalPredFrame; 256];
+    inhabitation_extend_with_scratch(
+        state,
+        decls,
+        fields,
+        cases,
+        pred_nodes,
+        pred_children,
+        require_roots,
+        subject_root,
+        max_pred_steps,
+        sparse_ids,
+        type_entries,
+        case_owners,
+        heads,
+        links,
+        queue,
+        @mutable pred_stack[..]
+    )
+}
+
 public machine inhabitation_status(
     state: @InhabitationState,
     sparse_ids: @[u64],
@@ -1969,15 +2078,14 @@ public machine inhabitation_case_status(
     case_index: u64
 ) -> u8 {
     let index: u64 = find_type_index(state, sparse_ids, owner_id);
-    let outcome: u8 = match index <
-    state.type_count && index < type_entries.length {
-        false -> STATUS_UNKNOWN, true -> {
+    let outcome: u8 = match index < state.type_count && index < type_entries.length {
+        false -> STATUS_UNKNOWN,
+        true -> {
             let first_case: u64 = type_entries[index].first_case;
-            let end_case: u64 = match index + 1u64 <
-            state.type_count && index + 1u64 < type_entries.length {
-                true -> type_entries[index + 1u64].first_case, false -> state.case_count
-            }
-            ;
+            let end_case: u64 = match index + 1u64 < state.type_count && index + 1u64 < type_entries.length {
+                true -> type_entries[index + 1u64].first_case,
+                false -> state.case_count
+            };
             match end_case >= first_case && case_index < end_case - first_case && first_case <= case_owners.length {
                 false -> STATUS_UNKNOWN,
                 true -> {
@@ -1993,8 +2101,7 @@ public machine inhabitation_case_status(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -2264,6 +2371,70 @@ public machine inhabitation_declared_path_status(
     }
 }
 
+public machine external_result_is_erased_with_scratch(
+    completion: u8,
+    has_result: bool8,
+    result_type_id: u64,
+    declarations: @[StructuralTypeDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    pred_nodes: @[PredNode],
+    pred_children: @[u32],
+    require_roots: @[u32],
+    subject_root: u64,
+    max_pred_steps: u64,
+    sparse_ids: @mutable [u64],
+    type_entries: @mutable [TypeEntry],
+    case_owners: @mutable [u64],
+    heads: @mutable [u64],
+    links: @mutable [ReverseLink],
+    queue: @mutable [u64],
+    pred_stack: @mutable [EvalPredFrame]
+) -> ExternalResultCheck {
+    let outcome: ExternalResultCheck = match completion != COMPLETION_EXTERNAL {
+        true -> ExternalResultCheck { ok: true, erased: false, error_code: INHAB_OK },
+        false ->
+            match !has_result {
+                true -> ExternalResultCheck { ok: false, erased: false, error_code: INHAB_ERR_MISSING_TYPE },
+                false -> {
+                    mutable state: InhabitationState;
+                    inhabitation_init(@mutable state);
+                    let inhabitation_error: InhabitationError = inhabitation_extend_with_scratch(
+                        @mutable state,
+                        declarations,
+                        fields,
+                        cases,
+                        pred_nodes,
+                        pred_children,
+                        require_roots,
+                        subject_root,
+                        max_pred_steps,
+                        sparse_ids,
+                        type_entries,
+                        case_owners,
+                        heads,
+                        links,
+                        queue,
+                        pred_stack
+                    );
+                    match inhabitation_error.code != INHAB_OK {
+                        true -> ExternalResultCheck {
+                                ok: false,
+                                erased: false,
+                                error_code: inhabitation_error.code
+                            },
+                        false ->
+                            match inhabitation_status(@state, @sparse_ids[..], @type_entries[..], result_type_id) == STATUS_PROVED_EMPTY {
+                                true -> ExternalResultCheck { ok: true, erased: true, error_code: INHAB_OK },
+                                false -> ExternalResultCheck { ok: false, erased: false, error_code: INHAB_ERR_MISSING_TYPE }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 public machine external_result_is_erased(
     completion: u8,
     has_result: bool8,
@@ -2283,45 +2454,25 @@ public machine external_result_is_erased(
     links: @mutable [ReverseLink],
     queue: @mutable [u64]
 ) -> ExternalResultCheck {
-    let outcome: ExternalResultCheck = match completion != COMPLETION_EXTERNAL {
-        true -> ExternalResultCheck { ok: true, erased: false, error_code: INHAB_OK },
-        false ->
-            match !has_result {
-                true -> ExternalResultCheck { ok: false, erased: false, error_code: INHAB_ERR_MISSING_TYPE },
-                false -> {
-                    mutable state: InhabitationState;
-                    inhabitation_init(@mutable state);
-                    let inhabitation_error: InhabitationError = inhabitation_extend(
-                        @mutable state,
-                        declarations,
-                        fields,
-                        cases,
-                        pred_nodes,
-                        pred_children,
-                        require_roots,
-                        subject_root,
-                        max_pred_steps,
-                        sparse_ids,
-                        type_entries,
-                        case_owners,
-                        heads,
-                        links,
-                        queue
-                    );
-                    match inhabitation_error.code != INHAB_OK {
-                        true -> ExternalResultCheck {
-                                ok: false,
-                                erased: false,
-                                error_code: inhabitation_error.code
-                            },
-                        false ->
-                            match inhabitation_status(@state, @sparse_ids[..], @type_entries[..], result_type_id) == STATUS_PROVED_EMPTY {
-                                true -> ExternalResultCheck { ok: true, erased: true, error_code: INHAB_OK },
-                                false -> ExternalResultCheck { ok: false, erased: false, error_code: INHAB_ERR_MISSING_TYPE }
-                            }
-                    }
-                }
-            }
-    };
-    outcome
+    mutable pred_stack: [EvalPredFrame; 256];
+    external_result_is_erased_with_scratch(
+        completion,
+        has_result,
+        result_type_id,
+        declarations,
+        fields,
+        cases,
+        pred_nodes,
+        pred_children,
+        require_roots,
+        subject_root,
+        max_pred_steps,
+        sparse_ids,
+        type_entries,
+        case_owners,
+        heads,
+        links,
+        queue,
+        @mutable pred_stack[..]
+    )
 }
