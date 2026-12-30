@@ -2918,8 +2918,14 @@ public machine page_imports<'a>(
     view: View<'a>,
     index: u64
 ) -> @'a [|imports|::UseItem] {
-    let block: @'a Block = view.block;
-    let span: Range = entry_imports_range(block, view.start, view.len, index);
+    let span: Range = entry_imports_range(view.block, view.start, view.len, index);
+    imports_column(view.block, span)
+}
+
+machine imports_column<'a>(
+    block: @'a Block,
+    span: Range
+) -> @'a [|imports|::UseItem] {
     slice_column::<|imports|::UseItem>(@block.roots_imports, span)
 }
 
@@ -2927,8 +2933,14 @@ public machine page_members<'a>(
     view: View<'a>,
     index: u64
 ) -> @'a [|identifiers|::Identifier] {
-    let block: @'a Block = view.block;
-    let span: Range = entry_members_range(block, view.start, view.len, index);
+    let span: Range = entry_members_range(view.block, view.start, view.len, index);
+    members_column(view.block, span)
+}
+
+machine members_column<'a>(
+    block: @'a Block,
+    span: Range
+) -> @'a [|identifiers|::Identifier] {
     slice_column::<|identifiers|::Identifier>(@block.roots_members, span)
 }
 

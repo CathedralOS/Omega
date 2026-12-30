@@ -4451,7 +4451,7 @@ public machine retain_linear_relation(
             false -> delta
         };
         let outcome: bool8 = match {
-            distance > 18446744073709551615i128 -> false,
+            distance < 0i128 || distance > 18446744073709551615i128 -> false,
             reversed && !equal -> carrier == |typed_syntax_side_table|::TYPE_U64 && retain_shifted_upper(program, target, left.var_a, right.var_a, distance),
             _ -> {
                 let relation: |lowered_program|::ScalarGuard = |lowered_program|::ScalarGuard::LinearRelation {
