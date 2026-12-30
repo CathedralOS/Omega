@@ -1734,19 +1734,19 @@ public machine bank_int_reg(
     entry_index: u64
 ) -> |native_architecture|::MachineRegister {
     let outcome: |native_architecture|::MachineRegister = match policy {
-        |vocabulary|::POLICY_ALPHA -> {
+        9u8 -> { // POLICY_ALPHA
             match entry_index < |alpha|::ARGUMENT_COUNT {
                 true -> |native_architecture|::reg_alpha(|alpha|::ARGUMENT_FIRST +% (entry_index as u8)),
                 false -> |native_architecture|::MachineRegister { wire_class: 0, index: 0 }
             }
         },
-        |vocabulary|::POLICY_RISCV_LP64D -> {
+        10u8 -> { // POLICY_RISCV_LP64D
             match entry_index < 8u64 {
                 true -> |native_architecture|::reg_riscv_x((10u64 + entry_index) as u8),
                 false -> |native_architecture|::reg_riscv_x(10u8)
             }
         },
-        |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 -> {
+        11u8 -> { // POLICY_LINUX_SYSCALL_RISCV64
             match entry_index < 6u64 {
                 true -> |native_architecture|::reg_riscv_x((10u64 + entry_index) as u8),
                 false -> |native_architecture|::reg_riscv_x(10u8)
@@ -1802,9 +1802,9 @@ public machine bank_int_count(
         5u8 -> 8u64,
         3u8 -> 6u64,
         4u8 -> 6u64,
-        |vocabulary|::POLICY_ALPHA -> |alpha|::ARGUMENT_COUNT,
-        |vocabulary|::POLICY_RISCV_LP64D -> 8u64,
-        |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 -> 6u64,
+        9u8 -> |alpha|::ARGUMENT_COUNT, // POLICY_ALPHA
+        10u8 -> 8u64, // POLICY_RISCV_LP64D
+        11u8 -> 6u64, // POLICY_LINUX_SYSCALL_RISCV64
         _ -> 0u64
     }
 }
@@ -1830,7 +1830,7 @@ public machine policy_float_arg_count(
         1u8 -> 8u64,
         2u8 -> 8u64,
         5u8 -> 8u64,
-        |vocabulary|::POLICY_RISCV_LP64D -> 8u64,
+        10u8 -> 8u64, // POLICY_RISCV_LP64D
         _ -> 0u64
     }
 }
@@ -1842,7 +1842,7 @@ public machine policy_indirect_result_consumes_arg0(
     transition policy {
         0u8 -> aggregate_bytes > 8u64,
         1u8 -> aggregate_bytes > 16u64,
-        |vocabulary|::POLICY_RISCV_LP64D -> aggregate_bytes > 16u64,
+        10u8 -> aggregate_bytes > 16u64, // POLICY_RISCV_LP64D
         _ -> false
     }
 }
@@ -1931,7 +1931,7 @@ machine bank_int_result_count(
         1u8 -> 2u64,
         2u8 -> 2u64,
         5u8 -> 2u64,
-        |vocabulary|::POLICY_RISCV_LP64D -> 2u64,
+        10u8 -> 2u64, // POLICY_RISCV_LP64D
         _ -> 0u64
     }
 }
@@ -3525,13 +3525,13 @@ machine eval_syscall(
     {
         let clob_n: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
         let num_register: |native_architecture|::MachineRegister = match policy {
-            |vocabulary|::POLICY_LINUX_SYSCALL_AARCH64 -> |native_architecture|::reg_aarch64_x(8u8),
-            |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 -> |native_architecture|::reg_riscv_x(17u8),
+            4u8 -> |native_architecture|::reg_aarch64_x(8u8), // POLICY_LINUX_SYSCALL_AARCH64
+            11u8 -> |native_architecture|::reg_riscv_x(17u8), // POLICY_LINUX_SYSCALL_RISCV64
             _ -> |native_architecture|::reg_x86_gpr(0u8)
         };
         let result_register: |native_architecture|::MachineRegister = match policy {
-            |vocabulary|::POLICY_LINUX_SYSCALL_AARCH64 -> |native_architecture|::reg_aarch64_x(0u8),
-            |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 -> |native_architecture|::reg_riscv_x(10u8),
+            4u8 -> |native_architecture|::reg_aarch64_x(0u8), // POLICY_LINUX_SYSCALL_AARCH64
+            11u8 -> |native_architecture|::reg_riscv_x(10u8), // POLICY_LINUX_SYSCALL_RISCV64
             _ -> |native_architecture|::reg_x86_gpr(0u8)
         };
         let ctrl: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
@@ -3617,8 +3617,8 @@ machine eval_wasm(
     requires sig_params.length <= params_out.length
 {
     let ptr_bytes: u32 = match policy {
-        |vocabulary|::POLICY_WASM32_CORE -> 4u32,
-        |vocabulary|::POLICY_WASM_CANONICAL_ABI -> 4u32,
+        6u8 -> 4u32, // POLICY_WASM32_CORE
+        8u8 -> 4u32, // POLICY_WASM_CANONICAL_ABI
         _ -> 8u32
     };
     let ptr_align: u16 = ptr_bytes as u16;
@@ -4865,10 +4865,10 @@ machine evaluate_signature(
             6u8 -> eval_wasm(policy, sig_parameters, has_sig_result, sig_result, parameters_output, locations_output),
             7u8 -> eval_wasm(policy, sig_parameters, has_sig_result, sig_result, parameters_output, locations_output),
             8u8 -> eval_wasm(policy, sig_parameters, has_sig_result, sig_result, parameters_output, locations_output),
-            |vocabulary|::POLICY_ALPHA -> eval_alpha(sig_parameters, has_sig_result, sig_result, parameters_output, locations_output, clobbers_output),
-            |vocabulary|::POLICY_RISCV_LP64D ->
+            9u8 -> eval_alpha(sig_parameters, has_sig_result, sig_result, parameters_output, locations_output, clobbers_output), // POLICY_ALPHA
+            10u8 -> // POLICY_RISCV_LP64D
                 eval_riscv_scalar_call(sig_parameters, has_sig_result, sig_result, parameters_output, locations_output, clobbers_output),
-            |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 ->
+            11u8 -> // POLICY_LINUX_SYSCALL_RISCV64
                 eval_syscall(policy, sig_parameters, has_sig_result, sig_result, parameters_output, locations_output, clobbers_output),
             _ -> fail_summary(PLAN_ERR_UNKNOWN_POLICY, policy)
         }
