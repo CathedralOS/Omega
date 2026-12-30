@@ -22,6 +22,7 @@ use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/types/types.omg as syntax_types;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg;
@@ -3523,6 +3524,459 @@ machine supported_membership(
     outcome
 }
 
+// Walk one parsed expression tree rooted at `expr_id` (1-based) to test whether
+// `target` (1-based) appears anywhere inside it. Shared by callable-alias/trait
+// clauses, authored-assembly contracts, and deferred `ensures` proof clauses.
+machine expr_contains(
+    roots: @|parser|::ParsedRootItems,
+    expr_id: u64,
+    target: u64
+) -> bool8 {
+    mutable stack: [u64; 32];
+    stack[0] = expr_id;
+    walk(roots, @mutable stack[..], 1u64, target, 256u64)
+
+    machine push_handle(
+        stack: @mutable [u64],
+        count: u64,
+        handle_id: u64
+    ) -> u64
+        requires stack.length == 32 && count <= 33
+        ensures result <= 33
+    {
+        let outcome: u64 = match {
+            count > 32 -> 33u64,
+            handle_id == 0 -> count,
+            count == 32 -> 33u64,
+            _ -> {
+                stack[count] = handle_id;
+                count + 1
+            }
+        };
+        outcome
+    }
+
+    machine push_expr_handles(
+        roots: @|parser|::ParsedRootItems,
+        stack: @mutable [u64],
+        count: u64,
+        first: u64,
+        remaining: u64
+    ) -> u64
+        requires stack.length == 32 && count <= 33
+        ensures result <= 33
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            count > 32 || remaining == 0 -> count,
+            first == 0 || first >(roots.tables.expressions.handle_count as u64) || first > roots.tables.expressions.expression_handles.length -> count,
+            _ -> {
+                let next_count: u64 = push_handle(stack, count, |values|::expr_expression_handles_get(@roots.tables.expressions, first - 1).arena_index as u64);
+                push_expr_handles(roots, stack, next_count, first + 1, remaining - 1)
+            }
+        };
+        outcome
+    }
+
+    machine push_struct_fields(
+        roots: @|parser|::ParsedRootItems,
+        stack: @mutable [u64],
+        count: u64,
+        first: u64,
+        remaining: u64
+    ) -> u64
+        requires stack.length == 32 && count <= 33
+        ensures result <= 33
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            count > 32 || remaining == 0 -> count,
+            first == 0 || first >(roots.tables.expressions.field_count as u64) || first > roots.tables.expressions.fields.length -> count,
+            _ -> {
+                let next_count: u64 = push_handle(stack, count, |values|::expr_fields_get(@roots.tables.expressions, first - 1).value.arena_index as u64);
+                push_struct_fields(roots, stack, next_count, first + 1, remaining - 1)
+            }
+        };
+        outcome
+    }
+
+    machine push_call_children(
+        roots: @|parser|::ParsedRootItems,
+        stack: @mutable [u64],
+        popped: u64,
+        call_slot: u32
+    ) -> u64
+        requires stack.length == 32 && popped < 32
+        ensures result <= 33
+    {
+        let outcome: u64 = match (call_slot as u64) < roots.tables.expressions.call_expressions.length {
+            false -> popped,
+            true -> {
+                let call: |values|::TableCallExpression = |values|::call_at(@roots.tables.expressions, call_slot);
+                let after_callee: u64 = push_handle(stack, popped, call.callee.arena_index as u64);
+                let after_receiver: u64 = push_handle(stack, after_callee, call.receiver.arena_index as u64);
+                push_expr_handles(roots, stack, after_receiver, call.arguments.start.arena_index as u64, call.arguments.count as u64)
+            }
+        };
+        outcome
+    }
+
+    machine push_struct_children(
+        roots: @|parser|::ParsedRootItems,
+        stack: @mutable [u64],
+        popped: u64,
+        literal_slot: u32
+    ) -> u64
+        requires stack.length == 32 && popped < 32
+        ensures result <= 33
+    {
+        let outcome: u64 = match (literal_slot as u64) < roots.tables.expressions.struct_literals.length {
+            false -> popped,
+            true -> {
+                let literal: |values|::TableStructLiteral = |values|::struct_literal_at(@roots.tables.expressions, literal_slot);
+                push_struct_fields(roots, stack, popped, literal.fields.start.arena_index as u64, literal.fields.count as u64)
+            }
+        };
+        outcome
+    }
+
+    machine push_children(
+        roots: @|parser|::ParsedRootItems,
+        stack: @mutable [u64],
+        popped: u64,
+        current: u64
+    ) -> u64
+        requires stack.length == 32 && popped < 32 && current > 0 && current <= roots.tables.expressions.nodes.length
+        ensures result <= 33
+    {
+        let outcome: u64 = match |values|::expr_nodes_get(@roots.tables.expressions, current - 1) {
+            |values|::ExpressionNode::Binary { expression } -> {
+                let after_left: u64 = push_handle(stack, popped, expression.left.arena_index as u64);
+                push_handle(stack, after_left, expression.right.arena_index as u64)
+            },
+            |values|::ExpressionNode::Unary { expression } -> push_handle(stack, popped, expression.operand.arena_index as u64),
+            |values|::ExpressionNode::Indexed { expression } -> {
+                let after_col: u64 = push_handle(stack, popped, expression.collection.arena_index as u64);
+                push_handle(stack, after_col, expression.index.arena_index as u64)
+            },
+            |values|::ExpressionNode::Member { slot as member_slot } ->
+                match (member_slot as u64) < roots.tables.expressions.member_expressions.length {
+                    false -> popped,
+                    true ->
+                        push_handle(
+                            stack,
+                            popped,
+                            |values|::expr_member_expressions_get(@roots.tables.expressions, member_slot as u64).receiver.arena_index as u64
+                        )
+                },
+            |values|::ExpressionNode::Borrow { expression } -> push_handle(stack, popped, expression.target.arena_index as u64),
+            |values|::ExpressionNode::Cast { slot as cast_slot } ->
+                match (cast_slot as u64) < roots.tables.expressions.cast_expressions.length {
+                    false -> popped,
+                    true ->
+                        push_handle(stack, popped, |values|::expr_cast_expressions_get(@roots.tables.expressions, cast_slot as u64).value.arena_index as u64)
+                },
+            |values|::ExpressionNode::Call { slot as call_slot } -> push_call_children(roots, stack, popped, call_slot),
+            |values|::ExpressionNode::StructLiteral { slot as literal_slot } -> push_struct_children(roots, stack, popped, literal_slot),
+            _ -> popped
+        };
+        outcome
+    }
+
+    machine walk(
+        roots: @|parser|::ParsedRootItems,
+        stack: @mutable [u64],
+        count: u64,
+        target: u64,
+        fuel: u64
+    ) -> bool8
+        requires stack.length == 32 && count <= 32
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            count == 0 || fuel == 0 -> false,
+            _ -> {
+                let popped: u64 = count - 1;
+                let current: u64 = stack[popped];
+                match {
+                    current == 0 || current > roots.tables.expressions.count || current > roots.tables.expressions.nodes.length ->
+                        walk(roots, stack, popped, target, fuel - 1),
+                    current == target -> true,
+                    _ -> {
+                        let next_count: u64 = push_children(roots, stack, popped, current);
+                        match next_count <= 32 {
+                            true -> walk(roots, stack, next_count, target, fuel - 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine untyped_boolean_binary_op(
+    expression: |values|::TableBinaryExpression
+) -> bool8 {
+    let equality: bool8 = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool8 = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
+    let order: bool8 = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
+        || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
+    (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT && !expression.negation
+}
+
+machine untyped_arithmetic_binary_op(
+    expression: |values|::TableBinaryExpression
+) -> bool8 {
+    let arithmetic: bool8 = expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
+        || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo
+        || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight || expression.operator in |values|::BinaryOperator::BitwiseAnd
+        || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor;
+    arithmetic && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
+        || expression.policy == |numeric|::ARITH_TRAPPING)
+}
+
+// Authored assembly graphs and label blocks carry `requires`/`ensures` facts and
+// `terminates by` rankings that Stage 05/06 check directly over register/flag
+// state without Stage 03 typing their sub-expressions. Admit untyped expressions
+// strictly inside those assembly contracts and fail closed everywhere else.
+machine authored_assembly_fact_expr(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool8 {
+    let target: u64 = index +| 1u64;
+    let asm_page: @|assembly|::Page = @roots.tables.statements.assembly;
+    scan_asm_facts(roots, asm_page, target, 0u64) || scan_asm_graph_rankings(roots, asm_page, target, 0u64) || scan_asm_block_rankings(
+        roots,
+        asm_page,
+        target,
+        0u64
+    )
+
+    machine scan_asm_facts(
+        roots: @|parser|::ParsedRootItems,
+        asm_page: @|assembly|::Page,
+        target: u64,
+        fact_index: u64
+    ) -> bool8
+        requires fact_index <= asm_page.facts.length
+        terminates by asm_page.facts.length - fact_index
+    {
+        let outcome: bool8 = match {
+            fact_index == (asm_page.used.facts as u64) || fact_index >= asm_page.facts.length -> false,
+            _ -> {
+                let fact: |assembly|::Fact = |assembly|::asm_facts_get(asm_page, fact_index);
+                match expr_contains(roots, fact.expression.arena_index as u64, target) {
+                    true -> true,
+                    false -> scan_asm_facts(roots, asm_page, target, fact_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_asm_graph_rankings(
+        roots: @|parser|::ParsedRootItems,
+        asm_page: @|assembly|::Page,
+        target: u64,
+        graph_index: u64
+    ) -> bool8
+        requires graph_index <= asm_page.graphs.length
+        terminates by asm_page.graphs.length - graph_index
+    {
+        let outcome: bool8 = match {
+            graph_index == (asm_page.used.graphs as u64) || graph_index >= asm_page.graphs.length -> false,
+            _ -> {
+                let ranking: u64 = |assembly|::asm_graphs_get(asm_page, graph_index).contract.ranking.arena_index as u64;
+                match ranking != 0u64 && expr_contains(roots, ranking, target) {
+                    true -> true,
+                    false -> scan_asm_graph_rankings(roots, asm_page, target, graph_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_asm_block_rankings(
+        roots: @|parser|::ParsedRootItems,
+        asm_page: @|assembly|::Page,
+        target: u64,
+        block_index: u64
+    ) -> bool8
+        requires block_index <= asm_page.
+        blocks.length
+        terminates by asm_page.
+        blocks.length - block_index
+    {
+        let outcome: bool8 = match {
+            block_index == (asm_page.used.blocks as u64) || block_index >= asm_page.blocks.length -> false,
+            _ -> {
+                let ranking: u64 = |assembly|::asm_blocks_get(asm_page, block_index).contract.ranking.arena_index as u64;
+                match ranking != 0u64 && expr_contains(roots, ranking, target) {
+                    true -> true,
+                    false -> scan_asm_block_rankings(roots, asm_page, target, block_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Stage 03 skips typing non-scalar postconditions (`!scalar_guarantee`), such as
+// structural proof `ensures |proof|::Identity::<Nat>(...)` clauses containing
+// constructor struct literals. Admit untyped `StructLiteral` nodes strictly
+// inside deferred `ensures` clauses of machines, nested helpers, and conformance
+// methods, keeping untyped struct literals everywhere else fail-closed.
+machine deferred_ensures_clause_expr(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    index: u64
+) -> bool8 {
+    let target: u64 = index +| 1u64;
+    scan_roots(roots, resolved, target, 0u64) || scan_nested(roots, resolved, target, 0u64)
+
+    machine scan_roots(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        target: u64,
+        root_index: u64
+    ) -> bool8
+        requires root_index <= roots.count
+        terminates by roots.count - root_index
+    {
+        let outcome: bool8 = match {
+            root_index == roots.count || root_index >= roots.items.length -> false,
+            _ -> {
+                let matched: bool8 = match |parser|::root_items_get(roots, root_index) {
+                    |parser|::Root::Machine { declaration } ->
+                        scan_clauses(roots, resolved, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, target),
+                    |parser|::Root::Conformance { declaration } ->
+                        scan_conformance_members(roots, resolved, declaration.members.start.arena_index as u64, declaration.members.count as u64, target),
+                    _ -> false
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_roots(roots, resolved, target, root_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_nested(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        target: u64,
+        helper_index: u64
+    ) -> bool8
+        requires helper_index <= roots.tables.nested_machines.items.length
+        terminates by roots.tables.nested_machines.items.length - helper_index
+    {
+        let outcome: bool8 = match {
+            helper_index == (roots.tables.nested_machines.used as u64) || helper_index >= roots.tables.nested_machines.items.length -> false,
+            _ -> {
+                let helper: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.tables.nested_machines, helper_index);
+                match scan_clauses(roots, resolved, helper.clauses.start.arena_index as u64, helper.clauses.count as u64, target) {
+                    true -> true,
+                    false -> scan_nested(roots, resolved, target, helper_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_conformance_members(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        first: u64,
+        remaining: u64,
+        target: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 || first == 0u64 || first >(roots.conformances.used as u64) || first > roots.conformances.items.length -> false,
+            _ -> {
+                let matched: bool8 = match |machine_decl|::conf_items_get(@roots.conformances, first - 1u64) {
+                    |machine_decl|::ConformanceMember::Machine { declaration as method,.. } ->
+                        scan_clauses(roots, resolved, method.clauses.start.arena_index as u64, method.clauses.count as u64, target),
+                    |machine_decl|::ConformanceMember::Selection { .. } -> false
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_conformance_members(roots, resolved, first + 1u64, remaining - 1u64, target)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_clauses(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        first: u64,
+        remaining: u64,
+        target: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 || first == 0u64 || first >(roots.clauses.used as u64) || first > roots.clauses.items.length -> false,
+            _ -> {
+                let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(@roots.clauses, first - 1u64);
+                let deferred_ensures: bool8 = clause.kind in |machine_decl|::ClauseKind::Ensures && !|resolved_syntax_side_table|::scalar_guarantee(
+                    resolved,
+                    clause.facts
+                );
+                match deferred_ensures && scan_fact_expressions(roots, clause.facts.start.arena_index as u64, clause.facts.count as u64, target) {
+                    true -> true,
+                    false -> scan_clauses(roots, resolved, first + 1u64, remaining - 1u64, target)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_fact_expressions(
+        roots: @|parser|::ParsedRootItems,
+        first: u64,
+        remaining: u64,
+        target: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 || first == 0u64 || first >(roots.clauses.fact_count as u64) || first > roots.clauses.facts.length -> false,
+            _ -> {
+                let matched: bool8 = match |machine_decl|::clause_facts_get(@roots.clauses, first - 1u64) {
+                    |machine_decl|::ProofFact::Expression { value } -> expr_contains(roots, value.arena_index as u64, target),
+                    |machine_decl|::ProofFact::Membership { .. } -> false
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_fact_expressions(roots, first + 1u64, remaining - 1u64, target)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// A shared or exclusive byte-slice view (`@[u8]` or `@mutable [u8]`) can sit
+// inside a literal-length array literal and expose `.length` through indexing.
+// Keep `@write [u8]` and non-byte slice references refused.
+machine byte_view_element(
+    pool: @|typed_syntax_side_table|::TypePool,
+    ty: u32
+) -> bool8 {
+    let access: u32 = |typed_syntax_side_table|::type_data_b(pool, ty);
+    let slice: u32 = |typed_syntax_side_table|::type_data_a(pool, ty);
+    |typed_syntax_side_table|::type_kind(pool, ty) == |typed_syntax_side_table|::TY_KIND_REFERENCE && (access == |typed_syntax_side_table|::REF_ACCESS_SHARED
+        || access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE) && |typed_syntax_side_table|::type_kind(pool, slice) == |typed_syntax_side_table|::TY_KIND_SLICE
+        && |typed_syntax_side_table|::type_data_a(pool, slice) == |typed_syntax_side_table|::TYPE_U8
+}
+
 // Callable type aliases and generic traits carry contract clauses on their
 // signatures, which Stage 03 checks at each specialization rather than typing
 // on the unspecialized root. Admit an untyped binary node (or its sub-expression)
@@ -3535,18 +3989,9 @@ machine callable_alias_clause_fact(
 ) -> bool8
     requires index < roots.tables.expressions.nodes.length
 {
-    let equality: bool8 = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
-    let logical: bool8 = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
-    let order: bool8 = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
-        || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
-    let arithmetic: bool8 = expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
-        || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo
-        || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight || expression.operator in |values|::BinaryOperator::BitwiseAnd
-        || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor;
-    let boolean_operation: bool8 = (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT;
-    let arith_operation: bool8 = arithmetic && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING
-        || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_TRAPPING);
-    transition (!boolean_operation && !arith_operation) || expression.negation {
+    let boolean_operation: bool8 = untyped_boolean_binary_op(expression);
+    let arith_operation: bool8 = untyped_arithmetic_binary_op(expression);
+    transition !boolean_operation && !arith_operation {
         true -> false,
         false -> scan_roots(roots, index + 1, boolean_operation, 0)
     }
@@ -3731,69 +4176,6 @@ machine callable_alias_clause_fact(
         };
         outcome
     }
-
-    machine expr_contains(
-        roots: @|parser|::ParsedRootItems,
-        expr_id: u64,
-        target: u64
-    ) -> bool8 {
-        mutable stack: [u64; 32];
-        stack[0] = expr_id;
-        walk(roots, @mutable stack[..], 1u64, target, 64u64)
-
-        machine walk(
-            roots: @|parser|::ParsedRootItems,
-            stack: @mutable [u64],
-            count: u64,
-            target: u64,
-            fuel: u64
-        ) -> bool8
-            requires stack.length == 32 && count <= 32
-            terminates by fuel
-        {
-            let outcome: bool8 = match {
-                count == 0 || fuel == 0 -> false,
-                _ -> {
-                    let popped: u64 = count - 1;
-                    let current: u64 = stack[popped];
-                    match {
-                        current == 0 || current > roots.tables.expressions.count || current > roots.tables.expressions.nodes.length ->
-                            walk(roots, stack, popped, target, fuel - 1),
-                        current == target -> true,
-                        _ ->
-                            match |values|::expr_nodes_get(@roots.tables.expressions, current - 1) {
-                                |values|::ExpressionNode::Binary { expression } -> {
-                                    match popped < 31 {
-                                        false -> false,
-                                        true -> {
-                                            stack[popped] = expression.left.arena_index as u64;
-                                            stack[popped + 1] = expression.right.arena_index as u64;
-                                            walk(roots, stack, popped + 2, target, fuel - 1)
-                                        }
-                                    }
-                                },
-                                |values|::ExpressionNode::Unary { expression } -> {
-                                    stack[popped] = expression.operand.arena_index as u64;
-                                    walk(roots, stack, popped + 1, target, fuel - 1)
-                                },
-                                |values|::ExpressionNode::Indexed { expression } -> {
-                                    match popped < 31 {
-                                        false -> false,
-                                        true -> {
-                                            stack[popped] = expression.collection.arena_index as u64;
-                                            stack[popped + 1] = expression.index.arena_index as u64;
-                                            walk(roots, stack, popped + 2, target, fuel - 1)
-                                        }
-                                    }
-                                },
-                                _ -> walk(roots, stack, popped, target, fuel - 1)
-                            }
-                    }
-                }
-            };
-            outcome
-        }
-    }
 }
 
 machine supported_capture(
@@ -3841,7 +4223,7 @@ machine argument_length(
             let receiver: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, receiver_index - 1);
             (receiver in |values|::ExpressionNode::Name && |application|::shared_byte_list(@typed.pool, type_id)) || ((receiver in |values|::ExpressionNode::Name
                 || receiver in |values|::ExpressionNode::Indexed || receiver in |values|::ExpressionNode::Member || receiver in |values|::ExpressionNode::SavedSubject)
-                && |application|::shared_bytes(@typed.pool, type_id))
+                && byte_view_element(@typed.pool, type_id))
         }
     };
     outcome
@@ -4018,12 +4400,21 @@ machine supported_expressions(
                         typed,
                         value,
                         index
-                    ))
+                    ) || (|typed_syntax_side_table|::expr_types_get(typed, index) == |typed_syntax_side_table|::TYPE_NONE && value.selector.tag == |semantics|::PATTERN_SELECTOR_NAME
+                        && value.qualifier.start == value.qualifier.end && value.file_qualifier.start == value.file_qualifier.end && authored_assembly_fact_expr(
+                        roots,
+                        index
+                    )))
                 },
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
-                    index < typed.expr_types.length && |application|::nominal_value(typed, |typed_syntax_side_table|::expr_types_get(typed, index)),
+                    index < typed.expr_types.length && (|application|::nominal_value(typed, |typed_syntax_side_table|::expr_types_get(typed, index))
+                        || (|typed_syntax_side_table|::expr_types_get(typed, index) == |typed_syntax_side_table|::TYPE_NONE && deferred_ensures_clause_expr(
+                        roots,
+                        resolved,
+                        index
+                    ))),
                 // Stage 07 checks each owned array element against its declared
                 // storage and binds the selector to a fixed path or a checked index.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
@@ -4037,10 +4428,8 @@ machine supported_expressions(
                                     value == elements.count as u64 && (|application|::direct_value(typed, element) || |application|::fixed_nested_scalar_array(
                                         typed,
                                         element
-                                    ) || (element == |typed_syntax_side_table|::TYPE_UNTYPED_INT && index < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(
-                                        prepared,
-                                        index
-                                    ).kind == |prepared_syntax_side_table|::CONST_AGGREGATE)),
+                                    ) || byte_view_element(@typed.pool, element) || (element == |typed_syntax_side_table|::TYPE_UNTYPED_INT && index < prepared.expr_const.length
+                                        && |prepared_syntax_side_table|::expr_const_get(prepared, index).kind == |prepared_syntax_side_table|::CONST_AGGREGATE)),
                                 |typed_syntax_side_table|::FixedArrayLength::Missing -> false,
                                 |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> false,
                                 |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> false
@@ -4070,7 +4459,9 @@ machine supported_expressions(
                 |values|::ExpressionNode::Binary { expression } -> {
                     let result: u32 = |typed_syntax_side_table|::expr_types_get(typed, index);
                     match {
-                        result == |typed_syntax_side_table|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
+                        result == |typed_syntax_side_table|::TYPE_NONE ->
+                            callable_alias_clause_fact(roots, index, expression) || ((untyped_boolean_binary_op(expression) || untyped_arithmetic_binary_op(expression))
+                                && authored_assembly_fact_expr(roots, index)),
                         result == |typed_syntax_side_table|::TYPE_UNTYPED_INT ->
                             index < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(prepared, index).kind != |prepared_syntax_side_table|::CONST_NONE,
                         |application|::boolean(typed, result) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT ->
@@ -4084,13 +4475,20 @@ machine supported_expressions(
                 },
                 |values|::ExpressionNode::Unary { expression } -> {
                     let result: u32 = |typed_syntax_side_table|::expr_types_get(typed, index);
-                    index < typed.expr_types.length && (((|application|::boolean(typed, result) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT)
-                        && expression.operator in |values|::UnaryOperator::LogicalNot) || (|application|::local_integer(typed, result) && expression.operator in |values|::UnaryOperator::BitwiseNot)
-                        || ((|application|::scalar_referent(typed, result) || |application|::float_scalar(typed, result) || |application|::nominal_value(
+                    let untyped_asm_unary: bool8 = result == |typed_syntax_side_table|::TYPE_NONE && (expression.operator in |values|::UnaryOperator::LogicalNot
+                        || expression.operator in |values|::UnaryOperator::BitwiseNot || expression.operator in |values|::UnaryOperator::Dereference)
+                        && authored_assembly_fact_expr(roots, index);
+                    index < typed.expr_types.length && (untyped_asm_unary || (((|application|::boolean(typed, result) || |typed_syntax_side_table|::type_kind(
+                        @typed.pool,
+                        result
+                    ) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT) && expression.operator in |values|::UnaryOperator::LogicalNot)
+                        || (|application|::local_integer(typed, result) && expression.operator in |values|::UnaryOperator::BitwiseNot) || ((|application|::scalar_referent(
                         typed,
                         result
-                    ) || |application|::fixed_nested_scalar_array(typed, result) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM)
-                        && expression.operator in |values|::UnaryOperator::Dereference))
+                    ) || |application|::float_scalar(typed, result) || |application|::nominal_value(typed, result) || |application|::fixed_nested_scalar_array(
+                        typed,
+                        result
+                    ) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) && expression.operator in |values|::UnaryOperator::Dereference)))
                 },
                 |values|::ExpressionNode::TypeExpression { .. } ->
                     index < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(typed, index) != |typed_syntax_side_table|::TYPE_NONE,
