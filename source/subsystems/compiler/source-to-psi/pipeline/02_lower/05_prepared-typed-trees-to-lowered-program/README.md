@@ -98,21 +98,14 @@ For a sparse set such as `requires step == 1 || step == 4 || step == 16`, the in
 
 ## Fixed array values
 
-The [signature reader (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.
+[Array argument matching](read/storage/array_storage/argument_types.omg)
+compares fixed-array dimensions when the actual and expected storage IDs
+differ. For a forwarded length parameter, it checks the caller and callee
+bindings. Equal byte sizes alone do not establish matching array types.
 
-[Array bindings (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/block_bindings.omg) and [call arguments (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_leaf_path.omg) use [the value's producer (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/psi/psi.omg) to recover that shape. A read or move takes its shape from the source place. A call takes it from the callee's result. Domain changes preserve the underlying shape. A generic binding can need substitution before its result type is known.
-
-[Machine bodies (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_stmts.omg) and [match arms (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_match_block.omg) evaluate initializers with their own expression cursors. Both pass the result to the same binding code before publishing the name. For a literal, the binding code checks each element and its delimiter and writes the element at the destination stride.
-
-## Projected writes
-
-The source driver prepares a write footprint when a call forwards one whole mutable record parameter. [Projected writes (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/projected_writes.omg) classifies lowered operations. A direct scalar store covers its carrier bytes. An indexed store covers all possible elements in the lowered projection.
-
-Forwarding preserves byte offsets. The union of writes in every reachable body is the root's write footprint even when calls form cycles. Publish only after covering the entire reachable graph. An unsupported write, an unclassified argument or an exhausted worklist leaves the projection opaque.
-
-The projection covers flat, non-overlapping records up to 64 bytes and 16 slots. Each scalar slot uses its resolved offset and width. Array slots and unsupported layouts cannot retain facts through this mechanism. A worklist can hold 32 reachable declarations. Calls with a previously closed projection intersect their retained masks.
-
-The [checker](../../03_check/06_lowered-program-to-checked-program/README.md) still checks each body separately.
+[Extent lowering](read/storage/array_storage/extents.omg) handles static
+and dynamic lengths. The [checker](../../03_check/06_lowered-program-to-checked-program/README.md#fixed-array-returns)
+checks the resulting program.
 
 ## Unsigned result promises
 

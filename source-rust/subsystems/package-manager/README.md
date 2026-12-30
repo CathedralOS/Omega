@@ -140,11 +140,8 @@ no fresh review or second approval file; mismatches prompt for
 edits visible in audit/review, and constrain production by retained permissions
 while leaving receiver policy separate.
 
-The CLI update/resume regression test reaches the independent native publication
-gate, though executable publication remains blocked until function-validation
-evidence lands under
-[`TARGET-MATRICES`](../../../TASKS_OPTIMIZER.md#verification-and-rollout).
-Native artifact validation does not imply publication succeeded.
+Native artifact validation and executable publication are separate checks.
+The CLI update/resume regression test reaches the publication gate.
 
 `declarations` reads statically checked package declarations from `build.omg`
 (Omega has no second manifest); `resolution` binds immutable sources into one
@@ -286,7 +283,6 @@ Related contracts and usage:
 - [Build declarations and identity](../../../wiki/spec/build/declarations.md)
 - [Package acceptance](../../../wiki/spec/packages/acceptance.md)
 - [Ordinary libraries and semantic bindings](../../../wiki/spec/packages/toolchain.md)
-- [`TASKS.md`](../../../TASKS.md)
 
 ## Install and update
 

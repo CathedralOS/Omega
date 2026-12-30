@@ -49,7 +49,7 @@ to `omega run --tests` with this package plan.
 For a change inside a stage, open [ingestion](pipeline/00_ingest),
 [analysis](pipeline/01_analyze), [lowering](pipeline/02_lower) or
 [checking](pipeline/03_check). The numbered directory names give the input
-and output. [Compile-time invocations](compile_time_invocations/compile_time_invocations.omg)
+and output. [Compile-time invocations](compile_time_invocations)
 handle demand for calls, constants and layouts.
 
 [Compiler map](../README.md) · [Rust stages](../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/README.md)

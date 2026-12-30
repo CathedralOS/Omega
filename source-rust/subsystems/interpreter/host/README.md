@@ -9,8 +9,7 @@ collects observations. Adding more work budget resumes the same instance.
 ## Serial admission
 
 Every hosted invocation requires a closed serial installation, including
-streaming, retained images, profiling and sponsor resumes. The explicit
-strict entry names are compatibility aliases. After the final binding,
+streaming, retained images, profiling and sponsor resumes. After the final binding,
 [the gate](src/execution/serial.rs) checks the interpreter's module
 against the exact canonical semantic bytes and consumes the instance. A
 later quantum can use only that instance. Files written by

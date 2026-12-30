@@ -11,7 +11,7 @@ providers and completion slots from that instance and uses the selected
 entry for shared test images.
 
 [CertifiedPsi](embedding/instance/certified.rs) owns an admitted raw
-frame. The old `TerminalExecution` name resolves to that same type.
+frame.
 Every production dispatch consumes a private `CertifiedStep` borrowing
 the frame, handler and component table together. An embedded instance
 issues a fresh borrow after checking its entry, progress scope and
@@ -20,8 +20,8 @@ another borrow can be issued. A sponsor pause returns control to the
 same owner. The raw instruction fixture helper exists only in unit tests.
 
 Every low-level start and instance invocation checks the full module's
-typed synchronization rows, including dormant bodies. A raw
-`TerminalExecution::start_artifact` refuses imports and external completions
+typed synchronization rows, including dormant bodies.
+`CertifiedPsi::start_artifact` refuses imports and external completions
 because each resume can receive a different handler. A `TerminalInstance`
 checks progress against its selected entry and installed providers before
 guest work. Binding a component checks its module and invalidates cached
@@ -68,7 +68,7 @@ External bytes decode once; in-process callers borrow a sealed Terminal artifact
 view; both construct the same execution engine:
 
 - [execution.rs](instructions/execution/execution.rs) resumes execution and
-  dispatches operations; [state.rs](instructions/execution/state.rs) holds live
+  dispatches operations; [state.rs](instructions/execution/runtime/state.rs) holds live
   state.
 - [Call frames](instructions/calls/calls.rs) bind calls and save caller state.
 - [Custody](memory/custody/custody.rs) checks and transfers structural ownership
@@ -111,9 +111,7 @@ it via `psi_authorization::admit_contained_interpretation` and run it via
 bind only adapters with `serves_contained_execution` set to true, take no
 components, and are rejected by native lowering. Decoding and safe Rust alone do
 not isolate guests. Inspection works without execution trust under shared input
-and work limits; the
-[containment audit](../../../wiki/drafts/designs/psi_containment_audit.md)
-reviews what is contained and audits each host binding.
+and work limits.
 
 `TerminalInstance::discard` terminates a faulted, stopped, or waiting guest so
 it can never resume. It asks any waiting provider to cancel via
@@ -125,10 +123,7 @@ the invocation account. `close` succeeds only once everything finishes. An
 unreapable native provider incarnation stays quarantined on its thread until a
 later reap succeeds.
 
-The [implementation plan](../../../wiki/drafts/designs/psi_claim_admission.md)
-tracks the API gate, splitting inspection and preparation decoders, optional
-encoded-size caps, total loading budgets, and hoisting declaration lookups out
-of dispatch. An admitted program prepares lazily on first use: declared scalar
+On first use, an admitted program prepares declared scalar
 restriction memberships (`AdmittedTerminalProgram::intrinsic_memberships`),
 primitive store restrictions and UTF-8 checks (`primitive_store_plan`), and
 claim-bearing types (`claim_roster`). Scalar writes through reference fields
@@ -150,7 +145,7 @@ delete redundant ones while keeping runtime value checks in dispatch.
 Programs enter execution on two routes:
 
 - **Received** (`TerminalProgram::admit`, `retain_authorized`,
-  `TerminalExecution::start_artifact`): `CanonicalTerminalArtifact::from_bytes`
+  `CertifiedPsi::start_artifact`): `CanonicalTerminalArtifact::from_bytes`
   decodes bytes and marks the module received;
   `psi_authorization::authorize_terminal_artifact` authorizes the exact artifact
   and producer (`borrow` and `retain` reject received code with
@@ -167,11 +162,8 @@ Programs enter execution on two routes:
   scalar qualifications and canonical order, not the foundation validators).
 
 "covered" below means guaranteed on both routes. Checker-only properties rely on
-producer trust on the received route; untrusted execution
-([admission plan](../../../wiki/drafts/designs/psi_claim_admission.md), step 5)
-would expose code that assumes them, so per AGENTS.md rule 2 any removed
-dispatch check must move into a preparation pass on every route, never simply be
-deleted. The
+producer trust on the received route. Moving a dispatch check into preparation
+requires enforcing it on both routes. The
 [admission contract](../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption)
 requires this split: preparation computes declaration-dependent plans once, and
 dispatch checks only runtime values ("actual bounds, storage liveness, access permissions, operand safety and admitted resource limits").
@@ -394,10 +386,7 @@ exists, so no single test currently covers all embedding guarantees end to end.
 
 The interpreter runs verified natural-ranked scalar, plain-owned-input,
 immutable-view, receiver, and primitive-local graphs under the
-[control contract](../../../wiki/spec/terminal-psi/control_flow.md). The legacy
-one-machine structural Unit countdown uses its own verifier entry, rewriting
-`0 < remaining` to `1 <= remaining` and checking exact subtraction before
-creating resumable state. Running here grants no native, fixed-work,
+[control contract](../../../wiki/spec/terminal-psi/control_flow.md). Running here grants no native, fixed-work,
 provider-installation, or mixed-work permissions.
 
 [terminators.rs](instructions/terminators/terminators.rs) captures all operands
@@ -515,7 +504,7 @@ Only unqualified, initialized shared or mutable loans are accepted: write-only
 inputs and qualified owner storage fail before dispatch (plain formals never
 weaken caller restrictions). Exclusive aggregate loans may inspect an atomic
 field without forming a scalar reference; shared loans omit it (native adapters
-may read disjoint prefixes but cannot snapshot atomic bytes). Legacy byte-only
+may read disjoint prefixes but cannot snapshot atomic bytes). Byte-only
 adapters reject storage loans before effects. Checked provider bodies borrow
 live storage directly and can forward it externally without risking stale-copy
 writebacks.
@@ -566,9 +555,11 @@ prefix—writeback grants none.
 
 ## Fixed byte arrays
 
-`TerminalExecution::start_artifact` (the only start entry since `8e2dc8b8ade91`)
-accepts a host-authorized artifact and initialized fixed-array contents via
-`TerminalStructuralInputs.byte_arrays` keyed by argument and relative field
+`CertifiedPsi::start_artifact`
+accepts an authorized artifact, scalar arguments and
+[structural inputs](embedding/boundary_inputs/boundary_inputs.rs).
+Use `scalar_fields` for individual scalar fields, including Booleans, and
+`byte_arrays` for initialized fixed byte arrays keyed by argument and relative field
 path. Each entry must match an unqualified `FixedArray(u8, LENGTH)` with exactly `LENGTH`
 bytes; duplicate referents, mistyped paths, and fabricated storage fail, and
 opaque roots imply no initialization. `structural_byte_array` inspects backing

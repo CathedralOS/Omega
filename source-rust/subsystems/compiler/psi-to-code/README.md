@@ -74,10 +74,10 @@ registers the matching test groups. Tests import local stage modules from that
 package, so a test can exercise several stages without adding a dependency on
 the backend itself. Pass the full group path to `--group` from the repository root.
 
-The [Omega body driver](../../../../source/subsystems/compiler/psi-to-code/driver/compile_body_and_observations/compile_body_and_observations.omg)
-runs strength reduction before selected rewrites in the parity tests. This path
-uses a mutable Psi body. The [Omega emission driver](../../../../source/subsystems/compiler/psi-to-code/driver/psi_to_native.omg)
-still passes the original read-only body to allocation.
+In Omega, follow the [native driver](../../../../source/subsystems/compiler/psi-to-code/driver/psi_to_native.omg)
+to the [canonical pipeline](../../../../source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg).
+The [selected rewrite pipeline](../../../../source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/rewrite_pipeline.omg)
+groups the instruction rewrite passes.
 
 ```sh
 omega build --compare-tests --group driver::select_parity::SelectParityTests::run source/subsystems/compiler/psi-to-code/build.omg
