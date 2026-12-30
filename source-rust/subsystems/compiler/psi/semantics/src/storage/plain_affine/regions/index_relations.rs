@@ -1163,12 +1163,18 @@ impl IndexRelations {
         let dominators = checked_dominators(machine).ok();
         let mut definitions = ValueTable::default();
         let mut scalar_types = ValueTable::default();
-        for value in &machine.parameters {
+        // A selector used only by a contract has the same binding lifetime
+        // as any other parameter. It needs no executable storage or load.
+        for value in machine
+            .parameters
+            .iter()
+            .chain(&machine.contract.erased_scalar_formals)
+        {
             definitions.insert_if_absent(value.id, ValueDef::Parameter);
             scalar_types.insert_if_absent(value.id, value.scalar_type);
         }
         for block in &machine.blocks {
-            for value in &block.parameters {
+            for value in block.parameters.iter().chain(&block.erased_scalar_formals) {
                 definitions.insert_if_absent(value.id, ValueDef::Block(block.id));
                 scalar_types.insert_if_absent(value.id, value.scalar_type);
             }

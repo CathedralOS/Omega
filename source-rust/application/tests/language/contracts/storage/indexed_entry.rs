@@ -21,6 +21,16 @@ fn a_write_above_the_selected_input_preserves_its_entry_byte() {
 }
 
 #[test]
+fn a_proof_only_selector_still_needs_a_disjoint_write() {
+    let erased = PRESERVE.replace("earlier: u64", "earlier [erased]: u64");
+    program::assert_silent_return(&erased);
+    let overlap = erased.replace("earlier < index", "earlier <= index");
+    let (output, report) = program::invoke(&overlap, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
+#[test]
 fn a_subsequent_call_observes_the_byte_written_by_its_caller() {
     let caller = PRESERVE.replace(
         "machine main() {",

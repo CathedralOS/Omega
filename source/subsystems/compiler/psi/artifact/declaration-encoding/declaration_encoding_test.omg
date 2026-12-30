@@ -335,6 +335,25 @@ public machine test_structural_fields_and_place_kind_roundtrip()
     require_true(|places|::decode_structural_place_kind(@mutable retired_rd, @retired_place_tag[..]).status == |err|::CODEC_ERR_INVALID_TAG);
 }
 
+public machine test_indexed_observation_versions()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+{
+    // Value 1 (u64), then a Boolean read of root 1 at that index.
+    // The selector is the first term in the postorder table.
+    mutable bytes: [u8; 39] = [
+        2, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 64, 0, 40, 1, 1, 0, 0, 0, 0, 0, 0, 0, 5, 8, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0
+    ];
+    mutable entry: |wire|::WireReader = |wire|::reader_new();
+    require_true(|propositions|::decode_scalar_term(@mutable entry, @bytes[..]) == |err|::CODEC_OK && entry.offset == bytes.length);
+    bytes[18] = 2;
+    mutable current: |wire|::WireReader = |wire|::reader_new();
+    require_true(|propositions|::decode_scalar_term(@mutable current, @bytes[..]) == |err|::CODEC_OK && current.offset == bytes.length);
+    bytes[18] = 3;
+    mutable invalid: |wire|::WireReader = |wire|::reader_new();
+    require_true(|propositions|::decode_scalar_term(@mutable invalid, @bytes[..]) == |err|::CODEC_ERR_INVALID_TAG);
+}
+
 public machine test_structural_multiplicity_tags()
     satisfies PsiDeclarationEncodingTests::run
     crashes? Trap
