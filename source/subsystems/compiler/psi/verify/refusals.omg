@@ -53,6 +53,7 @@ public data VerifyRefusal [copy] {
     case LinearSyncFlowInvalid(code: u8);
     case BoundedProofRuleInvalid(code: u8);
     case MathematicalProofInvalid(code: u8);
+    case ProofLedgerInvalid(status: u8);
 }
 
 public data VerifiedArtifactSummary [copy] {
@@ -130,6 +131,7 @@ public const REFUSAL_LINEAR_SYNC_FLOW: u8 = 43u8;
 public const REFUSAL_BOUNDED_PROOF_RULE: u8 = 44u8;
 public const REFUSAL_MATHEMATICAL_PROOF: u8 = 45u8;
 public const REFUSAL_PROOF_CERTIFICATES_REQUIRED: u8 = 46u8;
+public const REFUSAL_PROOF_LEDGER_INVALID: u8 = 47u8;
 
 public machine refusal_code(
     reason: VerifyRefusal
@@ -180,6 +182,7 @@ public machine refusal_code(
         VerifyRefusal::CallablePackageOrContentInvalid { .. } -> REFUSAL_CALLABLE_PACKAGE_CONTENT,
         VerifyRefusal::LinearSyncFlowInvalid { .. } -> REFUSAL_LINEAR_SYNC_FLOW,
         VerifyRefusal::BoundedProofRuleInvalid { .. } -> REFUSAL_BOUNDED_PROOF_RULE,
-        VerifyRefusal::MathematicalProofInvalid { .. } -> REFUSAL_MATHEMATICAL_PROOF
+        VerifyRefusal::MathematicalProofInvalid { .. } -> REFUSAL_MATHEMATICAL_PROOF,
+        VerifyRefusal::ProofLedgerInvalid { .. } -> REFUSAL_PROOF_LEDGER_INVALID
     }
 }
