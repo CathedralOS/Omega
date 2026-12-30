@@ -1,8 +1,6 @@
 use cohort_dispatch_and_const_lookup.omg as cdcl;
 use progress_and_ranking.omg;
 use traits_providers_and_escapes.omg;
-use seeded_continuation.omg;
-use lowerer.omg as s03le;
 
 public trait Stage03DeclarationsAndProgressTests {
     machine run()
@@ -234,104 +232,6 @@ public machine test_trait_refinements_provider_defaults_and_package_escapes()
     require_true(|traits_providers_and_escapes|::check_witness_escape_events(@events_mismatch[..], @mutable bindings[..], 0u64) == |traits_providers_and_escapes|::ESC_ERR_DEPENDENT_MISMATCH);
 }
 
-public machine test_seeded_continuation_selected_set_and_declaration_retention()
-    satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
-    let sym_a: |seeded_continuation|::SymbolHandleKey = |seeded_continuation|::SymbolHandleKey { arena_index: 3u32, generation: 1u32 };
-    let sym_b: |seeded_continuation|::SymbolHandleKey = |seeded_continuation|::SymbolHandleKey { arena_index: 3u32, generation: 2u32 };
-    let distinct: [|seeded_continuation|::SymbolHandleKey; 2] = [sym_a, sym_b];
-    let duplicate: [|seeded_continuation|::SymbolHandleKey; 2] = [sym_a, sym_a];
-    require_true(|seeded_continuation|::validate_unique_selected_machines(@distinct[..]));
-    require_true(!|seeded_continuation|::validate_unique_selected_machines(@duplicate[..]));
-
-    // Machine 0 is unselected and unchanged; Machine 1 transitions Deferred -> Complete with same header and +1 state.
-    let base: [|seeded_continuation|::MachineCompletionRow; 2] = [
-        |seeded_continuation|::MachineCompletionRow {
-            symbol: sym_a,
-            body_status: |seeded_continuation|::BODY_STATUS_COMPLETE,
-            header_hash: 100u64,
-            full_body_hash: 200u64,
-            state_count: 1u32,
-            owned_data_count: 0u32,
-            satisfies_count: 1u32
-        },
-        |seeded_continuation|::MachineCompletionRow {
-            symbol: sym_b,
-            body_status: |seeded_continuation|::BODY_STATUS_DEFERRED,
-            header_hash: 300u64,
-            full_body_hash: 400u64,
-            state_count: 1u32,
-            owned_data_count: 2u32,
-            satisfies_count: 1u32
-        }
-    ];
-    let valid_candidate: [|seeded_continuation|::MachineCompletionRow; 2] = [
-        base[0u64],
-        |seeded_continuation|::MachineCompletionRow {
-            symbol: sym_b,
-            body_status: |seeded_continuation|::BODY_STATUS_COMPLETE,
-            header_hash: 300u64,
-            full_body_hash: 999u64,
-            state_count: 2u32,
-            owned_data_count: 2u32,
-            satisfies_count: 1u32
-        }
-    ];
-    let selected: [|seeded_continuation|::SymbolHandleKey; 1] = [sym_b];
-    mutable words: [u64; 1] = [0u64];
-    require_true(|seeded_continuation|::check_completion_retains_declarations(@base[..], @valid_candidate[..], @selected[..], @mutable words[..]));
-
-    // Mutating the selected machine's header fails closed.
-    let invalid_header_candidate: [|seeded_continuation|::MachineCompletionRow; 2] = [
-        base[0u64],
-        |seeded_continuation|::MachineCompletionRow {
-            symbol: sym_b,
-            body_status: |seeded_continuation|::BODY_STATUS_COMPLETE,
-            header_hash: 301u64,
-            full_body_hash: 999u64,
-            state_count: 2u32,
-            owned_data_count: 2u32,
-            satisfies_count: 1u32
-        }
-    ];
-    require_true(!|seeded_continuation|::check_completion_retains_declarations(@base[..], @invalid_header_candidate[..], @selected[..], @mutable words[..]));
-}
-
-public machine test_seeded_continuation_prefix_retention_and_join_plan()
-    satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
-    let base_statements: [u64; 2] = [11u64, 22u64];
-    let candidate_statements_valid: [u64; 3] = [11u64, 22u64, 33u64];
-    let candidate_statements_invalid: [u64; 3] = [11u64, 99u64, 33u64];
-    let base_targets: [u64; 1] = [5u64];
-    let candidate_targets: [u64; 2] = [5u64, 6u64];
-    let base_types: [u64; 1] = [77u64];
-    let candidate_types: [u64; 1] = [77u64];
-    require_true(|seeded_continuation|::check_normalized_prefix_retained(
-        @base_statements[..],
-        @candidate_statements_valid[..],
-        @base_targets[..],
-        @candidate_targets[..],
-        @base_types[..],
-        @candidate_types[..]
-    ));
-    require_true(!|seeded_continuation|::check_normalized_prefix_retained(
-        @base_statements[..],
-        @candidate_statements_invalid[..],
-        @base_targets[..],
-        @candidate_targets[..],
-        @base_types[..],
-        @candidate_types[..]
-    ));
-
-    // Copy-on-growth semantic join planner skips clone when candidate already matches source.
-    require_true(|seeded_continuation|::classify_semantic_join_plan(10u64, 8u64, 10u64, true, true) == |seeded_continuation|::JOIN_PLAN_SKIP_EQUAL);
-    require_true(|seeded_continuation|::classify_semantic_join_plan(12u64, 8u64, 10u64, true, true) == |seeded_continuation|::JOIN_PLAN_COPY_EXTENDED);
-    require_true(|seeded_continuation|::classify_semantic_join_plan(12u64, 8u64, 10u64, true, false) == |seeded_continuation|::JOIN_PLAN_ERR_PREFIX_CHANGED);
-}
-
 public machine test_lockstep_const_lookup_and_cohort_machine_dispatch()
     satisfies Stage03DeclarationsAndProgressTests::run
     crashes? Trap
@@ -550,44 +450,6 @@ public machine test_constant_initializer_symbol_kind_and_lazy_type_join()
     require_true(inferred.agreed && inferred.chosen_type_handle == 5u32 && inferred.identity_queries == 0u64);
 }
 
-public machine test_wired_all_lowerer_entrypoints()
-    satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
-    // 1. cohort_dispatch_and_const_lookup.omg (positive symbol hit vs fail-closed mismatch)
-    let consts: [u32; 2] = [10u32, 20u32];
-    mutable positions: [u64; 21] = zero_value::<[u64; 21]>();
-    require_true(|cdcl|::index_typed_constants(@consts[..], @mutable positions[..]));
-    let first_constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@consts[..], @positions[..], 20u32);
-    let second_constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@consts[..], @positions[..], 99u32);
-    require_true(first_constant_lookup_outcome.found && !second_constant_lookup_outcome.found);
-
-    // 2. progress_and_ranking.omg (empty update list returns 0)
-    let empty_u: [|progress_and_ranking|::SymbolUpdateRow; 0] = [];
-    require_true(|s03le|::s03l_lookup_sorted_update(@empty_u[..], 1u32) == 0u64);
-
-    // 3. seeded_continuation.omg (unique passes, duplicate fails closed)
-    let uniq: [|seeded_continuation|::SymbolHandleKey; 2] = [
-        |seeded_continuation|::SymbolHandleKey { arena_index: 1u32, generation: 0u32 },
-        |seeded_continuation|::SymbolHandleKey { arena_index: 2u32, generation: 0u32 }
-    ];
-    let symbol_handle_key_buffer: [|seeded_continuation|::SymbolHandleKey; 2] = [
-        |seeded_continuation|::SymbolHandleKey { arena_index: 1u32, generation: 0u32 },
-        |seeded_continuation|::SymbolHandleKey { arena_index: 1u32, generation: 0u32 }
-    ];
-    require_true(|s03le|::s03l_validate_unique_selected_machines(@uniq[..]));
-    require_true(!|s03le|::s03l_validate_unique_selected_machines(@symbol_handle_key_buffer[..]));
-
-    // 4. traits_providers_and_escapes.omg (empty finalize succeeds)
-    let empty_occ: [u32; 0] = [];
-    mutable empty_sel: [u8; 0] = [];
-    let provider_finalize_result: |traits_providers_and_escapes|::ProviderFinalizeResult = |s03le|::s03l_finalize_provider_selections_in_place(
-        @empty_occ[..],
-        @mutable empty_sel[..]
-    );
-    require_true(provider_finalize_result.status == 0u8 && provider_finalize_result.finalized_count == 0u64);
-}
-
 machine init_const_symbols_4200(
     symbols: @mutable [u32],
     index: u64
@@ -637,16 +499,16 @@ public machine test_cohort_dispatch_and_const_lookup_above_4096()
 
     mutable positions: [u64; 4300] = zero_value::<[u64; 4300]>();
     require_true(|cdcl|::index_typed_constants(@symbols[..], @mutable positions[..]));
-    let fast_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@symbols[..], @positions[..], 4299u32);
+    let fast_hit: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_constant(@symbols[..], @positions[..], 4299u32);
     require_true(fast_hit.found && fast_hit.handle_index == 4199u64);
 
     symbols[0u64] = 4299u32;
     symbols[4199u64] = 100u32;
     require_true(|cdcl|::index_typed_constants(@symbols[..], @mutable positions[..]));
-    let reordered_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@symbols[..], @positions[..], 4299u32);
+    let reordered_hit: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_constant(@symbols[..], @positions[..], 4299u32);
     require_true(reordered_hit.found && reordered_hit.handle_index == 0u64);
 
-    let absent: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@symbols[..], @positions[..], 99999u32);
+    let absent: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_constant(@symbols[..], @positions[..], 99999u32);
     require_true(!absent.found && absent.handle_index == 0u64);
 
     // 2. `compute_evidence_forwarding_index` beyond old 4,096 cap (exact subtraction + saturating zero twin).
@@ -654,23 +516,23 @@ public machine test_cohort_dispatch_and_const_lookup_above_4096()
     init_proof_calls_4200(@mutable proof_calls[..], 0u64);
 
     // 2,100 matching rows in (7, 3) have source_statement_index in [0..2099].
-    let adjusted: u64 = |s03le|::s03l_compute_evidence_forwarding_index(@proof_calls[..], 7u32, 3u32, 5000u64);
+    let adjusted: u64 = |cdcl|::compute_evidence_forwarding_index(@proof_calls[..], 7u32, 3u32, 5000u64);
     require_true(adjusted == 2900u64);
 
     // Negative twin (saturating floor): 1,000 matching rows with index < 1000 saturate to 0.
-    let saturated: u64 = |s03le|::s03l_compute_evidence_forwarding_index(@proof_calls[..], 7u32, 3u32, 1000u64);
+    let saturated: u64 = |cdcl|::compute_evidence_forwarding_index(@proof_calls[..], 7u32, 3u32, 1000u64);
     require_true(saturated == 0u64);
 
     // 3. Verify newly wired facade helpers.
-    let disp: |cdcl|::CohortMachineDispatchPlan = |s03le|::s03l_plan_cohort_machine_dispatch(5000u64, 4200u64, 0u64);
+    let disp: |cdcl|::CohortMachineDispatchPlan = |cdcl|::plan_cohort_machine_dispatch(5000u64, 4200u64, 0u64);
     require_true(disp.skipped_retained_scan && disp.retained_to_complete == 0u64 && disp.new_machines_to_lower == 800u64);
 
-    require_true(|s03le|::s03l_check_static_value_shadowing_overlap(false, true, false) == |cdcl|::SHADOW_ERR_MISSING_DECL);
-    require_true(|s03le|::s03l_check_static_value_shadowing_overlap(true, true, false) == |cdcl|::SHADOW_ERR_CONFLICT);
-    require_true(|s03le|::s03l_check_static_value_shadowing_overlap(true, true, true) == |cdcl|::SHADOW_ALLOW);
+    require_true(|cdcl|::check_static_value_shadowing_overlap(false, true, false) == |cdcl|::SHADOW_ERR_MISSING_DECL);
+    require_true(|cdcl|::check_static_value_shadowing_overlap(true, true, false) == |cdcl|::SHADOW_ERR_CONFLICT);
+    require_true(|cdcl|::check_static_value_shadowing_overlap(true, true, true) == |cdcl|::SHADOW_ALLOW);
 
-    require_true(|s03le|::s03l_classify_const_call_target_probe(true, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_MACHINE);
-    require_true(|s03le|::s03l_classify_const_call_target_probe(false, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_NONE);
+    require_true(|cdcl|::classify_const_call_target_probe(true, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_MACHINE);
+    require_true(|cdcl|::classify_const_call_target_probe(false, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_NONE);
 
     let join_entries: [|cdcl|::TypeJoinEntry; 2] = [
         |cdcl|::TypeJoinEntry {
@@ -684,6 +546,6 @@ public machine test_cohort_dispatch_and_const_lookup_above_4096()
             normalized_identity: 900u64
         }
     ];
-    let join_ok: |cdcl|::TypeJoinOutcome = |s03le|::s03l_join_constant_expression_types(@join_entries[..], true);
+    let join_ok: |cdcl|::TypeJoinOutcome = |cdcl|::join_constant_expression_types(@join_entries[..], true);
     require_true(join_ok.agreed && join_ok.chosen_type_handle == 11u32 && join_ok.identity_queries == 0u64);
 }

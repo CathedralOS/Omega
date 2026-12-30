@@ -14,7 +14,6 @@ use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
 use type_syntax.omg as typer;
 use build_root_operands.omg as operands;
-use {domain_casts_and_queries}/domain_casts_and_queries.omg as casts;
 use types/type_declarations.omg as declarations;
 use types/values/input_indices.omg;
 use {syntax_trees_text}/declarations.omg as syntax_declarations;
@@ -1562,16 +1561,16 @@ public machine test_domain_cast_and_element_policy_rules()
     satisfies DeclarationContextTests::wiring
     crashes? Trap
 {
-    check(|casts|::dcq_domain_target_matches_scalar(true, 0u64, 7u64));
-    check(!|casts|::dcq_domain_target_matches_scalar(false, 7u64, 8u64));
-    check(|casts|::dcq_should_forward_plain_scalar_expected_type(true, true));
-    check(!|casts|::dcq_should_forward_plain_scalar_expected_type(true, false));
-    check(|casts|::dcq_validate_slice_element_domain_cast(true, false, true) == 0u8);
-    check(|casts|::dcq_validate_slice_element_domain_cast(true, true, true) == 2u8);
-    check(|casts|::dcq_validate_slice_element_domain_cast(true, false, false) == 3u8);
-    check(|casts|::dcq_should_preserve_reference_descriptor_in_coercion(true, true));
-    check(!|casts|::dcq_should_preserve_reference_descriptor_in_coercion(true, false));
-    let split: |owner_and_step_accounting|::SplitElementQualification = |casts|::dcq_split_and_merge_scalar_element_qualification(true, true);
+    check(|owner_and_step_accounting|::domain_target_matches_scalar(true, 0u64, 7u64));
+    check(!|owner_and_step_accounting|::domain_target_matches_scalar(false, 7u64, 8u64));
+    check(|owner_and_step_accounting|::should_forward_plain_scalar_expected_type(true, true));
+    check(!|owner_and_step_accounting|::should_forward_plain_scalar_expected_type(true, false));
+    check(|owner_and_step_accounting|::validate_slice_element_domain_cast(true, false, true) == 0u8);
+    check(|owner_and_step_accounting|::validate_slice_element_domain_cast(true, true, true) == 2u8);
+    check(|owner_and_step_accounting|::validate_slice_element_domain_cast(true, false, false) == 3u8);
+    check(|owner_and_step_accounting|::should_preserve_reference_descriptor_in_coercion(true, true));
+    check(!|owner_and_step_accounting|::should_preserve_reference_descriptor_in_coercion(true, false));
+    let split: |owner_and_step_accounting|::SplitElementQualification = |owner_and_step_accounting|::split_and_merge_scalar_element_qualification(true, true);
     check(split.keep_policy_on_primitive_scalar && split.move_domains_to_collection_view && split.merged_has_policy && split.merged_has_domains);
 }
 
