@@ -83,23 +83,54 @@ public machine resolve_file_headers(
 )
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_interfaces: [|imported|::ImportedInterfaceHeader; 0] = [];
+    let empty_declarations: [|imported|::ImportedPublicDeclaration; 0] = [];
+    let empty_names: [u8; 0] = [];
+    let empty_machines: [|imported|::ImportedMachineSummary; 0] = [];
+    let empty_view: |imported|::ImportedInterfaceView = |imported|::ImportedInterfaceView {
+        interfaces: @empty_interfaces[..],
+        declarations: @empty_declarations[..],
+        name_bytes: @empty_names[..],
+        machines: @empty_machines[..]
+    };
+    resolve_file_headers_with_imported_interfaces(source, roots, @empty_view, root_syms, resolved);
+}
+
+public machine resolve_file_headers_with_imported_interfaces(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    imported_interfaces: @|imported|::ImportedInterfaceView,
+    root_syms: @mutable [u32],
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
     |stage02_resolve|::init_side_table(resolved);
     |dynamic_buffer|::clear::<u32>(@mutable resolved.occurrence_symbols);
-    |resolved_syntax_side_table|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
-    resolve_file(source, roots, true, resolved);
-    match |slice|::copy_range::<u32>(|dynamic_buffer|::as_slice::<u32>(@resolved.occurrence_symbols), root_syms, 0, 0, roots.count) {
-        true -> {},
-        false ->
-            |resolved_syntax_side_table|::record_capacity(
-                resolved,
-                |resolved_syntax_side_table|::CapacityTable::RootSymbols,
-                root_syms.length,
-                roots.count,
-                0,
-                0,
-                0,
-                0
-            )
+    let imported_ok: bool8 = match imported_interfaces.interfaces.length == 0u64 {
+        true -> true,
+        false -> |imported_loader|::load_imported_interface_view(resolved, imported_interfaces).ok && |resolved_syntax_side_table|::is_ok(resolved)
+    };
+    match imported_ok {
+        false -> {},
+        true -> {
+            |resolved_syntax_side_table|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
+            resolve_file(source, roots, true, resolved);
+            match |slice|::copy_range::<u32>(|dynamic_buffer|::as_slice::<u32>(@resolved.occurrence_symbols), root_syms, 0, 0, roots.count) {
+                true -> {},
+                false ->
+                    |resolved_syntax_side_table|::record_capacity(
+                        resolved,
+                        |resolved_syntax_side_table|::CapacityTable::RootSymbols,
+                        root_syms.length,
+                        roots.count,
+                        0,
+                        0,
+                        0,
+                        0
+                    )
+            };
+        }
     };
 }
 

@@ -1,0 +1,419 @@
+// Stage 03 fail-closed lookup and type seeding for pre-verified Stage 02
+// modular `.psi` Section 6 (`PSISUM\0\0` + `PSIALN\0\0`) imported symbols and
+// 64-byte `ImportedMachineSummary` rows.
+//
+// Consumes `ResolvedSyntaxSideTable::{imported_interfaces, imported_bindings,
+// imported_machines}` exclusively via Stage 02's O(log K) lookup helpers
+// (`lookup_imported_symbol`, `lookup_imported_machine_summary`) without
+// re-parsing upstream `.omg` files. Zero-cost no-op when no Section 6
+// interfaces are attached; fails closed with `TYPE_REFUSAL_CONTRACT_MISMATCH`
+// on any tampered digest, mismatched ABI hash, missing machine summary,
+// invalid interval/mask, or non-canonical ordering.
+
+use {symbol_table}/imported_interfaces.omg as imported;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+
+public const IMPORTED_MACHINE_FLAG_CAN_RETURN_NORMALLY: u32 = 1u32;
+public const IMPORTED_MACHINE_FLAG_KNOWN_MASK: u32 = 63u32;
+public const IMPORTED_CRASH_ROUTE_KNOWN_MASK: u32 = 3u32;
+
+public data ImportedMachineSummaryLookup [copy] {
+    found: bool8;
+    valid: bool8;
+    interface_index: u32;
+    decl_id: u64;
+    abi_hash: u64;
+    summary: |imported|::ImportedMachineSummary;
+}
+
+machine interface_header_valid(
+    header: @|imported|::ImportedInterfaceHeader
+) -> bool8
+    reaches none
+{
+    !|imported|::bytes32_is_zero(header.program_fingerprint) && !|imported|::bytes32_is_zero(header.abi_hash) && !|imported|::bytes32_is_zero(header.content_sha256)
+}
+
+machine machine_summary_valid(
+    summary: @|imported|::ImportedMachineSummary
+) -> bool8
+    reaches none
+{
+    summary.decl_id != 0u64 && summary.abi_hash != 0u64 && !|imported|::bytes32_is_zero(summary.content_sha256) && summary.ret_lo <= summary.ret_hi
+        && (summary.flags & (4294967295u32 - IMPORTED_MACHINE_FLAG_KNOWN_MASK)) == 0u32 && (summary.crashes_mask & (4294967295u32 - IMPORTED_CRASH_ROUTE_KNOWN_MASK)) == 0u32
+}
+
+machine binding_header_and_kind_valid(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    binding: @|imported|::ImportedSymbolBinding
+) -> bool8
+    reaches none
+{
+    let interfaces: @[|imported|::ImportedInterfaceHeader] = |resolved_syntax_side_table|::imported_interfaces_slice(resolved);
+    let symbol_id: u32 = binding.symbol;
+    let symbol_slot: u64 = (symbol_id -| 1u32) as u64;
+    let interface_slot: u64 = binding.interface_index as u64;
+    let bounds_ok: bool8 = symbol_id != |resolved_syntax_side_table|::SYMBOL_NONE && symbol_slot < (resolved.symbol_count as u64) && symbol_slot < resolved.symbol_kind.length
+        && interface_slot < interfaces.length && binding.decl_id != 0u64 && binding.abi_hash != 0u64 && |imported|::imported_decl_kind_valid(binding.kind);
+    let outcome: bool8 = match bounds_ok {
+        false -> false,
+        true -> {
+            let expected_kind: u8 = |resolved_syntax_side_table|::imported_decl_kind_to_symbol_kind(binding.kind);
+            let actual_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
+            actual_kind == expected_kind && interface_header_valid(@interfaces[interface_slot])
+        }
+    };
+    outcome
+}
+
+// Fail-closed O(log K) lookup of an imported Section 6 symbol binding.
+public machine lookup_verified_imported_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> |imported|::ImportedLookupResult
+    reaches none
+    ensures !result.found || result.index < resolved.imported_bindings.length
+{
+    let hit: |imported|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_symbol(resolved, symbol);
+    let bindings: @[|imported|::ImportedSymbolBinding] = |resolved_syntax_side_table|::imported_bindings_slice(resolved);
+    let outcome: |imported|::ImportedLookupResult = match hit.found && hit.index < bindings.length {
+        false -> |imported|::ImportedLookupResult { found: false, index: 0u64 },
+        true -> {
+            let binding: |imported|::ImportedSymbolBinding = bindings[hit.index];
+            match binding.symbol == symbol && binding_header_and_kind_valid(resolved, @binding) {
+                true -> hit,
+                false -> |imported|::ImportedLookupResult { found: false, index: 0u64 }
+            }
+        }
+    };
+    outcome
+}
+
+// Fail-closed O(log K) lookup verifying that a Section 6 imported machine
+// symbol carries both a valid public declaration binding and a matching
+// verified 64-byte `ImportedMachineSummary` with consistent `interface_index`,
+// `decl_id`, `abi_hash`, non-zero `content_sha256`, and canonical flags/bounds.
+public machine lookup_verified_imported_machine_summary(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> ImportedMachineSummaryLookup
+    reaches none
+{
+    let binding_hit: |imported|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_symbol(resolved, symbol);
+    let machine_hit: |imported|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_machine_summary(resolved, symbol);
+    let bindings: @[|imported|::ImportedSymbolBinding] = |resolved_syntax_side_table|::imported_bindings_slice(resolved);
+    let machines: @[|imported|::ResolvedImportedMachine] = |resolved_syntax_side_table|::imported_machines_slice(resolved);
+    let outcome: ImportedMachineSummaryLookup = match !binding_hit.found && !machine_hit.found {
+        true -> ImportedMachineSummaryLookup { .. },
+        false -> {
+            let both_found: bool8 = binding_hit.found && machine_hit.found && binding_hit.index < bindings.length && machine_hit.index < machines.length;
+            match both_found {
+                false -> ImportedMachineSummaryLookup { found: true, valid: false, .. },
+                true -> {
+                    let binding: |imported|::ImportedSymbolBinding = bindings[binding_hit.index];
+                    let machine_entry: |imported|::ResolvedImportedMachine = machines[machine_hit.index];
+                    let consistent: bool8 = binding.symbol == symbol && machine_entry.symbol == symbol && binding.kind == |imported|::IMPORTED_DECL_KIND_MACHINE
+                        && binding_header_and_kind_valid(resolved, @binding) && machine_entry.interface_index == binding.interface_index && machine_entry.summary.decl_id == binding.decl_id
+                        && machine_entry.summary.abi_hash == binding.abi_hash && machine_summary_valid(@machine_entry.summary);
+                    match consistent {
+                        false -> ImportedMachineSummaryLookup { found: true, valid: false, .. },
+                        true ->
+                            ImportedMachineSummaryLookup {
+                                found: true,
+                                valid: true,
+                                interface_index: binding.interface_index,
+                                decl_id: binding.decl_id,
+                                abi_hash: binding.abi_hash,
+                                summary: machine_entry.summary
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Derives the canonical Stage 03 return type from a verified Section 6
+// `ImportedMachineSummary`'s normal-return flag and proved `[ret_lo, ret_hi]`
+// return interval.
+public machine imported_machine_return_type(
+    summary: @|imported|::ImportedMachineSummary
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match (summary.flags & IMPORTED_MACHINE_FLAG_CAN_RETURN_NORMALLY) == 0u32 {
+        true -> |typed_syntax_side_table|::TYPE_NEVER,
+        false ->
+            match summary.ret_lo < 0i64 {
+                true -> |typed_syntax_side_table|::TYPE_I64,
+                false ->
+                    match summary.ret_hi > 0i64 {
+                        true -> |typed_syntax_side_table|::TYPE_U64,
+                        false -> |typed_syntax_side_table|::TYPE_UNIT
+                    }
+            }
+    };
+    outcome
+}
+
+// Registers an explicit parameter/return signature for a verified imported
+// Section 6 machine symbol. Fails closed if `symbol` is not a verified imported
+// machine or if `return_type` / any parameter type is `TYPE_NONE`.
+public machine register_imported_machine_signature(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    symbol: u32,
+    parameter_types: @[u32],
+    return_type: u32
+) -> bool8 {
+    let lookup: ImportedMachineSummaryLookup = lookup_verified_imported_machine_summary(resolved, symbol);
+    let slot: u64 = (symbol -| 1u32) as u64;
+    let start: u64 = typed.pool.args_count as u64;
+    let param_count: u64 = parameter_types.length;
+    let valid_inputs: bool8 = lookup.found && lookup.valid && return_type != |typed_syntax_side_table|::TYPE_NONE && symbol != |resolved_syntax_side_table|::SYMBOL_NONE
+        && slot < typed.sym_types.length && param_count <= |typed_syntax_side_table|::MAX_U32_AS_U64 && start <= |typed_syntax_side_table|::MAX_U32_AS_U64 - param_count
+        && all_types_valid(parameter_types, 0u64);
+    let outcome: bool8 = match valid_inputs {
+        false -> {
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, symbol, 0u32);
+            false
+        },
+        true ->
+            match |typed_syntax_side_table|::ensure_type_args(@mutable typed.pool, start + param_count) {
+                false -> {
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, symbol, 0u32);
+                    false
+                },
+                true -> {
+                    write_params(typed, parameter_types, start, 0u64);
+                    typed.pool.args_count = (start + param_count) as u32;
+                    let fn_type: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, start as u32, param_count as u32, return_type);
+                    match fn_type == |typed_syntax_side_table|::TYPE_NONE {
+                        true -> {
+                            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, symbol, 0u32);
+                            false
+                        },
+                        false -> {
+                            |typed_syntax_side_table|::sym_types_set(typed, slot, fn_type);
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine all_types_valid(
+        types_slice: @[u32],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= types_slice.length
+        terminates by types_slice.length - index
+    {
+        let valid: bool8 = match index < types_slice.length {
+            false -> true,
+            true ->
+                match types_slice[index] == |typed_syntax_side_table|::TYPE_NONE {
+                    true -> false,
+                    false -> all_types_valid(types_slice, index + 1u64)
+                }
+        };
+        valid
+    }
+
+    machine write_params(
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        types_slice: @[u32],
+        base: u64,
+        index: u64
+    )
+        requires index <= types_slice.length
+        terminates by types_slice.length - index
+    {
+        match index < types_slice.length {
+            false -> {},
+            true -> {
+                |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, base +| index, types_slice[index]);
+                write_params(typed, types_slice, base, index + 1u64)
+            }
+        };
+    }
+}
+
+machine set_type_if_absent(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    symbol: u32,
+    type_id: u32
+) {
+    let slot: u64 = (symbol -| 1u32) as u64;
+    match symbol != |resolved_syntax_side_table|::SYMBOL_NONE && type_id != |typed_syntax_side_table|::TYPE_NONE && slot < typed.sym_types.length
+            && |typed_syntax_side_table|::sym_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_NONE {
+        true -> {
+            |typed_syntax_side_table|::sym_types_set(typed, slot, type_id);
+        },
+        false -> {}
+    };
+}
+
+// Validates every Section 6 imported interface header, symbol binding, and
+// machine summary attached to `resolved`, then seeds canonical Stage 03 types
+// into `typed` without re-parsing upstream `.omg` files.
+public machine seed_imported_interface_types(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let interfaces: @[|imported|::ImportedInterfaceHeader] = |resolved_syntax_side_table|::imported_interfaces_slice(resolved);
+    let bindings: @[|imported|::ImportedSymbolBinding] = |resolved_syntax_side_table|::imported_bindings_slice(resolved);
+    let machines: @[|imported|::ResolvedImportedMachine] = |resolved_syntax_side_table|::imported_machines_slice(resolved);
+    let has_imported: bool8 = interfaces.length > 0u64 || bindings.length > 0u64 || machines.length > 0u64;
+    match has_imported && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let headers_ok: bool8 = validate_headers(interfaces, 0u64);
+            let machines_ok: bool8 = match headers_ok {
+                false -> false,
+                true -> validate_machines(resolved, machines, 0u64, 0u32)
+            };
+            match headers_ok && machines_ok {
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, 0u32, 0u32),
+                true -> seed_bindings(resolved, bindings, 0u64, 0u32, typed)
+            };
+        }
+    };
+
+    machine validate_headers(
+        interfaces: @[|imported|::ImportedInterfaceHeader],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= interfaces.length
+        terminates by interfaces.length - index
+    {
+        let valid: bool8 = match index < interfaces.length {
+            false -> true,
+            true ->
+                match interface_header_valid(@interfaces[index]) {
+                    false -> false,
+                    true -> validate_headers(interfaces, index + 1u64)
+                }
+        };
+        valid
+    }
+
+    machine validate_machines(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        machines: @[|imported|::ResolvedImportedMachine],
+        index: u64,
+        previous_symbol: u32
+    ) -> bool8
+        reaches none
+        requires index <= machines.length
+        terminates by machines.length - index
+    {
+        let valid: bool8 = match index < machines.length {
+            false -> true,
+            true -> {
+                let entry: |imported|::ResolvedImportedMachine = machines[index];
+                let lookup: ImportedMachineSummaryLookup = lookup_verified_imported_machine_summary(resolved, entry.symbol);
+                match entry.symbol > previous_symbol && lookup.found && lookup.valid {
+                    false -> false,
+                    true -> validate_machines(resolved, machines, index + 1u64, entry.symbol)
+                }
+            }
+        };
+        valid
+    }
+
+    machine seed_bindings(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        bindings: @[|imported|::ImportedSymbolBinding],
+        index: u64,
+        previous_symbol: u32,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires index <= bindings.length
+        terminates by bindings.length - index
+    {
+        match index < bindings.length && |typed_syntax_side_table|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let binding: |imported|::ImportedSymbolBinding = bindings[index];
+                let symbol: u32 = binding.symbol;
+                let order_and_binding_ok: bool8 = symbol > previous_symbol && binding_header_and_kind_valid(resolved, @binding);
+                match order_and_binding_ok {
+                    false ->
+                        |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, symbol, 0u32),
+                    true -> seed_one_binding(resolved, @binding, typed)
+                };
+                seed_bindings(resolved, bindings, index + 1u64, symbol, typed)
+            }
+        };
+    }
+
+    machine seed_one_binding(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        binding: @|imported|::ImportedSymbolBinding,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) {
+        let symbol: u32 = binding.symbol;
+        let kind: u8 = binding.kind;
+        match kind == |imported|::IMPORTED_DECL_KIND_DATA || kind == |imported|::IMPORTED_DECL_KIND_TRAIT || kind == |imported|::IMPORTED_DECL_KIND_DOMAIN {
+            true -> {
+                let nominal_type: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, symbol, 0u32, 0u32);
+                match nominal_type == |typed_syntax_side_table|::TYPE_NONE {
+                    true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, symbol, 0u32),
+                    false -> set_type_if_absent(typed, symbol, nominal_type)
+                };
+            },
+            false ->
+                match kind == |imported|::IMPORTED_DECL_KIND_MACHINE {
+                    true -> {
+                        let summary_lookup: ImportedMachineSummaryLookup = lookup_verified_imported_machine_summary(resolved, symbol);
+                        match summary_lookup.found && summary_lookup.valid {
+                            false ->
+                                |typed_syntax_side_table|::record_refusal(
+                                    typed,
+                                    |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                                    0u64,
+                                    0u64,
+                                    symbol,
+                                    0u32
+                                ),
+                            true -> {
+                                let return_type: u32 = imported_machine_return_type(@summary_lookup.summary);
+                                let fn_type: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, 0u32, 0u32, return_type);
+                                match fn_type == |typed_syntax_side_table|::TYPE_NONE {
+                                    true ->
+                                        |typed_syntax_side_table|::record_refusal(
+                                            typed,
+                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                            0u64,
+                                            0u64,
+                                            symbol,
+                                            0u32
+                                        ),
+                                    false -> set_type_if_absent(typed, symbol, fn_type)
+                                };
+                            }
+                        };
+                    },
+                    false ->
+                        match kind == |imported|::IMPORTED_DECL_KIND_CONFORMANCE || kind == |imported|::IMPORTED_DECL_KIND_CONST || kind == |imported|::IMPORTED_DECL_KIND_PROPOSITION {
+                            true -> {},
+                            false ->
+                                |typed_syntax_side_table|::record_refusal(
+                                    typed,
+                                    |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                                    0u64,
+                                    0u64,
+                                    symbol,
+                                    0u32
+                                )
+                        }
+                }
+        };
+    }
+}

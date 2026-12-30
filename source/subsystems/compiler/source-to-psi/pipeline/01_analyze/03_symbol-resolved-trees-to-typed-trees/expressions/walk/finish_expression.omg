@@ -21,6 +21,7 @@ use expressions/projection_embeddings.omg as projections;
 use types/values/input_indices.omg;
 use types/checks/type_calls_and_items.omg as call_item;
 use types/type_declarations.omg;
+use types/values/imported_interface_types.omg as imported_interfaces;
 use types/domains/type_domains_and_patterns.omg;
 use types/checks/type_packages_and_borrows.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1082,6 +1083,27 @@ machine finish_expression_type_with_narrowing(
                                                     && value.callee.arena_index > 0u32 && callee_slot < resolved.expr_syms.length {
                                                 true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_slot),
                                                 false -> callee_symbol
+                                            };
+                                            match resolved.imported_bindings.length > 0u64 && effective_callee_symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                false -> {},
+                                                true -> {
+                                                    let imported_call: |imported_interfaces|::ImportedMachineSummaryLookup = |imported_interfaces|::lookup_verified_imported_machine_summary(
+                                                        resolved,
+                                                        effective_callee_symbol
+                                                    );
+                                                    match imported_call.found && !imported_call.valid {
+                                                        true ->
+                                                            |typed_syntax_side_table|::record_refusal(
+                                                                typed,
+                                                                |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                                                                span_start,
+                                                                span_end,
+                                                                effective_callee_symbol,
+                                                                0u32
+                                                            ),
+                                                        false -> {}
+                                                    };
+                                                }
                                             };
                                             let is_reflect_declaration: bool8 = value.arguments.count == 1u32 && parameter_count == 1u32 && |members|::is_reflection_declaration_primitive(
                                                 resolved,

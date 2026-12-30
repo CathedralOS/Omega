@@ -123,7 +123,43 @@ public machine collect_file_root_syms(
         true -> resolved.symbol_count as u64,
         false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     };
-    fill_loop(resolved, 0u64, limit, out_syms)
+    transition resolved.imported_bindings.length == 0u64 {
+        true -> fill_loop(resolved, 0u64, limit, out_syms),
+        false -> fill_loop_skip_imported(resolved, 0u64, limit, out_syms)
+    }
+
+    machine fill_loop_skip_imported(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        out_syms: @mutable [u32]
+    )
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        terminates by limit - slot
+    {
+        match slot == limit {
+            true -> {},
+            false -> {
+                let symbol_id: u32 = (slot + 1u64) as u32;
+                match |resolved_syntax_side_table|::symbol_parent_get(resolved, slot) == |resolved_syntax_side_table|::ROOT_SYMBOL && !|resolved_syntax_side_table|::lookup_imported_symbol(
+                        resolved,
+                        symbol_id
+                    ).found {
+                    true -> {
+                        let declaration_index: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) as u64;
+                        match declaration_index < out_syms.length {
+                            true -> {
+                                out_syms[declaration_index] = symbol_id;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_loop_skip_imported(resolved, slot + 1u64, limit, out_syms)
+            }
+        };
+    }
 
     machine fill_loop(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3955,28 +3991,32 @@ public machine type_imports(
             ModuleResult::Capacity,
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
-            match active_binding_capture(resolved) {
-                ActiveBindingCreateOutcome::Failed -> ModuleResult::Capacity,
-                ActiveBindingCreateOutcome::Ok { binding as owned_saved } -> {
-                    mutable saved: ActiveBinding = move owned_saved;
-                    let result: ModuleResult = type_imports_with_saved(
-                        entry,
-                        roots,
-                        entry_binding,
-                        bytes,
-                        additional,
-                        bindings,
-                        resolved,
-                        typed,
-                        output,
-                        headers_only,
-                        scratch
-                    );
-                    restore_binding(@saved, resolved);
-                    active_binding_release(move saved);
-                    clear_typed_page(typed);
-                    result
-                }
+            match !|typed_syntax_side_table|::is_ok(typed) {
+                true -> ModuleResult::Refused { source_id: entry_binding.source_id, refusal: typed.refusal },
+                false ->
+                    match active_binding_capture(resolved) {
+                        ActiveBindingCreateOutcome::Failed -> ModuleResult::Capacity,
+                        ActiveBindingCreateOutcome::Ok { binding as owned_saved } -> {
+                            mutable saved: ActiveBinding = move owned_saved;
+                            let result: ModuleResult = type_imports_with_saved(
+                                entry,
+                                roots,
+                                entry_binding,
+                                bytes,
+                                additional,
+                                bindings,
+                                resolved,
+                                typed,
+                                output,
+                                headers_only,
+                                scratch
+                            );
+                            restore_binding(@saved, resolved);
+                            active_binding_release(move saved);
+                            clear_typed_page(typed);
+                            result
+                        }
+                    }
             }
         }
     };
