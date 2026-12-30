@@ -1328,6 +1328,75 @@ public machine test_projected_move_transfer_member_and_plain_linear_retire_twins
     |support|::require_true(flat_retire.ok && |sets|::empty(flat_retire.roots));
 }
 
+public machine test_moved_case_payload_requires_exactly_one_home_retirement()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 5;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 5, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, count: 1, width: 2, place_start: 1, .. };
+    locals.member_count = 1;
+    locals.members[0] = |homes|::Member {
+        id: 2,
+        identity: 12,
+        storage: 20,
+        first: 1,
+        width: 2,
+        next: 1,
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10,
+        count: 3,
+        case_count: 2,
+        selected_case: 5,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        order: 1,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 20,
+        first: 3,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        order: 2,
+        ..
+    };
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    mutable owned: |operands|::StructuralArgument;
+    owned.place = 1;
+    owned.access = |tags|::ACCESS_OWNED;
+    owned.path.len = 2;
+    owned.path.segments[0].tag = |places|::SEG_CASE;
+    owned.path.segments[0].u64_a = 9;
+    owned.path.segments[1].tag = |places|::SEG_FIELD;
+    owned.path.segments[1].field_index = 12;
+    |support|::require_true(!|homes|::transfer_member(@mutable locals, 2, @owned).ok);
+    locals.slots[0].selected_case = 9;
+    locals.cases[1].count = 2;
+    |support|::require_true(!|homes|::transfer_member(@mutable locals, 2, @owned).ok);
+    locals.cases[1].count = 1;
+    |support|::require_true(|homes|::transfer_member(@mutable locals, 2, @owned).ok);
+    |support|::require_true(!|sets|::contains (locals.roots, 1) && |sets|::contains (locals.decomposed, 1));
+    mutable action: [u8; 9];
+    action[0] = |operands|::TAG_CLEANUP_DISCARD_ROOT;
+    action[1] = 1;
+    mutable position: |cursor|::Cursor;
+    |support|::require_true(!|homes|::cleanup(@action[..], @mutable position, @mutable locals, 1, false).ok);
+    action[0] = |operands|::TAG_CLEANUP_RETIRE_HOME;
+    position.offset = 0;
+    let cleaned: |homes|::RemainingRoots = |homes|::cleanup(@action[..], @mutable position, @mutable locals, 1, false);
+    |support|::require_true(cleaned.ok && |sets|::empty(locals.decomposed) && |sets|::contains (cleaned.roots, 2));
+    position.offset = 0;
+    |support|::require_true(!|homes|::cleanup(@action[..], @mutable position, @mutable locals, 1, false).ok);
+}
+
 public machine test_pass_record_allows_shared_borrow_of_live_sum_and_refuses_write_only()
     satisfies ScalarOwnershipTests::run
     crashes? Trap

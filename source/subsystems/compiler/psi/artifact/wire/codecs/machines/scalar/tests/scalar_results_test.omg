@@ -1,4 +1,7 @@
 use codecs/machines/scalar/calls/transfer_bounds.omg as transfers;
+use codecs/machines/scalar/calls/normal_returns.omg;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as arrivals;
+use codecs/machines/records/operand_ranges.omg;
 use codecs/machines/scalar/calls/array_guarantees.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -24,6 +27,380 @@ use codecs/machines/scalar/tests/scalar_test_support.omg as support;
 public trait ScalarResultsTests {
     machine run()
         crashes? Trap;
+}
+
+// Exercise the same handle that the program linker transfers only after
+// proving an invocation. The wire itself carries no synthetic ensures IDs.
+machine retain_result(
+    owner: u64,
+    row: @mutable |body|::ScalarBodyResult,
+    store: @mutable |support|::ScalarBlockStore,
+    arguments: @[u64],
+    parameters: @[|body|::ScalarValue],
+    operations: @[|body|::ScalarOperation]
+) {
+    let bytes: [u8; 0] = [];
+    |normal_returns|::retain(
+        owner,
+        @bytes[..],
+        row,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        arguments,
+        parameters,
+        operations
+    );
+}
+
+machine linked_result(
+    store: @mutable |support|::ScalarBlockStore,
+    call: |body|::ScalarOperation,
+    arguments: @[u64],
+    left: u64,
+    right: u64
+) -> |ranges|::ScalarInterval {
+    let ty: |body|::ScalarType = call.result.scalar_type;
+    let parameters: [|body|::ScalarValue; 0] = [];
+    let first: |body|::ScalarOperation = match call.argument_count == 1 {
+        true -> |support|::constant_operation(1, 1, |body|::boolean_type(), |body|::BOOLEAN_CONSTANT, left),
+        false -> |support|::constant_operation(1, 1, ty, |body|::INTEGER_CONSTANT, left)
+    };
+    let prior: [|body|::ScalarOperation; 3] = [
+        first,
+        |support|::constant_operation(2, 2, ty, |body|::INTEGER_CONSTANT, right),
+        call
+    ];
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 1,
+        first_block: 3,
+        operation_count: 3,
+        ..
+    };
+    store.rows[3] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 3 },
+        ..
+    };
+    store.blocks.count = 4;
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    store.blocks.intervals.rows[0] = |ranges|::leaf(prior[0], full, full);
+    store.blocks.intervals.rows[1] = |ranges|::leaf(prior[1], full, full);
+    store.blocks.intervals.rows[2] = full;
+    |operand_ranges|::of_value(@caller, @store.blocks, @store.rows[..], @store.parameters[..], arguments, @parameters[..], @prior[..], call.result.id)
+}
+
+public machine test_checked_result_joins_every_normal_arm()
+    satisfies ScalarResultsTests::run
+    crashes? Trap
+{
+    mutable store: |support|::ScalarBlockStore;
+    let ty: |body|::ScalarType = |body|::unsigned_type(64);
+    let parameters: [|body|::ScalarValue; 1] = [|support|::scalar_value(1, |body|::boolean_type())];
+    let arguments: [u64; 1] = [1];
+    let operations: [|body|::ScalarOperation; 2] = [
+        |support|::constant_operation(1, 3, ty, |body|::INTEGER_CONSTANT, 40),
+        |support|::constant_operation(2, 4, ty, |body|::INTEGER_CONSTANT, 81)
+    ];
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_empty_write_frame: true,
+        result: |support|::scalar_value(2, ty),
+        parameter_count: 1,
+        operation_count: 2,
+        block_count: 3,
+        entry_block: 1,
+        ..
+    };
+    store.blocks.count = 3;
+    store.rows[0].id = 1;
+    store.rows[0].exit = |body|::ScalarExit::Conditional {
+        condition: 1,
+        when_true: |body|::ScalarSuccessor { target: 2, .. },
+        when_false: |body|::ScalarSuccessor { target: 3, .. }
+    };
+    store.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 3, value: 3 },
+        ..
+    };
+    store.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 4, value: 4 },
+        ..
+    };
+    retain_result(9, @mutable callee, @mutable store, @arguments[..], @parameters[..], @operations[..]);
+    |support|::require_true(!callee.result_bound.present && callee.result_bound.count == 0);
+    mutable call: |body|::ScalarOperation = |support|::typed_operation(3, 3, ty, |body|::SCALAR_CALL);
+    call.callee = 9;
+    call.argument_count = 1;
+    let unlinked: |ranges|::ScalarInterval = linked_result(@mutable store, call, @arguments[..], 0, 0);
+    |support|::require_true(unlinked.lo == 0 && unlinked.hi > 81);
+    call.returned = callee.result_bound.fields;
+    let joined: |ranges|::ScalarInterval = linked_result(@mutable store, call, @arguments[..], 0, 0);
+    |support|::require_true(joined.valid && joined.lo == 40 && joined.hi == 81);
+    // No earlier arm may survive an unresolved operand in the last arm.
+    |body|::reset_blocks(@mutable store.blocks);
+    store.blocks.count = 3;
+    store.rows[2].exit = |body|::ScalarExit::Return { edge: 4, value: 99 };
+    retain_result(9, @mutable callee, @mutable store, @arguments[..], @parameters[..], @operations[..]);
+    call.returned = callee.result_bound.fields;
+    |support|::require_true(call.returned.scalar_result == 0);
+    let unresolved: |ranges|::ScalarInterval = linked_result(@mutable store, call, @arguments[..], 0, 0);
+    |support|::require_true(unresolved.lo == 0 && unresolved.hi > 81);
+}
+
+public machine test_linked_predicate_narrows_only_its_live_field_read()
+    satisfies ScalarResultsTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let boolean: |body|::ScalarType = |body|::boolean_type();
+    let parameters: [|body|::ScalarValue; 2] = [
+        |support|::scalar_value(1, word),
+        |support|::scalar_value(2, word)
+    ];
+    let arguments: [u64; 2] = [1, 2];
+    let comparison: [|body|::ScalarOperation; 2] = [
+        |support|::binary_operation(1, 4, boolean, |body|::INTEGER_EQUAL, 2, 1),
+        |support|::unary_operation(2, 5, boolean, |body|::BOOLEAN_NOT, 4)
+    ];
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_empty_write_frame: true,
+        result: |support|::scalar_value(3, boolean),
+        parameter_count: 2,
+        operation_count: 2,
+        block_count: 1,
+        entry_block: 1,
+        ..
+    };
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.rows[0] = |support|::return_block(1, 0, 2, 1, 5);
+    store.blocks.count = 1;
+    retain_result(7, @mutable callee, @mutable store, @arguments[..0], @parameters[..], @comparison[..]);
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_direct_call: true,
+        first_block: 1,
+        block_count: 3,
+        operation_count: 4,
+        entry_block: 1,
+        ..
+    };
+    caller.layout.parameters.span = |inputs|::Span { count: 1, .. };
+    store.blocks.count = 4;
+    store.blocks.records.count = 1;
+    store.records[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    store.rows[1] = |support|::conditional_block(1, 0, 4, 3, 1, 2, 2, 3);
+    store.rows[2] = |support|::return_unit_block(2, 4, 0, 3);
+    store.rows[3] = |support|::return_unit_block(3, 4, 0, 4);
+    mutable ops: [|body|::ScalarOperation; 4];
+    ops[0] = |support|::field_read_operation(1, 1, word, |structural|::OP_SCALAR_STRUCTURAL_FIELD, 1, 0);
+    ops[1] = |support|::constant_operation(2, 2, word, |body|::INTEGER_CONSTANT, 0);
+    ops[2] = |support|::typed_operation(3, 3, boolean, |body|::SCALAR_CALL);
+    ops[2].argument_count = 2;
+    ops[2].callee = 7;
+    ops[2].returned = callee.result_bound.fields;
+    ops[3] = |support|::constant_operation(4, 4, word, |body|::INTEGER_CONSTANT, 1);
+    |support|::require_true(positive(@store, @caller, @ops[..], @arguments[..]));
+    ops[2].callee = 8;
+    |support|::require_true(!positive(@store, @caller, @ops[..], @arguments[..]));
+    ops[2].callee = 7;
+    |support|::require_true(!positive(@store, @caller, @ops[..], @arguments[..1]));
+    ops[3] = |support|::field_store_operation(4, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 1, 0, 2);
+    |support|::require_true(!positive(@store, @caller, @ops[..], @arguments[..]));
+
+    machine positive(
+        store: @|support|::ScalarBlockStore,
+        caller: @|body|::ScalarBodyResult,
+        operations: @[|body|::ScalarOperation],
+        arguments: @[u64]
+    ) -> bool8 {
+        let facts: [|conditions|::Comparison; 0] = [];
+        let bound: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+            @facts[..],
+            @store.parameters[..0],
+            arguments,
+            "",
+            @store.runtime_indices[..0],
+            @store.record_results[..0],
+            @store.blocks,
+            @store.rows[..4],
+            @store.records[..1],
+            caller,
+            operations,
+            2,
+            4,
+            1,
+            0,
+            |body|::unsigned_type(64)
+        );
+        bound.valid && bound.lo == 1
+    }
+}
+
+public machine test_policy_arithmetic_through_checked_forwarding()
+    satisfies ScalarResultsTests::run
+    crashes? Trap
+{
+    mutable store: |support|::ScalarBlockStore;
+    let ty: |body|::ScalarType = |body|::unsigned_type(8);
+    let parameters: [|body|::ScalarValue; 2] = [|support|::scalar_value(1, ty), |support|::scalar_value(2, ty)];
+    let swapped: [u64; 2] = [2, 1];
+    let actual: [u64; 2] = [1, 2];
+    mutable wrapper: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_direct_call: true,
+        result: |support|::scalar_value(3, ty),
+        parameter_count: 2,
+        operation_count: 1,
+        block_count: 1,
+        entry_block: 1,
+        ..
+    };
+    store.blocks.count = 1;
+    store.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 4 },
+        ..
+    };
+    mutable operations: [|body|::ScalarOperation; 1];
+    operations[0] = |support|::typed_operation(1, 4, ty, |body|::SCALAR_CALL);
+    operations[0].argument_count = 2;
+    operations[0].callee = 7;
+    retain_result(2, @mutable wrapper, @mutable store, @swapped[..], @parameters[..], @operations[..]);
+    mutable call: |body|::ScalarOperation = |support|::typed_operation(3, 3, ty, |body|::SCALAR_CALL);
+    call.argument_count = 2;
+    call.callee = 2;
+    call.returned = wrapper.result_bound.fields;
+    let missing: |ranges|::ScalarInterval = linked_result(@mutable store, call, @actual[..], 40, 80);
+    |support|::require_true(missing.lo == 0 && missing.hi == 255);
+    mutable leaf: |body|::ScalarBodyResult = wrapper;
+    leaf.first_block = 1;
+    leaf.has_direct_call = false;
+    leaf.has_empty_write_frame = true;
+    leaf.result_bound.fields = |returned|::Span { .. };
+    store.blocks.count = 2;
+    store.rows[1] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 4 },
+        ..
+    };
+    operations[0] = |support|::binary_operation(1, 4, ty, |body|::SATURATING_INTEGER_SUBTRACT, 1, 2);
+    retain_result(7, @mutable leaf, @mutable store, @actual[..], @parameters[..], @operations[..]);
+    let difference: |ranges|::ScalarInterval = linked_result(@mutable store, call, @actual[..], 40, 80);
+    |support|::require_true(difference.valid && difference.lo == 40 && difference.hi == 40);
+    let clamped: |ranges|::ScalarInterval = linked_result(@mutable store, call, @actual[..], 80, 40);
+    |support|::require_true(clamped.valid && clamped.lo == 0 && clamped.hi == 0);
+    call.callee = 9;
+    let other: |ranges|::ScalarInterval = linked_result(@mutable store, call, @actual[..], 40, 80);
+    |support|::require_true(other.lo == 0 && other.hi == 255);
+    // Wrapping underflow must not inherit the clamped zero above.
+    |body|::reset_blocks(@mutable store.blocks);
+    store.blocks.count = 2;
+    leaf.result_bound.fields = |returned|::Span { .. };
+    operations[0] = |support|::binary_operation(1, 4, ty, |body|::WRAPPING_INTEGER_SUBTRACT, 1, 2);
+    retain_result(7, @mutable leaf, @mutable store, @actual[..], @parameters[..], @operations[..]);
+    call.callee = 7;
+    call.returned = leaf.result_bound.fields;
+    let wrapped: |ranges|::ScalarInterval = linked_result(@mutable store, call, @actual[..], 40, 80);
+    |support|::require_true(wrapped.valid && wrapped.lo == 0 && wrapped.hi == 255);
+}
+
+// The second machine can return the first machine's result, or it can
+// terminate the chain. Changing that last edge must change the evidence
+// for the first machine even when both participate in the same cycle.
+machine forwarding_range(
+    local_exit: bool8,
+    target: u64
+) -> |ranges|::ScalarInterval {
+    mutable store: |support|::ScalarBlockStore;
+    let ty: |body|::ScalarType = |body|::signed_type(8);
+    let arguments: [u64; 1] = [1];
+    let parameters: [|body|::ScalarValue; 1] = [|support|::scalar_value(1, |body|::boolean_type())];
+    mutable operations: [|body|::ScalarOperation; 2];
+    operations[0] = |support|::typed_operation(1, 3, ty, |body|::SCALAR_CALL);
+    operations[0].callee = 8;
+    operations[0].argument_count = 1;
+    mutable first: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_direct_call: true,
+        result: |support|::scalar_value(2, ty),
+        parameter_count: 1,
+        operation_count: 1,
+        block_count: 1,
+        entry_block: 1,
+        ..
+    };
+    store.rows[0] = |support|::return_block(1, 0, 1, 1, 3);
+    store.blocks.count = 1;
+    retain_result(1, @mutable first, @mutable store, @arguments[..], @parameters[..], @operations[..1]);
+    mutable second: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_direct_call: true,
+        result: |support|::scalar_value(2, ty),
+        parameter_count: 1,
+        operation_count: 2,
+        first_block: 1,
+        block_count: 3,
+        entry_block: 1,
+        ..
+    };
+    operations[0].callee = target;
+    operations[1] = match local_exit {
+        true -> |support|::constant_operation(2, 4, ty, |body|::INTEGER_CONSTANT, 18446744073709551611u64),
+        false -> |body|::ScalarOperation {
+                id: 2,
+                kind: |body|::SCALAR_CALL,
+                callee: 1,
+                argument_count: 1,
+                result: |support|::scalar_value(4, ty),
+                ..
+            }
+    };
+    store.rows[1] = |body|::ScalarBlock {
+        id: 1,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 1,
+            when_true: |body|::ScalarSuccessor { target: 2, .. },
+            when_false: |body|::ScalarSuccessor { target: 3, .. }
+        },
+        ..
+    };
+    store.rows[2] = |support|::return_block(2, 0, 1, 3, 3);
+    store.rows[3] = |support|::return_block(3, 1, 1, 4, 4);
+    store.blocks.count = 4;
+    retain_result(8, @mutable second, @mutable store, @arguments[..], @parameters[..], @operations[..]);
+    mutable call: |body|::ScalarOperation = |support|::typed_operation(3, 3, ty, |body|::SCALAR_CALL);
+    call.callee = 1;
+    call.argument_count = 1;
+    call.returned = first.result_bound.fields;
+    linked_result(@mutable store, call, @arguments[..], 0, 0)
+}
+
+public machine test_forwarding_cycle_needs_a_known_exit_and_every_target()
+    satisfies ScalarResultsTests::run
+    crashes? Trap
+{
+    let known: |ranges|::ScalarInterval = forwarding_range(true, 1);
+    let missing: |ranges|::ScalarInterval = forwarding_range(true, 7);
+    let cycle: |ranges|::ScalarInterval = forwarding_range(false, 1);
+    |support|::require_true(known.valid && known.lo == -5 && known.hi == -5);
+    |support|::require_true(missing.valid && missing.lo == -128 && missing.hi == 127);
+    |support|::require_true(cycle.valid && cycle.lo == -128 && cycle.hi == 127);
 }
 
 public machine test_rust_ensures_result_bound()

@@ -1057,6 +1057,44 @@ public machine test_declaration_graph_obligation_owners()
     require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
     require_true(graph_rows[0].owns_obligations && graph_rows[0].entry_requires && graph.has_entry_requirements);
     check_boundary_scope(@payload[..301], @mutable graph, @mutable graph_rows[..]);
+
+    // Two emitted bodies can specialize one source callable. Duplicate
+    // its checked declaration and header, with separate emitted owners.
+    mutable pair: [u8; 450];
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 0, @payload[..166]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 166, @payload[106..166]).ok);
+    pair[102] = 2;
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 226, @payload[166..213]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 273, @payload[170..213]).ok);
+    pair[226] = 2;
+    pair[273] = 2;
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 316, @payload[213..230]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 333, @payload[217..230]).ok);
+    pair[316] = 2;
+    pair[333] = 2;
+    pair[338] = 2;
+    // Both plans have a body. Only the first owns obligations.
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 346, @payload[230..253]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 369, @payload[236..253]).ok);
+    pair[348] = 2;
+    pair[369] = 2;
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 386, @payload[253..265]).ok);
+    pair[390] = 2;
+    pair[398] = 2;
+    require_true(|codec_bytes|::write_bytes(@mutable pair[..], 402, @payload[265..293]).ok);
+    pair[414] = 2;
+    pair[430] = 2;
+    require_true(read_scope(@pair[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    require_true(graph.count == 2 && graph_rows[0].callable == graph_rows[1].callable && graph_rows[0].owns_obligations && !graph_rows[1].owns_obligations);
+    pair[338] = 1; // Repeated emitted target.
+    require_true(!read_scope(@pair[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    pair[338] = 2;
+    pair[333] = 1; // Repeated declaration owner.
+    require_true(!read_scope(@pair[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    pair[333] = 2;
+    pair[278] = 0; // A matching, nonempty header is still mandatory.
+    require_true(!read_scope(@pair[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+
     require_true(!read_scope(@payload[0..272], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     payload[269] = 2;
     require_true(!read_scope(@payload[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));

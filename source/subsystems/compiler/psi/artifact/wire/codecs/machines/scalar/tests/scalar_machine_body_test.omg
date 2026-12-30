@@ -7,6 +7,9 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/layout/native_record_places.omg as homes;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use codecs/machines/scalar/admission/scalar_leaf_checks.omg as leaf_checks;
+use codecs/machines/scalar/rows/scalar_operation_rows.omg as operation_rows;
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use codecs/machines/records/record_obligations.omg as obligations;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
 
 // Rust named Psi export of tick(x: u32) = x +% 1. The source artifact has
@@ -833,6 +836,7 @@ public machine test_ieee_float_constant_and_compare_twins()
     ));
     require_true(cursor_position.offset == float64_wire.length && float64_operation.constant == 4636737291354636288u64);
     require_true(|leaf_checks|::valid_scalar_operation(@float64_operation, unknown_type, unknown_type));
+    check_implicit_frame(float64_operation, true);
 
     // Positive twin 2: OP_IEEE_FLOAT_CONSTANT Binary32 (1.0f32 = 0x3f800000).
     let float32_wire: [u8; 5] = [|places|::FLOAT_BINARY32, 0u8, 0u8, 0x80u8, 0x3fu8];
@@ -883,6 +887,8 @@ public machine test_ieee_float_constant_and_compare_twins()
     ));
     require_true(cursor_position.offset == compare_wire.length && compare_operation.left == 1u64 && compare_operation.right == 2u64 && compare_operation.constant == (|structural|::FLOAT_CMP_LESS as u64));
     require_true(|leaf_checks|::valid_scalar_operation(@compare_operation, float64_type, float64_type));
+    check_implicit_frame(compare_operation, true);
+    check_implicit_frame(|support|::typed_operation(1, 1, |body|::unsigned_type(64), |body|::INTEGER_CONSTANT), false);
 
     // Negative twins 2 & 3: mixed float widths and out-of-range cmp tag fail closed.
     require_true(!|leaf_checks|::valid_scalar_operation(@compare_operation, float32_type, float64_type));
@@ -897,6 +903,28 @@ public machine test_ieee_float_constant_and_compare_twins()
         @empty_produced,
         true
     );
+}
+
+machine check_implicit_frame(
+    operation: |body|::ScalarOperation,
+    supported: bool8
+)
+    crashes? Trap
+{
+    mutable row: |body|::ScalarBodyResult;
+    mutable blocks: |body|::ScalarBlocks;
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    let domains: [|obligations|::Obligation; 0] = [];
+    let routes: [|crash_routes|::RoutePredicates; 0] = [];
+    let prior: [|body|::ScalarOperation; 0] = [];
+    require_true(|operation_rows|::admit_operation(@mutable row, @blocks, @indices[..], @domains[..], @routes[..], operation, @prior[..], 0, false));
+    row.ok = true;
+    require_true(!row.has_empty_write_frame && !row.frame.precise && !|body|::supports_scalar_output(@row));
+    require_true(|body|::supports_native_output(@row, false) == supported);
+    row.has_safety_obligations = true;
+    require_true(!|body|::supports_native_output(@row, false));
+    row.frame.precise = true;
+    require_true(!|body|::supports_native_output(@row, true));
 }
 
 public machine test_checked_rust_machine()

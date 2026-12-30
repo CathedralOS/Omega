@@ -349,6 +349,7 @@ public machine incoming_interval(
             let previous: u64 = match edge.edge == 0 {
                 true ->
                     |range_evidence|::guard_predecessor(
+                        operations,
                         @table.cases,
                         block_rows,
                         block_parameters,
@@ -952,6 +953,7 @@ public machine incoming_order(
             let previous: u64 = match edge.edge == 0 {
                 true ->
                     |range_evidence|::guard_predecessor(
+                        operations,
                         @table.cases,
                         block_rows,
                         block_parameters,

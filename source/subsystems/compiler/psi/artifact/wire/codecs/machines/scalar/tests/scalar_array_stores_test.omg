@@ -931,6 +931,156 @@ public machine test_runtime_record_element_leaf()
         && rows[0].inner_extent == 2 && rows[0].outer_obligation == 3 && rows[0].obligation == 4);
 }
 
+public machine test_nested_index_proofs_and_strides()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 7;
+    locals.member_count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        count: 7,
+        ..
+    };
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 10,
+        first: 1,
+        width: 6,
+        storage: 7,
+        element_storage: 9,
+        array_rank: 1,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        next: 2,
+        child: 1,
+        nested: true,
+        ..
+    };
+    locals.members[1] = |homes|::Member {
+        id: 2,
+        identity: 20,
+        first: 2,
+        width: 2,
+        storage: 8,
+        array_rank: 1,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        next: 2,
+        ..
+    };
+    locals.copies = |sets|::single(1);
+    locals.closed = true;
+    mutable layout: |body|::FieldLayout;
+    layout.place_count = 1;
+    layout.field_count = 7;
+    layout.fields[2] = |body|::unsigned_type(64);
+    layout.fields[3] = layout.fields[2];
+    layout.fields[5] = layout.fields[2];
+    layout.fields[6] = layout.fields[2];
+    mutable bytes: [u8; 56];
+    bytes[0] = 1;
+    bytes[8] = 4;
+    bytes[12] = |places|::SEG_FIELD;
+    bytes[13] = 10;
+    bytes[17] = |places|::SEG_RUNTIME_INDEX;
+    bytes[18] = 11;
+    bytes[26] = 13;
+    bytes[34] = |places|::SEG_FIELD;
+    bytes[35] = 20;
+    bytes[39] = |places|::SEG_RUNTIME_INDEX;
+    bytes[40] = 12;
+    bytes[48] = 13;
+    mutable pool: |body|::RuntimeIndexPool;
+    mutable rows: [|body|::RuntimeIndex; 2];
+    mutable position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        result: |body|::ScalarValue { id: 1, scalar_type: layout.fields[2] },
+        ..
+    };
+    // Reusing the outer proof for the inner index must fail before allocation.
+    |support|::require_true(!|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |support|::require_true(position.offset == 0 && pool.count == 0);
+    bytes[48] = 14;
+    // A proof for two elements cannot justify a child extending past its row.
+    locals.members[1].array_dims[0] = 3;
+    |support|::require_true(!|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |support|::require_true(position.offset == 0 && pool.count == 0);
+    locals.members[1].array_dims[0] = 2;
+    |support|::require_true(|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |support|::require_true(position.offset == bytes.length && rows[0].field == 3 && rows[0].element_fields == 3 && rows[0].outer_value == 11
+        && rows[0].outer_extent == 2 && rows[0].value == 12 && rows[0].inner_extent == 2 && rows[0].outer_obligation == 13 && rows[0].obligation == 14);
+
+    // A fixed column of a two-by-three scalar matrix needs just the row proof.
+    locals.members[0].nested = false;
+    locals.members[0].array_rank = 2;
+    locals.members[0].array_dims[1] = 3;
+    layout.fields[1] = layout.fields[2];
+    layout.fields[4] = layout.fields[2];
+    bytes[8] = 3;
+    bytes[34] = |places|::SEG_FIXED_INDEX;
+    bytes[35] = 3;
+    bytes[39] = 0;
+    bytes[40] = 0;
+    bytes[43] = 23;
+    bytes[48] = 0;
+    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    position.offset = 0;
+    |support|::require_true(!|body|::read_scalar_projection(
+        @bytes[..51],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |support|::require_true(position.offset == 0 && pool.count == 1);
+    bytes[35] = 2;
+    |support|::require_true(|body|::read_scalar_projection(
+        @bytes[..51],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |support|::require_true(position.offset == 51 && operation.right == 23 && rows[1].field == 4 && rows[1].element_fields == 3 && rows[1].extent == 2
+        && rows[1].value == 11 && rows[1].obligation == 13 && rows[1].outer_value == 0);
+}
+
 public machine test_projected_record_array_and_record_array_element_stores()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap
@@ -1742,6 +1892,68 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
         @bad_copy_produced,
         true
     ));
+}
+
+public machine test_matrix_row_copy()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 6;
+    locals.established = 1;
+    locals.copies = |sets|::single(1);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 6,
+        storage: 9,
+        record_element: 8,
+        element_storage: 7,
+        extent: 2,
+        fields_per_element: 3,
+        rank: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[0].dimensions[0] = 2;
+    locals.slots[0].dimensions[1] = 3;
+    locals.slots[1] = |homes|::Place {
+        producer: 1,
+        first: 6,
+        storage: 8,
+        element_storage: 7,
+        extent: 3,
+        element: |body|::scalar_type_to_wire(|body|::unsigned_type(8)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    mutable store: |support|::OperandDecodeStore;
+    store.layout.place_count = 2;
+    store.layout.field_count = 6;
+    store.layout.first[1] = store.layout.fields.length as u16;
+    store.layout.array_elements[1] = |body|::unsigned_type(8);
+    let produced: |results|::DecodeOperationResult = |support|::decoded_result(2, 8, |tags|::MULTIPLICITY_UNRESTRICTED);
+    let site: |body|::CallSite = |body|::CallSite { .. };
+    mutable bytes: [u8; 29];
+    bytes[0] = 1;
+    bytes[8] = 1;
+    bytes[12] = |places|::SEG_RUNTIME_INDEX;
+    bytes[13] = 5;
+    bytes[21] = 9;
+    mutable position: |cursor|::Cursor;
+    mutable copy: |body|::ScalarOperation = |support|::kind_operation(1, |structural|::OP_STRUCTURAL_LEAF_COPY);
+    |support|::require_true(|support|::read_operands_at(@bytes[..], @mutable position, @mutable store, @mutable copy, site, @mutable locals, @produced, true));
+    let index: |body|::RuntimeIndex = |body|::get_runtime_index(@store.runtime_indices, @store.runtime_rows[..], copy.runtime_index_slot);
+    |support|::require_true(position.offset == bytes.length && copy.constant == 3 && copy.left == 2 && copy.right == 1 && index.extent == 2 && index.value == 5
+        && index.obligation == 9);
+
+    // A storage identity alone cannot justify a row of a different width.
+    locals.slots[1].live = false;
+    locals.slots[1].extent = 2;
+    locals.established = 1;
+    position.offset = 0;
+    copy = |support|::kind_operation(1, |structural|::OP_STRUCTURAL_LEAF_COPY);
+    |support|::require_true(!|support|::read_operands_at(@bytes[..], @mutable position, @mutable store, @mutable copy, site, @mutable locals, @produced, true));
 }
 
 public machine test_multi_segment_field_fixed_index_copy_member_twins()

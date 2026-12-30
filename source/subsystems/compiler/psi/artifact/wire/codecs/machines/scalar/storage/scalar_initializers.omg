@@ -1,4 +1,5 @@
 use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/place_set.omg as sets;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/layout/native_record_places.omg as local_records;
 use {wire}/cursor.omg;
@@ -133,16 +134,18 @@ public machine read_initializers(
                                     destination_field: offset,
                                     ..
                                 };
-                                source_width == member.width && (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(
-                                    locals,
-                                    place,
-                                    true
-                                )) && |local_records|::pass_record(locals, place, source.access) && |inputs|::append(
-                                    records,
-                                    record_rows,
-                                    @mutable operation.record_arguments,
-                                    row
-                                )
+                                let passed: bool8 = match {
+                                    source_width != member.width -> false,
+                                    // The caller cannot receive the descriptor through
+                                    // a structural result or a writable parameter.
+                                    home.byte_literal ->
+                                        member.byte_view && locals.result_place == 0 && |sets|::empty(locals.writable_parameters) && (home.view_predicates & member.view_predicates) == member.view_predicates
+                                            && |local_records|::copy_literal_descriptor(locals, place),
+                                    _ ->
+                                        (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(locals, place, true))
+                                            && |local_records|::pass_record(locals, place, source.access)
+                                };
+                                passed && |inputs|::append(records, record_rows, @mutable operation.record_arguments, row)
                             },
                             member.width == 0 && !home.explicit_elements && home.element.tag != 0 && home.extent == 0 ->
                                 (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(locals, place, true)) && |local_records|::pass_record(
