@@ -3,6 +3,33 @@
 use super::program;
 
 #[test]
+fn fixed_suffix_writes_preserve_an_arbitrary_word_in_the_prefix() {
+    let source = r"
+machine store(bytes: @mutable [u8; 16], earlier [erased]: u64)
+    requires earlier < 12
+    ensures bytes[earlier] == old(bytes[earlier])
+{
+    bytes[12] = 1;
+    bytes[13] = 2;
+    bytes[15] = 3;
+}
+
+machine main() {
+    mutable bytes: [u8; 16];
+    store(@mutable bytes, 0);
+}";
+    program::assert_silent_return(source);
+    for broken in [
+        source.replace("earlier < 12", "earlier <= 12"),
+        source.replace("bytes[13] = 2", "bytes[11] = 2"),
+    ] {
+        let (output, report) = program::invoke(&broken, &["--check", "--verify"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(report.contains("cannot prove ensures"), "{report}");
+    }
+}
+
+#[test]
 fn directly_bounded_input_indices_follow_their_selector_equality() {
     let source = r"
 machine observe(left: @[u32; 16], right: @[u32; 16], position: u64, source [erased]: u64)

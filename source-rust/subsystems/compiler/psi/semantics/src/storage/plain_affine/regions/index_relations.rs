@@ -805,6 +805,22 @@ impl IndexBounds {
         }
     }
 
+    /// A literal need not occur in the order graph. If i < 12 and a
+    /// store writes element 15, the weak edge i <= 12 already separates
+    /// them. An endpoint itself still needs strict order or disequality.
+    fn excludes_fixed_index(&self, selector: &Term, other: &Term) -> bool {
+        let Some(index) = eval_constant_i128(other) else {
+            return false;
+        };
+        self.weak.iter().any(|(lower, upper)| {
+            let lower = self.representative(lower);
+            let upper = self.representative(upper);
+            (lower == selector && eval_constant_i128(upper).is_some_and(|end| index > end))
+                || (upper == selector
+                    && eval_constant_i128(lower).is_some_and(|start| index < start))
+        })
+    }
+
     fn compare_terms(&self, left: &Term, right: &Term) -> IndexRelation {
         let normalized_left = self.normalize(left);
         let normalized_right = self.normalize(right);
@@ -818,6 +834,11 @@ impl IndexBounds {
                 Ordering::Equal => IndexRelation::Equal,
                 Ordering::Less | Ordering::Greater => IndexRelation::NotEqual,
             };
+        }
+        if self.excludes_fixed_index(&normalized_left, &normalized_right)
+            || self.excludes_fixed_index(&normalized_right, &normalized_left)
+        {
+            return IndexRelation::NotEqual;
         }
         if self.equations.is_empty() && self.not_equal.is_empty() && self.strict.is_empty() {
             return IndexRelation::Unknown;
@@ -1887,6 +1908,46 @@ mod tests {
             ScalarType::Integer(integer),
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn fixed_indices_outside_an_interval_are_disjoint_in_either_order() {
+        let fixed = |index| Term::literal(IntegerValue::Unsigned(index));
+        let mut bounds = IndexBounds::default();
+        bounds.add_weak(fixed(3), var(1));
+        bounds.add_strict(var(1), fixed(12));
+        bounds.add_not_equal(var(2), fixed(12));
+        bounds.close();
+        for index in [2, 12, 13, 27] {
+            assert_eq!(
+                bounds.compare_terms(&var(1), &fixed(index)),
+                IndexRelation::NotEqual
+            );
+            assert_eq!(
+                bounds.compare_terms(&fixed(index), &var(1)),
+                IndexRelation::NotEqual
+            );
+        }
+        for index in [3, 4, 11] {
+            assert_eq!(
+                bounds.compare_terms(&var(1), &fixed(index)),
+                IndexRelation::Unknown
+            );
+        }
+        assert_eq!(
+            bounds.compare_terms(&var(2), &fixed(13)),
+            IndexRelation::Unknown
+        );
+        let mut inclusive = IndexBounds::default();
+        inclusive.add_weak(var(1), fixed(12));
+        assert_eq!(
+            inclusive.compare_terms(&var(1), &fixed(12)),
+            IndexRelation::Unknown
+        );
+        assert_eq!(
+            inclusive.compare_terms(&var(1), &fixed(13)),
+            IndexRelation::NotEqual
+        );
     }
 
     #[test]
