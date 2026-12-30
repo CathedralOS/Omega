@@ -563,6 +563,9 @@ machine establishes_domain(
                     };
                     interval_ok && satisfies_domain_tests(program, domain, actual) && |element_bounds|::establishes_domain_element_bounds(
                         program,
+                        facts,
+                        workspace,
+                        block_local_slot,
                         block_idx,
                         inst_id,
                         inst.arg_b,
