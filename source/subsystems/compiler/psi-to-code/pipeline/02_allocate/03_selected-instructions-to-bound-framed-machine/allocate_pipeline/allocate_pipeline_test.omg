@@ -2534,3 +2534,55 @@ public machine test_core_resident_memory_ops_allocate_and_fail_closed(
     bufs.si_instructions[3u64].destination_vreg = 1u16;
     |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64) == |bound_framed_machine_program|::ALLOC_REFUSAL_INVALID_VREG);
 }
+
+// The direct bridge passes the address of a large return value first.
+// Keep that address and all five scalar inputs live across an unknown
+// call. Only five SysV integer registers survive the call.
+public machine test_sysv_indirect_return_and_five_inputs_cross_a_call(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
+    bufs.si_functions[0].parameter_count = 6;
+    bufs.selected.vreg_count = 10;
+    bufs.selected.instruction_count = 5;
+    bufs.si_blocks[0].instructions_len = 5;
+    bufs.selected.arguments.count = 7;
+    bufs.si_instructions[0] = |allocate_pipeline_test_support|::frame_address(7, 24);
+    bufs.si_instructions[1] = |allocate_pipeline_test_support|::call_direct(8, 2, 0, 1);
+    bufs.si_instructions[2] = |allocate_pipeline_test_support|::mov_imm64(9, 24);
+    bufs.si_instructions[3] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_CORE_RESIDENT_COPY_BYTES,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 8,
+        source_right_vreg: 7,
+        source_third_vreg: 9,
+        ..
+    };
+    bufs.si_instructions[4] = |allocate_pipeline_test_support|::call_direct(10, 3, 1, 6);
+    bufs.si_arg_vregs[0] = 2;
+    bufs.si_arg_vregs[1] = 1;
+    bufs.si_arg_vregs[2] = 2;
+    bufs.si_arg_vregs[3] = 3;
+    bufs.si_arg_vregs[4] = 4;
+    bufs.si_arg_vregs[5] = 5;
+    bufs.si_arg_vregs[6] = 6;
+    bufs.si_terminators[0].condition_vreg = 1;
+    let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    |allocate_pipeline_test_support|::require_true(bufs.bound.parameter_move_count == 6 && bufs.bound.spilled_vreg_count > 0);
+    let pointer: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[0];
+    |allocate_pipeline_test_support|::require_true(pointer.source == 7 && pointer.destination == bufs.bf_terminators[0].condition_preg && pointer.spill_slot == bufs.bf_terminators[0].condition_spill_slot);
+    // The right reload must preserve both the source and the byte count.
+    let transfer: |bound_framed_machine_program|::BoundInstructionEntry = bufs.bf_instructions[3];
+    let scratch: |bound_framed_machine_program|::SpillRegisters = |bound_framed_machine_program|::spill_registers(bufs.bound.target_arch);
+    |allocate_pipeline_test_support|::require_true(transfer.source_right_spill_slot != |bound_framed_machine_program|::SPILL_SLOT_NONE && transfer.source_right_spill_slot == bufs.bf_instructions[0].destination_spill_slot);
+    |allocate_pipeline_test_support|::require_true(transfer.source_left_preg != scratch.result && transfer.source_third_preg != scratch.result);
+    |allocate_pipeline_test_support|::require_true(consecutive_moves(@bufs.bf_parameter_moves[..6], 0));
+    let last: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[5];
+    |allocate_pipeline_test_support|::require_true(last.spill_slot != |bound_framed_machine_program|::SPILL_SLOT_NONE && last.spill_slot != transfer.source_right_spill_slot
+        && last.spill_slot == bufs.bf_arg_rows[6].spill_slot);
+}

@@ -8248,6 +8248,16 @@ machine allocate_with_session(
                     let is_call: bool8 = opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                     let has_extra_arguments: bool8 = is_call || opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || instruction.source_third_vreg != 0u16
                         || instruction.register_class == |selected_ir|::SEL_REG_CLASS_VEC128;
+                    // Three-input forms reload the second operand into the result
+                    // scratch. A spill must not overwrite another operand or a
+                    // value live through the instruction, even for a void copy.
+                    match source_prog.target_arch == |selected_ir|::SEL_ARCH_X86_64 && (|selected_ir|::is_core_resident_memory_opcode(opcode)
+                            || (opcode == |selected_ir|::SEL_OP_SCALAR_FLOAT && |machine_forms|::float_op_is_ternary(instruction.auxiliary_kind))) {
+                        true -> {
+                            vstate.has_fixed_registers = true;
+                        },
+                        false -> {}
+                    };
                     mutable next_uses: u64 = uses_acc;
                     mutable next_kills: u64 = kills_acc;
                     match vstate.graph.fused_uses_valid && !has_extra_arguments {
