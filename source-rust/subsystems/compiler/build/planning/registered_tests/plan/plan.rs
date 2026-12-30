@@ -656,6 +656,12 @@ impl PlannedTest {
                     }
                 }
                 if report_timings {
+                    for row in rows.iter().filter(|row| row.is_error()) {
+                        eprintln!(
+                            "OMEGA_TEST_TIMINGS test_error target={target} group={} name={} reason={:?}",
+                            self.root.group, self.root.name, row.message
+                        );
+                    }
                     eprintln!(
                         "OMEGA_TEST_TIMINGS test_done target={target} group={} name={} psi_ms=0.0 native_ms=0.0 ok=false",
                         self.root.group, self.root.name
@@ -674,6 +680,14 @@ impl PlannedTest {
             self.request,
         );
         if report_timings {
+            // The ordered report is buffered until the last test. Preserve the
+            // engine verdict even if a later test outlives the outer deadline.
+            if let Err(reason) = &outcome {
+                eprintln!(
+                    "OMEGA_TEST_TIMINGS test_error target={target} group={} name={} reason={reason:?}",
+                    self.root.group, self.root.name
+                );
+            }
             eprintln!(
                 "OMEGA_TEST_TIMINGS test_done target={target} group={} name={} psi_ms={:.1} native_ms={:.1} ok={}",
                 self.root.group,

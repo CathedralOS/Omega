@@ -569,6 +569,30 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_psi_work_is_incomplete_even_when_native_passes() {
+        let error = assess(
+            Err(EngineError::Incomplete("work budget exhausted".into())),
+            Some(native_run(
+                ProcessExitObservation::Exited(0),
+                false,
+                &[],
+                &[],
+                [],
+            )),
+            TestExecution::Compare,
+            &Default::default(),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .contains("incomplete result on the Psi interpreter engine: work budget exhausted"),
+            "{error}"
+        );
+        assert!(error.contains("passed on native"), "{error}");
+        assert!(error.contains("comparison unavailable"), "{error}");
+    }
+
+    #[test]
     fn a_single_pass_is_incomplete_only_when_both_engines_were_requested() {
         let run = |mode| {
             assess(
