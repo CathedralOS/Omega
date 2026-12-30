@@ -436,6 +436,38 @@ fn verify_function_register_homes_with_scratch(
         }
     }
 
+    // A dying input need not have an ordinary interference edge to the
+    // output. Check its read units against the early write independently.
+    for early in &ranges.early_clobbers {
+        let home = |register: VirtualRegisterId| {
+            assigned
+                .get(register.0)
+                .copied()
+                .ok_or(PostAllocationInvariantError::MissingRegisterHome { machine, register })
+        };
+        let first_view = home(early.def_virtual_register)?;
+        let definition = model.view(first_view).expect("validated above");
+        for used in &early.uses {
+            let second_view = home(used.virtual_register)?;
+            let input = model.view(second_view).expect("validated above");
+            let shared_unit = definition
+                .write_units
+                .iter()
+                .copied()
+                .find(|unit| input.units.contains(unit));
+            if first_view == second_view || shared_unit.is_some() {
+                return Err(PostAllocationInvariantError::OverlappingPhysicalRegister {
+                    machine,
+                    first: early.def_virtual_register,
+                    second: used.virtual_register,
+                    first_view,
+                    second_view,
+                    shared_unit,
+                });
+            }
+        }
+    }
+
     Ok(())
 }
 

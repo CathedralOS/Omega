@@ -102,6 +102,7 @@ use crate::allocation::assignment::runtime_spill::recovery::{
 use crate::allocation::home_assignment::compute::ipra::{
     CallGraphDag, IpraClobberTable, IpraContext, StreamedIpraClobberAcc, refine_caller_legality,
 };
+use crate::allocation::home_assignment::compute::preservation_preference::PreservationPreference;
 use crate::allocation::home_assignment::compute::{PlacementInputs, PlacementScratch};
 use crate::allocation::invariants::{
     StreamedInvariantScratch, ViewUnitFootprints, verify_selected_value_ranges_contracts,
@@ -449,6 +450,8 @@ pub struct PreparedAllocationSession {
     availability: ValidatedAllocatorAvailability,
     declared_form_rules: DeclaredFormRules,
     effect_catalog: Arc<PreparedMachineEffectCatalog>,
+    // Native/private ABI crossed with ordinary/IPRA argument avoidance.
+    preferences: [std::sync::OnceLock<PreservationPreference>; 4],
     view_info: Vec<ViewInfo>,
     footprints: ViewUnitFootprints,
     abi: frame_admission::frame_layout::FrameAbiPreservationConvention,
@@ -661,6 +664,7 @@ impl PreparedAllocationSession {
             availability,
             declared_form_rules,
             effect_catalog,
+            preferences: Default::default(),
             view_info,
             footprints,
             abi,
@@ -811,6 +815,7 @@ impl PreparedAllocationSession {
         // always enforced unconditionally.
         let selected_mutated =
             use_staged_policy || had_runtime_spill || !recorded_transformations.is_empty();
+        let preverified = selected_preverified && !selected_mutated;
         verify_streamed_function_invariants(
             &self.contracts,
             value_ranges.as_deref(),
@@ -820,7 +825,7 @@ impl PreparedAllocationSession {
             &self.environment,
             &self.footprints,
             &mut scratch.invariants,
-            selected_preverified && !selected_mutated,
+            preverified,
         )
         .map_err(|error| {
             RegisterAllocationError::Admission(AllocationAdmissionError::InvariantViolation(error))
@@ -864,6 +869,7 @@ impl PreparedAllocationSession {
             &final_fn,
             &homes,
             &effects,
+            preverified.then_some(self.effect_catalog.as_ref()),
             physical,
             &self.view_info,
             &self.declared_form_rules,
@@ -2877,6 +2883,16 @@ impl PreparedAllocationSession {
                     Some(&mut pressure),
                     placement_scratch,
                     &mut alloc.tree,
+                    self.preferences
+                        [2 * usize::from(private_windows_x64) + usize::from(preserve_arg_regs)]
+                    .get_or_init(|| {
+                        PreservationPreference::for_convention(
+                            physical,
+                            callee_saved,
+                            avoid_mask,
+                            avoid_views,
+                        )
+                    }),
                 );
             (result, pressure)
         };
@@ -3624,6 +3640,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         availability,
         declared_form_rules,
         effect_catalog,
+        preferences: Default::default(),
         view_info,
         footprints,
         abi,
@@ -3886,12 +3903,36 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         &session.effect_catalog,
     )
     .unwrap();
+    use crate::post_allocation::plan::for_instruction_preverified;
+    for instruction in &final_fn.blocks[0].instructions {
+        let checked = for_instruction_preverified(&effects, None, instruction, Arc::clone).unwrap();
+        let trusted = for_instruction_preverified(
+            &effects,
+            Some(&session.effect_catalog),
+            instruction,
+            Arc::clone,
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&checked, &trusted));
+    }
+    let mut malformed = final_fn.blocks[0].instructions[0].clone();
+    malformed.operands = Default::default();
+    let refusal = effects.for_instruction(&malformed, |_| ()).unwrap_err();
+    assert!(matches!(
+        refusal,
+        selected_instruction_analyses::MachineEffectError::ConstraintOperandMismatch { .. }
+    ));
+    assert_eq!(
+        for_instruction_preverified(&effects, None, &malformed, |_| ()),
+        Err(refusal)
+    );
     let mut scratch = session.new_worker_scratch();
     let (machine_rows, _) = lower_single_function_rows(
         0,
         &final_fn,
         &homes,
         &effects,
+        None,
         physical,
         &session.view_info,
         &session.declared_form_rules,
