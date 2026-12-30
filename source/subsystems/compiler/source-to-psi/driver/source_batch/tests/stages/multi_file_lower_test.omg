@@ -182,6 +182,7 @@ machine check_cross_package_prepare_and_wave_lower(
 
     |checks|::require_true(cursor <= arena.length);
     let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -329,6 +330,7 @@ machine check_provider_selection_and_native_binding_injection(
     |checks|::require_true(cursor <= arena.length);
     |checks|::require_true(pool_cursor <= pool.length);
     let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -398,6 +400,7 @@ machine check_generic_provider_type_args_twins(
     |checks|::require_true(cursor <= arena.length);
     |checks|::require_true(pool_cursor <= pool.length);
     let good: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -415,6 +418,7 @@ machine check_generic_provider_type_args_twins(
     |checks|::require_true(lowered.boundary_provider_selection_count == 1u64);
 
     let mismatched: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -456,6 +460,7 @@ machine check_negative_imported_main_rejected(
 
     |checks|::require_true(cursor <= arena.length);
     let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -494,6 +499,7 @@ machine check_negative_nonzero_arity_root_main_rejected(
 
     |checks|::require_true(cursor <= arena.length);
     let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -541,6 +547,7 @@ machine check_negative_missing_product_edge_rejected(
 
     |checks|::require_true(cursor <= arena.length);
     let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -600,6 +607,7 @@ machine check_negative_provider_and_native_binding_failures(
     // Missing provider conformance symbol -> MULTI_LOWER_ERR_PROVIDER.
     let bad_provider: [|multi_lower|::ManifestProviderSelection; 1] = [|multi_lower|::ManifestProviderSelection { owner_package: 0u32, subject_file_index: 1u32, subject_trait_name: clock_span, subject_arg_start: 0u32, subject_arg_count: 0u32, provider_file_index: 2u32, provider_name: missing_impl_span }];
     let missing_prov_res: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -637,6 +645,7 @@ machine check_negative_provider_and_native_binding_failures(
         }
     ];
     let conflict_res: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],
@@ -656,6 +665,7 @@ machine check_negative_provider_and_native_binding_failures(
     let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
     let bad_natives: [|multi_lower|::ManifestNativeBinding; 1] = [|multi_lower|::ManifestNativeBinding { owner_package: 0u32, file_index: 1u32, trait_name: clock_span, member_name: missing_member_span, target_profile: 1u8, binding_kind: |lowered_program|::NATIVE_BINDING_SYSCALL, import_kind: 0u8, ordinal: 0u16, syscall_number: 1u64, object_name: empty_span, symbol_name: empty_span, version_name: empty_span }];
     let bad_native_res: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
         @arena[..cursor],
         @files[..],
         @keys[..],

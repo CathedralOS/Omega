@@ -23,6 +23,11 @@ use {standalone_request}/standalone_request.omg as request;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+public data CorePackage [copy] {
+    present: bool8;
+    index: u32;
+}
+
 public data SourceFile = |multi_lower|::MultiLowerEntry;
 public data ProductEdge = |multi_lower|::MultiLowerProductEdge;
 public data ManifestOwner = |manifest_eval|::ManifestOwner;
@@ -411,6 +416,7 @@ public machine release_workspace(
 public data Outcome [copy] {
     case SyntaxRefused;
     case CheckRefused;
+    case SourceRefused(stage: u8, source_id: u64, kind: u8, span_start: u64, span_end: u64, package_index: u32, unit_index: u32);
     case MissingEntry;
     case InvalidPublication;
     case Incomplete;
@@ -431,17 +437,56 @@ machine map_manifest_error(
     }
 }
 
+// Source IDs are queue slots, whereas OCOUT names a package and the
+// source ordinal within that package's ordered catalog.
+machine source_ordinal(
+    files: @[SourceFile],
+    index: u64,
+    package_index: u32,
+    count: u32
+) -> u32
+    requires index <= files.length
+    reaches none
+    terminates by index
+{
+    transition {
+        index == 0u64 || files[index - 1u64].package_index != package_index -> count,
+        _ -> source_ordinal(files, index - 1u64, package_index, count +| 1u32)
+    }
+}
+
 machine map_frontend_error(
+    files: @[SourceFile],
+    frontend: @|multi_lower|::MultiFileLowerWorkspace,
     status: u8
 ) -> Outcome
     reaches none
 {
-    transition {
+    let detail: |multi_lower|::SourceRefusal = frontend.refusal;
+    let catalog: @[u64] = |dynamic_buffer|::as_slice::<u64>(@frontend.queue.catalog);
+    let index: u64 = match detail.source_id < catalog.length {
+        true -> catalog[detail.source_id],
+        false -> files.length
+    };
+    let outcome: Outcome = match {
+        detail.stage == status && index < files.length -> {
+            let owner: u32 = files[index].package_index;
+            Outcome::SourceRefused {
+                stage: detail.stage,
+                source_id: detail.source_id,
+                kind: detail.kind,
+                span_start: detail.span_start,
+                span_end: detail.span_end,
+                package_index: owner,
+                unit_index: source_ordinal(files, index, owner, 0u32)
+            }
+        },
         status == |multi_lower|::MULTI_LOWER_ERR_PARSE -> Outcome::SyntaxRefused,
         status == |multi_lower|::MULTI_LOWER_ERR_IMPORT || status == |multi_lower|::MULTI_LOWER_ERR_RESOLVE || status == |multi_lower|::MULTI_LOWER_ERR_TYPE || status == |multi_lower|::MULTI_LOWER_ERR_PREPARE || status == |multi_lower|::MULTI_LOWER_ERR_LOWER || status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER || status == |multi_lower|::MULTI_LOWER_ERR_NATIVE_BINDING || status == |multi_lower|::MULTI_LOWER_ERR_ENTRY ->
             Outcome::CheckRefused,
         _ -> Outcome::Incomplete
-    }
+    };
+    outcome
 }
 
 machine map_bridge_error(
@@ -466,6 +511,7 @@ machine supports_target_product(
 }
 
 machine stream_lowered_waves_to_bridge(
+    files: @[SourceFile],
     source: @[u8],
     frontend: @mutable |multi_lower|::MultiFileLowerWorkspace,
     lowered: @mutable |lowered_ir|::LoweredProgram,
@@ -486,12 +532,12 @@ machine stream_lowered_waves_to_bridge(
                 false -> {
                     let lower_status: u8 = |multi_lower|::lower_multi_file_wave(source, frontend, lowered, first_machine, total_machines);
                     match lower_status != |multi_lower|::MULTI_LOWER_OK {
-                        true -> map_frontend_error(lower_status),
+                        true -> map_frontend_error(files, @$frontend, lower_status),
                         false -> {
                             let bridge_status: u8 = |bridge|::append_lowered_wave(@$lowered, first_machine, wave_end, bridge_tables);
                             match bridge_status != |bridge|::BRIDGE_OK {
                                 true -> map_bridge_error(bridge_status),
-                                false -> stream_lowered_waves_to_bridge(source, frontend, lowered, bridge_tables, wave_end, total_machines)
+                                false -> stream_lowered_waves_to_bridge(files, source, frontend, lowered, bridge_tables, wave_end, total_machines)
                             }
                         }
                     }
@@ -590,6 +636,7 @@ machine emit_admitted_program(
 }
 
 machine lower_and_emit_plan(
+    core: CorePackage,
     source: @[u8],
     files: @[SourceFile],
     keys: @[|blake3|::Digest32],
@@ -616,6 +663,7 @@ machine lower_and_emit_plan(
         true -> Outcome::Incomplete,
         false -> {
             let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+                |multi_lower|::CorePackage { present: core.present, index: core.index },
                 source,
                 files,
                 keys,
@@ -630,13 +678,21 @@ machine lower_and_emit_plan(
                 lowered
             );
             match summary.status != |multi_lower|::MULTI_LOWER_OK {
-                true -> map_frontend_error(summary.status),
+                true -> map_frontend_error(files, @$frontend, summary.status),
                 false -> {
                     let begin_status: u8 = |bridge|::begin_admitted_lowering(@$lowered, summary.entry_machine_id, target_profile, bridge_tables);
                     match begin_status != |bridge|::BRIDGE_OK {
                         true -> map_bridge_error(begin_status),
                         false -> {
-                            let wave_outcome: Outcome = stream_lowered_waves_to_bridge(source, frontend, lowered, bridge_tables, 0u32, summary.total_machines);
+                            let wave_outcome: Outcome = stream_lowered_waves_to_bridge(
+                                files,
+                                source,
+                                frontend,
+                                lowered,
+                                bridge_tables,
+                                0u32,
+                                summary.total_machines
+                            );
                             match wave_outcome {
                                 Outcome::Complete { .. } -> {
                                     let finish_status: u8 = |bridge|::finish_admitted_lowering(bridge_tables);
@@ -657,6 +713,7 @@ machine lower_and_emit_plan(
 }
 
 public machine compile_default_target(
+    core: CorePackage,
     source: @[u8],
     files: @[SourceFile],
     keys: @[|blake3|::Digest32],
@@ -675,6 +732,7 @@ public machine compile_default_target(
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
     let empty_text: [u8; 0] = [];
     lower_and_emit_plan(
+        core,
         source,
         files,
         keys,
@@ -851,6 +909,7 @@ machine copy_plan_natives(
 }
 
 public machine compile_authored_target(
+    core: CorePackage,
     source: @[u8],
     files: @[SourceFile],
     keys: @[|blake3|::Digest32],
@@ -913,6 +972,7 @@ public machine compile_authored_target(
                                 true -> Outcome::Incomplete,
                                 false ->
                                     lower_and_emit_plan(
+                                        core,
                                         source,
                                         files,
                                         keys,
