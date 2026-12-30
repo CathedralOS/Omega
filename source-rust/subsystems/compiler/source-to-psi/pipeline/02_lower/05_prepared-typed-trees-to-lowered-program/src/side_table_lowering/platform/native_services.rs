@@ -1420,11 +1420,10 @@ pub(super) fn build_calling_abi_storage_from_boundary(
     })
 }
 
-fn declaration_matches_package(
+fn declaration_package(
     identities: &terminal_psi::TerminalIdentityTableBuilder,
     declaration: terminal_psi::TerminalIdentityIndex,
-    expected: semantic_vocabulary::PackageKeyIdentity,
-) -> bool {
+) -> Option<semantic_vocabulary::PackageKeyIdentity> {
     use application_identity::type_identity::{
         TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError, visit_type_identity_package_owners,
     };
@@ -1463,28 +1462,113 @@ fn declaration_matches_package(
             Err(TypeIdentityVisitError::MalformedIdentity)
         }
     }
-    let Some(text) = identities.text(declaration) else {
-        return false;
-    };
+    let text = identities.text(declaration)?;
     let mut visitor = SingleOwner {
         package: None,
         depth: 0,
         remaining: text.len(),
     };
-    visit_type_identity_package_owners(text, &mut visitor).is_ok()
-        && visitor.package == Some(expected)
+    visit_type_identity_package_owners(text, &mut visitor).ok()?;
+    visitor.package
 }
 
-fn schema_has_package_owner(
+// Only packages selected by native inputs can be queried. Assign their
+// full digests compact slots, then count schemas per (application, package).
+fn schema_package_slot(
     identities: &terminal_psi::TerminalIdentityTableBuilder,
-    schemas: &[terminal_psi::TerminalServiceSchema],
+    declaration: terminal_psi::TerminalIdentityIndex,
+    packages: &[[u8; 32]],
+) -> Option<u64> {
+    if packages.is_empty() {
+        return None;
+    }
+    let package = declaration_package(identities, declaration)?;
+    packages
+        .binary_search(&package.digest())
+        .ok()
+        .map(|slot| slot as u64)
+}
+
+fn count_schema_package(
+    counts: &mut arena::FlatFnvMap<(u32, u64), usize>,
     application: terminal_psi::TerminalIdentityIndex,
-    expected: semantic_vocabulary::PackageKeyIdentity,
-) -> bool {
-    schemas.iter().any(|schema| {
-        schema.application == application
-            && declaration_matches_package(identities, schema.declaration, expected)
-    })
+    slot: Option<u64>,
+) {
+    if let Some(slot) = slot {
+        let key = (application.0, slot);
+        counts.insert(key, counts.get(key).copied().unwrap_or(0) + 1);
+    }
+}
+
+// Qualification can move rows to a new application during attachment. Keep
+// publication order in the tables and move only their scratch positions.
+type ApplicationRows = arena::FlatFnvMap<u32, Vec<usize>>;
+
+fn add_position<Key: arena::FnvKey>(
+    rows: &mut arena::FlatFnvMap<Key, Vec<usize>>,
+    key: Key,
+    position: usize,
+) {
+    if let Some(positions) = rows.get_mut(key) {
+        positions.push(position);
+    } else {
+        rows.insert(key, vec![position]);
+    }
+}
+
+fn application_rows(
+    applications: impl Iterator<Item = terminal_psi::TerminalIdentityIndex>,
+) -> ApplicationRows {
+    let mut rows = ApplicationRows::new();
+    for (position, application) in applications.enumerate() {
+        add_position(&mut rows, application.0, position);
+    }
+    rows
+}
+
+fn move_applications(
+    rows: &mut ApplicationRows,
+    previous: u32,
+    qualified: u32,
+    mut rename: impl FnMut(usize) -> bool,
+) {
+    let Some(positions) = rows.get_mut(previous) else {
+        return;
+    };
+    for position in std::mem::take(positions) {
+        let key = if rename(position) {
+            qualified
+        } else {
+            previous
+        };
+        add_position(rows, key, position);
+    }
+}
+
+// Hashes select candidates only. Qualification still compares the full name.
+fn index_schema_references(
+    rows: &mut arena::FlatFnvMap<u64, Vec<usize>>,
+    position: usize,
+    surface: &ServiceSurface,
+) {
+    let mut record =
+        |name: &str| add_position(rows, arena::fnv1a_hash_bytes(name.as_bytes()), position);
+    record(surface.identity_text(surface.trait_name));
+    for receiver in &surface.receiver_applications {
+        record(surface.identity_text(receiver.application));
+        record(surface.identity_text(receiver.trait_name));
+    }
+    for method in &surface.methods {
+        record(&method.requirement_owner);
+        for name in &method.service_reach {
+            record(name);
+        }
+        for invocation in &method.synchronous_invocations {
+            if let semantic_vocabulary::SynchronousInvocation::Service(name) = invocation {
+                record(name);
+            }
+        }
+    }
 }
 
 pub fn attach_native_services(
@@ -1513,26 +1597,147 @@ pub fn attach_native_services(
     let mut updated_services = false;
     let mut updated_schemas = false;
     let mut updated_calling = false;
-    let mut qualified_provider_schemas: Vec<(
-        terminal_psi::TerminalIdentityIndex,
-        terminal_psi::TerminalIdentityIndex,
-    )> = Vec::new();
-
+    use arena::FlatFnvMap;
+    let interfaces = &module.interfaces;
+    let mut boundaries: Vec<_> = interfaces
+        .boundary_machines
+        .iter()
+        .enumerate()
+        .map(|(slot, row)| (row.id, slot))
+        .collect();
+    boundaries.sort_unstable();
+    let boundary_slot = |id| {
+        let slot = boundaries.partition_point(|row| row.0 < id);
+        boundaries
+            .get(slot)
+            .filter(|row| row.0 == id)
+            .map(|row| row.1)
+    };
+    // Include future insertions without interning any names ahead of their
+    // original publication point. Sparse service IDs never size the table.
+    let mut service_ids: Vec<_> = interfaces
+        .services
+        .iter()
+        .map(|row| row.id)
+        .chain(lowered.iter().map(|row| row.service))
+        .collect();
+    service_ids.sort_unstable();
+    service_ids.dedup();
+    let mut services = vec![None; service_ids.len()];
+    let mut owners = FlatFnvMap::new();
+    for (position, service) in interfaces.services.iter().enumerate().rev() {
+        services[service_ids
+            .binary_search(&service.id)
+            .expect("indexed service")] = Some(position);
+        let (owner, count) = owners
+            .get(service.identity.0)
+            .copied()
+            .unwrap_or((Some(service.id), 0usize));
+        owners.insert(
+            service.identity.0,
+            (owner.filter(|id| *id == service.id), count + 1),
+        );
+    }
+    let mut packages: Vec<_> = surfaces
+        .iter()
+        .filter_map(|input| {
+            input
+                .service
+                .declaring_package
+                .map(|package| package.digest())
+        })
+        .collect();
+    packages.sort_unstable();
+    packages.dedup();
+    let mut package_counts = FlatFnvMap::new();
+    let mut schema_packages = vec![None; interfaces.service_schemas.len()];
+    let mut schemas = FlatFnvMap::new();
+    let mut references = FlatFnvMap::new();
+    for (position, schema) in interfaces.service_schemas.iter().enumerate().rev() {
+        let package = schema_package_slot(&identities, schema.declaration, &packages);
+        schema_packages[position] = package;
+        count_schema_package(&mut package_counts, schema.application, package);
+        schemas.insert((schema.declaration.0, schema.application.0), Some(position));
+        index_schema_references(&mut references, position, &schema.surface);
+    }
+    let mut applications =
+        application_rows(interfaces.service_schemas.iter().map(|row| row.application));
+    let mut selections = application_rows(
+        interfaces
+            .provider_selections
+            .iter()
+            .map(|row| row.schema_application),
+    );
+    let mut exports = application_rows(
+        interfaces
+            .provider_exports
+            .iter()
+            .map(|row| row.schema_application),
+    );
+    let mut contracts = application_rows(
+        interfaces
+            .program_entry_contracts
+            .iter()
+            .map(|row| row.schema_application),
+    );
+    let mut conformances = FlatFnvMap::new();
+    for (position, question) in static_conformances.iter().enumerate() {
+        add_position(
+            &mut conformances,
+            arena::fnv1a_hash_bytes(question.application.as_bytes()),
+            position,
+        );
+    }
+    let mut qualified_provider_schemas = FlatFnvMap::new();
+    let mut signatures = FlatFnvMap::new();
+    let mut abis = FlatFnvMap::new();
+    for row in &interfaces.calling_signatures {
+        signatures.insert(row.boundary.get(), ());
+    }
+    for row in &interfaces.calling_abi_signatures {
+        abis.insert(row.id.get(), ());
+    }
+    let requirement_key = |requirement: BoundaryRequirement| {
+        (
+            requirement.owner.raw(),
+            (u64::from(requirement.signature.generation()) << 32)
+                | u64::from(requirement.signature.arena_index()),
+        )
+    };
+    let mut receivers = FlatFnvMap::new();
+    let mut methods = FlatFnvMap::new();
+    for (service_index, input) in surfaces.iter().enumerate() {
+        for &requirement in &input.selected {
+            let key = requirement_key(requirement);
+            if let Some(receiver) = receivers.get_mut(key) {
+                if *receiver != Some(service_index) {
+                    *receiver = None;
+                }
+            } else {
+                receivers.insert(key, Some(service_index));
+            }
+        }
+        for (position, method) in input.service.methods.iter().enumerate().rev() {
+            let signature = requirement_key(BoundaryRequirement {
+                owner: input.service.owner,
+                signature: method.signature,
+            })
+            .1;
+            methods.insert((service_index as u64, signature), position);
+        }
+    }
     let mut policy_signatures = PolicySignatureBuckets::new(surfaces.len());
     for binding in lowered {
-        let mut matching = surfaces
-            .iter()
-            .enumerate()
-            .filter(|(_, input)| input.selected.contains(&binding.requirement));
-        let Some((service_index, input)) = matching.next() else {
+        let key = requirement_key(binding.requirement);
+        let Some(&receiver) = receivers.get(key) else {
             continue;
         };
-        if matching.next().is_some() {
-            return Err("native requirement has competing receivers");
-        }
+        let service_index = receiver.ok_or("native requirement has competing receivers")?;
+        let input = &surfaces[service_index];
         let service = input.service;
-        let method_index = service
-            .method_index(binding.requirement)
+        let &method_index = methods
+            .get((service_index as u64, key.1))
+            .filter(|_| binding.requirement.owner == service.owner)
             .ok_or("missing native method declaration")?;
         let surface = &service.surface;
         let method = surface
@@ -1542,12 +1747,8 @@ pub fn attach_native_services(
         let owner_name = surface.identity_text(surface.trait_name);
         let requirement_text = surface.identity_text(method.requirement_identity);
         let boundary_id = binding.boundary;
-        let boundary_index = module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .position(|row| row.id == boundary_id)
-            .ok_or("missing selected native boundary")?;
+        let boundary_index =
+            boundary_slot(boundary_id).ok_or("missing selected native boundary")?;
         let boundary = &module.interfaces.boundary_machines[boundary_index];
         let declaration = boundary
             .declaration
@@ -1577,88 +1778,141 @@ pub fn attach_native_services(
         }
         let service_identity = identities.intern(owner_name);
         let service_id = binding.service;
-        if module
-            .interfaces
-            .services
-            .iter()
-            .any(|row| row.id != service_id && row.identity == service_identity)
-        {
+        let (owner, count) = owners.get(service_identity.0).copied().unwrap_or((None, 0));
+        if count > 0 && owner != Some(service_id) {
             return Err("different native services share a publication identity");
         }
-        if let Some(existing) = module
-            .interfaces
-            .services
-            .iter_mut()
-            .find(|row| row.id == service_id)
-        {
+        let service_slot = service_ids
+            .binary_search(&service_id)
+            .expect("indexed binding");
+        if let Some(position) = services[service_slot] {
+            let existing = &mut module.interfaces.services[position];
             if existing.identity != service_identity {
                 let previous = existing.identity;
                 existing.identity = service_identity;
-                if module
-                    .interfaces
-                    .services
-                    .iter()
-                    .any(|row| row.identity == previous)
-                {
+                if owners.get(previous.0) != Some(&(Some(service_id), 1)) {
                     return Err("ambiguous service identity before native qualification");
                 }
+                owners.insert(previous.0, (None, 0));
+                owners.insert(service_identity.0, (Some(service_id), count + 1));
                 let previous_name = identities
                     .text(previous)
                     .ok_or("missing service identity")?;
-                let mut renamed_schemas = Vec::new();
-                for schema in &mut module.interfaces.service_schemas {
+                let old_key = arena::fnv1a_hash_bytes(previous_name.as_bytes());
+                let new_key = arena::fnv1a_hash_bytes(owner_name.as_bytes());
+                let mut affected = references.get(old_key).cloned().unwrap_or_default();
+                if let Some(rows) = applications.get(previous.0) {
+                    affected.extend_from_slice(rows);
+                }
+                affected.sort_unstable();
+                affected.dedup();
+                let mut renamed = FlatFnvMap::new();
+                for position in affected {
+                    let schema = &mut module.interfaces.service_schemas[position];
                     qualify_service_references(&mut schema.surface, previous_name, owner_name)?;
+                    add_position(&mut references, new_key, position);
                     if schema.application == previous
                         && schema.surface.root_application_identity() == Some(owner_name)
                     {
+                        if let Some(slot) = schema_packages[position] {
+                            *package_counts
+                                .get_mut((previous.0, slot))
+                                .expect("indexed package") -= 1;
+                            count_schema_package(&mut package_counts, service_identity, Some(slot));
+                        }
                         schema.application = service_identity;
                         updated_schemas = true;
-                        renamed_schemas.push(schema.declaration);
-                        let key = (schema.declaration, service_identity);
-                        if !qualified_provider_schemas.contains(&key) {
-                            qualified_provider_schemas.push(key);
-                        }
+                        renamed.insert(schema.declaration.0, ());
+                        let key = (schema.declaration.0, service_identity.0);
+                        qualified_provider_schemas.insert(key, ());
+                        let first = schemas
+                            .get(key)
+                            .copied()
+                            .flatten()
+                            .map_or(position, |old| old.min(position));
+                        schemas.insert(key, Some(first));
+                        schemas.insert((schema.declaration.0, previous.0), None);
                     }
                 }
-                if !renamed_schemas.is_empty() {
-                    for selection in &mut module.interfaces.provider_selections {
-                        if selection.schema_application == previous
-                            && renamed_schemas.contains(&selection.schema_declaration)
-                        {
-                            selection.schema_application = service_identity;
+                if !renamed.is_empty() {
+                    move_applications(
+                        &mut applications,
+                        previous.0,
+                        service_identity.0,
+                        |position| {
+                            let schema = &module.interfaces.service_schemas[position];
+                            if schema.application == previous {
+                                let key = (schema.declaration.0, previous.0);
+                                if schemas
+                                    .get(key)
+                                    .copied()
+                                    .flatten()
+                                    .is_none_or(|old| old > position)
+                                {
+                                    schemas.insert(key, Some(position));
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        },
+                    );
+                    move_applications(
+                        &mut selections,
+                        previous.0,
+                        service_identity.0,
+                        |position| {
+                            let row = &mut module.interfaces.provider_selections[position];
+                            if renamed.contains_key(row.schema_declaration.0) {
+                                row.schema_application = service_identity;
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    );
+                    move_applications(&mut exports, previous.0, service_identity.0, |position| {
+                        let row = &mut module.interfaces.provider_exports[position];
+                        if renamed.contains_key(row.schema_declaration.0) {
+                            row.schema_application = service_identity;
+                            true
+                        } else {
+                            false
                         }
-                    }
-                    for export in &mut module.interfaces.provider_exports {
-                        if export.schema_application == previous
-                            && renamed_schemas.contains(&export.schema_declaration)
-                        {
-                            export.schema_application = service_identity;
+                    });
+                    move_applications(&mut contracts, previous.0, service_identity.0, |position| {
+                        let row = &mut module.interfaces.program_entry_contracts[position];
+                        if renamed.contains_key(row.schema_declaration.0) {
+                            row.schema_application = service_identity;
+                            true
+                        } else {
+                            false
                         }
-                    }
-                    for contract in &mut module.interfaces.program_entry_contracts {
-                        if contract.schema_application == previous
-                            && renamed_schemas.contains(&contract.schema_declaration)
-                        {
-                            contract.schema_application = service_identity;
-                        }
-                    }
-                    for question in static_conformances.iter_mut() {
-                        if question.application.as_ref() == previous_name
-                            && question.provider.as_ref().is_some_and(|provider| {
-                                module
-                                    .boundary_machine(provider.boundary)
-                                    .is_some_and(|boundary| {
+                    });
+                    if let Some(rows) = conformances.get_mut(old_key) {
+                        for position in std::mem::take(rows) {
+                            let question = &mut static_conformances[position];
+                            if question.application.as_ref() == previous_name
+                                && question.provider.as_ref().is_some_and(|provider| {
+                                    boundary_slot(provider.boundary).is_some_and(|slot| {
+                                        let boundary = &module.interfaces.boundary_machines[slot];
                                         boundary.owning_service == Some(service_id)
-                                            || renamed_schemas.contains(&boundary.owner.identity())
+                                            || renamed.contains_key(boundary.owner.identity().0)
                                     })
-                            })
-                        {
-                            question.application = Box::from(owner_name);
+                                })
+                            {
+                                question.application = Box::from(owner_name);
+                                add_position(&mut conformances, new_key, position);
+                            } else {
+                                add_position(&mut conformances, old_key, position);
+                            }
                         }
                     }
                 }
             }
         } else {
+            services[service_slot] = Some(module.interfaces.services.len());
+            owners.insert(service_identity.0, (Some(service_id), count + 1));
             module.interfaces.services.push(ServiceDeclaration {
                 id: service_id,
                 identity: service_identity,
@@ -1825,11 +2079,11 @@ pub fn attach_native_services(
             .declaration
             .as_ref()
             .ok_or("missing native declaration")?;
-        if let Some(existing) = module.interfaces.service_schemas.iter().find(|schema| {
-            schema.declaration == owner_declaration && schema.application == service_identity
-        }) {
+        let schema_key = (owner_declaration.0, service_identity.0);
+        if let Some(position) = schemas.get(schema_key).copied().flatten() {
+            let existing = &module.interfaces.service_schemas[position];
             let qualified_same_trait =
-                qualified_provider_schemas.contains(&(owner_declaration, service_identity))
+                qualified_provider_schemas.contains_key(schema_key)
                     && existing.surface.methods.len() == surface.methods.len()
                     && existing.surface.methods.iter().zip(&surface.methods).all(
                         |(left, right)| {
@@ -1845,6 +2099,13 @@ pub fn attach_native_services(
                 return Err("competing native service declarations");
             }
         } else {
+            let package = schema_package_slot(&identities, owner_declaration, &packages);
+            schema_packages.push(package);
+            count_schema_package(&mut package_counts, service_identity, package);
+            let position = module.interfaces.service_schemas.len();
+            schemas.insert((owner_declaration.0, service_identity.0), Some(position));
+            add_position(&mut applications, service_identity.0, position);
+            index_schema_references(&mut references, position, surface);
             module
                 .interfaces
                 .service_schemas
@@ -1856,12 +2117,16 @@ pub fn attach_native_services(
             updated_schemas = true;
         }
         if let Some(pkg) = service.declaring_package
-            && !schema_has_package_owner(
-                &identities,
-                &module.interfaces.service_schemas,
-                service_identity,
-                pkg,
-            )
+            && package_counts
+                .get((
+                    service_identity.0,
+                    packages
+                        .binary_search(&pkg.digest())
+                        .expect("indexed package") as u64,
+                ))
+                .copied()
+                .unwrap_or(0)
+                == 0
         {
             use application_identity::type_identity::encoding::{
                 CoordinateTag, atom, byte_atom, compound,
@@ -1875,11 +2140,22 @@ pub fn attach_native_services(
                 ],
             ));
             if canonical_declaration != owner_declaration
-                && !module.interfaces.service_schemas.iter().any(|schema| {
-                    schema.declaration == canonical_declaration
-                        && schema.application == service_identity
-                })
+                && schemas
+                    .get((canonical_declaration.0, service_identity.0))
+                    .copied()
+                    .flatten()
+                    .is_none()
             {
+                let package = schema_package_slot(&identities, canonical_declaration, &packages);
+                schema_packages.push(package);
+                count_schema_package(&mut package_counts, service_identity, package);
+                let position = module.interfaces.service_schemas.len();
+                schemas.insert(
+                    (canonical_declaration.0, service_identity.0),
+                    Some(position),
+                );
+                add_position(&mut applications, service_identity.0, position);
+                index_schema_references(&mut references, position, surface);
                 module
                     .interfaces
                     .service_schemas
@@ -1945,29 +2221,31 @@ pub fn attach_native_services(
         }
         let registrar_callbacks = roots.native_callbacks_for_registrar(boundary_id);
         for callback in &registrar_callbacks {
-            ensure_default_calling_abi(
+            if signatures
+                .insert(callback.inbound_boundary.get(), ())
+                .is_some()
+            {
+                continue;
+            }
+            let position = boundary_slot(callback.inbound_boundary)
+                .ok_or("default calling convention lost its boundary")?;
+            let snapshot = module.interfaces.boundary_machines[position].clone();
+            append_default_calling_abi(
                 module,
                 &mut identities,
-                callback.inbound_boundary,
+                &snapshot,
                 &callback.inbound_owner_name,
-                &mut updated_calling,
+                |_, id| abis.insert(id.get(), ()).is_none(),
             )?;
         }
-        if !module
-            .interfaces
-            .calling_abi_signatures
-            .iter()
-            .any(|row| row.id == abi_id)
-        {
+        if abis.insert(abi_id.get(), ()).is_none() {
             let mut abi_binders = Vec::with_capacity(registrar_callbacks.len());
             let mut abi_direct_callbacks = Vec::with_capacity(registrar_callbacks.len());
             let mut occupied_callback_ordinals = Vec::with_capacity(registrar_callbacks.len());
             for callback in &registrar_callbacks {
-                let inbound_row = terminal_psi::find_boundary_machine(
-                    &module.interfaces.boundary_machines,
-                    callback.inbound_boundary,
-                )
-                .ok_or("native callback lost its inbound boundary")?;
+                let inbound_row = boundary_slot(callback.inbound_boundary)
+                    .map(|position| &module.interfaces.boundary_machines[position])
+                    .ok_or("native callback lost its inbound boundary")?;
                 let inbound_req_text = identities
                     .text(inbound_row.identity)
                     .filter(|text| !text.is_empty())
@@ -2133,12 +2411,7 @@ pub fn attach_native_services(
                     }),
                 });
         }
-        if module
-            .interfaces
-            .calling_signatures
-            .iter()
-            .any(|row| row.boundary == boundary_id)
-        {
+        if signatures.insert(boundary_id.get(), ()).is_some() {
             return Err("duplicate native calling signature");
         }
         module
@@ -2151,14 +2424,13 @@ pub fn attach_native_services(
         updated_calling = true;
     }
 
+    let mut attached = FlatFnvMap::new();
+    for schema in &module.interfaces.service_schemas {
+        attached.insert(Arc::as_ptr(&schema.surface) as usize, ());
+    }
     for input in surfaces {
         let surface = &input.service.surface;
-        if module
-            .interfaces
-            .service_schemas
-            .iter()
-            .any(|schema| Arc::ptr_eq(&schema.surface, surface))
-        {
+        if attached.contains_key(Arc::as_ptr(surface) as usize) {
             continue;
         }
         let owner_name = surface.identity_text(surface.trait_name);
@@ -2178,9 +2450,10 @@ pub fn attach_native_services(
         } else {
             service_identity
         };
-        if !module.interfaces.service_schemas.iter().any(|schema| {
-            schema.declaration == declaration && schema.application == service_identity
-        }) {
+        let key = (declaration.0, service_identity.0);
+        if schemas.get(key).copied().flatten().is_none() {
+            schemas.insert(key, Some(module.interfaces.service_schemas.len()));
+            attached.insert(Arc::as_ptr(surface) as usize, ());
             module
                 .interfaces
                 .service_schemas
@@ -2215,12 +2488,7 @@ pub fn attach_native_services(
                 else {
                     continue;
                 };
-                if !module
-                    .interfaces
-                    .calling_signatures
-                    .iter()
-                    .any(|row| row.boundary == boundary)
-                {
+                if !signatures.contains_key(boundary.get()) {
                     continue;
                 }
                 let callbacks = roots.native_callbacks_for_registrar(boundary);
@@ -2228,11 +2496,9 @@ pub fn attach_native_services(
                     continue;
                 }
                 for callback in callbacks {
-                    let inbound_boundary = terminal_psi::find_boundary_machine(
-                        &module.interfaces.boundary_machines,
-                        callback.inbound_boundary,
-                    )
-                    .ok_or("native callback lost its inbound boundary")?;
+                    let inbound_boundary = boundary_slot(callback.inbound_boundary)
+                        .map(|position| &module.interfaces.boundary_machines[position])
+                        .ok_or("native callback lost its inbound boundary")?;
                     let inbound_callable = inbound_boundary
                         .declaration
                         .as_ref()
@@ -2368,26 +2634,43 @@ pub(super) fn ensure_default_calling_abi(
     let boundary_row =
         terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, boundary)
             .ok_or("default calling convention lost its boundary")?;
+    let snapshot = boundary_row.clone();
+    append_default_calling_abi(module, identities, &snapshot, owner_name, |module, id| {
+        !module
+            .interfaces
+            .calling_abi_signatures
+            .iter()
+            .any(|row| row.id == id)
+    })?;
+    *updated_calling = true;
+    Ok(())
+}
+
+fn append_default_calling_abi(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    boundary_snapshot: &terminal_psi::BoundaryMachineDeclaration,
+    owner_name: &str,
+    needs_abi: impl FnOnce(
+        &terminal_psi::TerminalModule,
+        semantic_vocabulary::CallingSignatureId,
+    ) -> bool,
+) -> Result<(), &'static str> {
+    let boundary = boundary_snapshot.id;
     let requirement_text = identities
-        .text(boundary_row.identity)
+        .text(boundary_snapshot.identity)
         .filter(|text| !text.is_empty())
         .ok_or("default calling convention lost its requirement identity")?
         .to_owned();
-    let boundary_snapshot = boundary_row.clone();
     let declaring_owner = owner_name;
     let abi_id = semantic_vocabulary::CallingSignatureId::for_application(
         &requirement_text,
         declaring_owner,
         std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
     );
-    if !module
-        .interfaces
-        .calling_abi_signatures
-        .iter()
-        .any(|row| row.id == abi_id)
-    {
+    if needs_abi(module, abi_id) {
         let storage =
-            build_calling_abi_storage_from_boundary(module, identities, &boundary_snapshot)?;
+            build_calling_abi_storage_from_boundary(module, identities, boundary_snapshot)?;
         let requirement_identity = identities.intern(&requirement_text);
         let declaring_application = identities.intern(declaring_owner);
         module
@@ -2413,7 +2696,6 @@ pub(super) fn ensure_default_calling_abi(
             boundary,
             application: Ok(abi_id),
         });
-    *updated_calling = true;
     Ok(())
 }
 
@@ -2594,6 +2876,186 @@ fn rewrite_boundary_requirement_identity(
 mod tests {
     use super::PolicySignatureBuckets;
     use semantic_vocabulary::{CallingOperandKind, CallingSignatureId};
+
+    fn attach_fixture(
+        workers: usize,
+        missing: bool,
+    ) -> Result<terminal_psi::TerminalModule, &'static str> {
+        use super::{
+            BoundaryRequirement, BoundaryServiceFact, LoweredRequirement, NativeServiceInput,
+            SymbolId, SyntaxTrees,
+        };
+        use crate::side_table_lowering::{
+            SideTableLoweringRequest, populate_side_table_proof_scope, test_inputs::*,
+        };
+        use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+        use syntax_trees::item::{Item, StateSignature};
+
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let mut syntax = SyntaxTrees::new(source_text::SourceId(1));
+                let (trait_item, signature) = push_single_signature_trait(
+                    &mut syntax,
+                    make_identifier("Clock", 1),
+                    true,
+                    StateSignature {
+                        name: make_identifier("tick", 10),
+                        ..Default::default()
+                    },
+                );
+                let entry = push_machine(
+                    &mut syntax,
+                    public_machine(make_identifier("main", 24)),
+                    arena::HandleSpan::empty(),
+                    arena::Handle::invalid(),
+                    arena::HandleSpan::empty(),
+                );
+                let mut bundle = SideTableBundle::new(&syntax, 16);
+                let owner = SymbolId::new(1).unwrap();
+                let main = SymbolId::new(2).unwrap();
+                bundle.bind_items(&[(trait_item, owner), (entry, main)]);
+                bundle.register_monomorphic(main);
+                let lowered = bundle
+                    .lower_compilation(&syntax, None, SideTableLoweringRequest::default())
+                    .expect("lower clock");
+                let mut elaboration = lowered.elaboration;
+                let sources = source_symbol_table::source_inputs::SourceMap::default();
+                let Item::Trait(definition) = syntax.root_item(trait_item) else {
+                    panic!("expected Clock")
+                };
+                let service = BoundaryServiceFact::new(
+                    &syntax,
+                    &bundle.dense_index,
+                    &bundle.resolved,
+                    &sources,
+                    owner,
+                    definition,
+                )?;
+                let requirement = BoundaryRequirement { owner, signature };
+                let boundary = &elaboration.module.interfaces.boundary_machines[0];
+                let binding = LoweredRequirement {
+                    requirement,
+                    constants: Vec::new(),
+                    callbacks: Vec::new(),
+                    boundary: if missing {
+                        semantic_vocabulary::BoundaryMachineId::new(u64::MAX).unwrap()
+                    } else {
+                        boundary.id
+                    },
+                    service: boundary.owning_service.unwrap(),
+                };
+                let custody = DeclarationCustody::UnownedUser;
+                let input = NativeServiceInput {
+                    service: &service,
+                    selected: vec![requirement],
+                    policy: None,
+                    custody,
+                };
+                elaboration = super::attach_native_services(
+                    elaboration,
+                    &[binding],
+                    &[input],
+                    &lowered.extra_roots,
+                    &sources,
+                )?;
+                assert_eq!(elaboration.module.interfaces.calling_signatures.len(), 1);
+                // Cross chunk boundaries with forward calls and owned cleanup.
+                let first = elaboration.module.machines[0].id;
+                let last = semantic_vocabulary::MachineId::new(u64::MAX).unwrap();
+                for number in 2..=128 {
+                    let mut machine = elaboration.module.machines[0].clone();
+                    machine.id = if number == 128 {
+                        last
+                    } else {
+                        semantic_vocabulary::MachineId::new(number).unwrap()
+                    };
+                    if number % 2 == 0 {
+                        machine.blocks[0].terminator = terminal_psi::Terminator::Jump {
+                            edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                            target: machine.entry,
+                            arguments: Default::default(),
+                            erased_arguments: Default::default(),
+                            erased_proof_arguments: Default::default(),
+                            structural_arguments: Default::default(),
+                            cleanup_actions: vec![
+                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(
+                                    terminal_psi::OwnedCleanupInvocation {
+                                        subject: terminal_psi::StructuralArgument::whole(
+                                            semantic_vocabulary::PlaceId::new(1).unwrap(),
+                                            terminal_psi::StructuralAccess::Owned,
+                                        ),
+                                        structural_type:
+                                            semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+                                        cleanup_machine: first,
+                                        claim_transfers: Vec::new(),
+                                        requirement_obligations: Vec::new(),
+                                    },
+                                ),
+                            ]
+                            .into(),
+                        };
+                    } else {
+                        machine.blocks[0].terminator = terminal_psi::Terminator::InvokeNoNormal {
+                            edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                            static_reach_binding: None,
+                            required_contract: None,
+                            callee: last,
+                            arguments: Default::default(),
+                            erased_arguments: Default::default(),
+                            erased_proof_arguments: Default::default(),
+                            structural_arguments: Default::default(),
+                            claim_transfers: Default::default(),
+                            requirement_obligations: Default::default(),
+                            crash_continuations: Default::default(),
+                        };
+                    }
+                    elaboration.module.machines.push(machine);
+                }
+                populate_side_table_proof_scope(&mut elaboration, custody, None);
+                let scope = &elaboration.module.scalars.scalar_applications.proof_scope;
+                assert_eq!(scope.plan.machines.len(), 128);
+                assert_eq!(scope.calls.calls.len(), 63);
+                assert!(
+                    scope
+                        .calls
+                        .calls
+                        .iter()
+                        .all(|(_, call)| call.callee.0 == 128)
+                );
+                assert_eq!(scope.calls.cleanup.len(), 64);
+                assert!(scope.calls.cleanup.iter().all(|(_, target)| target.0 == 1));
+                for (position, (_, header)) in scope.callable_headers.iter().take(128).enumerate() {
+                    assert_eq!(
+                        header
+                            .compiler_evaluation
+                            .as_ref()
+                            .unwrap()
+                            .local_terminates,
+                        position % 2 == 0
+                    );
+                }
+                Ok(elaboration.module)
+            })
+    }
+
+    #[test]
+    fn native_attachment_and_loop_proofs_preserve_worker_order() {
+        assert_eq!(
+            attach_fixture(1, false).unwrap(),
+            attach_fixture(16, false).unwrap()
+        );
+    }
+
+    #[test]
+    fn missing_native_boundary_is_refused_in_both_budgets() {
+        for workers in [1, 16] {
+            assert_eq!(
+                attach_fixture(workers, true).unwrap_err(),
+                "missing selected native boundary"
+            );
+        }
+    }
 
     #[test]
     fn qualification_preserves_exact_service_authority_and_rejects_collisions() {
