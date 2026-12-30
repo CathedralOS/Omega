@@ -217,3 +217,55 @@ machine main() crashes? Trap {
         &["does not satisfy the callback binder", "deliver::F"],
     );
 }
+
+#[test]
+fn callback_record_first_appears_inside_a_generic_machine() {
+    let source = r#"
+data Channel<Cursor, State> {
+    cursor: Cursor;
+    state: State;
+    delivered: bool8;
+}
+
+data Sink<Context> = machine(context: @mutable Context) -> bool8;
+
+machine dispatch<Context, const Send: Sink<Context>>(
+    context: @mutable Context
+) -> bool8 {
+    Send(context)
+}
+
+machine write<Cursor, State>(
+    channel: @mutable Channel<Cursor, State>
+) -> bool8 {
+    channel.delivered = true;
+    true
+}
+
+machine forward<Cursor, State>(
+    output: State,
+    cursor: Cursor
+) -> bool8 {
+    mutable channel: Channel<Cursor, State> = Channel {
+        cursor: cursor, state: output, delivered: false
+    };
+    let sent: bool8 = dispatch::<Channel<Cursor, State>, write::<Cursor, State>>(@mutable channel);
+    sent && channel.delivered
+}
+
+machine main() crashes? Trap {
+    let first: bool8 = forward::<u64, u8>(17, 2);
+    let second: bool8 = forward::<u8, u64>(3, 19);
+    transition first && second {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    program::assert_silent_return(source);
+    let mismatch = source.replace("write::<Cursor, State>", "write::<State, Cursor>");
+    program::assert_check_refused(
+        &mismatch,
+        &["does not satisfy the callback binder", "dispatch::Send"],
+    );
+}
