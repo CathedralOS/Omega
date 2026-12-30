@@ -63,7 +63,7 @@ pub(crate) fn host_address_ordering(
     Ok(Some(left.cmp(&right)))
 }
 
-fn compare_integer_values(
+pub(crate) fn compare_integer_values(
     left: &TerminalScalarValue,
     right: &TerminalScalarValue,
 ) -> Result<Ordering, TerminalInterpretError> {
@@ -282,15 +282,11 @@ impl TerminalExecution<'_> {
         &mut self,
         operation: &Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        let (OperationKind::IntegerBitwiseAnd { left, right }
-        | OperationKind::IntegerBitwiseOr { left, right }
-        | OperationKind::IntegerBitwiseXor { left, right }) = operation.kind
-        else {
-            return Err(malformed());
-        };
-        let result = bitwise_binary(
-            &operation.kind,
+        let (binop, left, right) = classify_bitwise_operation(&operation.kind)?;
+        let result = eval_integer_binop(
+            binop,
             integer_scalar_type(operation)?,
+            None,
             self.scalar_value_ref(left)?,
             self.scalar_value_ref(right)?,
         )?;
@@ -301,16 +297,11 @@ impl TerminalExecution<'_> {
         &mut self,
         operation: &Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        let (OperationKind::WrappingIntegerShiftLeft { value, count }
-        | OperationKind::WrappingIntegerShiftRight { value, count }
-        | OperationKind::ExactIntegerShiftLeft { value, count, .. }
-        | OperationKind::ExactIntegerShiftRight { value, count, .. }) = operation.kind
-        else {
-            return Err(malformed());
-        };
-        let result = shift_integer_value(
-            operation,
+        let (binop, value, count, obligation) = classify_shift_operation(&operation.kind)?;
+        let result = eval_integer_binop(
+            binop,
             integer_scalar_type(operation)?,
+            obligation,
             self.scalar_value_ref(value)?,
             self.scalar_value_ref(count)?,
         )?;
@@ -323,9 +314,11 @@ impl TerminalExecution<'_> {
         left: semantic_vocabulary::ValueId,
         right: semantic_vocabulary::ValueId,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        let result = integer_arithmetic(
-            operation,
+        let (binop, obligation) = classify_arithmetic_operation(&operation.kind)?;
+        let result = eval_integer_binop(
+            binop,
             integer_scalar_type(operation)?,
+            obligation,
             self.scalar_value_ref(left)?,
             self.scalar_value_ref(right)?,
         )?;
@@ -390,96 +383,106 @@ impl TerminalExecution<'_> {
     }
 }
 
-macro_rules! dispatch_operation_kind {
-    ($kind:expr, $($variant:ident => $body:expr),+ $(,)?) => {
-        dispatch_operation_kind!(@chain $kind, $($variant => $body),+)
-    };
-    (@chain $kind:expr, $variant:ident => $body:expr) => {
-        if let OperationKind::$variant { .. } = $kind {
-            $body
-        } else {
-            return Err(malformed());
-        }
-    };
-    (@chain $kind:expr, $variant:ident => $body:expr, $($rest:tt)+) => {
-        if let OperationKind::$variant { .. } = $kind {
-            $body
-        } else {
-            dispatch_operation_kind!(@chain $kind, $($rest)+)
-        }
-    };
+fn classify_bitwise_operation(
+    kind: &OperationKind,
+) -> Result<
+    (
+        crate::instructions::vm::FastIntBinOp,
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ValueId,
+    ),
+    TerminalInterpretError,
+> {
+    use crate::instructions::vm::FastIntBinOp as Op;
+    if let OperationKind::IntegerBitwiseAnd { left, right } = *kind {
+        Ok((Op::BitAnd, left, right))
+    } else if let OperationKind::IntegerBitwiseOr { left, right } = *kind {
+        Ok((Op::BitOr, left, right))
+    } else if let OperationKind::IntegerBitwiseXor { left, right } = *kind {
+        Ok((Op::BitXor, left, right))
+    } else {
+        Err(malformed())
+    }
 }
 
-fn integer_arithmetic(
-    operation: &Operation,
-    scalar_type: IntegerType,
-    left: &TerminalScalarValue,
-    right: &TerminalScalarValue,
-) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    use TerminalScalarValue::{HostAddress, Integer};
-
-    if matches!(left, HostAddress { .. }) || matches!(right, HostAddress { .. }) {
-        return Err(host_address_mixed());
-    }
-    let left_type = left.scalar_type().as_integer().ok_or_else(malformed)?;
-    let right_type = right.scalar_type().as_integer().ok_or_else(malformed)?;
-    let operands_match = if let OperationKind::ExactIntegerAdd { .. } = operation.kind {
-        scalar_type.admits_exact_add_operands(left_type, right_type)
-    } else if let OperationKind::ExactIntegerSubtract { .. } = operation.kind {
-        scalar_type.admits_exact_subtract_operands(left_type, right_type)
-    } else {
-        left_type == scalar_type && right_type == scalar_type
-    };
-    if !operands_match {
-        return Err(malformed());
-    }
-    let unrepresentable = || TerminalExecution::unrepresentable_result(operation);
-    if let (Integer { value: left, .. }, Integer { value: right, .. }) = (left, right)
-        && scalar_type.bits().is_some_and(|width| width <= 128)
+fn classify_shift_operation(
+    kind: &OperationKind,
+) -> Result<
+    (
+        crate::instructions::vm::FastIntBinOp,
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ValueId,
+        Option<semantic_vocabulary::ObligationId>,
+    ),
+    TerminalInterpretError,
+> {
+    use crate::instructions::vm::FastIntBinOp as Op;
+    if let OperationKind::WrappingIntegerShiftLeft { value, count } = *kind {
+        Ok((Op::WrapShl, value, count, None))
+    } else if let OperationKind::WrappingIntegerShiftRight { value, count } = *kind {
+        Ok((Op::WrapShr, value, count, None))
+    } else if let OperationKind::ExactIntegerShiftLeft {
+        value,
+        count,
+        obligation,
+    } = *kind
     {
-        let value = dispatch_operation_kind!(
-            operation.kind,
-            ExactIntegerAdd => scalar_type.exact_add_values(left_type, *left, right_type, *right),
-            WrappingIntegerAdd => scalar_type.wrapping_add(*left, *right),
-            SaturatingIntegerAdd => scalar_type.saturating_add(*left, *right),
-            ExactIntegerSubtract => scalar_type.exact_subtract_values(left_type, *left, right_type, *right),
-            WrappingIntegerSubtract => scalar_type.wrapping_sub(*left, *right),
-            SaturatingIntegerSubtract => scalar_type.saturating_sub(*left, *right),
-            ExactIntegerMultiply => scalar_type.exact_mul(*left, *right),
-            WrappingIntegerMultiply => scalar_type.wrapping_mul(*left, *right),
-            SaturatingIntegerMultiply => scalar_type.saturating_mul(*left, *right),
-            ExactIntegerDivide => scalar_type.exact_div(*left, *right),
-            WrappingIntegerDivide => scalar_type.wrapping_div(*left, *right),
-            SaturatingIntegerDivide => scalar_type.saturating_div(*left, *right),
-            ExactIntegerRemainder => scalar_type.exact_rem(*left, *right),
-            WrappingIntegerRemainder => scalar_type.wrapping_rem(*left, *right),
-            SaturatingIntegerRemainder => scalar_type.saturating_rem(*left, *right),
-        )
-        .ok_or_else(unrepresentable)?;
-        return Ok(Integer { scalar_type, value });
+        Ok((Op::ExactShl, value, count, Some(obligation)))
+    } else if let OperationKind::ExactIntegerShiftRight {
+        value,
+        count,
+        obligation,
+    } = *kind
+    {
+        Ok((Op::ExactShr, value, count, Some(obligation)))
+    } else {
+        Err(malformed())
     }
-    let left = wide_operand(left);
-    let right = wide_operand(right);
-    let result = dispatch_operation_kind!(
-        operation.kind,
-        ExactIntegerAdd => scalar_type.exact_add_big(left_type, &left, right_type, &right),
-        WrappingIntegerAdd => scalar_type.wrapping_add_big(&left, &right),
-        SaturatingIntegerAdd => scalar_type.saturating_add_big(&left, &right),
-        ExactIntegerSubtract => scalar_type.exact_sub_big(left_type, &left, right_type, &right),
-        WrappingIntegerSubtract => scalar_type.wrapping_sub_big(&left, &right),
-        SaturatingIntegerSubtract => scalar_type.saturating_sub_big(&left, &right),
-        ExactIntegerMultiply => scalar_type.exact_mul_big(&left, &right),
-        WrappingIntegerMultiply => scalar_type.wrapping_mul_big(&left, &right),
-        SaturatingIntegerMultiply => scalar_type.saturating_mul_big(&left, &right),
-        ExactIntegerDivide => scalar_type.exact_div_big(&left, &right),
-        WrappingIntegerDivide => scalar_type.wrapping_div_big(&left, &right),
-        SaturatingIntegerDivide => scalar_type.saturating_div_big(&left, &right),
-        ExactIntegerRemainder => scalar_type.exact_rem_big(&left, &right),
-        WrappingIntegerRemainder => scalar_type.wrapping_rem_big(&left, &right),
-        SaturatingIntegerRemainder => scalar_type.saturating_rem_big(&left, &right),
-    )
-    .ok_or_else(unrepresentable)?;
-    TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
+}
+
+fn classify_arithmetic_operation(
+    kind: &OperationKind,
+) -> Result<
+    (
+        crate::instructions::vm::FastIntBinOp,
+        Option<semantic_vocabulary::ObligationId>,
+    ),
+    TerminalInterpretError,
+> {
+    use crate::instructions::vm::FastIntBinOp as Op;
+    if let OperationKind::ExactIntegerAdd { obligation, .. } = *kind {
+        Ok((Op::ExactAdd, Some(obligation)))
+    } else if let OperationKind::WrappingIntegerAdd { .. } = *kind {
+        Ok((Op::WrappingAdd, None))
+    } else if let OperationKind::SaturatingIntegerAdd { .. } = *kind {
+        Ok((Op::SatAdd, None))
+    } else if let OperationKind::ExactIntegerSubtract { obligation, .. } = *kind {
+        Ok((Op::ExactSub, Some(obligation)))
+    } else if let OperationKind::WrappingIntegerSubtract { .. } = *kind {
+        Ok((Op::WrappingSub, None))
+    } else if let OperationKind::SaturatingIntegerSubtract { .. } = *kind {
+        Ok((Op::SatSub, None))
+    } else if let OperationKind::ExactIntegerMultiply { obligation, .. } = *kind {
+        Ok((Op::ExactMul, Some(obligation)))
+    } else if let OperationKind::WrappingIntegerMultiply { .. } = *kind {
+        Ok((Op::WrappingMul, None))
+    } else if let OperationKind::SaturatingIntegerMultiply { .. } = *kind {
+        Ok((Op::SatMul, None))
+    } else if let OperationKind::ExactIntegerDivide { obligation, .. } = *kind {
+        Ok((Op::ExactDiv, Some(obligation)))
+    } else if let OperationKind::WrappingIntegerDivide { obligation, .. } = *kind {
+        Ok((Op::WrappingDiv, Some(obligation)))
+    } else if let OperationKind::SaturatingIntegerDivide { obligation, .. } = *kind {
+        Ok((Op::SatDiv, Some(obligation)))
+    } else if let OperationKind::ExactIntegerRemainder { obligation, .. } = *kind {
+        Ok((Op::ExactRem, Some(obligation)))
+    } else if let OperationKind::WrappingIntegerRemainder { obligation, .. } = *kind {
+        Ok((Op::WrappingRem, Some(obligation)))
+    } else if let OperationKind::SaturatingIntegerRemainder { obligation, .. } = *kind {
+        Ok((Op::SatRem, Some(obligation)))
+    } else {
+        Err(malformed())
+    }
 }
 
 pub(super) fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::BigInt> {
@@ -496,7 +499,223 @@ pub(super) fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::Big
     }
 }
 
-fn bitwise_not(
+/// Canonical evaluation of all 22 integer binary operations (arithmetic, bitwise,
+/// and shifts) across compact (`<= 128`-bit) integers, arbitrary-precision
+/// `WideInteger`s, and `HostAddress` provenance isolation. Shared by both the
+/// compiled VM cold path and general scalar operation handlers.
+pub(crate) fn eval_integer_binop(
+    op: crate::instructions::vm::FastIntBinOp,
+    scalar_type: IntegerType,
+    obligation: Option<semantic_vocabulary::ObligationId>,
+    left: &TerminalScalarValue,
+    right: &TerminalScalarValue,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    use crate::instructions::vm::FastIntBinOp as Op;
+    use TerminalScalarValue::{HostAddress, Integer};
+
+    if matches!(left, HostAddress { .. }) || matches!(right, HostAddress { .. }) {
+        return Err(host_address_mixed());
+    }
+    let unrepresentable = || match obligation {
+        Some(obligation) => TerminalInterpretError::ScalarObligationViolated { obligation },
+        None => malformed(),
+    };
+    enum BitwiseKind {
+        And,
+        Or,
+        Xor,
+    }
+    enum ShiftKind {
+        WrapLeft,
+        WrapRight,
+        ExactLeft,
+        ExactRight,
+    }
+    enum ArithKind {
+        ExactAdd,
+        WrappingAdd,
+        SatAdd,
+        ExactSub,
+        WrappingSub,
+        SatSub,
+        ExactMul,
+        WrappingMul,
+        SatMul,
+        ExactDiv,
+        WrappingDiv,
+        SatDiv,
+        ExactRem,
+        WrappingRem,
+        SatRem,
+    }
+    enum ClassifiedOp {
+        Bitwise(BitwiseKind),
+        Shift(ShiftKind),
+        Arith(ArithKind),
+    }
+    let classified = match op {
+        Op::BitAnd => ClassifiedOp::Bitwise(BitwiseKind::And),
+        Op::BitOr => ClassifiedOp::Bitwise(BitwiseKind::Or),
+        Op::BitXor => ClassifiedOp::Bitwise(BitwiseKind::Xor),
+        Op::WrapShl => ClassifiedOp::Shift(ShiftKind::WrapLeft),
+        Op::WrapShr => ClassifiedOp::Shift(ShiftKind::WrapRight),
+        Op::ExactShl => ClassifiedOp::Shift(ShiftKind::ExactLeft),
+        Op::ExactShr => ClassifiedOp::Shift(ShiftKind::ExactRight),
+        Op::ExactAdd => ClassifiedOp::Arith(ArithKind::ExactAdd),
+        Op::WrappingAdd => ClassifiedOp::Arith(ArithKind::WrappingAdd),
+        Op::SatAdd => ClassifiedOp::Arith(ArithKind::SatAdd),
+        Op::ExactSub => ClassifiedOp::Arith(ArithKind::ExactSub),
+        Op::WrappingSub => ClassifiedOp::Arith(ArithKind::WrappingSub),
+        Op::SatSub => ClassifiedOp::Arith(ArithKind::SatSub),
+        Op::ExactMul => ClassifiedOp::Arith(ArithKind::ExactMul),
+        Op::WrappingMul => ClassifiedOp::Arith(ArithKind::WrappingMul),
+        Op::SatMul => ClassifiedOp::Arith(ArithKind::SatMul),
+        Op::ExactDiv => ClassifiedOp::Arith(ArithKind::ExactDiv),
+        Op::WrappingDiv => ClassifiedOp::Arith(ArithKind::WrappingDiv),
+        Op::SatDiv => ClassifiedOp::Arith(ArithKind::SatDiv),
+        Op::ExactRem => ClassifiedOp::Arith(ArithKind::ExactRem),
+        Op::WrappingRem => ClassifiedOp::Arith(ArithKind::WrappingRem),
+        Op::SatRem => ClassifiedOp::Arith(ArithKind::SatRem),
+    };
+    match classified {
+        ClassifiedOp::Bitwise(kind) => {
+            let expected = ScalarType::Integer(scalar_type);
+            if scalar_type.bits().is_none()
+                || left.scalar_type() != expected
+                || right.scalar_type() != expected
+            {
+                return Err(malformed());
+            }
+            if let (Integer { value: lv, .. }, Integer { value: rv, .. }) = (left, right) {
+                let value = match kind {
+                    BitwiseKind::And => scalar_type.bitwise_and(*lv, *rv),
+                    BitwiseKind::Or => scalar_type.bitwise_or(*lv, *rv),
+                    BitwiseKind::Xor => scalar_type.bitwise_xor(*lv, *rv),
+                }
+                .ok_or_else(malformed)?;
+                return Ok(Integer { scalar_type, value });
+            }
+            let lv = wide_operand(left);
+            let rv = wide_operand(right);
+            let result = match kind {
+                BitwiseKind::And => scalar_type.bitwise_and_big(&lv, &rv),
+                BitwiseKind::Or => scalar_type.bitwise_or_big(&lv, &rv),
+                BitwiseKind::Xor => scalar_type.bitwise_xor_big(&lv, &rv),
+            }
+            .ok_or_else(malformed)?;
+            TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
+        }
+        ClassifiedOp::Shift(kind) => {
+            let count_type = right.scalar_type().as_integer().ok_or_else(malformed)?;
+            if left.scalar_type() != ScalarType::Integer(scalar_type)
+                || !scalar_type.is_computational()
+                || !count_type.is_computational()
+                || count_type.bits().is_none()
+            {
+                return Err(malformed());
+            }
+            let width = scalar_type.bits().ok_or_else(malformed)?;
+            if let (Integer { value: lv, .. }, Integer { value: rv, .. }) = (left, right)
+                && width <= 128
+            {
+                let value = match kind {
+                    ShiftKind::WrapLeft => scalar_type.wrapping_shift_left(*lv, count_type, *rv),
+                    ShiftKind::WrapRight => scalar_type.wrapping_shift_right(*lv, count_type, *rv),
+                    ShiftKind::ExactLeft => scalar_type.exact_shift_left(*lv, count_type, *rv),
+                    ShiftKind::ExactRight => scalar_type.exact_shift_right(*lv, count_type, *rv),
+                }
+                .ok_or_else(unrepresentable)?;
+                return Ok(Integer { scalar_type, value });
+            }
+            let lv = wide_operand(left);
+            let rv = wide_operand(right);
+            let result = match kind {
+                ShiftKind::WrapLeft => scalar_type.wrapping_shift_left_big(&lv, count_type, &rv),
+                ShiftKind::WrapRight => scalar_type.wrapping_shift_right_big(&lv, count_type, &rv),
+                ShiftKind::ExactLeft => scalar_type.exact_shift_left_big(&lv, count_type, &rv),
+                ShiftKind::ExactRight => scalar_type.exact_shift_right_big(&lv, count_type, &rv),
+            }
+            .ok_or_else(unrepresentable)?;
+            TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
+        }
+        ClassifiedOp::Arith(kind) => {
+            let left_type = left.scalar_type().as_integer().ok_or_else(malformed)?;
+            let right_type = right.scalar_type().as_integer().ok_or_else(malformed)?;
+            let operands_match = match kind {
+                ArithKind::ExactAdd => scalar_type.admits_exact_add_operands(left_type, right_type),
+                ArithKind::ExactSub => {
+                    scalar_type.admits_exact_subtract_operands(left_type, right_type)
+                }
+                ArithKind::WrappingAdd
+                | ArithKind::SatAdd
+                | ArithKind::WrappingSub
+                | ArithKind::SatSub
+                | ArithKind::ExactMul
+                | ArithKind::WrappingMul
+                | ArithKind::SatMul
+                | ArithKind::ExactDiv
+                | ArithKind::WrappingDiv
+                | ArithKind::SatDiv
+                | ArithKind::ExactRem
+                | ArithKind::WrappingRem
+                | ArithKind::SatRem => left_type == scalar_type && right_type == scalar_type,
+            };
+            if !operands_match {
+                return Err(malformed());
+            }
+            if let (Integer { value: lv, .. }, Integer { value: rv, .. }) = (left, right)
+                && scalar_type.bits().is_some_and(|width| width <= 128)
+            {
+                let value = match kind {
+                    ArithKind::ExactAdd => {
+                        scalar_type.exact_add_values(left_type, *lv, right_type, *rv)
+                    }
+                    ArithKind::WrappingAdd => scalar_type.wrapping_add(*lv, *rv),
+                    ArithKind::SatAdd => scalar_type.saturating_add(*lv, *rv),
+                    ArithKind::ExactSub => {
+                        scalar_type.exact_subtract_values(left_type, *lv, right_type, *rv)
+                    }
+                    ArithKind::WrappingSub => scalar_type.wrapping_sub(*lv, *rv),
+                    ArithKind::SatSub => scalar_type.saturating_sub(*lv, *rv),
+                    ArithKind::ExactMul => scalar_type.exact_mul(*lv, *rv),
+                    ArithKind::WrappingMul => scalar_type.wrapping_mul(*lv, *rv),
+                    ArithKind::SatMul => scalar_type.saturating_mul(*lv, *rv),
+                    ArithKind::ExactDiv => scalar_type.exact_div(*lv, *rv),
+                    ArithKind::WrappingDiv => scalar_type.wrapping_div(*lv, *rv),
+                    ArithKind::SatDiv => scalar_type.saturating_div(*lv, *rv),
+                    ArithKind::ExactRem => scalar_type.exact_rem(*lv, *rv),
+                    ArithKind::WrappingRem => scalar_type.wrapping_rem(*lv, *rv),
+                    ArithKind::SatRem => scalar_type.saturating_rem(*lv, *rv),
+                }
+                .ok_or_else(unrepresentable)?;
+                return Ok(Integer { scalar_type, value });
+            }
+            let lv = wide_operand(left);
+            let rv = wide_operand(right);
+            let result = match kind {
+                ArithKind::ExactAdd => scalar_type.exact_add_big(left_type, &lv, right_type, &rv),
+                ArithKind::WrappingAdd => scalar_type.wrapping_add_big(&lv, &rv),
+                ArithKind::SatAdd => scalar_type.saturating_add_big(&lv, &rv),
+                ArithKind::ExactSub => scalar_type.exact_sub_big(left_type, &lv, right_type, &rv),
+                ArithKind::WrappingSub => scalar_type.wrapping_sub_big(&lv, &rv),
+                ArithKind::SatSub => scalar_type.saturating_sub_big(&lv, &rv),
+                ArithKind::ExactMul => scalar_type.exact_mul_big(&lv, &rv),
+                ArithKind::WrappingMul => scalar_type.wrapping_mul_big(&lv, &rv),
+                ArithKind::SatMul => scalar_type.saturating_mul_big(&lv, &rv),
+                ArithKind::ExactDiv => scalar_type.exact_div_big(&lv, &rv),
+                ArithKind::WrappingDiv => scalar_type.wrapping_div_big(&lv, &rv),
+                ArithKind::SatDiv => scalar_type.saturating_div_big(&lv, &rv),
+                ArithKind::ExactRem => scalar_type.exact_rem_big(&lv, &rv),
+                ArithKind::WrappingRem => scalar_type.wrapping_rem_big(&lv, &rv),
+                ArithKind::SatRem => scalar_type.saturating_rem_big(&lv, &rv),
+            }
+            .ok_or_else(unrepresentable)?;
+            TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
+        }
+    }
+}
+
+pub(crate) fn bitwise_not(
     scalar_type: IntegerType,
     operand: &TerminalScalarValue,
 ) -> Result<TerminalScalarValue, TerminalInterpretError> {
@@ -520,98 +739,6 @@ fn bitwise_not(
     TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
 }
 
-fn bitwise_binary(
-    kind: &OperationKind,
-    scalar_type: IntegerType,
-    left: &TerminalScalarValue,
-    right: &TerminalScalarValue,
-) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    use TerminalScalarValue::{HostAddress, Integer};
-
-    if matches!(left, HostAddress { .. }) || matches!(right, HostAddress { .. }) {
-        return Err(host_address_mixed());
-    }
-    let expected = ScalarType::Integer(scalar_type);
-    if scalar_type.bits().is_none()
-        || left.scalar_type() != expected
-        || right.scalar_type() != expected
-    {
-        return Err(malformed());
-    }
-    // AND, OR and XOR preserve the sign or zero extension of compact operands.
-    if let (Integer { value: left, .. }, Integer { value: right, .. }) = (left, right) {
-        let value = dispatch_operation_kind!(
-            kind,
-            IntegerBitwiseAnd => scalar_type.bitwise_and(*left, *right),
-            IntegerBitwiseOr => scalar_type.bitwise_or(*left, *right),
-            IntegerBitwiseXor => scalar_type.bitwise_xor(*left, *right),
-        )
-        .ok_or_else(malformed)?;
-        return Ok(Integer { scalar_type, value });
-    }
-    let left = wide_operand(left);
-    let right = wide_operand(right);
-    let result = dispatch_operation_kind!(
-        kind,
-        IntegerBitwiseAnd => scalar_type.bitwise_and_big(&left, &right),
-        IntegerBitwiseOr => scalar_type.bitwise_or_big(&left, &right),
-        IntegerBitwiseXor => scalar_type.bitwise_xor_big(&left, &right),
-    )
-    .ok_or_else(malformed)?;
-    TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
-}
-
-fn shift_integer_value(
-    operation: &Operation,
-    value_type: IntegerType,
-    value: &TerminalScalarValue,
-    count: &TerminalScalarValue,
-) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    use TerminalScalarValue::{HostAddress, Integer};
-
-    if matches!(value, HostAddress { .. }) || matches!(count, HostAddress { .. }) {
-        return Err(host_address_mixed());
-    }
-    let count_type = count.scalar_type().as_integer().ok_or_else(malformed)?;
-    if value.scalar_type() != ScalarType::Integer(value_type)
-        || !value_type.is_computational()
-        || !count_type.is_computational()
-        || count_type.bits().is_none()
-    {
-        return Err(malformed());
-    }
-    let width = value_type.bits().ok_or_else(malformed)?;
-    let unrepresentable = || TerminalExecution::unrepresentable_result(operation);
-    if let (Integer { value, .. }, Integer { value: count, .. }) = (value, count)
-        && width <= 128
-    {
-        let result = dispatch_operation_kind!(
-            operation.kind,
-            WrappingIntegerShiftLeft => value_type.wrapping_shift_left(*value, count_type, *count),
-            WrappingIntegerShiftRight => value_type.wrapping_shift_right(*value, count_type, *count),
-            ExactIntegerShiftLeft => value_type.exact_shift_left(*value, count_type, *count),
-            ExactIntegerShiftRight => value_type.exact_shift_right(*value, count_type, *count),
-        )
-        .ok_or_else(unrepresentable)?;
-        return Ok(Integer {
-            scalar_type: value_type,
-            value: result,
-        });
-    }
-
-    let value = wide_operand(value);
-    let count = wide_operand(count);
-    let result = dispatch_operation_kind!(
-        operation.kind,
-        WrappingIntegerShiftLeft => value_type.wrapping_shift_left_big(&value, count_type, &count),
-        WrappingIntegerShiftRight => value_type.wrapping_shift_right_big(&value, count_type, &count),
-        ExactIntegerShiftLeft => value_type.exact_shift_left_big(&value, count_type, &count),
-        ExactIntegerShiftRight => value_type.exact_shift_right_big(&value, count_type, &count),
-    )
-    .ok_or_else(unrepresentable)?;
-    TerminalScalarValue::from_integer_big(value_type, result).ok_or_else(malformed)
-}
-
 fn cast_integer_value(
     operation: &Operation,
     target_type: IntegerType,
@@ -622,7 +749,7 @@ fn cast_integer_value(
         .ok_or_else(|| TerminalExecution::unrepresentable_result(operation))
 }
 
-pub(super) fn try_integer_cast(
+pub(crate) fn try_integer_cast(
     widen: bool,
     target_type: IntegerType,
     operand: &TerminalScalarValue,
@@ -727,9 +854,40 @@ fn integer_bit_operation(
 #[cfg(test)]
 mod tests {
     use super::{
-        bitwise_binary, bitwise_not, cast_integer_value, compare_integer_values,
-        host_address_ordering, integer_arithmetic, integer_bit_operation, shift_integer_value,
+        bitwise_not, cast_integer_value, classify_arithmetic_operation, classify_bitwise_operation,
+        classify_shift_operation, compare_integer_values, eval_integer_binop,
+        host_address_ordering, integer_bit_operation,
     };
+
+    fn integer_arithmetic(
+        operation: &Operation,
+        scalar_type: IntegerType,
+        left: &TerminalScalarValue,
+        right: &TerminalScalarValue,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        let (binop, obligation) = classify_arithmetic_operation(&operation.kind)?;
+        eval_integer_binop(binop, scalar_type, obligation, left, right)
+    }
+
+    fn bitwise_binary(
+        kind: &OperationKind,
+        scalar_type: IntegerType,
+        left: &TerminalScalarValue,
+        right: &TerminalScalarValue,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        let (binop, _, _) = classify_bitwise_operation(kind)?;
+        eval_integer_binop(binop, scalar_type, None, left, right)
+    }
+
+    fn shift_integer_value(
+        operation: &Operation,
+        scalar_type: IntegerType,
+        left: &TerminalScalarValue,
+        right: &TerminalScalarValue,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        let (binop, _, _, obligation) = classify_shift_operation(&operation.kind)?;
+        eval_integer_binop(binop, scalar_type, obligation, left, right)
+    }
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
     use crate::engine::execution::TerminalExecution;

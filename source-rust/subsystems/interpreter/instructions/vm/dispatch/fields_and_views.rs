@@ -515,6 +515,41 @@ impl TerminalExecution<'_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn execute_hot_structural_op_cold(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
+        let selected = self.select_operation_projections(operation)?;
+        crate::engine::execution::validate_projected_operation(operation, selected.as_ref())?;
+        let operation = selected.as_ref();
+        if Self::scalar_trace_enabled() {
+            self.trace_scalar_state(format_args!("before operation {:?}", operation.kind));
+        }
+        if let OperationKind::PrimitiveScalarRead { source, ref path } = operation.kind {
+            self.execute_primitive_read(operation, source, path)?;
+            Ok(())
+        } else if let OperationKind::WriteOnlyPrimitiveStore {
+            destination,
+            value,
+            ref path,
+            ..
+        } = operation.kind
+        {
+            self.execute_primitive_store(operation, destination, value, path)?;
+            Ok(())
+        } else if matches!(
+            operation.kind,
+            OperationKind::StructuralScalarFieldStore { .. }
+        ) {
+            let _ = self.execute_structural_scalar_field_store(operation)?;
+            Ok(())
+        } else {
+            Err(malformed())
+        }
+    }
+
     #[inline(always)]
     pub(super) fn exec_fast_record_field_read(
         &mut self,
@@ -523,9 +558,10 @@ impl TerminalExecution<'_> {
         expected_type: &StructuralTypeId,
         field: &StructuralFieldId,
         scalar_type: &ScalarType,
+        original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
-    ) -> Result<bool, TerminalInterpretError> {
+    ) -> Result<(), TerminalInterpretError> {
         if (*plain_env_clean
             || (self.package_owner_storage.is_empty()
                 && self.aggregate_argument_backings.is_empty()
@@ -551,14 +587,14 @@ impl TerminalExecution<'_> {
                 ) if super::integer_types_equal(*st, *exp) => {
                     let (st, iv) = (*st, *iv);
                     self.values.set_dense_int_fast(*destination, st, iv)?;
-                    return Ok(true);
+                    return Ok(());
                 }
                 (TerminalScalarValue::BooleanBits(bits, width), ScalarType::BooleanBits(exp))
                     if *width == *exp =>
                 {
                     let (bits, width) = (*bits, *width);
                     self.values.set_dense_bool_fast(*destination, bits, width)?;
-                    return Ok(true);
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -571,6 +607,7 @@ impl TerminalExecution<'_> {
             expected_type,
             field,
             scalar_type,
+            original_op,
         )
     }
 
@@ -583,15 +620,16 @@ impl TerminalExecution<'_> {
         expected_type: &StructuralTypeId,
         field: &StructuralFieldId,
         scalar_type: &ScalarType,
-    ) -> Result<bool, TerminalInterpretError> {
+        original_op: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
         if !self.package_owner_storage.is_empty()
             || (!self.aggregate_argument_backings.is_empty()
                 && self.aggregate_argument_backings.contains_key(source))
         {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(sv) = self.structural_values.get(source) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         if sv.structural_type != *expected_type
             || (!self.reference_referents.is_empty()
@@ -600,7 +638,7 @@ impl TerminalExecution<'_> {
                     sv.opaque_identity,
                 ))
         {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         if sv.path.is_empty() {
             let version = self.structural_scalar_fields.version();
@@ -616,7 +654,7 @@ impl TerminalExecution<'_> {
                 }
                 let value = Self::clone_scalar_fast(stored);
                 self.values.set_dense_discard(*destination, value)?;
-                return Ok(true);
+                return Ok(());
             }
             if let Some(position) = self
                 .structural_scalar_fields
@@ -639,7 +677,7 @@ impl TerminalExecution<'_> {
                 self.fast_field_table
                     .set(version, identity, field.get(), position);
                 self.values.set_dense_discard(*destination, value)?;
-                return Ok(true);
+                return Ok(());
             }
             let Some(cell) = self.structural_scalar_fields.get_by_scalar_field(
                 identity,
@@ -647,14 +685,14 @@ impl TerminalExecution<'_> {
                 crate::boundary::values::StructuralFieldNamespace::Member,
                 *field,
             ) else {
-                return Ok(false);
+                return self.execute_hot_structural_op_cold(original_op);
             };
             let value = cell.read()?;
             if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
                 return Err(malformed());
             }
             self.values.set_dense_discard(*destination, value)?;
-            return Ok(true);
+            return Ok(());
         }
         let Some(cell) = self.structural_scalar_fields.get_by_scalar_field(
             sv.opaque_identity,
@@ -662,14 +700,14 @@ impl TerminalExecution<'_> {
             crate::boundary::values::StructuralFieldNamespace::Member,
             *field,
         ) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         let value = cell.read()?;
         if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
             return Err(malformed());
         }
         self.values.set_dense_discard(*destination, value)?;
-        Ok(true)
+        Ok(())
     }
 
     #[inline(always)]
@@ -681,9 +719,10 @@ impl TerminalExecution<'_> {
         field: &StructuralFieldId,
         value_slot: &usize,
         scalar_type: &ScalarType,
+        original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
-    ) -> Result<bool, TerminalInterpretError> {
+    ) -> Result<(), TerminalInterpretError> {
         if path.is_empty()
             && (*plain_env_clean
                 || (self.package_owner_storage.is_empty()
@@ -719,7 +758,7 @@ impl TerminalExecution<'_> {
                         st,
                         iv,
                     ) {
-                        return Ok(true);
+                        return Ok(());
                     }
                 }
                 (TerminalScalarValue::BooleanBits(bits, width), ScalarType::BooleanBits(exp))
@@ -732,7 +771,7 @@ impl TerminalExecution<'_> {
                         bits,
                         width,
                     ) {
-                        return Ok(true);
+                        return Ok(());
                     }
                 }
                 _ => {}
@@ -747,6 +786,7 @@ impl TerminalExecution<'_> {
             field,
             value_slot,
             scalar_type,
+            original_op,
         )
     }
 
@@ -760,7 +800,8 @@ impl TerminalExecution<'_> {
         field: &StructuralFieldId,
         value_slot: &usize,
         scalar_type: &ScalarType,
-    ) -> Result<bool, TerminalInterpretError> {
+        original_op: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
         if !self.package_owner_storage.is_empty()
             || !self.provider_storage.completed_profiles.is_empty()
             || !self.original_storage_roots.is_empty()
@@ -768,10 +809,10 @@ impl TerminalExecution<'_> {
             || (!self.aggregate_argument_backings.is_empty()
                 && self.aggregate_argument_backings.contains_key(destination))
         {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(parent) = self.structural_values.get(destination) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         if parent.structural_type != *expected_type
             || (!self.reference_referents.is_empty()
@@ -785,10 +826,10 @@ impl TerminalExecution<'_> {
                     parent.opaque_identity,
                 ))
         {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(val) = self.values.get_dense(*value_slot) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         if !Self::scalar_matches_type(val, scalar_type) || !terminal_scalar_belongs_to_type(val) {
             return Err(malformed());
@@ -806,7 +847,7 @@ impl TerminalExecution<'_> {
                         Self::clone_scalar_fast(&val),
                     )
                 {
-                    return Ok(true);
+                    return Ok(());
                 }
                 if let Some(position) = self
                     .structural_scalar_fields
@@ -824,7 +865,7 @@ impl TerminalExecution<'_> {
                 {
                     self.fast_field_table
                         .set(version, identity, field.get(), position);
-                    return Ok(true);
+                    return Ok(());
                 }
             }
             if !self
@@ -856,7 +897,7 @@ impl TerminalExecution<'_> {
                 {
                     self.structural_scalar_fields.insert(key, val)?;
                 } else {
-                    return Ok(false);
+                    return self.execute_hot_structural_op_cold(original_op);
                 }
             }
         } else {
@@ -896,20 +937,21 @@ impl TerminalExecution<'_> {
                 {
                     self.structural_scalar_fields.insert(key, val)?;
                 } else {
-                    return Ok(false);
+                    return self.execute_hot_structural_op_cold(original_op);
                 }
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     #[inline(always)]
     pub(super) fn exec_fast_record_fixed_array_read(
         &mut self,
         operation: FastRecordFixedArrayReadOp<'_>,
+        original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
-    ) -> Result<bool, TerminalInterpretError> {
+    ) -> Result<(), TerminalInterpretError> {
         if (*plain_env_clean
             || (self.aggregate_argument_backings.is_empty()
                 && self.reference_referents.is_empty()
@@ -957,7 +999,7 @@ impl TerminalExecution<'_> {
                     ) if super::integer_types_equal(*st, *exp) => {
                         let (st, iv) = (*st, *iv);
                         self.values.set_dense_int_fast(operation.dst, st, iv)?;
-                        return Ok(true);
+                        return Ok(());
                     }
                     (
                         TerminalScalarValue::BooleanBits(bits, width),
@@ -966,7 +1008,7 @@ impl TerminalExecution<'_> {
                         let (bits, width) = (*bits, *width);
                         self.values
                             .set_dense_bool_fast(operation.dst, bits, width)?;
-                        return Ok(true);
+                        return Ok(());
                     }
                     _ => {}
                 }
@@ -974,7 +1016,7 @@ impl TerminalExecution<'_> {
         }
         *plain_env_clean = false;
         *verified_place = None;
-        self.exec_fast_record_fixed_array_read_slow(operation)
+        self.exec_fast_record_fixed_array_read_slow(operation, original_op)
     }
 
     #[cold]
@@ -982,7 +1024,8 @@ impl TerminalExecution<'_> {
     fn exec_fast_record_fixed_array_read_slow(
         &mut self,
         operation: FastRecordFixedArrayReadOp<'_>,
-    ) -> Result<bool, TerminalInterpretError> {
+        original_op: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
         let destination = &operation.dst;
         let source = &operation.source;
         let expected_type = &operation.expected_type;
@@ -1000,36 +1043,36 @@ impl TerminalExecution<'_> {
             || self.element_view_values.contains_key(source)
             || !self.original_storage_roots.is_empty()
         {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(parent) = self.structural_values.get(source) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         if parent.structural_type != *expected_type || !parent.path.is_empty() {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(TerminalScalarValue::Integer { value: raw_idx, .. }) =
             self.values.get_dense(*index_slot)
         else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         let element_index = match *raw_idx {
             IntegerValue::Unsigned(unsigned_index) => {
                 let Ok(index) = u64::try_from(unsigned_index) else {
-                    return Ok(false);
+                    return self.execute_hot_structural_op_cold(original_op);
                 };
                 index
             }
             IntegerValue::Signed(signed_index) if signed_index >= 0 => {
                 let Ok(index) = u64::try_from(signed_index) else {
-                    return Ok(false);
+                    return self.execute_hot_structural_op_cold(original_op);
                 };
                 index
             }
-            IntegerValue::Signed(_) => return Ok(false),
+            IntegerValue::Signed(_) => return self.execute_hot_structural_op_cold(original_op),
         };
         if element_index >= *array_len {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let identity = parent.opaque_identity;
         let version = self.structural_primitive_storage.version();
@@ -1045,7 +1088,7 @@ impl TerminalExecution<'_> {
             }
             let value = Self::clone_scalar_fast(stored);
             self.values.set_dense_discard(*destination, value)?;
-            return Ok(true);
+            return Ok(());
         }
         self.scratch_array_place.opaque_identity = identity;
         self.scratch_array_place.path.clear();
@@ -1075,29 +1118,30 @@ impl TerminalExecution<'_> {
                 position,
             );
             self.values.set_dense_discard(*destination, value)?;
-            return Ok(true);
+            return Ok(());
         }
         let Some(cell) = self
             .structural_primitive_storage
             .get(&self.scratch_array_place)
         else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         let value = cell.read()?;
         if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
             return Err(malformed());
         }
         self.values.set_dense(*destination, value)?;
-        Ok(true)
+        Ok(())
     }
 
     #[inline(always)]
     pub(super) fn exec_fast_record_fixed_array_store(
         &mut self,
         operation: FastRecordFixedArrayStoreOp<'_>,
+        original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
-    ) -> Result<bool, TerminalInterpretError> {
+    ) -> Result<(), TerminalInterpretError> {
         if (*plain_env_clean
             || (self.aggregate_argument_backings.is_empty()
                 && self.reference_referents.is_empty()
@@ -1153,7 +1197,7 @@ impl TerminalExecution<'_> {
                             st,
                             iv,
                         ) {
-                            return Ok(true);
+                            return Ok(());
                         }
                     }
                     (
@@ -1167,7 +1211,7 @@ impl TerminalExecution<'_> {
                             bits,
                             width,
                         ) {
-                            return Ok(true);
+                            return Ok(());
                         }
                     }
                     _ => {}
@@ -1176,7 +1220,7 @@ impl TerminalExecution<'_> {
         }
         *plain_env_clean = false;
         *verified_place = None;
-        self.exec_fast_record_fixed_array_store_slow(operation)
+        self.exec_fast_record_fixed_array_store_slow(operation, original_op)
     }
 
     #[cold]
@@ -1184,7 +1228,8 @@ impl TerminalExecution<'_> {
     fn exec_fast_record_fixed_array_store_slow(
         &mut self,
         operation: FastRecordFixedArrayStoreOp<'_>,
-    ) -> Result<bool, TerminalInterpretError> {
+        original_op: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
         let destination = &operation.destination;
         let expected_type = &operation.expected_type;
         let field_identity = &operation.field_identity;
@@ -1205,39 +1250,39 @@ impl TerminalExecution<'_> {
             || !self.structural_host_atoms.is_empty()
             || !self.provider_storage.completed_profiles.is_empty()
         {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(parent) = self.structural_values.get(destination) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         if parent.structural_type != *expected_type || !parent.path.is_empty() {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(TerminalScalarValue::Integer { value: raw_idx, .. }) =
             self.values.get_dense(*index_slot)
         else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         let element_index = match *raw_idx {
             IntegerValue::Unsigned(unsigned_index) => {
                 let Ok(index) = u64::try_from(unsigned_index) else {
-                    return Ok(false);
+                    return self.execute_hot_structural_op_cold(original_op);
                 };
                 index
             }
             IntegerValue::Signed(signed_index) if signed_index >= 0 => {
                 let Ok(index) = u64::try_from(signed_index) else {
-                    return Ok(false);
+                    return self.execute_hot_structural_op_cold(original_op);
                 };
                 index
             }
-            IntegerValue::Signed(_) => return Ok(false),
+            IntegerValue::Signed(_) => return self.execute_hot_structural_op_cold(original_op),
         };
         if element_index >= *array_len {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
         let Some(val) = self.values.get_dense(*value_slot) else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         };
         if !Self::scalar_matches_type(val, scalar_type) || !terminal_scalar_belongs_to_type(val) {
             return Err(malformed());
@@ -1254,7 +1299,7 @@ impl TerminalExecution<'_> {
                 Self::clone_scalar_fast(&val),
             )
         {
-            return Ok(true);
+            return Ok(());
         }
         self.scratch_array_place.opaque_identity = identity;
         self.scratch_array_place.path.clear();
@@ -1288,9 +1333,9 @@ impl TerminalExecution<'_> {
             self.structural_primitive_storage
                 .insert(self.scratch_array_place.clone(), val)?;
         } else {
-            return Ok(false);
+            return self.execute_hot_structural_op_cold(original_op);
         }
-        Ok(true)
+        Ok(())
     }
 
     #[inline]

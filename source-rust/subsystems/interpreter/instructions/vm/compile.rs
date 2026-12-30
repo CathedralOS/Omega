@@ -1035,7 +1035,7 @@ impl CompiledProgram {
             };
 
             let terminator = if block.assembly_exit.is_some() {
-                CompiledTerminator::Generic
+                CompiledTerminator::Cold
             } else {
                 compile_terminator(
                     &block.terminator,
@@ -1159,7 +1159,7 @@ pub(super) fn compile_op(
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> CompiledOp {
     if operation.suspension_crossing.is_some() {
-        return CompiledOp::Generic;
+        return CompiledOp::Cold;
     }
     let dense = ScalarSlots::dense_index;
     match &operation.kind {
@@ -1345,12 +1345,12 @@ pub(super) fn compile_op(
                         TerminalMachineResult::Scalar(expected),
                     ) if res.scalar_type == expected.scalar_type => {
                         let Some(slot) = dense(res.id) else {
-                            return CompiledOp::Generic;
+                            return CompiledOp::Cold;
                         };
                         Some((slot, res.id))
                     }
                     (terminal_psi::OperationResult::Unit, TerminalMachineResult::Unit) => None,
-                    _ => return CompiledOp::Generic,
+                    _ => return CompiledOp::Cold,
                 };
                 return CompiledOp::PureScalarCall {
                     callee_idx,
@@ -1711,7 +1711,7 @@ pub(super) fn compile_op(
                         ))
                     })
                 else {
-                    return CompiledOp::Generic;
+                    return CompiledOp::Cold;
                 };
                 let source_is_affine = source_mult == StructuralMultiplicity::Affine;
                 let is_vacant = *disposition == terminal_psi::StructuralStoreDisposition::Vacant;
@@ -2617,7 +2617,7 @@ pub(super) fn compile_op(
         | OperationKind::AtomicAccess { .. }
         | OperationKind::AtomicFence { .. } => {}
     }
-    CompiledOp::Generic
+    CompiledOp::Cold
 }
 
 pub(super) struct FastBorrowedCallEnv<'a, F> {
@@ -3618,7 +3618,7 @@ pub(super) fn compile_int_binop(
             obligation,
         }
     } else {
-        CompiledOp::Generic
+        CompiledOp::Cold
     }
 }
 
@@ -3896,7 +3896,7 @@ fn compile_terminator(
         | Terminator::Crash { .. }
         | Terminator::PrivilegeExit { .. } => {}
     }
-    CompiledTerminator::Generic
+    CompiledTerminator::Cold
 }
 
 #[cfg(test)]

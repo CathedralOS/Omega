@@ -14,13 +14,6 @@ mod records_and_descriptors;
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HotOpOutcome {
-    Advance,
-    Fallback,
-    Cold,
-}
-
 #[inline(always)]
 pub(super) fn integer_types_equal(left: IntegerType, right: IntegerType) -> bool {
     let left_tag = left.fast_fixed_tag();
@@ -104,21 +97,29 @@ impl TerminalExecution<'_> {
             .map_err(TerminalInterpretError::Storage)
     }
 
+    #[inline]
+    fn dense_value_id(slot: usize) -> ValueId {
+        ValueId::new((slot as u64) + 1).expect("dense scalar slot is 0-based")
+    }
+
     #[cold]
     #[inline(never)]
-    fn exec_int_cmp_slow(
+    fn exec_int_cmp_cold(
         &mut self,
         width: semantic_vocabulary::BooleanWidth,
         comparison: FastIntCmpOp,
         destination_slot: usize,
-        left_scalar_type: IntegerType,
-        left_integer: IntegerValue,
-        right_scalar_type: IntegerType,
-        right_integer: IntegerValue,
-    ) -> Result<bool, TerminalInterpretError> {
-        let ordering = left_scalar_type
-            .compare_with(left_integer, right_scalar_type, right_integer)
-            .ok_or(malformed())?;
+        left_operand_slot: usize,
+        right_operand_slot: usize,
+    ) -> Result<(), TerminalInterpretError> {
+        let left = self.values.get_dense(left_operand_slot).ok_or_else(|| {
+            TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(left_operand_slot))
+        })?;
+        let right = self.values.get_dense(right_operand_slot).ok_or_else(|| {
+            TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(right_operand_slot))
+        })?;
+        let ordering =
+            crate::engine::scalar_operations::integer::compare_integer_values(left, right)?;
         let comparison_result = match comparison {
             FastIntCmpOp::Eq => ordering.is_eq(),
             FastIntCmpOp::Lt => ordering.is_lt(),
@@ -126,144 +127,76 @@ impl TerminalExecution<'_> {
         };
         self.values
             .set_dense_bool_fast(destination_slot, comparison_result, width)?;
-        Ok(true)
+        Ok(())
     }
 
     #[cold]
     #[inline(never)]
-    fn exec_int_cast_slow(
+    fn exec_int_cast_cold(
         &mut self,
         exact: bool,
         dst: usize,
-        st: IntegerType,
-        sv: IntegerValue,
+        src: usize,
         dst_ty: IntegerType,
         obligation: Option<ObligationId>,
-    ) -> Result<bool, TerminalInterpretError> {
-        let result = if exact {
-            st.exact_cast_value_to(dst_ty, sv)
-        } else {
-            st.widen_value_to(dst_ty, sv)
-        };
-        let value = match result {
-            Some(v) => v,
-            None => {
-                return Err(match obligation {
-                    Some(ob) => TerminalInterpretError::ScalarObligationViolated { obligation: ob },
-                    None => malformed(),
-                });
-            }
-        };
-        self.values.set_dense_int_fast(dst, dst_ty, value)?;
-        Ok(true)
+    ) -> Result<(), TerminalInterpretError> {
+        let operand = self.values.get_dense(src).ok_or_else(|| {
+            TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(src))
+        })?;
+        let value =
+            crate::engine::scalar_operations::integer::try_integer_cast(!exact, dst_ty, operand)?
+                .ok_or_else(|| Self::scalar_obligation_error(obligation))?;
+        self.values.set_dense_discard(dst, value)?;
+        Ok(())
     }
 
     #[cold]
     #[inline(never)]
-    fn exec_int_binop_slow(
+    fn exec_int_binop_cold(
         &mut self,
         op: FastIntBinOp,
         dst: usize,
-        lt: IntegerType,
-        lv: IntegerValue,
-        rt: IntegerType,
-        rv: IntegerValue,
+        lhs: usize,
+        rhs: usize,
         ty: IntegerType,
         obligation: Option<ObligationId>,
-    ) -> Result<bool, TerminalInterpretError> {
-        let result = match op {
-            FastIntBinOp::ExactAdd => {
-                if !ty.admits_exact_add_operands(lt, rt) {
-                    return Err(malformed());
-                }
-                ty.exact_add_values(lt, lv, rt, rv)
-            }
-            FastIntBinOp::ExactSub => {
-                if !ty.admits_exact_subtract_operands(lt, rt) {
-                    return Err(malformed());
-                }
-                ty.exact_subtract_values(lt, lv, rt, rv)
-            }
-            FastIntBinOp::WrapShl => {
-                if lt != ty {
-                    return Err(malformed());
-                }
-                ty.wrapping_shift_left(lv, rt, rv)
-            }
-            FastIntBinOp::WrapShr => {
-                if lt != ty {
-                    return Err(malformed());
-                }
-                ty.wrapping_shift_right(lv, rt, rv)
-            }
-            FastIntBinOp::ExactShl => {
-                if lt != ty {
-                    return Err(malformed());
-                }
-                ty.exact_shift_left(lv, rt, rv)
-            }
-            FastIntBinOp::ExactShr => {
-                if lt != ty {
-                    return Err(malformed());
-                }
-                ty.exact_shift_right(lv, rt, rv)
-            }
-            FastIntBinOp::WrappingAdd
-            | FastIntBinOp::WrappingSub
-            | FastIntBinOp::ExactMul
-            | FastIntBinOp::WrappingMul
-            | FastIntBinOp::ExactDiv
-            | FastIntBinOp::ExactRem
-            | FastIntBinOp::WrappingDiv
-            | FastIntBinOp::WrappingRem
-            | FastIntBinOp::SatDiv
-            | FastIntBinOp::SatRem
-            | FastIntBinOp::SatAdd
-            | FastIntBinOp::SatSub
-            | FastIntBinOp::SatMul
-            | FastIntBinOp::BitAnd
-            | FastIntBinOp::BitOr
-            | FastIntBinOp::BitXor => {
-                if lt != ty || rt != ty {
-                    return Err(malformed());
-                }
-                match op {
-                    FastIntBinOp::WrappingAdd => ty.wrapping_add(lv, rv),
-                    FastIntBinOp::WrappingSub => ty.wrapping_sub(lv, rv),
-                    FastIntBinOp::ExactMul => ty.exact_mul(lv, rv),
-                    FastIntBinOp::WrappingMul => ty.wrapping_mul(lv, rv),
-                    FastIntBinOp::ExactDiv => ty.exact_div(lv, rv),
-                    FastIntBinOp::ExactRem => ty.exact_rem(lv, rv),
-                    FastIntBinOp::WrappingDiv => ty.wrapping_div(lv, rv),
-                    FastIntBinOp::WrappingRem => ty.wrapping_rem(lv, rv),
-                    FastIntBinOp::SatDiv => ty.saturating_div(lv, rv),
-                    FastIntBinOp::SatRem => ty.saturating_rem(lv, rv),
-                    FastIntBinOp::SatAdd => ty.saturating_add(lv, rv),
-                    FastIntBinOp::SatSub => ty.saturating_sub(lv, rv),
-                    FastIntBinOp::SatMul => ty.saturating_mul(lv, rv),
-                    FastIntBinOp::BitAnd => ty.bitwise_and(lv, rv),
-                    FastIntBinOp::BitOr => ty.bitwise_or(lv, rv),
-                    FastIntBinOp::BitXor => ty.bitwise_xor(lv, rv),
-                    FastIntBinOp::ExactAdd
-                    | FastIntBinOp::ExactSub
-                    | FastIntBinOp::WrapShl
-                    | FastIntBinOp::WrapShr
-                    | FastIntBinOp::ExactShl
-                    | FastIntBinOp::ExactShr => unreachable!(),
-                }
-            }
-        };
-        let value = match result {
-            Some(v) => v,
-            None => {
-                return Err(match obligation {
-                    Some(ob) => TerminalInterpretError::ScalarObligationViolated { obligation: ob },
-                    None => malformed(),
-                });
-            }
-        };
-        self.values.set_dense_int_fast(dst, ty, value)?;
-        Ok(true)
+    ) -> Result<(), TerminalInterpretError> {
+        let left = self.values.get_dense(lhs).ok_or_else(|| {
+            TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(lhs))
+        })?;
+        let right = self.values.get_dense(rhs).ok_or_else(|| {
+            TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(rhs))
+        })?;
+        let value = crate::engine::scalar_operations::integer::eval_integer_binop(
+            op, ty, obligation, left, right,
+        )?;
+        self.values.set_dense_discard(dst, value)?;
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn exec_int_bit_not_cold(
+        &mut self,
+        dst: usize,
+        src: usize,
+        ty: IntegerType,
+    ) -> Result<(), TerminalInterpretError> {
+        let operand = self.values.get_dense(src).ok_or_else(|| {
+            TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(src))
+        })?;
+        let value = crate::engine::scalar_operations::integer::bitwise_not(ty, operand)?;
+        self.values.set_dense_discard(dst, value)?;
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn invalid_bool_operand(&self, slot: usize) -> TerminalInterpretError {
+        match self.values.get_dense(slot) {
+            None => TerminalInterpretError::VerifiedValueMissing(Self::dense_value_id(slot)),
+            Some(_) => malformed(),
+        }
     }
 
     #[cold]
@@ -275,40 +208,22 @@ impl TerminalExecution<'_> {
         }
     }
 
-    /// Ultra-hot inline core for the small-stack-frame scalar and flat-indexed
-    /// field/array operations (`>99%` of dynamic VM execution). Delegates all
-    /// large-frame structural and call operations to `try_execute_cold_compiled_op`
-    /// so the inner loop avoids stack probes and `vzeroupper` transitions.
-    #[inline]
-    pub(crate) fn try_execute_compiled_op(
-        &mut self,
-        compiled_op: &CompiledOp,
-        pools: &CompiledMachinePools,
-        program: &AdmittedTerminalProgram<'_>,
-    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let mut plain_env_clean = false;
-        let mut verified_place = None;
-        match self.try_execute_hot_compiled_op(
-            compiled_op,
-            &mut plain_env_clean,
-            &mut verified_place,
-        )? {
-            HotOpOutcome::Advance => Ok(Some(OperationFlow::Advance)),
-            HotOpOutcome::Fallback => Ok(None),
-            HotOpOutcome::Cold => self.try_execute_cold_compiled_op(compiled_op, pools, program),
-        }
-    }
-
-    /// Ultra-compact 1-byte outcome hot-op dispatcher for `'compiled_block`.
-    /// Never packs `Option<OperationFlow>` (`TerminalExecutionStatus`) and never
-    /// checks call/tail-call tags on non-call ops.
+    /// Executes any of the 11 hot straight-line opcodes (`>99%` of dynamic VM
+    /// execution) to completion with zero fallback bailouts to another loop:
+    /// compact inline fast paths execute in registers while wide integers,
+    /// host addresses, missing values, and non-local structural storage route
+    /// directly to outlined `#[cold] #[inline(never)]` handlers.
+    ///
+    /// Returns `Ok(true)` when the opcode was a hot op and completed cleanly, or
+    /// `Ok(false)` when it belongs to the outlined cold compiled-op dispatcher.
     #[inline(always)]
-    pub(crate) fn try_execute_hot_compiled_op(
+    pub(crate) fn execute_hot_compiled_op(
         &mut self,
         compiled_op: &CompiledOp,
+        original_op: &Operation,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
-    ) -> Result<HotOpOutcome, TerminalInterpretError> {
+    ) -> Result<bool, TerminalInterpretError> {
         match compiled_op {
             CompiledOp::IntegerConstant {
                 dst,
@@ -316,7 +231,7 @@ impl TerminalExecution<'_> {
                 value,
             } => {
                 self.values.set_dense_int_fast(*dst, *scalar_type, *value)?;
-                Ok(HotOpOutcome::Advance)
+                Ok(true)
             }
             CompiledOp::FastRecordFieldRead {
                 dst,
@@ -324,21 +239,19 @@ impl TerminalExecution<'_> {
                 expected_type,
                 field,
                 scalar_type,
-            } => Ok(
-                if self.exec_fast_record_field_read(
+            } => {
+                self.exec_fast_record_field_read(
                     dst,
                     source,
                     expected_type,
                     field,
                     scalar_type,
+                    original_op,
                     plain_env_clean,
                     verified_place,
-                )? {
-                    HotOpOutcome::Advance
-                } else {
-                    HotOpOutcome::Fallback
-                },
-            ),
+                )?;
+                Ok(true)
+            }
             CompiledOp::IntCmp {
                 width,
                 op: comparison,
@@ -346,7 +259,7 @@ impl TerminalExecution<'_> {
                 lhs: left_operand_slot,
                 rhs: right_operand_slot,
             } => {
-                let (
+                if let (
                     Some(TerminalScalarValue::Integer {
                         scalar_type: left_scalar_type,
                         value: left_integer,
@@ -358,11 +271,8 @@ impl TerminalExecution<'_> {
                 ) = (
                     self.values.get_dense(*left_operand_slot),
                     self.values.get_dense(*right_operand_slot),
-                )
-                else {
-                    return Ok(HotOpOutcome::Fallback);
-                };
-                if integer_types_equal(*left_scalar_type, *right_scalar_type) {
+                ) && integer_types_equal(*left_scalar_type, *right_scalar_type)
+                {
                     let comparison_result = match (*left_integer, *right_integer) {
                         (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
                             match comparison {
@@ -386,29 +296,16 @@ impl TerminalExecution<'_> {
                         comparison_result,
                         *width,
                     )?;
-                    return Ok(HotOpOutcome::Advance);
+                    return Ok(true);
                 }
-                let (lt, lv, rt, rv) = (
-                    *left_scalar_type,
-                    *left_integer,
-                    *right_scalar_type,
-                    *right_integer,
-                );
-                Ok(
-                    if self.exec_int_cmp_slow(
-                        *width,
-                        *comparison,
-                        *destination_slot,
-                        lt,
-                        lv,
-                        rt,
-                        rv,
-                    )? {
-                        HotOpOutcome::Advance
-                    } else {
-                        HotOpOutcome::Fallback
-                    },
-                )
+                self.exec_int_cmp_cold(
+                    *width,
+                    *comparison,
+                    *destination_slot,
+                    *left_operand_slot,
+                    *right_operand_slot,
+                )?;
+                Ok(true)
             }
             CompiledOp::IntBinOp {
                 op,
@@ -418,7 +315,7 @@ impl TerminalExecution<'_> {
                 ty,
                 obligation,
             } => {
-                let (
+                if let (
                     Some(TerminalScalarValue::Integer {
                         scalar_type: lt,
                         value: lv,
@@ -428,199 +325,203 @@ impl TerminalExecution<'_> {
                         value: rv,
                     }),
                 ) = (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
-                else {
-                    return Ok(HotOpOutcome::Fallback);
-                };
-                let (lt, lv, rt, rv) = (*lt, *lv, *rt, *rv);
-                let target_tag = ty.fast_fixed_tag();
-                if target_tag != 0
-                    && lt.fast_fixed_tag() == target_tag
-                    && rt.fast_fixed_tag() == target_tag
                 {
-                    if target_tag == 32
-                        && let (IntegerValue::Signed(left_raw), IntegerValue::Signed(right_raw)) =
-                            (lv, rv)
-                        && let (Ok(left_i32), Ok(right_i32)) =
-                            (i32::try_from(left_raw), i32::try_from(right_raw))
+                    let (lt, lv, rt, rv) = (*lt, *lv, *rt, *rv);
+                    let target_tag = ty.fast_fixed_tag();
+                    if target_tag != 0
+                        && lt.fast_fixed_tag() == target_tag
+                        && rt.fast_fixed_tag() == target_tag
                     {
-                        let fast_i32 = match op {
-                            FastIntBinOp::ExactAdd => Some(left_i32.checked_add(right_i32)),
-                            FastIntBinOp::ExactSub => Some(left_i32.checked_sub(right_i32)),
-                            FastIntBinOp::ExactMul => Some(left_i32.checked_mul(right_i32)),
-                            FastIntBinOp::ExactDiv => Some(left_i32.checked_div(right_i32)),
-                            FastIntBinOp::ExactRem => Some(left_i32.checked_rem(right_i32)),
-                            FastIntBinOp::WrappingAdd => {
-                                Some(Some(left_i32.wrapping_add(right_i32)))
-                            }
-                            FastIntBinOp::WrappingSub => {
-                                Some(Some(left_i32.wrapping_sub(right_i32)))
-                            }
-                            FastIntBinOp::WrappingMul => {
-                                Some(Some(left_i32.wrapping_mul(right_i32)))
-                            }
-                            FastIntBinOp::SatAdd => Some(Some(left_i32.saturating_add(right_i32))),
-                            FastIntBinOp::SatSub => Some(Some(left_i32.saturating_sub(right_i32))),
-                            FastIntBinOp::SatMul => Some(Some(left_i32.saturating_mul(right_i32))),
-                            FastIntBinOp::BitAnd => Some(Some(left_i32 & right_i32)),
-                            FastIntBinOp::BitOr => Some(Some(left_i32 | right_i32)),
-                            FastIntBinOp::BitXor => Some(Some(left_i32 ^ right_i32)),
-                            FastIntBinOp::ExactShr => Some(
-                                (0..32)
-                                    .contains(&right_i32)
-                                    .then(|| left_i32 >> (right_i32 as u32)),
-                            ),
-                            FastIntBinOp::ExactShl => Some(if (0..32).contains(&right_i32) {
-                                let shift = right_i32 as u32;
-                                (left_i32 >= (i32::MIN >> shift) && left_i32 <= (i32::MAX >> shift))
-                                    .then(|| left_i32.wrapping_shl(shift))
-                            } else {
-                                None
-                            }),
-                            FastIntBinOp::WrapShr if (0..32).contains(&right_i32) => {
-                                Some(Some(left_i32 >> (right_i32 as u32)))
-                            }
-                            FastIntBinOp::WrapShl if (0..32).contains(&right_i32) => {
-                                Some(Some(left_i32.wrapping_shl(right_i32 as u32)))
-                            }
-                            FastIntBinOp::WrapShl
-                            | FastIntBinOp::WrapShr
-                            | FastIntBinOp::WrappingDiv
-                            | FastIntBinOp::WrappingRem
-                            | FastIntBinOp::SatDiv
-                            | FastIntBinOp::SatRem => None,
-                        };
-                        if let Some(outcome) = fast_i32 {
-                            let Some(v) = outcome else {
-                                return Err(Self::scalar_obligation_error(*obligation));
+                        if target_tag == 32
+                            && let (IntegerValue::Signed(left_raw), IntegerValue::Signed(right_raw)) =
+                                (lv, rv)
+                            && let (Ok(left_i32), Ok(right_i32)) =
+                                (i32::try_from(left_raw), i32::try_from(right_raw))
+                        {
+                            let fast_i32 = match op {
+                                FastIntBinOp::ExactAdd => Some(left_i32.checked_add(right_i32)),
+                                FastIntBinOp::ExactSub => Some(left_i32.checked_sub(right_i32)),
+                                FastIntBinOp::ExactMul => Some(left_i32.checked_mul(right_i32)),
+                                FastIntBinOp::ExactDiv => Some(left_i32.checked_div(right_i32)),
+                                FastIntBinOp::ExactRem => Some(left_i32.checked_rem(right_i32)),
+                                FastIntBinOp::WrappingAdd => {
+                                    Some(Some(left_i32.wrapping_add(right_i32)))
+                                }
+                                FastIntBinOp::WrappingSub => {
+                                    Some(Some(left_i32.wrapping_sub(right_i32)))
+                                }
+                                FastIntBinOp::WrappingMul => {
+                                    Some(Some(left_i32.wrapping_mul(right_i32)))
+                                }
+                                FastIntBinOp::SatAdd => {
+                                    Some(Some(left_i32.saturating_add(right_i32)))
+                                }
+                                FastIntBinOp::SatSub => {
+                                    Some(Some(left_i32.saturating_sub(right_i32)))
+                                }
+                                FastIntBinOp::SatMul => {
+                                    Some(Some(left_i32.saturating_mul(right_i32)))
+                                }
+                                FastIntBinOp::BitAnd => Some(Some(left_i32 & right_i32)),
+                                FastIntBinOp::BitOr => Some(Some(left_i32 | right_i32)),
+                                FastIntBinOp::BitXor => Some(Some(left_i32 ^ right_i32)),
+                                FastIntBinOp::ExactShr => Some(
+                                    (0..32)
+                                        .contains(&right_i32)
+                                        .then(|| left_i32 >> (right_i32 as u32)),
+                                ),
+                                FastIntBinOp::ExactShl => Some(if (0..32).contains(&right_i32) {
+                                    let shift = right_i32 as u32;
+                                    (left_i32 >= (i32::MIN >> shift)
+                                        && left_i32 <= (i32::MAX >> shift))
+                                        .then(|| left_i32.wrapping_shl(shift))
+                                } else {
+                                    None
+                                }),
+                                FastIntBinOp::WrapShr if (0..32).contains(&right_i32) => {
+                                    Some(Some(left_i32 >> (right_i32 as u32)))
+                                }
+                                FastIntBinOp::WrapShl if (0..32).contains(&right_i32) => {
+                                    Some(Some(left_i32.wrapping_shl(right_i32 as u32)))
+                                }
+                                FastIntBinOp::WrapShl
+                                | FastIntBinOp::WrapShr
+                                | FastIntBinOp::WrappingDiv
+                                | FastIntBinOp::WrappingRem
+                                | FastIntBinOp::SatDiv
+                                | FastIntBinOp::SatRem => None,
                             };
-                            self.values.set_dense_int_fast(
-                                *dst,
-                                *ty,
-                                IntegerValue::Signed(i128::from(v)),
-                            )?;
-                            return Ok(HotOpOutcome::Advance);
-                        }
-                    } else if target_tag == 64
-                        && let (IntegerValue::Signed(left_raw), IntegerValue::Signed(right_raw)) =
-                            (lv, rv)
-                        && let (Ok(left_i64), Ok(right_i64)) =
-                            (i64::try_from(left_raw), i64::try_from(right_raw))
-                    {
-                        let fast_i64 = match op {
-                            FastIntBinOp::ExactAdd => Some(left_i64.checked_add(right_i64)),
-                            FastIntBinOp::ExactSub => Some(left_i64.checked_sub(right_i64)),
-                            FastIntBinOp::ExactMul => Some(left_i64.checked_mul(right_i64)),
-                            FastIntBinOp::ExactDiv => Some(left_i64.checked_div(right_i64)),
-                            FastIntBinOp::ExactRem => Some(left_i64.checked_rem(right_i64)),
-                            FastIntBinOp::WrappingAdd => {
-                                Some(Some(left_i64.wrapping_add(right_i64)))
+                            if let Some(outcome) = fast_i32 {
+                                let Some(v) = outcome else {
+                                    return Err(Self::scalar_obligation_error(*obligation));
+                                };
+                                self.values.set_dense_int_fast(
+                                    *dst,
+                                    *ty,
+                                    IntegerValue::Signed(i128::from(v)),
+                                )?;
+                                return Ok(true);
                             }
-                            FastIntBinOp::WrappingSub => {
-                                Some(Some(left_i64.wrapping_sub(right_i64)))
-                            }
-                            FastIntBinOp::WrappingMul => {
-                                Some(Some(left_i64.wrapping_mul(right_i64)))
-                            }
-                            FastIntBinOp::BitAnd => Some(Some(left_i64 & right_i64)),
-                            FastIntBinOp::BitOr => Some(Some(left_i64 | right_i64)),
-                            FastIntBinOp::BitXor => Some(Some(left_i64 ^ right_i64)),
-                            FastIntBinOp::ExactShr => Some(
-                                (0..64)
-                                    .contains(&right_i64)
-                                    .then(|| left_i64 >> (right_i64 as u32)),
-                            ),
-                            FastIntBinOp::ExactShl => Some(if (0..64).contains(&right_i64) {
-                                let shift = right_i64 as u32;
-                                (left_i64 >= (i64::MIN >> shift) && left_i64 <= (i64::MAX >> shift))
-                                    .then(|| left_i64.wrapping_shl(shift))
-                            } else {
-                                None
-                            }),
-                            FastIntBinOp::WrapShr
-                            | FastIntBinOp::WrapShl
-                            | FastIntBinOp::WrappingDiv
-                            | FastIntBinOp::WrappingRem
-                            | FastIntBinOp::SatDiv
-                            | FastIntBinOp::SatRem
-                            | FastIntBinOp::SatAdd
-                            | FastIntBinOp::SatSub
-                            | FastIntBinOp::SatMul => None,
-                        };
-                        if let Some(outcome) = fast_i64 {
-                            let Some(v) = outcome else {
-                                return Err(Self::scalar_obligation_error(*obligation));
+                        } else if target_tag == 64
+                            && let (IntegerValue::Signed(left_raw), IntegerValue::Signed(right_raw)) =
+                                (lv, rv)
+                            && let (Ok(left_i64), Ok(right_i64)) =
+                                (i64::try_from(left_raw), i64::try_from(right_raw))
+                        {
+                            let fast_i64 = match op {
+                                FastIntBinOp::ExactAdd => Some(left_i64.checked_add(right_i64)),
+                                FastIntBinOp::ExactSub => Some(left_i64.checked_sub(right_i64)),
+                                FastIntBinOp::ExactMul => Some(left_i64.checked_mul(right_i64)),
+                                FastIntBinOp::ExactDiv => Some(left_i64.checked_div(right_i64)),
+                                FastIntBinOp::ExactRem => Some(left_i64.checked_rem(right_i64)),
+                                FastIntBinOp::WrappingAdd => {
+                                    Some(Some(left_i64.wrapping_add(right_i64)))
+                                }
+                                FastIntBinOp::WrappingSub => {
+                                    Some(Some(left_i64.wrapping_sub(right_i64)))
+                                }
+                                FastIntBinOp::WrappingMul => {
+                                    Some(Some(left_i64.wrapping_mul(right_i64)))
+                                }
+                                FastIntBinOp::BitAnd => Some(Some(left_i64 & right_i64)),
+                                FastIntBinOp::BitOr => Some(Some(left_i64 | right_i64)),
+                                FastIntBinOp::BitXor => Some(Some(left_i64 ^ right_i64)),
+                                FastIntBinOp::ExactShr => Some(
+                                    (0..64)
+                                        .contains(&right_i64)
+                                        .then(|| left_i64 >> (right_i64 as u32)),
+                                ),
+                                FastIntBinOp::ExactShl => Some(if (0..64).contains(&right_i64) {
+                                    let shift = right_i64 as u32;
+                                    (left_i64 >= (i64::MIN >> shift)
+                                        && left_i64 <= (i64::MAX >> shift))
+                                        .then(|| left_i64.wrapping_shl(shift))
+                                } else {
+                                    None
+                                }),
+                                FastIntBinOp::WrapShr
+                                | FastIntBinOp::WrapShl
+                                | FastIntBinOp::WrappingDiv
+                                | FastIntBinOp::WrappingRem
+                                | FastIntBinOp::SatDiv
+                                | FastIntBinOp::SatRem
+                                | FastIntBinOp::SatAdd
+                                | FastIntBinOp::SatSub
+                                | FastIntBinOp::SatMul => None,
                             };
-                            self.values.set_dense_int_fast(
-                                *dst,
-                                *ty,
-                                IntegerValue::Signed(i128::from(v)),
-                            )?;
-                            return Ok(HotOpOutcome::Advance);
-                        }
-                    } else if target_tag == 0x1_0040
-                        && let (IntegerValue::Unsigned(left_raw), IntegerValue::Unsigned(right_raw)) =
-                            (lv, rv)
-                        && let (Ok(left_u64), Ok(right_u64)) =
-                            (u64::try_from(left_raw), u64::try_from(right_raw))
-                    {
-                        let fast_u64 = match op {
-                            FastIntBinOp::ExactAdd => Some(left_u64.checked_add(right_u64)),
-                            FastIntBinOp::ExactSub => Some(left_u64.checked_sub(right_u64)),
-                            FastIntBinOp::ExactMul => Some(left_u64.checked_mul(right_u64)),
-                            FastIntBinOp::ExactDiv => Some(left_u64.checked_div(right_u64)),
-                            FastIntBinOp::ExactRem => Some(left_u64.checked_rem(right_u64)),
-                            FastIntBinOp::WrappingAdd => {
-                                Some(Some(left_u64.wrapping_add(right_u64)))
+                            if let Some(outcome) = fast_i64 {
+                                let Some(v) = outcome else {
+                                    return Err(Self::scalar_obligation_error(*obligation));
+                                };
+                                self.values.set_dense_int_fast(
+                                    *dst,
+                                    *ty,
+                                    IntegerValue::Signed(i128::from(v)),
+                                )?;
+                                return Ok(true);
                             }
-                            FastIntBinOp::WrappingSub => {
-                                Some(Some(left_u64.wrapping_sub(right_u64)))
-                            }
-                            FastIntBinOp::WrappingMul => {
-                                Some(Some(left_u64.wrapping_mul(right_u64)))
-                            }
-                            FastIntBinOp::BitAnd => Some(Some(left_u64 & right_u64)),
-                            FastIntBinOp::BitOr => Some(Some(left_u64 | right_u64)),
-                            FastIntBinOp::BitXor => Some(Some(left_u64 ^ right_u64)),
-                            FastIntBinOp::ExactShr => {
-                                Some((right_u64 < 64).then(|| left_u64 >> (right_u64 as u32)))
-                            }
-                            FastIntBinOp::ExactShl => Some(if right_u64 < 64 {
-                                let shift = right_u64 as u32;
-                                (left_u64 <= (u64::MAX >> shift))
-                                    .then(|| left_u64.wrapping_shl(shift))
-                            } else {
-                                None
-                            }),
-                            FastIntBinOp::WrapShr
-                            | FastIntBinOp::WrapShl
-                            | FastIntBinOp::WrappingDiv
-                            | FastIntBinOp::WrappingRem
-                            | FastIntBinOp::SatDiv
-                            | FastIntBinOp::SatRem
-                            | FastIntBinOp::SatAdd
-                            | FastIntBinOp::SatSub
-                            | FastIntBinOp::SatMul => None,
-                        };
-                        if let Some(outcome) = fast_u64 {
-                            let Some(v) = outcome else {
-                                return Err(Self::scalar_obligation_error(*obligation));
+                        } else if target_tag == 0x1_0040
+                            && let (
+                                IntegerValue::Unsigned(left_raw),
+                                IntegerValue::Unsigned(right_raw),
+                            ) = (lv, rv)
+                            && let (Ok(left_u64), Ok(right_u64)) =
+                                (u64::try_from(left_raw), u64::try_from(right_raw))
+                        {
+                            let fast_u64 = match op {
+                                FastIntBinOp::ExactAdd => Some(left_u64.checked_add(right_u64)),
+                                FastIntBinOp::ExactSub => Some(left_u64.checked_sub(right_u64)),
+                                FastIntBinOp::ExactMul => Some(left_u64.checked_mul(right_u64)),
+                                FastIntBinOp::ExactDiv => Some(left_u64.checked_div(right_u64)),
+                                FastIntBinOp::ExactRem => Some(left_u64.checked_rem(right_u64)),
+                                FastIntBinOp::WrappingAdd => {
+                                    Some(Some(left_u64.wrapping_add(right_u64)))
+                                }
+                                FastIntBinOp::WrappingSub => {
+                                    Some(Some(left_u64.wrapping_sub(right_u64)))
+                                }
+                                FastIntBinOp::WrappingMul => {
+                                    Some(Some(left_u64.wrapping_mul(right_u64)))
+                                }
+                                FastIntBinOp::BitAnd => Some(Some(left_u64 & right_u64)),
+                                FastIntBinOp::BitOr => Some(Some(left_u64 | right_u64)),
+                                FastIntBinOp::BitXor => Some(Some(left_u64 ^ right_u64)),
+                                FastIntBinOp::ExactShr => {
+                                    Some((right_u64 < 64).then(|| left_u64 >> (right_u64 as u32)))
+                                }
+                                FastIntBinOp::ExactShl => Some(if right_u64 < 64 {
+                                    let shift = right_u64 as u32;
+                                    (left_u64 <= (u64::MAX >> shift))
+                                        .then(|| left_u64.wrapping_shl(shift))
+                                } else {
+                                    None
+                                }),
+                                FastIntBinOp::WrapShr
+                                | FastIntBinOp::WrapShl
+                                | FastIntBinOp::WrappingDiv
+                                | FastIntBinOp::WrappingRem
+                                | FastIntBinOp::SatDiv
+                                | FastIntBinOp::SatRem
+                                | FastIntBinOp::SatAdd
+                                | FastIntBinOp::SatSub
+                                | FastIntBinOp::SatMul => None,
                             };
-                            self.values.set_dense_int_fast(
-                                *dst,
-                                *ty,
-                                IntegerValue::Unsigned(u128::from(v)),
-                            )?;
-                            return Ok(HotOpOutcome::Advance);
+                            if let Some(outcome) = fast_u64 {
+                                let Some(v) = outcome else {
+                                    return Err(Self::scalar_obligation_error(*obligation));
+                                };
+                                self.values.set_dense_int_fast(
+                                    *dst,
+                                    *ty,
+                                    IntegerValue::Unsigned(u128::from(v)),
+                                )?;
+                                return Ok(true);
+                            }
                         }
                     }
                 }
-                Ok(
-                    if self.exec_int_binop_slow(*op, *dst, lt, lv, rt, rv, *ty, *obligation)? {
-                        HotOpOutcome::Advance
-                    } else {
-                        HotOpOutcome::Fallback
-                    },
-                )
+                self.exec_int_binop_cold(*op, *dst, *lhs, *rhs, *ty, *obligation)?;
+                Ok(true)
             }
             CompiledOp::FastRecordFieldStore {
                 destination,
@@ -629,22 +530,20 @@ impl TerminalExecution<'_> {
                 field,
                 value_slot,
                 scalar_type,
-            } => Ok(
-                if self.exec_fast_record_field_store(
+            } => {
+                self.exec_fast_record_field_store(
                     destination,
                     expected_type,
                     path,
                     field,
                     value_slot,
                     scalar_type,
+                    original_op,
                     plain_env_clean,
                     verified_place,
-                )? {
-                    HotOpOutcome::Advance
-                } else {
-                    HotOpOutcome::Fallback
-                },
-            ),
+                )?;
+                Ok(true)
+            }
             CompiledOp::IntCast {
                 exact,
                 dst,
@@ -652,47 +551,42 @@ impl TerminalExecution<'_> {
                 dst_ty,
                 obligation,
             } => {
-                let Some(TerminalScalarValue::Integer {
+                if let Some(TerminalScalarValue::Integer {
                     scalar_type: st,
                     value: sv,
                 }) = self.values.get_dense(*src)
-                else {
-                    return Ok(HotOpOutcome::Fallback);
-                };
-                let (st, sv) = (*st, *sv);
-                let src_tag = st.fast_fixed_tag();
-                let dst_tag = dst_ty.fast_fixed_tag();
-                if src_tag != 0 && dst_tag != 0 {
-                    let fast = match (src_tag, dst_tag, sv) {
-                        (32, 0x1_0040, IntegerValue::Signed(raw)) if *exact => {
-                            Some((raw >= 0).then_some(IntegerValue::Unsigned(raw as u128)))
-                        }
-                        (32, 64, IntegerValue::Signed(raw)) => {
-                            Some(Some(IntegerValue::Signed(raw)))
-                        }
-                        (0x1_0040, 32, IntegerValue::Unsigned(raw)) if *exact => Some(
-                            (raw <= i32::MAX as u128).then_some(IntegerValue::Signed(raw as i128)),
-                        ),
-                        (32, 0x1_0020, IntegerValue::Signed(raw)) if *exact => {
-                            Some((raw >= 0).then_some(IntegerValue::Unsigned(raw as u128)))
-                        }
-                        _ => None,
-                    };
-                    if let Some(outcome) = fast {
-                        let Some(value) = outcome else {
-                            return Err(Self::scalar_obligation_error(*obligation));
+                {
+                    let (st, sv) = (*st, *sv);
+                    let src_tag = st.fast_fixed_tag();
+                    let dst_tag = dst_ty.fast_fixed_tag();
+                    if src_tag != 0 && dst_tag != 0 {
+                        let fast = match (src_tag, dst_tag, sv) {
+                            (32, 0x1_0040, IntegerValue::Signed(raw)) if *exact => {
+                                Some((raw >= 0).then_some(IntegerValue::Unsigned(raw as u128)))
+                            }
+                            (32, 64, IntegerValue::Signed(raw)) => {
+                                Some(Some(IntegerValue::Signed(raw)))
+                            }
+                            (0x1_0040, 32, IntegerValue::Unsigned(raw)) if *exact => Some(
+                                (raw <= i32::MAX as u128)
+                                    .then_some(IntegerValue::Signed(raw as i128)),
+                            ),
+                            (32, 0x1_0020, IntegerValue::Signed(raw)) if *exact => {
+                                Some((raw >= 0).then_some(IntegerValue::Unsigned(raw as u128)))
+                            }
+                            _ => None,
                         };
-                        self.values.set_dense_int_fast(*dst, *dst_ty, value)?;
-                        return Ok(HotOpOutcome::Advance);
+                        if let Some(outcome) = fast {
+                            let Some(value) = outcome else {
+                                return Err(Self::scalar_obligation_error(*obligation));
+                            };
+                            self.values.set_dense_int_fast(*dst, *dst_ty, value)?;
+                            return Ok(true);
+                        }
                     }
                 }
-                Ok(
-                    if self.exec_int_cast_slow(*exact, *dst, st, sv, *dst_ty, *obligation)? {
-                        HotOpOutcome::Advance
-                    } else {
-                        HotOpOutcome::Fallback
-                    },
-                )
+                self.exec_int_cast_cold(*exact, *dst, *src, *dst_ty, *obligation)?;
+                Ok(true)
             }
             CompiledOp::FastRecordFixedArrayRead {
                 dst,
@@ -702,8 +596,8 @@ impl TerminalExecution<'_> {
                 index_slot,
                 array_len,
                 scalar_type,
-            } => Ok(
-                if self.exec_fast_record_fixed_array_read(
+            } => {
+                self.exec_fast_record_fixed_array_read(
                     fields_and_views::FastRecordFixedArrayReadOp {
                         dst: *dst,
                         source: *source,
@@ -713,14 +607,12 @@ impl TerminalExecution<'_> {
                         array_len: *array_len,
                         scalar_type,
                     },
+                    original_op,
                     plain_env_clean,
                     verified_place,
-                )? {
-                    HotOpOutcome::Advance
-                } else {
-                    HotOpOutcome::Fallback
-                },
-            ),
+                )?;
+                Ok(true)
+            }
             CompiledOp::FastRecordFixedArrayStore {
                 destination,
                 expected_type,
@@ -729,8 +621,8 @@ impl TerminalExecution<'_> {
                 value_slot,
                 array_len,
                 scalar_type,
-            } => Ok(
-                if self.exec_fast_record_fixed_array_store(
+            } => {
+                self.exec_fast_record_fixed_array_store(
                     fields_and_views::FastRecordFixedArrayStoreOp {
                         destination: *destination,
                         expected_type: *expected_type,
@@ -740,26 +632,24 @@ impl TerminalExecution<'_> {
                         array_len: *array_len,
                         scalar_type,
                     },
+                    original_op,
                     plain_env_clean,
                     verified_place,
-                )? {
-                    HotOpOutcome::Advance
-                } else {
-                    HotOpOutcome::Fallback
-                },
-            ),
+                )?;
+                Ok(true)
+            }
             CompiledOp::BooleanConstant { width, dst, value } => {
                 self.values.set_dense_bool_fast(*dst, *value, *width)?;
-                Ok(HotOpOutcome::Advance)
+                Ok(true)
             }
             CompiledOp::BoolNot { width, dst, src } => {
                 let Some(TerminalScalarValue::BooleanBits(v, _)) = self.values.get_dense(*src)
                 else {
-                    return Ok(HotOpOutcome::Fallback);
+                    return Err(self.invalid_bool_operand(*src));
                 };
                 let negated = !*v;
                 self.values.set_dense_bool_fast(*dst, negated, *width)?;
-                Ok(HotOpOutcome::Advance)
+                Ok(true)
             }
             CompiledOp::BoolEq {
                 width,
@@ -767,16 +657,17 @@ impl TerminalExecution<'_> {
                 lhs,
                 rhs,
             } => {
-                let (
-                    Some(TerminalScalarValue::BooleanBits(l, _)),
-                    Some(TerminalScalarValue::BooleanBits(r, _)),
-                ) = (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
+                let Some(TerminalScalarValue::BooleanBits(l, _)) = self.values.get_dense(*lhs)
                 else {
-                    return Ok(HotOpOutcome::Fallback);
+                    return Err(self.invalid_bool_operand(*lhs));
+                };
+                let Some(TerminalScalarValue::BooleanBits(r, _)) = self.values.get_dense(*rhs)
+                else {
+                    return Err(self.invalid_bool_operand(*rhs));
                 };
                 let equal = *l == *r;
                 self.values.set_dense_bool_fast(*dst, equal, *width)?;
-                Ok(HotOpOutcome::Advance)
+                Ok(true)
             }
             CompiledOp::IntBitNot { .. }
             | CompiledOp::FastEstablishPrimitiveLocal { .. }
@@ -800,10 +691,11 @@ impl TerminalExecution<'_> {
             | CompiledOp::FastEstablishPlainRecord { .. }
             | CompiledOp::FastMovePlainValue { .. }
             | CompiledOp::FastCopyPlainInline { .. }
-            | CompiledOp::Generic => Ok(HotOpOutcome::Cold),
+            | CompiledOp::Cold => Ok(false),
         }
     }
 
+    #[cold]
     #[inline(never)]
     pub(crate) fn try_execute_cold_compiled_op(
         &mut self,
@@ -824,18 +716,17 @@ impl TerminalExecution<'_> {
             | CompiledOp::FastRecordFixedArrayRead { .. }
             | CompiledOp::FastRecordFixedArrayStore { .. } => unreachable!(),
             CompiledOp::IntBitNot { dst, src, ty } => {
-                let Some(TerminalScalarValue::Integer {
+                if let Some(TerminalScalarValue::Integer {
                     scalar_type: source_type,
                     value: scalar_value,
                 }) = self.values.get_dense(*src)
-                else {
-                    return Ok(None);
-                };
-                if *source_type != *ty {
-                    return Err(malformed());
+                    && *source_type == *ty
+                    && let Some(inverted_value) = ty.bitwise_not(*scalar_value)
+                {
+                    self.values.set_dense_int_fast(*dst, *ty, inverted_value)?;
+                    return Ok(Some(OperationFlow::Advance));
                 }
-                let inverted_value = ty.bitwise_not(*scalar_value).ok_or(malformed())?;
-                self.values.set_dense_int_fast(*dst, *ty, inverted_value)?;
+                self.exec_int_bit_not_cold(*dst, *src, *ty)?;
                 Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::FastEstablishPrimitiveLocal {
@@ -1110,7 +1001,7 @@ impl TerminalExecution<'_> {
                 result_place,
                 result_type,
             ),
-            CompiledOp::Generic => Ok(None),
+            CompiledOp::Cold => Ok(None),
         }
     }
 }

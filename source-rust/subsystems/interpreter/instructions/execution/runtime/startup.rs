@@ -4,14 +4,14 @@ use super::*;
 
 impl<'artifact> TerminalExecution<'artifact> {
     #[inline]
-    pub(super) fn scalar_trace_enabled() -> bool {
+    pub(crate) fn scalar_trace_enabled() -> bool {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ENABLED.get_or_init(|| std::env::var_os("OMEGA_TERMINAL_TRACE").is_some())
     }
 
     #[cold]
     #[inline(never)]
-    pub(super) fn trace_scalar_state(&self, event: std::fmt::Arguments<'_>) {
+    pub(crate) fn trace_scalar_state(&self, event: std::fmt::Arguments<'_>) {
         eprintln!(
             "Terminal trace machine={:?} block={:?} {event} scalar_values(first 128)={:?}",
             self.current_machine,
