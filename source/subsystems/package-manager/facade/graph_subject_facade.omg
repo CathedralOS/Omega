@@ -3,6 +3,7 @@
 // framing, and budget-charged typed value recovery.
 // Mirrors `source-rust/subsystems/package-manager/dependencies/graph/{root_request.rs,subject.rs,subject/text/{record.rs,values.rs}}` 1:1.
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const SOURCE_CLOSURE_SUBJECT_ENCODING_VERSION: u16 = 13u16;
 public const SOURCE_CLOSURE_TEXT_VERSION: u64 = 8u64;
 
@@ -212,30 +213,7 @@ machine bytes_equal(
 ) -> bool8
     reaches none
 {
-    transition left_bytes.length != right_bytes.length {
-        true -> false,
-        false -> compare_loop(left_bytes, right_bytes, 0u64)
-    }
-
-    machine compare_loop(
-        left_slice: @[u8],
-        right_slice: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left_slice.length == right_slice.length && byte_index <= left_slice.length
-        terminates by left_slice.length - byte_index
-        reaches none
-    {
-        let outcome: bool8 = match byte_index == left_slice.length {
-            true -> true,
-            false ->
-                match left_slice[byte_index] == right_slice[byte_index] {
-                    false -> false,
-                    true -> compare_loop(left_slice, right_slice, byte_index + 1u64)
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_bytes, right_bytes)
 }
 
 machine bytes_strictly_less(

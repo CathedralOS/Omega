@@ -13,6 +13,7 @@
 //     arenas and immediately re-emits in verifying mode to prove byte-for-byte
 //     canonicality (rejecting non-canonical spacing, escapes, or leading zeros).
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const SOURCE_CLOSURE_TEXT_VERSION: u64 = 8u64;
 
 public const SCW_OK: u64 = 0u64;
@@ -385,34 +386,11 @@ machine slice_span(
     @tail[0u64..length]
 }
 
-machine bytes_equal_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left.length == right.length
-    requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
-    let outcome: bool8 = match byte_index < left.length {
-        false -> true,
-        true ->
-            match left[byte_index] == right[byte_index] {
-                true -> bytes_equal_loop(left, right, byte_index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> bytes_equal_loop(left, right, 0u64)
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 machine copy_bytes_at(

@@ -5,6 +5,7 @@
 use calling_policy_plan.omg as plan_check;
 use {system}/calling/calling.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public trait CallingPolicyPlanTests {
     machine run()
         crashes? Trap;
@@ -27,29 +28,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length != right.length {
-        true -> false,
-        false -> compare(left, right, 0u64)
-    }
-
-    machine compare(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
-        let outcome: bool8 = match index == left.length {
-            true -> true,
-            false ->
-                match left[index] != right[index] {
-                    true -> false,
-                    false -> compare(left, right, index + 1u64)
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 // Build `LocalEntry::value() -> u64` signature matching `generic_calling_policy/*`.

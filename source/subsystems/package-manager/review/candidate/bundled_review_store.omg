@@ -16,6 +16,7 @@ Zero `terminates?`: every loop carries an explicit proved termination measure.
 
 use {wire}/hashes/sha256.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const PURPOSE_PRODUCT: u8 = 1u8;
 public const PURPOSE_BUILD: u8 = 2u8;
 
@@ -137,30 +138,7 @@ machine bytes_equal(
 ) -> bool8
     reaches none
 {
-    transition left_slice.length != bytes.length {
-        true -> false,
-        false -> scan(left_slice, bytes, 0u64)
-    }
-
-    machine scan(
-        lhs: @[u8],
-        rhs: @[u8],
-        index: u64
-    ) -> bool8
-        requires lhs.length == rhs.length && index <= lhs.length
-        reaches none
-        terminates by lhs.length - index
-    {
-        let outcome: bool8 = match index < lhs.length {
-            true ->
-                match lhs[index] != rhs[index] {
-                    true -> false,
-                    false -> scan(lhs, rhs, index + 1u64)
-                },
-            false -> true
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_slice, bytes)
 }
 
 machine digest32_cmp(

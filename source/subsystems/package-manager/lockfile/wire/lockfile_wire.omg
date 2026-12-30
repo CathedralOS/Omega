@@ -24,6 +24,7 @@ use {pm_lockfile_decisions}/text_codec.omg;
 use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const OMEGA_LOCK_V4_HEADER_BYTES: u64 = 13u64; // "omega_lock 4\n"
 public const MIN_TARGET_ENVELOPE_BYTES: u64 = 53u64; // "target \nsource 0\noccurrences 0\ndecisions 0\nend_target\n"
 public const MAXIMUM_SOURCE_BYTES: u64 = 67108864u64;
@@ -236,44 +237,11 @@ machine slice_span(
     @tail[0u64..length]
 }
 
-machine bytes_equal_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left.length == right.length
-    requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
-    let outcome: bool8 = match {
-        byte_index >= left.length -> true,
-        left.length >= 8u64 && byte_index <= left.length - 8u64 ->
-            match |byte_observation|::load_u64_le(left, byte_index) == |byte_observation|::load_u64_le(right, byte_index) {
-                true -> bytes_equal_loop(left, right, byte_index + 8u64),
-                false -> false
-            },
-        left.length >= 4u64 && byte_index <= left.length - 4u64 ->
-            match |byte_observation|::load_u32_le(left, byte_index) == |byte_observation|::load_u32_le(right, byte_index) {
-                true -> bytes_equal_loop(left, right, byte_index + 4u64),
-                false -> false
-            },
-        _ ->
-            match left[byte_index] == right[byte_index] {
-                true -> bytes_equal_loop(left, right, byte_index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> bytes_equal_loop(left, right, 0u64)
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 machine copy_bytes_at(

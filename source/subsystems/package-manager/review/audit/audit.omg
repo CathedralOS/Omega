@@ -11,6 +11,7 @@
 
 use snapshot.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const CONTEXT_LINES: u64 = 3u64;
 public const DIFF_SIDE_LINE_LIMIT: u64 = 1048576u64;
 
@@ -626,29 +627,7 @@ public machine bytes_equal(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    transition left_slice.length == bytes.length {
-        false -> false,
-        _ -> scan(left_slice, bytes, 0u64)
-    }
-
-    machine scan(
-        left_slice: @[u8],
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index
-    {
-        let outcome: bool8 = match index < left_slice.length {
-            true ->
-                match left_slice[index] == bytes[index] {
-                    true -> scan(left_slice, bytes, index + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_slice, bytes)
 }
 
 machine source_line_equal(

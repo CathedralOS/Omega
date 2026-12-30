@@ -2168,16 +2168,6 @@ machine write_stdout_chunked(
     };
 }
 
-machine bytes_starts_with(
-    haystack: @[u8],
-    prefix_bytes: @[u8]
-) -> bool8 {
-    transition haystack.length < prefix_bytes.length {
-        true -> false,
-        false -> |tokens|::bytes_equal(@haystack[0..prefix_bytes.length], prefix_bytes)
-    }
-}
-
 // ============================================================================
 // Identity text extraction
 // ============================================================================
@@ -2224,7 +2214,7 @@ machine identity_is_toolchain_contract(
         true -> {
             let slot: |prefix|::IdentitySlot = identities[index];
             match slot.start <= slot.end && slot.end <= semantic.length {
-                true -> bytes_starts_with(@semantic[slot.start..slot.end], "toolchain-contract::"),
+                true -> |slice_operations|::bytes_starts_with(@semantic[slot.start..slot.end], "toolchain-contract::"),
                 false -> false
             }
         }

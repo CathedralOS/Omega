@@ -23,12 +23,12 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
-use {omega}/language/core/collections/byte_observation.omg;
 use engine/indexing.omg;
 use engine/clock.omg as host_clock;
 use engine/filesystem_io.omg;
 use memory/storage.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public data Binding [copy] {
     case Missing;
     case Refused;
@@ -60,42 +60,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    transition left_bytes.length == right_bytes.length {
-        false -> false,
-        true -> scan(left_bytes, right_bytes, 0u64)
-    }
-
-    machine scan(
-        first_slice: @[u8],
-        second_slice: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
-        let outcome: bool8 = match byte_index == first_slice.length {
-            true -> true,
-            false ->
-                match {
-                    first_slice.length - byte_index >= 8u64 ->
-                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
-                            true -> scan(first_slice, second_slice, byte_index + 8u64),
-                            false -> false
-                        },
-                    first_slice.length - byte_index >= 4u64 ->
-                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
-                            true -> scan(first_slice, second_slice, byte_index + 4u64),
-                            false -> false
-                        },
-                    _ ->
-                        match first_slice[byte_index] == second_slice[byte_index] {
-                            true -> scan(first_slice, second_slice, byte_index + 1u64),
-                            false -> false
-                        }
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_bytes, right_bytes)
 }
 
 public machine bind(
