@@ -902,10 +902,6 @@ impl MembershipFactsInput<'_, '_> {
             Self::Owned(memberships) => memberships.facts(),
         }
     }
-
-    fn is_owned(&self) -> bool {
-        matches!(self, Self::Owned(_))
-    }
 }
 
 /// Validates generic structural shape, routed replacements, and operation
@@ -1047,32 +1043,49 @@ fn validate_shape_from_facts_all<'m>(
     // roots and refusals do not depend on which worker finished first.
     let checked_machines = {
         let facts = memberships.facts();
-        crate::ordered_work::map_in_order(
-            module.machines.iter().enumerate().collect(),
-            || (),
-            |(), (slot, machine)| {
-                let places = Declared::new(machine)?;
-                let root = permissions.select(&places);
-                let refused = if should_validate(slot) {
-                    let changes = match &change_source {
-                        Ok(analyses) => analyses.qualification_changes(machine.id),
-                        Err(index) => index.for_machine(
-                            &module.types.structural_qualification_changes,
-                            machine.id,
-                        ),
-                    };
-                    validate_machine(rows, &places, changes, facts, &inhabitation, None).err()
-                } else {
-                    None
+        let check = |slot: usize| {
+            let machine = &module.machines[slot];
+            let places = Declared::new(machine)?;
+            let root = permissions.select(&places);
+            let refused = if should_validate(slot) {
+                let changes = match &change_source {
+                    Ok(analyses) => analyses.qualification_changes(machine.id),
+                    Err(index) => index
+                        .for_machine(&module.types.structural_qualification_changes, machine.id),
                 };
-                let routed = (!routed_domains.is_empty()
-                    && machine_mentions_routed(machine, &routed_domains))
-                .then_some(places);
-                Ok((root, refused, routed))
-            },
-        )
+                validate_machine(rows, &places, changes, facts, &inhabitation, None).err()
+            } else {
+                None
+            };
+            let routed = (!routed_domains.is_empty()
+                && machine_mentions_routed(machine, &routed_domains))
+            .then_some(places);
+            Ok((root, refused, routed))
+        };
+        let collect = |changed| {
+            crate::ordered_work::map_in_order(
+                (0..module.machines.len())
+                    .filter(|&slot| should_validate(slot) == changed)
+                    .collect(),
+                || (),
+                |(), slot| (slot, check(slot)),
+            )
+        };
+        let mut checked = collect(true);
+        // A changed root needs the complete caller closure. Preserve declaration
+        // order in that case, including malformed inventories.
+        if changed_non_scalar.is_some()
+            && checked.iter().any(|(_, result)| match result {
+                Ok((root, _, routed)) => root.is_some() || routed.is_some(),
+                Err(_) => true,
+            })
+        {
+            checked.extend(collect(false));
+            checked.sort_unstable_by_key(|(slot, _)| *slot);
+        }
+        checked
     };
-    for (slot, checked) in checked_machines.into_iter().enumerate() {
+    for (slot, checked) in checked_machines {
         let (root, refused, routed) = match checked {
             Ok(checked) => checked,
             Err(error) => {
@@ -1107,11 +1120,8 @@ fn validate_shape_from_facts_all<'m>(
     // `facts` is unused downstream of per-machine declaration checks; drop
     // owned `BodyMemberships` now before routed/permission descriptor closures
     // allocate rows.
-    let dropped_owned_memberships = memberships.is_owned();
     drop(memberships);
-    if dropped_owned_memberships && module.machines.len() >= 1024 {
-        worker_budget::purge_phase_memory();
-    }
+    const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
     // Both checks consume the same frozen descriptor rows. Report errors in declaration order.
     let routed_result = if any_changed_routed {
         #[cfg(feature = "publication-profile")]
@@ -1120,11 +1130,10 @@ fn validate_shape_from_facts_all<'m>(
     } else {
         Ok(())
     };
-    if let Ok(Some(analyses_mut)) = rows.analyses_mut() {
+    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES
+        && let Ok(Some(analyses_mut)) = rows.analyses_mut()
+    {
         analyses_mut.evict_descriptor_rows();
-        if module.machines.len() >= 1024 {
-            worker_budget::purge_phase_memory();
-        }
     }
     let permission_result = if any_changed_permission {
         operation_permissions::validate_all(
@@ -1138,11 +1147,10 @@ fn validate_shape_from_facts_all<'m>(
     } else {
         Ok(())
     };
-    if let Ok(Some(analyses_mut)) = rows.analyses_mut() {
+    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES
+        && let Ok(Some(analyses_mut)) = rows.analyses_mut()
+    {
         analyses_mut.evict_descriptor_rows();
-        if module.machines.len() >= 1024 {
-            worker_budget::purge_phase_memory();
-        }
     }
     if let Err(error) = routed_result {
         errors.push(error);
@@ -1745,3 +1753,72 @@ fn check_machine_routed_replacements(
 
 #[cfg(test)]
 mod default_requirement_tests;
+
+#[test]
+fn localized_declarations_expand_for_routed_and_permission_roots() {
+    use default_requirement_tests::{domain, machine, types};
+    let mut changed = machine();
+    let mut untouched = machine();
+    untouched.id = MachineId::new(2).unwrap();
+    // A duplicate acts as a sentinel for whether the unchanged inventory ran.
+    let duplicate = untouched.structural_parameters[0].clone();
+    untouched.contract.structural_parameters.push(duplicate);
+    let mut module = TerminalModule::for_entry(changed.id);
+    module.types.structural_types = types(8);
+    let mut routed = domain(changed.structural_parameters[0].structural_type);
+    routed.establishment_routes = Some(Vec::new());
+    let qualification = routed.id;
+    module.types.structural_domains.push(routed);
+    module.machines.push(changed.clone());
+    module.machines.push(untouched);
+    let check = |module: &TerminalModule, mask: &[bool]| {
+        validate_shape_from_facts_all(
+            &mut DescriptorRowSource::new(module),
+            MembershipFactsInput::Borrowed(&crate::membership_facts::MembershipFacts::default()),
+            &[],
+            &[],
+            &[],
+            &[],
+            Some(mask),
+        )
+    };
+    let mask = &[true, false];
+    assert_eq!(check(&module, mask), Ok(()));
+    assert!(check(&module, &[true]).is_err());
+    changed.contract.structural_parameters[0].qualifications = vec![qualification].into();
+    module.machines[0] = changed.clone();
+    let expanded = check(&module, mask).unwrap_err();
+    assert!(
+        expanded
+            .iter()
+            .any(|error| error.machine == Some(module.machines[1].id))
+    );
+    // An unknown domain must be treated as governed on a concrete body.
+    changed.contract.structural_parameters[0].qualifications =
+        vec![StructuralDomainId::new(99).unwrap()].into();
+    changed.blocks.push(terminal_psi::Block {
+        id: changed.entry,
+        parameters: Default::default(),
+        erased_scalar_formals: Default::default(),
+        erased_proof_formals: Default::default(),
+        structural_parameters: Default::default(),
+        assembly_exit: None,
+        operations: Default::default(),
+        terminator: terminal_psi::Terminator::Jump {
+            edge: EdgeId::new(1).unwrap(),
+            target: changed.entry,
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            cleanup_actions: Default::default(),
+        },
+    });
+    module.machines[0] = changed;
+    let governed = check(&module, mask).unwrap_err();
+    assert!(
+        governed
+            .iter()
+            .any(|error| error.machine == Some(module.machines[1].id))
+    );
+}

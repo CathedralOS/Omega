@@ -430,8 +430,16 @@ pub(crate) fn specialize_crash_routes(
     }
     let callers = IncomingCalls::index(scope.source());
     let mut next = 0;
+    let mut carried: Option<(terminal_semantics::ReusableModuleAnalyses, Vec<usize>)> = None;
     while next < order.len() {
         let analyses = std::sync::OnceLock::new();
+        if let Some((previous, dirty)) = carried.take() {
+            let source = scope.source();
+            let rebound =
+                terminal_semantics::ModuleAnalyses::from_reusable(&source.module, previous, &dirty)
+                    .map(|rows| rows.with_nominal_calls(&source.nominal_calls));
+            let _ = analyses.set(rebound);
+        }
         let mut published = None;
         let mut failed = None;
         while next < order.len() {
@@ -447,17 +455,20 @@ pub(crate) fn specialize_crash_routes(
             let module = &scope.source().module;
             let machine = crate::terminal_machine(&module.machines, id, id)?;
             if machine.declared_crash_routes.is_some() {
-                let mut proposed = machine.contract.clone();
-                for bucket in &mut proposed.crash_routes {
+                // Authored routes only change through callback projection.
+                // Allocate a candidate only when a bucket actually changes.
+                let mut proposed = None;
+                for (slot, bucket) in machine.crash_routes.iter().enumerate() {
                     if let Some(projected) =
                         terminal_semantics::calls::operational_dependencies::callback_crash_route_in_module(
                             module, machine, bucket,
                         )
+                        && projected != *bucket
                     {
-                        *bucket = projected;
+                        proposed.get_or_insert_with(|| machine.contract.clone()).crash_routes[slot] = projected;
                     }
                 }
-                if proposed.crash_routes != machine.crash_routes
+                if let Some(proposed) = proposed
                     && crate::formation::contract(module, id, &proposed, activity).is_ok()
                 {
                     published = Some((id, proposed.crash_routes, incoming));
@@ -485,7 +496,24 @@ pub(crate) fn specialize_crash_routes(
                 }
             }
         }
-        drop(analyses);
+        // Publication rewrites the callee contract and the crash continuations
+        // at its incoming sites. Detach before taking the mutable module borrow.
+        let detached = analyses.into_inner();
+        if next < order.len()
+            && let Some((id, _, incoming)) = &published
+            && let Some(Ok(rows)) = detached
+            && let Some(slot) = rows.machine_slots().slot(*id)
+        {
+            let mut dirty = incoming
+                .sites
+                .iter()
+                .map(|site| site.machine)
+                .collect::<Vec<_>>();
+            dirty.push(slot);
+            dirty.sort_unstable();
+            dirty.dedup();
+            carried = Some((rows.into_reusable(), dirty));
+        }
         if let Some(error) = failed {
             return Err(error);
         }

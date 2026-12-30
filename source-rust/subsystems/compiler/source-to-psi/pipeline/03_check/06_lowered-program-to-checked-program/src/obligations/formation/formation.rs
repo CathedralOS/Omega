@@ -33,7 +33,6 @@ mod contract_checking;
 mod scope;
 
 use semantic_vocabulary::{ContentPlaceVersion as Version, MachineId, PlaceId, Proposition};
-use std::cell::OnceCell;
 use terminal_check_tables::{Checked, Construct, RefusalReason};
 use terminal_psi::{MachineContract, StructuralAccess, TerminalModule};
 use terminal_semantics::content_transformations::declarations as content_guarantees;
@@ -57,12 +56,20 @@ pub(crate) fn contract(
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    contract_indexed(module, &type_index, diagnostic, contract, activity)
+    contract_indexed(
+        module,
+        &type_index,
+        &checking::OrderedDeclarations::new(module),
+        diagnostic,
+        contract,
+        activity,
+    )
 }
 
-pub(super) fn contract_indexed<'a>(
+fn contract_indexed<'a>(
     module: &'a TerminalModule,
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+    ordered: &checking::OrderedDeclarations<'_>,
     diagnostic: MachineId,
     contract: &MachineContract,
     activity: &mut crate::ProofSearchActivity,
@@ -146,7 +153,6 @@ pub(super) fn contract_indexed<'a>(
         .chain(guards.iter().copied())
         .cloned()
         .collect();
-    let ordered = OnceCell::new();
     for root_index in 0..scope.roots.len() {
         let root = scope.roots[root_index];
         if !root.result && root.access != StructuralAccess::WriteOnlyBorrow {
@@ -157,7 +163,7 @@ pub(super) fn contract_indexed<'a>(
                 .unwrap_or(&[]);
             add_contract_root_defaults(
                 &mut scope,
-                &ordered,
+                ordered,
                 root_index,
                 qualifications,
                 &all_clauses,
@@ -219,7 +225,7 @@ pub(super) fn contract_indexed<'a>(
             };
             add_contract_root_defaults(
                 &mut scope,
-                &ordered,
+                ordered,
                 root_index,
                 qualifications,
                 &completion_clauses,
@@ -240,6 +246,48 @@ pub(super) fn contract_indexed<'a>(
         }
     }
     Ok(())
+}
+
+/// Commit chunks in source order. If a preceding proof spent search allowance,
+/// later speculative results no longer have the serial starting budget.
+pub(crate) fn check_in_order<T: Send>(
+    count: usize,
+    activity: &mut crate::ProofSearchActivity,
+    check: impl Fn(usize, &mut crate::ProofSearchActivity) -> Checked<T> + Sync,
+) -> Checked<Vec<T>> {
+    use worker_budget::prelude::*;
+    let workers = worker_budget::current_workers();
+    if workers <= 1 || count < 2 {
+        return (0..count).map(|slot| check(slot, activity)).collect();
+    }
+    let width = count.div_ceil(workers);
+    let initial = activity.exhausted_steps();
+    let chunks = (0..count)
+        .step_by(width)
+        .map(|start| (start, activity.continuation()))
+        .collect::<Vec<_>>();
+    let results = chunks
+        .into_par_iter()
+        .map(|(start, mut local)| {
+            let result = (start..(start + width).min(count))
+                .map(|slot| check(slot, &mut local))
+                .collect::<Checked<Vec<_>>>();
+            (start, local, result)
+        })
+        .collect::<Vec<_>>();
+    let mut output = Vec::with_capacity(count);
+    for (start, mut local, result) in results {
+        if activity.exhausted_steps() != initial {
+            for slot in start..count {
+                output.push(check(slot, activity)?);
+            }
+            break;
+        }
+        local.set_exhausted_steps(local.exhausted_steps().saturating_sub(initial));
+        activity.merge(local);
+        output.extend(result?);
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
