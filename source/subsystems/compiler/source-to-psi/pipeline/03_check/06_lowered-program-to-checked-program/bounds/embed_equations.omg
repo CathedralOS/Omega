@@ -1203,6 +1203,250 @@ machine param_record_type(
     outcome
 }
 
+machine record_type_any_ref(
+    facts: @|types|::LoweredTypes,
+    ty: u32
+) -> u32 {
+    let carrier: u32 = |types|::reference_carrier(@facts.pool, ty);
+    let kind: u8 = |types|::type_kind(@facts.pool, carrier);
+    transition kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
+        true -> carrier,
+        false -> |types|::TYPE_NONE
+    }
+}
+
+// Fail-closed scan proving that a `@mutable Record` parameter's non-erased
+// fields are never mutated, aliased into another local/phi, passed mutably to
+// a callee, or mutably borrowed (only read-only field loads and mutable borrows
+// of `[erased]` phantom fields such as `EachAt` custody are permitted).
+machine mut_ref_param_invariants_intact(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    param_local: u32
+) -> bool8 {
+    let owner: u64 = (machine_idx as u64) -| 1u64;
+    let outcome: bool8 = match machine_idx == 0u32 || param_local == 0u32 || owner >= program.machines.length {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+            let block_start: u64 = row.block_start as u64;
+            let block_end: u64 = block_start + (row.block_count as u64);
+            block_end <= program.blocks.length && scan_blocks(program, facts, param_local, block_start, block_end)
+        }
+    };
+    outcome
+
+    machine derives_place(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32,
+        param_local: u32,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            val_id == 0u32 -> false,
+            fuel == 0u64 -> true,
+            _ -> {
+                let inst: |lowered_program|::LoweredInst = inst_of(program, val_id);
+                let ty: u32 = inst.type_id as u32;
+                match {
+                    (inst.op == |lowered_program|::OP_PARAM || inst.op == |lowered_program|::OP_LOAD_LOCAL) && inst.arg_a == param_local -> true,
+                    inst.op == |lowered_program|::OP_BLOCK_PARAM -> |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE,
+                    inst.op == |lowered_program|::OP_DEREF || inst.op == |lowered_program|::OP_FIELD_READ || inst.op == |lowered_program|::OP_INDEX_READ || inst.op == |lowered_program|::OP_BORROW || inst.op == |lowered_program|::OP_CAST || inst.op == |lowered_program|::OP_COLLECTION_WINDOW ->
+                        derives_place(program, facts, inst.arg_a, param_local, fuel - 1u64),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine derives_mut_ref(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32,
+        param_local: u32,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            val_id == 0u32 -> false,
+            fuel == 0u64 -> true,
+            _ -> {
+                let inst: |lowered_program|::LoweredInst = inst_of(program, val_id);
+                let ty: u32 = inst.type_id as u32;
+                let erased_ref: bool8 = |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::is_erased_data_type(
+                    facts,
+                    |types|::reference_carrier(@facts.pool, ty)
+                );
+                match {
+                    erased_ref -> false,
+                    (inst.op == |lowered_program|::OP_PARAM || inst.op == |lowered_program|::OP_LOAD_LOCAL) && inst.arg_a == param_local -> true,
+                    inst.op == |lowered_program|::OP_BORROW && inst.arg_b != |types|::REF_ACCESS_SHARED ->
+                        derives_place(program, facts, inst.arg_a, param_local, fuel - 1u64),
+                    inst.op == |lowered_program|::OP_CAST || inst.op == |lowered_program|::OP_COLLECTION_WINDOW ->
+                        derives_mut_ref(program, facts, inst.arg_a, param_local, fuel - 1u64),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine call_args_clean(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        param_local: u32,
+        arg_base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset >= count {
+            true -> true,
+            false -> {
+                let pos: u64 = arg_base +| offset;
+                match pos >= (program.arg_count as u64) || pos >= program.args.length {
+                    true -> false,
+                    false -> {
+                        let actual: u32 = |lowered_program|::args_at(program, pos);
+                        match derives_mut_ref(program, facts, actual, param_local, 8u64) {
+                            true -> false,
+                            false -> call_args_clean(program, facts, param_local, arg_base, offset + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_read_only_op(
+        opcode: u8
+    ) -> bool8 {
+        opcode == |lowered_program|::OP_NONE || opcode == |lowered_program|::OP_CONST_UINT || opcode == |lowered_program|::OP_CONST_INT || opcode == |lowered_program|::OP_CONST_BOOL
+            || opcode == |lowered_program|::OP_PARAM || opcode == |lowered_program|::OP_LOAD_LOCAL || opcode == |lowered_program|::OP_ADD || opcode == |lowered_program|::OP_SUB
+            || opcode == |lowered_program|::OP_MUL || opcode == |lowered_program|::OP_DIV || opcode == |lowered_program|::OP_MOD || opcode == |lowered_program|::OP_BIT_AND
+            || opcode == |lowered_program|::OP_BIT_OR || opcode == |lowered_program|::OP_BIT_XOR || opcode == |lowered_program|::OP_SHL || opcode == |lowered_program|::OP_SHR
+            || opcode == |lowered_program|::OP_EQ || opcode == |lowered_program|::OP_NE || opcode == |lowered_program|::OP_LT || opcode == |lowered_program|::OP_LE
+            || opcode == |lowered_program|::OP_GT || opcode == |lowered_program|::OP_GE || opcode == |lowered_program|::OP_LOG_AND || opcode == |lowered_program|::OP_LOG_OR
+            || opcode == |lowered_program|::OP_LOG_NOT || opcode == |lowered_program|::OP_BIT_NOT || opcode == |lowered_program|::OP_DEREF || opcode == |lowered_program|::OP_CAST
+            || opcode == |lowered_program|::OP_FIELD_READ || opcode == |lowered_program|::OP_INDEX_READ || opcode == |lowered_program|::OP_CASE_TEST
+            || opcode == |lowered_program|::OP_CONST_BYTES || opcode == |lowered_program|::OP_CONST_INTEGER128 || opcode == |lowered_program|::OP_COLLECTION_LENGTH
+            || opcode == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || opcode == |lowered_program|::OP_MACHINE_VALUE || opcode == |lowered_program|::OP_CONST_FLOAT
+            || opcode == |lowered_program|::OP_SIZE_OF || opcode == |lowered_program|::OP_ALIGN_OF || opcode == |lowered_program|::OP_STORAGE_ALIGNMENT
+            || opcode == |lowered_program|::OP_STORAGE_ADDRESS || opcode == |lowered_program|::OP_BYTE_PREDICATE || opcode == |lowered_program|::OP_BYTE_WORD_READ
+            || opcode == |lowered_program|::OP_CPU_SUPPORTS || opcode == |lowered_program|::OP_SCALAR_BIT || opcode == |lowered_program|::OP_FLOAT_OPERATION
+            || opcode == |lowered_program|::OP_CPU_PAUSE || opcode == |lowered_program|::OP_PACKED_OPERATION || opcode == |lowered_program|::OP_ATOMIC_FENCE
+    }
+
+    machine scan_insts(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        param_local: u32,
+        idx: u64,
+        end_idx: u64
+    ) -> bool8
+        requires idx <= end_idx
+        terminates by end_idx - idx
+    {
+        let outcome: bool8 = match idx >= end_idx || idx >= program.insts.length {
+            true -> true,
+            false -> {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, idx);
+                let ty: u32 = inst.type_id as u32;
+                let safe: bool8 = match {
+                    is_read_only_op(inst.op) -> true,
+                    inst.op == |lowered_program|::OP_STORE_LOCAL -> inst.arg_a != param_local && !derives_mut_ref(program, facts, inst.arg_b, param_local, 8u64),
+                    inst.op == |lowered_program|::OP_BLOCK_PARAM ->
+                        !(|types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) != |types|::REF_ACCESS_SHARED),
+                    inst.op == |lowered_program|::OP_BORROW ->
+                        inst.arg_b == |types|::REF_ACCESS_SHARED || !derives_place(program, facts, inst.arg_a, param_local, 8u64) || |types|::is_erased_data_type(
+                            facts,
+                            |types|::reference_carrier(@facts.pool, ty)
+                        ),
+                    inst.op == |lowered_program|::OP_COLLECTION_WINDOW -> !derives_mut_ref(program, facts, inst.arg_a, param_local, 8u64),
+                    inst.op == |lowered_program|::OP_FIELD_WRITE || inst.op == |lowered_program|::OP_INDEX_WRITE || inst.op == |lowered_program|::OP_BYTE_WORD_WRITE || inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY || inst.op == |lowered_program|::OP_BORROW_AT || inst.op == |lowered_program|::OP_DECOMPOSE ->
+                        !derives_place(program, facts, inst.arg_a, param_local, 8u64),
+                    inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_ATOMIC_OP || inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP ->
+                        call_args_clean(program, facts, param_local, inst.arg_b as u64, 0u64, inst.imm_u64),
+                    inst.op == |lowered_program|::OP_STRUCT_INIT || inst.op == |lowered_program|::OP_ARRAY_INIT || inst.op == |lowered_program|::OP_CASE_INIT ->
+                        call_args_clean(program, facts, param_local, inst.arg_a as u64, 0u64, inst.arg_b as u64),
+                    _ -> false
+                };
+                match safe {
+                    true -> scan_insts(program, facts, param_local, idx + 1u64, end_idx),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        param_local: u32,
+        b_idx: u64,
+        b_end: u64
+    ) -> bool8
+        requires b_idx <= b_end && b_end <= program.
+        blocks.length
+        terminates by b_end - b_idx
+    {
+        let outcome: bool8 = match b_idx >= b_end {
+            true -> true,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_idx);
+                let i_start: u64 = blk.inst_start as u64;
+                let i_end: u64 = i_start + (blk.inst_count as u64);
+                match i_end <= program.insts.length && scan_insts(program, facts, param_local, i_start, i_end) {
+                    true -> scan_blocks(program, facts, param_local, b_idx + 1u64, b_end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine param_record_type_for_machine(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    param_local: u32,
+    ty: u32
+) -> u32 {
+    let direct: u32 = param_record_type(facts, ty);
+    let outcome: u32 = match direct != |types|::TYPE_NONE {
+        true -> direct,
+        false ->
+            match |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_MUTABLE {
+                false -> |types|::TYPE_NONE,
+                true -> {
+                    let inner: u32 = |types|::type_data_a(@facts.pool, ty);
+                    let inner_kind: u8 = |types|::type_kind(@facts.pool, inner);
+                    match (inner_kind == |types|::TY_KIND_DATA || inner_kind == |types|::TY_KIND_GENERIC_INSTANCE) && mut_ref_param_invariants_intact(
+                            program,
+                            facts,
+                            machine_idx,
+                            param_local
+                        ) {
+                        true -> inner,
+                        false -> |types|::TYPE_NONE
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine substitute_generic_record_type(
     facts: @|types|::LoweredTypes,
     record_ty: u32,
@@ -1294,10 +1538,169 @@ machine value_field_to_poly(
     outcome
 }
 
-// Instantiate an `EmbedAtom` in one of three contexts:
+// Instantiate an `EmbedAtom` in one of five contexts:
 //   mode 0 = machine entry / return (params stay `VAL_ATOM_LOCAL`, `result` uses `result_val`)
 //   mode 1 = call site (`callee_id`, `arg_base`, `result_val` for ensures)
 //   mode 2 = record `OP_STRUCT_INIT` (`init_inst`, `record_ty`)
+//   mode 3 = parameter record standing invariant (`callee_id` = param_local, `arg_base` = record_ty)
+//   mode 4 = boundary call site (`callee_id` = app_id, `arg_base` = inst.arg_b, `result_val` = inst_id, `init_inst` = inst)
+machine substitute_boundary_type_param(
+    facts: @|types|::LoweredTypes,
+    app_id: u32,
+    atom: |lowered_program|::EmbedAtom
+) -> u32 {
+    let outcome: u32 = match atom.local == 0u32 {
+        true -> atom.type_id,
+        false -> {
+            let app_slot: u64 = (app_id as u64) -| 1u64;
+            let tp_off: u64 = (atom.local as u64) -| 1u64;
+            match app_id == 0u32 || app_slot >= facts.boundary_applications.length {
+                true -> |types|::TYPE_NONE,
+                false -> {
+                    let member_args: u32 = |types|::boundary_application_at(facts, app_slot).member_arguments;
+                    match member_args != |types|::TYPE_NONE && |types|::type_kind(@facts.pool, member_args) == |types|::TY_KIND_GENERIC_INSTANCE {
+                        false -> |types|::TYPE_NONE,
+                        true -> {
+                            let first: u64 = |types|::type_data_b(@facts.pool, member_args) as u64;
+                            let count: u64 = |types|::type_data_c(@facts.pool, member_args) as u64;
+                            match tp_off < count && first <= facts.pool.args.length && tp_off < facts.pool.args.length - first {
+                                true -> |types|::pool_arg_at(@facts.pool, first + tp_off),
+                                false -> |types|::TYPE_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine instantiate_boundary_static_param(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    app_id: u32,
+    inst_id: u32,
+    tp_offset: u32
+) -> ValPoly {
+    let limit: u64 = match program.boundary_call_static_arg_count <= program.boundary_call_static_args.length {
+        true -> program.boundary_call_static_arg_count,
+        false -> program.boundary_call_static_args.length
+    };
+    let found: ValPoly = scan_args(program, facts, verdict, caller_machine_idx, inst_id, tp_offset, 0u64, limit);
+    let outcome: ValPoly = match found.valid {
+        true -> found,
+        false -> fallback_const_arg(facts, app_id, tp_offset)
+    };
+    outcome
+
+    machine resolve_local(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        local_id: u32,
+        field_offset: u32
+    ) -> ValPoly {
+        let loc_slot: u64 = (local_id as u64) -| 1u64;
+        let outcome: ValPoly = match local_id == 0u32 || loc_slot >= program.locals.length {
+            true -> ValPoly { valid: false, .. },
+            false -> {
+                let info: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, loc_slot);
+                match {
+                    info.is_mutable -> ValPoly { valid: false, .. },
+                    info.is_param -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: local_id, field: field_offset }),
+                    _ -> {
+                        let init_val: u32 = unique_local_store(program, caller_machine_idx, local_id);
+                        match init_val == 0u32 {
+                            true -> ValPoly { valid: false, .. },
+                            false ->
+                                match field_offset == 0u32 {
+                                    true -> value_to_poly(program, facts, verdict, caller_machine_idx, init_val, 5u64),
+                                    false -> value_field_to_poly(program, facts, verdict, caller_machine_idx, init_val, field_offset, 4u64)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_args(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        inst_id: u32,
+        tp_offset: u32,
+        index: u64,
+        limit: u64
+    ) -> ValPoly
+        requires index <= limit && limit <= program.boundary_call_static_args.length
+        terminates by limit - index
+    {
+        let outcome: ValPoly = match index >= limit {
+            true -> ValPoly { valid: false, .. },
+            false -> {
+                let row: |lowered_program|::BoundaryCallStaticArg = |lowered_program|::boundary_call_static_args_at(program, index);
+                match row.inst_id == inst_id && row.tp_offset == tp_offset {
+                    true ->
+                        match {
+                            row.kind == |lowered_program|::BOUNDARY_STATIC_ARG_CONST -> val_poly_const(row.const_value),
+                            row.kind == |lowered_program|::BOUNDARY_STATIC_ARG_LOCAL ->
+                                resolve_local(program, facts, verdict, caller_machine_idx, row.local_id, 0u32),
+                            row.kind == |lowered_program|::BOUNDARY_STATIC_ARG_LOCAL_FIELD && row.field_offset != 0u32 ->
+                                resolve_local(program, facts, verdict, caller_machine_idx, row.local_id, row.field_offset),
+                            _ -> ValPoly { valid: false, .. }
+                        },
+                    false -> scan_args(program, facts, verdict, caller_machine_idx, inst_id, tp_offset, index + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fallback_const_arg(
+        facts: @|types|::LoweredTypes,
+        app_id: u32,
+        tp_offset: u32
+    ) -> ValPoly {
+        let app_slot: u64 = (app_id as u64) -| 1u64;
+        let off: u64 = tp_offset as u64;
+        let outcome: ValPoly = match app_id == 0u32 || app_slot >= facts.boundary_applications.length {
+            true -> ValPoly { valid: false, .. },
+            false -> {
+                let member_args: u32 = |types|::boundary_application_at(facts, app_slot).member_arguments;
+                match member_args != |types|::TYPE_NONE && |types|::type_kind(@facts.pool, member_args) == |types|::TY_KIND_GENERIC_INSTANCE {
+                    false -> ValPoly { valid: false, .. },
+                    true -> {
+                        let first: u64 = |types|::type_data_b(@facts.pool, member_args) as u64;
+                        let count: u64 = |types|::type_data_c(@facts.pool, member_args) as u64;
+                        match off < count && first <= facts.pool.args.length && off < facts.pool.args.length - first {
+                            false -> ValPoly { valid: false, .. },
+                            true -> {
+                                let arg_ty: u32 = |types|::pool_arg_at(@facts.pool, first + off);
+                                match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_a(@facts.pool, arg_ty) == |types|::TYPE_U64 {
+                                    true -> {
+                                        let lo: u64 = |types|::type_data_b(@facts.pool, arg_ty) as u64;
+                                        let hi: u64 = |types|::type_data_c(@facts.pool, arg_ty) as u64;
+                                        val_poly_const((lo | (hi << 32u64)) as i128)
+                                    },
+                                    false -> ValPoly { valid: false, .. }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine instantiate_atom(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1317,18 +1720,42 @@ machine instantiate_atom(
             let q_ty: u32 = match {
                 mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id as u32, atom.type_id),
                 mode == 3u8 -> substitute_generic_record_type(facts, arg_base, atom.type_id),
+                mode == 4u8 -> substitute_boundary_type_param(facts, callee_id, atom),
                 _ -> atom.type_id
             };
-            layout_poly(program, facts, false, q_ty)
+            match q_ty == |types|::TYPE_NONE {
+                true -> ValPoly { valid: false, .. },
+                false -> layout_poly(program, facts, false, q_ty)
+            }
         },
         atom.kind == |lowered_program|::EMBED_ATOM_ALIGN_OF -> {
             let q_ty: u32 = match {
                 mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id as u32, atom.type_id),
                 mode == 3u8 -> substitute_generic_record_type(facts, arg_base, atom.type_id),
+                mode == 4u8 -> substitute_boundary_type_param(facts, callee_id, atom),
                 _ -> atom.type_id
             };
-            layout_poly(program, facts, true, q_ty)
+            match q_ty == |types|::TYPE_NONE {
+                true -> ValPoly { valid: false, .. },
+                false -> layout_poly(program, facts, true, q_ty)
+            }
         },
+        atom.kind == |lowered_program|::EMBED_ATOM_PARAM && mode == 4u8 -> {
+            let param_idx: u64 = (atom.local as u64) -| 1u64;
+            let argument_position: u64 = (arg_base as u64) +| param_idx;
+            match atom.local == 0u32 || param_idx >= init_inst.imm_u64 || argument_position >= (program.arg_count as u64) || argument_position >= program.args.length {
+                true -> ValPoly { valid: false, .. },
+                false -> {
+                    let argument_value: u32 = |lowered_program|::args_at(program, argument_position);
+                    match atom.field == 0u32 {
+                        true -> value_to_poly(program, facts, verdict, caller_machine_idx, argument_value, 5u64),
+                        false -> value_field_to_poly(program, facts, verdict, caller_machine_idx, argument_value, atom.field, 4u64)
+                    }
+                }
+            }
+        },
+        atom.kind == |lowered_program|::EMBED_ATOM_BOUNDARY_STATIC_PARAM && mode == 4u8 && atom.local > 0u32 ->
+            instantiate_boundary_static_param(program, facts, verdict, caller_machine_idx, callee_id, result_val, atom.local - 1u32),
         atom.kind == |lowered_program|::EMBED_ATOM_PARAM && mode == 0u8 ->
             val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: atom.local, field: atom.field }),
         atom.kind == |lowered_program|::EMBED_ATOM_PARAM_LENGTH && mode == 0u8 ->
@@ -2000,7 +2427,7 @@ machine collect_active_polys(
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                 let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type(facts, local_slot.type_id as u32),
+                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 match record_type != |types|::TYPE_NONE {
@@ -2315,7 +2742,7 @@ machine collect_base_active_polys(
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                 let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type(facts, local_slot.type_id as u32),
+                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 match record_type != |types|::TYPE_NONE {
@@ -3035,7 +3462,7 @@ machine resolve_field_carrier(
         _ -> {
             let head_step: u32 = |lowered_program|::embed_field_head(packed_field);
             let tail_steps: u32 = |lowered_program|::embed_field_tail(packed_field);
-            let rec_ty: u32 = param_record_type(facts, base_ty);
+            let rec_ty: u32 = record_type_any_ref(facts, base_ty);
             let rec_sym: u32 = match rec_ty != |types|::TYPE_NONE {
                 true -> |types|::type_data_a(@facts.pool, rec_ty),
                 false -> 0u32
@@ -3589,7 +4016,7 @@ machine proves_poly_le(
                 false -> {
                     let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                     let record_type: u32 = match !local_slot.is_mutable {
-                        true -> param_record_type(facts, local_slot.type_id as u32),
+                        true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                         false -> |types|::TYPE_NONE
                     };
                     let match_found: bool8 = match record_type != |types|::TYPE_NONE {
@@ -3832,7 +4259,7 @@ machine proves_poly_le(
             true -> false,
             false -> {
                 let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-                scan_fb_params(program, facts, row.param_start as u64, row.param_count as u64, 0u64, fb_limit, diff, active)
+                scan_fb_params(program, facts, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, fb_limit, diff, active)
             }
         };
         outcome
@@ -3841,6 +4268,7 @@ machine proves_poly_le(
     machine scan_fb_params(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
+        machine_idx: u32,
         param_start: u64,
         param_count: u64,
         offset: u64,
@@ -3856,7 +4284,7 @@ machine proves_poly_le(
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                 let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type(facts, local_slot.type_id as u32),
+                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 let hit: bool8 = match record_type != |types|::TYPE_NONE {
@@ -3875,7 +4303,7 @@ machine proves_poly_le(
                 };
                 match hit {
                     true -> true,
-                    false -> scan_fb_params(program, facts, param_start, param_count, offset + 1u64, fb_limit, diff, active)
+                    false -> scan_fb_params(program, facts, machine_idx, param_start, param_count, offset + 1u64, fb_limit, diff, active)
                 }
             }
         };
@@ -4427,11 +4855,11 @@ machine proves_poly_le(
                 true -> false,
                 false -> {
                     let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
+                    let param_local_id: u32 = (param_start + offset + 1u64) as u32;
                     let rec_ty: u32 = match !local_slot.is_mutable {
-                        true -> param_record_type(facts, local_slot.type_id as u32),
+                        true -> param_record_type_for_machine(program, facts, machine_idx, param_local_id, local_slot.type_id as u32),
                         false -> |types|::TYPE_NONE
                     };
-                    let param_local_id: u32 = (param_start + offset + 1u64) as u32;
                     let hit: bool8 = match rec_ty != |types|::TYPE_NONE {
                         true -> {
                             let rec_sym: u32 = |types|::type_data_a(@facts.pool, rec_ty);
@@ -5587,7 +6015,7 @@ machine proves_mod_zero(
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                 let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type(facts, local_slot.type_id as u32),
+                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 let matching_entry_found: bool8 = match record_type != |types|::TYPE_NONE {
@@ -6898,7 +7326,7 @@ machine proves_merge_adj(
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                 let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type(facts, local_slot.type_id as u32),
+                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 let matching_entry_found: bool8 = match record_type != |types|::TYPE_NONE {
@@ -8153,7 +8581,7 @@ machine add_matching_param_record_guarded_facts(
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                 let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type(facts, local_slot.type_id as u32),
+                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 match record_type != |types|::TYPE_NONE {
@@ -10818,4 +11246,394 @@ machine subject_poly_pub(
             }
     };
     outcome
+}
+
+// Discharge all `requires` `EmbedEquation`s stored in
+// `program.boundary_embed_equations` for `member` at an `OP_BOUNDARY_CALL`.
+// Fails closed whenever any polynomial equality, inequality, alignment modulo,
+// or disequality is not proved from active caller facts.
+public machine proves_boundary_call_requires(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    block_local_slot: u64,
+    inst: |lowered_program|::LoweredInst,
+    inst_id: u32,
+    member: u32,
+    app_id: u32
+) -> bool8 {
+    let limit: u64 = match program.boundary_embed_equation_count <= program.boundary_embed_equations.length {
+        true -> program.boundary_embed_equation_count,
+        false -> program.boundary_embed_equations.length
+    };
+    let outcome: bool8 = match limit == 0u64 || member == 0u32 || !has_for_boundary(program, member, 0u64, limit) {
+        true -> true,
+        false -> {
+            mutable active: ActivePolySet;
+            collect_active_polys(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, @mutable active);
+            check_loop(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, inst, inst_id, member, app_id, 0u64, limit, @mutable active)
+        }
+    };
+    outcome
+
+    machine has_for_boundary(
+        program: @|lowered_program|::LoweredProgram,
+        member: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.boundary_embed_equations.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> false,
+            false ->
+                match |lowered_program|::boundary_embed_equations_at(program, index).record_sym == member {
+                    true -> true,
+                    false -> has_for_boundary(program, member, index + 1u64, limit)
+                }
+        };
+        outcome
+    }
+
+    machine clause_seen_before(
+        program: @|lowered_program|::LoweredProgram,
+        member: u32,
+        clause_id: u32,
+        cursor: u64,
+        stop: u64
+    ) -> bool8
+        requires cursor <= stop && stop <= program.boundary_embed_equations.length
+        terminates by stop - cursor
+    {
+        let outcome: bool8 = match cursor >= stop {
+            true -> false,
+            false -> {
+                let candidate: |lowered_program|::EmbedEquation = |lowered_program|::boundary_embed_equations_at(program, cursor);
+                match candidate.record_sym == member && !candidate.is_ensures && candidate.machine_id == clause_id {
+                    true -> true,
+                    false -> clause_seen_before(program, member, clause_id, cursor + 1u64, stop)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine branch_seen_before(
+        program: @|lowered_program|::LoweredProgram,
+        member: u32,
+        clause_id: u32,
+        branch_id: u32,
+        cursor: u64,
+        stop: u64
+    ) -> bool8
+        requires cursor <= stop && stop <= program.boundary_embed_equations.length
+        terminates by stop - cursor
+    {
+        let outcome: bool8 = match cursor >= stop {
+            true -> false,
+            false -> {
+                let candidate: |lowered_program|::EmbedEquation = |lowered_program|::boundary_embed_equations_at(program, cursor);
+                match candidate.record_sym == member && !candidate.is_ensures && candidate.machine_id == clause_id && candidate.guard_field == branch_id {
+                    true -> true,
+                    false -> branch_seen_before(program, member, clause_id, branch_id, cursor + 1u64, stop)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine branch_conjunction_holds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_local_slot: u64,
+        inst: |lowered_program|::LoweredInst,
+        inst_id: u32,
+        member: u32,
+        app_id: u32,
+        clause_id: u32,
+        branch_id: u32,
+        cursor: u64,
+        limit: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires cursor <= limit && limit <= program.boundary_embed_equations.length
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor >= limit {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::EmbedEquation = |lowered_program|::boundary_embed_equations_at(program, cursor);
+                match row.record_sym == member && !row.is_ensures && row.machine_id == clause_id && row.guard_field == branch_id {
+                    false ->
+                        branch_conjunction_holds(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            caller_machine_idx,
+                            block_local_slot,
+                            inst,
+                            inst_id,
+                            member,
+                            app_id,
+                            clause_id,
+                            branch_id,
+                            cursor + 1u64,
+                            limit,
+                            active
+                        ),
+                    true ->
+                        match check_one(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, inst, inst_id, app_id, row, active) {
+                            true ->
+                                branch_conjunction_holds(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    caller_machine_idx,
+                                    block_local_slot,
+                                    inst,
+                                    inst_id,
+                                    member,
+                                    app_id,
+                                    clause_id,
+                                    branch_id,
+                                    cursor + 1u64,
+                                    limit,
+                                    active
+                                ),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine clause_disjunction_holds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_local_slot: u64,
+        inst: |lowered_program|::LoweredInst,
+        inst_id: u32,
+        member: u32,
+        app_id: u32,
+        clause_id: u32,
+        cursor: u64,
+        limit: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires cursor <= limit && limit <= program.boundary_embed_equations.length
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor >= limit {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::EmbedEquation = |lowered_program|::boundary_embed_equations_at(program, cursor);
+                let try_branch: bool8 = row.record_sym == member && !row.is_ensures && row.machine_id == clause_id && row.guard_field > 0u32 && !branch_seen_before(
+                    program,
+                    member,
+                    clause_id,
+                    row.guard_field,
+                    0u64,
+                    cursor
+                );
+                let branch_proved: bool8 = match try_branch {
+                    true ->
+                        branch_conjunction_holds(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            caller_machine_idx,
+                            block_local_slot,
+                            inst,
+                            inst_id,
+                            member,
+                            app_id,
+                            clause_id,
+                            row.guard_field,
+                            0u64,
+                            limit,
+                            active
+                        ),
+                    false -> false
+                };
+                match branch_proved {
+                    true -> true,
+                    false ->
+                        clause_disjunction_holds(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            caller_machine_idx,
+                            block_local_slot,
+                            inst,
+                            inst_id,
+                            member,
+                            app_id,
+                            clause_id,
+                            cursor + 1u64,
+                            limit,
+                            active
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_loop(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_local_slot: u64,
+        inst: |lowered_program|::LoweredInst,
+        inst_id: u32,
+        member: u32,
+        app_id: u32,
+        index: u64,
+        limit: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires index <= limit && limit <= program.boundary_embed_equations.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::EmbedEquation = |lowered_program|::boundary_embed_equations_at(program, index);
+                match row.record_sym == member && !row.is_ensures {
+                    false ->
+                        check_loop(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            caller_machine_idx,
+                            block_local_slot,
+                            inst,
+                            inst_id,
+                            member,
+                            app_id,
+                            index + 1u64,
+                            limit,
+                            active
+                        ),
+                    true -> {
+                        let satisfied: bool8 = match row.machine_id == 0u32 {
+                            true -> check_one(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, inst, inst_id, app_id, row, active),
+                            false ->
+                                clause_seen_before(program, member, row.machine_id, 0u64, index) || clause_disjunction_holds(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    caller_machine_idx,
+                                    block_local_slot,
+                                    inst,
+                                    inst_id,
+                                    member,
+                                    app_id,
+                                    row.machine_id,
+                                    0u64,
+                                    limit,
+                                    active
+                                )
+                        };
+                        match satisfied {
+                            true ->
+                                check_loop(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    caller_machine_idx,
+                                    block_local_slot,
+                                    inst,
+                                    inst_id,
+                                    member,
+                                    app_id,
+                                    index + 1u64,
+                                    limit,
+                                    active
+                                ),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine proves_boundary_neq(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_local_slot: u64,
+        inst: |lowered_program|::LoweredInst,
+        inst_id: u32,
+        app_id: u32,
+        row: |lowered_program|::EmbedEquation,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let diff: ValPoly = instantiate_equation(program, facts, verdict, caller_machine_idx, 4u8, app_id, inst.arg_b, inst_id, inst, row);
+        let const_neq: bool8 = diff.valid && diff.term_count == 1u8 && diff.terms[0].first.kind == |flow|::VAL_ATOM_NONE && diff.terms[0].second.kind == |flow|::VAL_ATOM_NONE
+            && diff.terms[0].coeff != 0i128;
+        let strict_pos: ValPoly = val_poly_combine(val_poly_const(1i128), diff, -1i128);
+        let strict_neg: ValPoly = val_poly_combine(diff, val_poly_const(1i128), 1i128);
+        diff.valid && (const_neq || proves_poly_le(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, strict_pos, active)
+            || proves_poly_le(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, strict_neg, active))
+    }
+
+    machine check_one(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_local_slot: u64,
+        inst: |lowered_program|::LoweredInst,
+        inst_id: u32,
+        app_id: u32,
+        row: |lowered_program|::EmbedEquation,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, row);
+        let outcome: bool8 = match {
+            row.guard_kind != |lowered_program|::EMBED_GUARD_NONE -> false,
+            row.relation == |lowered_program|::EMBED_REL_EQ -> {
+                let poly: ValPoly = instantiate_equation(program, facts, verdict, caller_machine_idx, 4u8, app_id, inst.arg_b, inst_id, inst, row);
+                proves_poly_zero_in_context(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, poly, active)
+            },
+            row.relation == |lowered_program|::EMBED_REL_LE -> {
+                let poly: ValPoly = instantiate_equation(program, facts, verdict, caller_machine_idx, 4u8, app_id, inst.arg_b, inst_id, inst, row);
+                proves_poly_le(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, poly, active)
+            },
+            row.relation == |lowered_program|::EMBED_REL_NEQ ->
+                proves_boundary_neq(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, inst, inst_id, app_id, row, active),
+            row.relation == |lowered_program|::EMBED_REL_MOD_ZERO && terms.length == 2u64 -> {
+                let val_p: ValPoly = instantiate_atom(program, facts, verdict, caller_machine_idx, 4u8, app_id, inst.arg_b, inst_id, inst, terms[0].second);
+                let align_p: ValPoly = instantiate_mod_divisor(program, facts, verdict, caller_machine_idx, 4u8, app_id, inst.arg_b, inst_id, inst, terms[1]);
+                proves_mod_zero(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, val_p, align_p, active)
+            },
+            _ -> false
+        };
+        outcome
+    }
 }

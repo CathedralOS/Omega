@@ -5,6 +5,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use engine/check_workspace.omg;
 use engine/instruction_shapes.omg;
+use bounds/embed_equations.omg;
 use bounds/field_bounds.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/arithmetic/guard_facts.omg;
@@ -212,6 +213,36 @@ machine check_boundary_preconditions(
                                 verdict
                             ),
                         false -> scan(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
+                    }
+                }
+            }
+        }
+    };
+    match !|cverdict|::is_ok(verdict) || app_id == 0u64 || program.boundary_embed_equation_count == 0u64 {
+        true -> {},
+        false -> {
+            let app_slot: u64 = app_id - 1u64;
+            let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+            match app_slot < facts.boundary_applications.length && machine_idx > 0u32 && machine_slot < program.machines.length {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
+                true -> {
+                    let member: u32 = |lowered_types|::boundary_application_at(facts, app_slot).symbol;
+                    let block_start: u64 = |lowered_program|::machines_at(program, machine_slot).block_start as u64;
+                    let block_local_slot: u64 = (block_idx as u64) -| (block_start +| 1u64);
+                    match |embed_equations|::proves_boundary_call_requires(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            block_local_slot,
+                            inst,
+                            inst_id,
+                            member,
+                            inst.arg_a
+                        ) {
+                        true -> {},
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a)
                     }
                 }
             }
