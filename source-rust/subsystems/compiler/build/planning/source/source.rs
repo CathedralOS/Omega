@@ -1542,45 +1542,76 @@ data BuildPlan<'storage> {
         let source = || assembled.0.assembled.build_stage_source().unwrap();
         let catalog = source().implicit_build_catalog().unwrap();
         assert!(!catalog.is_empty());
-        let mut variants = Vec::new();
-        for stripped in [false, true] {
-            let compile = |share| {
+        // Build execution admits Invocation publications only. Use a separate
+        // frontend for the portable byte comparison so each starts cold.
+        let portable = source_compiler::SourceFrontends::default();
+        let [with_floats, stripped_key] = [false, true].map(|stripped| {
+            let stage_source = || {
                 let mut stage = source();
                 if stripped {
                     stage.reuse_build_catalog(&catalog);
                 }
-                let key = stage.build_prelude_key().unwrap();
+                stage
+            };
+            let key = stage_source().build_prelude_key().unwrap();
+            let compile = |shared: Option<&source_compiler::SourceFrontends>, publication| {
+                let stage = stage_source();
                 let providers = &assembled.0.execution.interpreter_providers;
                 let timings = &mut CompileTimings::default();
-                let interval = if share {
-                    stage.prepare_in_project(&core.build_frontend, providers, timings)
-                } else {
-                    stage.prepare_side_table_with_frontends(&Default::default(), providers, timings)
+                let interval = match shared {
+                    Some(frontends) => stage.prepare_in_project(frontends, providers, timings),
+                    None => stage.prepare_side_table_with_frontends(
+                        &Default::default(),
+                        providers,
+                        timings,
+                    ),
                 }
                 .unwrap();
-                let judgment = interval
-                    .judge_and_publish(
-                        source_compiler::BuildEntry::Selected,
-                        terminal_codec::TerminalPublication::Portable,
-                        timings,
-                    )
-                    .unwrap();
-                (
-                    key,
-                    judgment.invocation.produced.artifact().unwrap().to_bytes(),
-                )
+                interval
+                    .judge_and_publish(source_compiler::BuildEntry::Selected, publication, timings)
+                    .unwrap()
             };
-            let (key, expected) = compile(false);
-            let (_, cold) = compile(true);
-            assert!(compile(true).1 == cold, "warm and cold prelude Psi differ");
-            variants.push((key, cold == expected));
-        }
-        assert_ne!(variants[0].0, variants[1].0);
-        assert_eq!(
-            [variants[0].1, variants[1].1],
-            [true, true],
-            "full-path Psi parity with and without the float catalog",
-        );
+            let psi = || {
+                compile(
+                    Some(&portable),
+                    terminal_codec::TerminalPublication::Portable,
+                )
+                .invocation
+                .produced
+                .artifact()
+                .unwrap()
+                .to_bytes()
+            };
+            assert!(!stage_source().has_warm_build_prelude(&portable, key));
+            let cold_psi = psi();
+            assert!(stage_source().has_warm_build_prelude(&portable, key));
+            assert_eq!(psi(), cold_psi);
+
+            // Full resolution and prefix append allocate internal symbols in
+            // different orders. Compare the executed plan and all observations.
+            let execute = |shared| {
+                crate::build_execution::run_self_contained(compile(
+                    shared,
+                    terminal_codec::TerminalPublication::Invocation,
+                ))
+                .unwrap()
+            };
+            let full = execute(None);
+            assert!(matches!(
+                &full.configuration.project_declaration,
+                Some(package_compilation::build_declarations::BuildDeclaration::Package(package))
+                    if package.name.as_str() == "example"
+            ));
+            let frontends = &core.build_frontend;
+            assert!(!stage_source().has_warm_build_prelude(frontends, key));
+            let cold = execute(Some(frontends));
+            assert!(stage_source().has_warm_build_prelude(frontends, key));
+            let warm = execute(Some(frontends));
+            assert!(full.same_product_and_observations(&cold));
+            assert!(full.same_product_and_observations(&warm));
+            key
+        });
+        assert_ne!(with_floats, stripped_key);
     }
 
     #[test]
