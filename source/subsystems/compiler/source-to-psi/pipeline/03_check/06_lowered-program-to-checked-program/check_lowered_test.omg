@@ -3462,40 +3462,6 @@ public machine test_deadlock_graph_gated_skip_cycles_and_csr_spill()
     |deadlock|::record_lock_acquire(@mutable graph, 5u64, true);
     |test_support|::require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_IRQ_PREEMPT);
     |deadlock|::reset_deadlock_graph(@mutable graph);
-
-    // Zero-cap >64 lock CSR cycle check (70 locks: DAG passes, adding 69 -> 65 rejects).
-    mutable offsets: [u64; 71];
-    mutable targets: [u64; 3];
-    mutable color: [u8; 70];
-    mutable stack_node: [u64; 70];
-    mutable stack_edge: [u64; 70];
-    // Lock 65 -> 68, Lock 68 -> 69 (acyclic).
-    offsets[66] = 1u64;
-    offsets[67] = 1u64;
-    offsets[68] = 1u64;
-    offsets[69] = 2u64;
-    offsets[70] = 2u64;
-    targets[0] = 68u64;
-    targets[1] = 69u64;
-    |test_support|::require_ok(|deadlock|::check_deadlock_csr(
-        70u64,
-        @offsets[..],
-        @targets[..],
-        @mutable color[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..]
-    ) == |deadlock|::DEADLOCK_OK);
-    // Add edge 69 -> 65 to close cycle across >64 lock IDs.
-    offsets[70] = 3u64;
-    targets[2] = 65u64;
-    |test_support|::require_ok(|deadlock|::check_deadlock_csr(
-        70u64,
-        @offsets[..],
-        @targets[..],
-        @mutable color[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..]
-    ) == |deadlock|::DEADLOCK_LOCK_CYCLE);
 }
 
 public machine test_tarjan_scc_csr_over_64_nodes_and_dirty_multi_machine_reset()

@@ -18,16 +18,8 @@ use {stage06_discharge_knowledge_index}/ledger.omg as proof_ledger;
 use {stage06_discharge_knowledge_index}/goals.omg as proof_goals;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as proof_knowledge;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
-use {stage06_control_flow_check}/sync_termination.omg as sync_term;
-use {stage06_discharge_knowledge_index}/assembly_obligations.omg as asm_obl;
-use {stage06_discharge_knowledge_index}/each_custody.omg as each_cust;
 use {stage06_discharge_knowledge_index}/verification.omg as proof_verification;
-use {stage06_proof_laws}/judgment.omg as s6_law_judgment;
-use {stage06_proof_laws}/laws.omg as s6_laws;
-use {stage06_proof_laws}/proving.omg as s6_law_proving;
-use {stage06_proof_laws}/theorems.omg as s6_theorems;
 use {stage06_proof_search}/fact_tables.omg as proof_tables;
-use engine/check_instruction.omg;
 use {stage06_proof_search}/translation.omg as proof_graph;
 use engine/check_workspace.omg;
 use proof_read_deps.omg;
@@ -299,6 +291,29 @@ public machine check_lowered_program_in(
     reaches |virtual_memory|::OsPageMemory
 {
     check_lowered_program_in_with_policy(program, scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict);
+}
+
+// Selects the target whose CPU feature policies govern every later check made
+// with this scratch. Without a selection, packed operations are checked as
+// portable code.
+public machine machine_check_scratch_set_cpu_policies(
+    scratch: @mutable MachineCheckScratch,
+    policies: |cpu_features|::TargetCpuFeaturePolicies
+) {
+    scratch.workspace.has_cpu_policies = true;
+    scratch.workspace.cpu_policies = policies;
+}
+
+public machine check_lowered_program_in_with_cpu_policies(
+    program: @|lowered_program|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    machine_check_scratch_set_cpu_policies(scratch, policies);
+    check_lowered_program_in(program, scratch, verdict);
 }
 
 public machine finalize_proof_read_deps(
@@ -1661,321 +1676,4 @@ public machine verify_machines_with_external_proof_session(
             }
         };
     }
-}
-
-// Checks a lowered program and unconditionally discharges `#30127`
-// `check_packed_op_cpu_guard` against `policies` for every `OP_PACKED_OPERATION`
-// across all machines. Fails closed on unguarded or disabled CPU features.
-public machine check_lowered_program_with_cpu_policies(
-    program: @|lowered_program|::LoweredProgram,
-    policies: |cpu_features|::TargetCpuFeaturePolicies,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    check_lowered_program(program, verdict);
-    match |cverdict|::is_ok(verdict) {
-        true -> {
-            let mcount: u64 = program.machine_count as u64;
-            scan_machines_cpu(program, policies, 0u64, mcount, verdict);
-            match !|cverdict|::is_ok(verdict) {
-                true -> {
-                    verdict.admitted = false;
-                },
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-
-    machine machine_has_unconditional_trap(
-        program: @|lowered_program|::LoweredProgram,
-        machine_id: u32,
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit
-        terminates by limit - index
-    {
-        let outcome: bool8 = match index >= limit || index >= program.crash_routes.length {
-            true -> false,
-            false -> {
-                let row: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(program, index);
-                match row.machine_id == machine_id && row.cause == |lowered_program|::CRASH_TRAP && row.unconditional {
-                    true -> true,
-                    false -> machine_has_unconditional_trap(program, machine_id, index + 1u64, limit)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_machines_cpu(
-        program: @|lowered_program|::LoweredProgram,
-        policies: |cpu_features|::TargetCpuFeaturePolicies,
-        slot: u64,
-        limit: u64,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    )
-        requires slot <= limit
-        terminates by limit - slot
-    {
-        match slot == limit || !|cverdict|::is_ok(verdict) || slot >= program.machines.length {
-            true -> {},
-            false -> {
-                let mrow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
-                let machine_id: u32 = clamp_u64_to_u32(slot +| 1u64);
-                let trap_covered: bool8 = machine_has_unconditional_trap(program, machine_id, 0u64, program.crash_route_count);
-                scan_blocks_cpu(program, policies, machine_id, trap_covered, mrow.block_start as u64, mrow.block_count as u64, verdict);
-                scan_machines_cpu(program, policies, slot + 1u64, limit, verdict)
-            }
-        };
-    }
-
-    machine scan_blocks_cpu(
-        program: @|lowered_program|::LoweredProgram,
-        policies: |cpu_features|::TargetCpuFeaturePolicies,
-        machine_id: u32,
-        trap_covered: bool8,
-        block_at: u64,
-        remaining: u64,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    )
-        terminates by remaining
-    {
-        match remaining == 0u64 || !|cverdict|::is_ok(verdict) || block_at >= program.blocks.length {
-            true -> {},
-            false -> {
-                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_at);
-                scan_insts_cpu(
-                    program,
-                    policies,
-                    machine_id,
-                    clamp_u64_to_u32(block_at +| 1u64),
-                    trap_covered,
-                    blk.inst_start as u64,
-                    blk.inst_count as u64,
-                    verdict
-                );
-                scan_blocks_cpu(program, policies, machine_id, trap_covered, block_at +| 1u64, remaining - 1u64, verdict)
-            }
-        };
-    }
-
-    machine scan_insts_cpu(
-        program: @|lowered_program|::LoweredProgram,
-        policies: |cpu_features|::TargetCpuFeaturePolicies,
-        machine_id: u32,
-        block_id: u32,
-        trap_covered: bool8,
-        cursor: u64,
-        remaining: u64,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    )
-        terminates by remaining
-    {
-        match remaining == 0u64 || !|cverdict|::is_ok(verdict) || cursor >= program.insts.length {
-            true -> {},
-            false -> {
-                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-                let inst_id: u32 = clamp_u64_to_u32(cursor +| 1u64);
-                match inst.op == |lowered_program|::OP_PACKED_OPERATION {
-                    true -> {
-                        let wire_tag: u8 = |lowered_program|::packed_op_wire_tag(inst.arg_a);
-                        let selector: u8 = |lowered_program|::packed_op_selector(inst.arg_a);
-                        let prim_id: u16 = |check_instruction|::lookup_packed_primitive_id(wire_tag, selector);
-                        let proven_bits: u32 = |check_instruction|::collect_proven_cpu_bits_for_site(
-                            program,
-                            machine_id,
-                            block_id,
-                            inst_id,
-                            policies.architecture
-                        );
-                        let guard_res: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(prim_id, policies, proven_bits, trap_covered);
-                        match guard_res.status == |asm_obl|::CPU_GUARD_OK || guard_res.status == |asm_obl|::CPU_GUARD_OK_VIA_TRAP {
-                            true -> {},
-                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_id, block_id, inst_id, prim_id as u32)
-                        };
-                    },
-                    false -> {}
-                };
-                scan_insts_cpu(program, policies, machine_id, block_id, trap_covered, cursor +| 1u64, remaining - 1u64, verdict)
-            }
-        };
-    }
-}
-
-// Public Stage 06 hub entrypoint for `#30133` `sync_termination` retry-cycle
-// soundness verification.
-public machine check_sync_retry_cycles_verdict(
-    machine_id: u32,
-    identity_bytes: @[u8],
-    expected_owner_bytes: @[u8],
-    termination_kind: u8,
-    entry_block_id: u64,
-    cycles: @[|sync_term|::SyncRetryCycleSpec],
-    cycle_blocks: @[u64],
-    cycle_edges: @[|sync_term|::SyncRetryCycleEdge],
-    structural_param_places: @[u64],
-    park_ops: @[|sync_term|::SyncParkedWaitOp],
-    park_helpers: @[|sync_term|::SyncParkHelperSummary],
-    case_edges: @[|sync_term|::SyncStructuralCaseEdge],
-    direct_cas_ops: @[|sync_term|::SyncDirectCasOp],
-    case_producers: @[|sync_term|::SyncCaseProducerRow],
-    pred_diamond_rows: @[|sync_term|::SyncPredCasDiamondRow],
-    place_roots: @[u64],
-    observed_words: @[u64],
-    cf_sources: @mutable [u64],
-    cf_targets: @mutable [u64],
-    csr_offsets: @mutable [u64],
-    csr_cursor: @mutable [u64],
-    csr_targets: @mutable [u64],
-    color: @mutable [u8],
-    stack_node: @mutable [u64],
-    stack_edge: @mutable [u64],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
-    |machine_checks|::verify_machine_sync_retry_cycles_verdict(
-        machine_id,
-        identity_bytes,
-        expected_owner_bytes,
-        termination_kind,
-        entry_block_id,
-        cycles,
-        cycle_blocks,
-        cycle_edges,
-        structural_param_places,
-        park_ops,
-        park_helpers,
-        case_edges,
-        direct_cas_ops,
-        case_producers,
-        pred_diamond_rows,
-        place_roots,
-        observed_words,
-        cf_sources,
-        cf_targets,
-        csr_offsets,
-        csr_cursor,
-        csr_targets,
-        color,
-        stack_node,
-        stack_edge,
-        verdict
-    );
-}
-
-// Public Stage 06 hub entrypoint for `#30133` `each_custody` verification.
-public machine check_each_custody_verdict(
-    machine_id: u32,
-    fields: @mutable [|each_cust|::FieldLink],
-    steps: @[|each_cust|::MachineCustodyStep],
-    domains: @mutable [|each_cust|::SparseDomainEntry],
-    intervals: @mutable [|each_cust|::SparseInterval],
-    aliases: @mutable [|each_cust|::ReferenceAliasEntry],
-    loans: @mutable [|each_cust|::ActiveLoanEntry],
-    scratch: @mutable [|each_cust|::SparseInterval],
-    uses: @mutable [|each_cust|::StorageUseRow],
-    initial_use_count: u64,
-    initial_counts: |each_cust|::CustodyStateCounts,
-    facts: @[|each_cust|::TermRelationFact],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
-    requires initial_use_count <= uses.length
-    requires initial_counts.domain_count <= domains.length
-    requires initial_counts.interval_count <= intervals.length
-    requires initial_counts.alias_count <= aliases.length
-    requires initial_counts.loan_count <= loans.length
-{
-    |machine_checks|::verify_machine_each_custody_verdict(
-        machine_id,
-        fields,
-        steps,
-        domains,
-        intervals,
-        aliases,
-        loans,
-        scratch,
-        uses,
-        initial_use_count,
-        initial_counts,
-        facts,
-        verdict
-    );
-}
-
-// Public Stage 06 hub entrypoint for `#30133` mathematical `law`s, theorem
-// citations, and inductive machine contract verification.
-public machine check_laws_and_theorems_verdict(
-    signature_check: |s6_law_proving|::SignatureCheckInput,
-    entries: @[|s6_law_judgment|::SignatureEntrySpec],
-    declarations: @[|s6_law_judgment|::DeclarationSpec],
-    law_outcomes: @[|s6_law_judgment|::LawOutcomeInput],
-    case_sites: @[|s6_law_judgment|::LawCaseSite],
-    carriers_out: @mutable [|s6_law_judgment|::DataCarrierPrefix],
-    theorems_out: @mutable [u64],
-    unproved_out: @mutable [|s6_law_judgment|::UnprovedLawRecord],
-    subjects: @[|s6_theorems|::TheoremSubjectCheckRow],
-    places: @[|s6_theorems|::StructuralPlaceInfo],
-    values: @[|s6_theorems|::ScalarValueInfo],
-    citations: @[|s6_theorems|::TheoremCitationRow],
-    finalized_actuals_out: @mutable [u64],
-    evidence_fields: @[|s6_theorems|::EvidenceFieldCitationRow],
-    inductive_machines: @[|s6_theorems|::InductiveMachineSpec],
-    inductive_calls: @[|s6_theorems|::InductiveCallSite],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
-    let res: |s6_laws|::ModuleLawsAndTheoremsResult = |s6_laws|::judge_module_laws_and_theorems(
-        signature_check,
-        entries,
-        declarations,
-        law_outcomes,
-        case_sites,
-        carriers_out,
-        theorems_out,
-        unproved_out,
-        subjects,
-        places,
-        values,
-        citations,
-        finalized_actuals_out,
-        evidence_fields,
-        inductive_machines,
-        inductive_calls
-    );
-    match res.ok {
-        true -> {},
-        false -> {
-            |machine_checks|::verify_inductive_machine_contracts_verdict(inductive_machines, inductive_calls, verdict);
-            match |cverdict|::is_ok(verdict) {
-                true ->
-                    |cverdict|::record_refusal(
-                        verdict,
-                        |cverdict|::CHECK_REFUSAL_POSTCONDITION,
-                        0u32,
-                        0u32,
-                        0u32,
-                        match {
-                            res.theorem_subject_status != |s6_theorems|::THM_CHECK_OK -> res.theorem_subject_status as u32,
-                            res.citation_status != |s6_theorems|::THM_CHECK_OK -> res.citation_status as u32,
-                            res.evidence_field_status != |s6_theorems|::THM_CHECK_OK -> res.evidence_field_status as u32,
-                            _ -> res.inductive_status as u32
-                        }
-                    ),
-                false -> {}
-            };
-        }
-    };
-}
-
-machine clamp_u64_to_u32(
-    value: u64
-) -> u32
-    reaches none
-{
-    let result: u32 = match value <= 4294967295u64 {
-        true -> value as u32,
-        false -> 4294967295u32
-    };
-    result
 }

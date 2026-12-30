@@ -415,7 +415,7 @@ machine layout_poly(
         true -> |lowered_program|::OP_ALIGN_OF,
         false -> |lowered_program|::OP_SIZE_OF
     };
-    let queried_type_interval: |checks|::Interval = |layout_queries|::layout_query_interval(program, @facts.pool, operation, queried_ty);
+    let queried_type_interval: |checks|::Interval = |layout_queries|::layout_query_interval(program, facts, operation, queried_ty);
     let outcome: ValPoly = match queried_type_interval.known && queried_type_interval.minimum == queried_type_interval.maximum && queried_type_interval.minimum >= 0i128 {
         true -> val_poly_const(queried_type_interval.minimum),
         false ->
@@ -1209,13 +1209,14 @@ machine substitute_generic_record_type(
     let outcome: u32 = match |types|::type_kind(@facts.pool, queried_ty) != |types|::TY_KIND_GENERIC_PARAM || !|types|::valid_data_application(facts, record_ty) {
         true -> queried_ty,
         false -> {
+            // The pool records a parameter's binder but not its position, so
+            // only a single argument identifies the bound type. Otherwise the
+            // query stays about the unbound parameter.
             let count: u64 = |types|::type_data_c(@facts.pool, record_ty) as u64;
             let first: u64 = |types|::type_data_b(@facts.pool, record_ty) as u64;
-            let parameter_index: u64 = |types|::type_data_b(@facts.pool, queried_ty) as u64;
-            match {
-                count == 1u64 && first < facts.pool.args.length -> |types|::pool_arg_at(@facts.pool, first),
-                parameter_index < count && first + parameter_index < facts.pool.args.length -> |types|::pool_arg_at(@facts.pool, first + parameter_index),
-                _ -> queried_ty
+            match count == 1u64 && first < facts.pool.args.length {
+                true -> |types|::pool_arg_at(@facts.pool, first),
+                false -> queried_ty
             }
         }
     };

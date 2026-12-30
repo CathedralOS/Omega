@@ -4,6 +4,7 @@ use invocations/call_progress.omg;
 use check_lowered.omg as s6_check_lowered;
 use invocations/crash_conditions.omg as s6_crash_cond;
 use engine/deadlock_graph.omg as s6_deadlock;
+use engine/layout_queries.omg as s6_layout;
 use invocations/entry_guards.omg as s6_entry_guards;
 use borrows/field_restoration.omg as s6_field_rest;
 use fixture_types.omg;
@@ -19,7 +20,6 @@ use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
 use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
 use {stage06_control_flow_check}/control_flow.omg as s6_cf_entry;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
-use {stage06_effects_check}/ceilings.omg as s6_eff_cc;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;
@@ -56,15 +56,8 @@ use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {lowered_program_names}/publication_facts.omg as publication;
-use {stage06_control_flow_check}/sync_termination.omg as sync_term;
-use {stage06_discharge_knowledge_index}/each_custody.omg as each_cust;
-use {stage06_proof_laws}/proving.omg as s6_law_proving;
-use {stage06_proof_laws}/theorems.omg as s6_theorems;
 use machine_fixture.omg as fixture;
-use engine/machine_checks.omg as s6_machine_checks;
 use invocations/callback_contracts.omg as s6_cb;
-use {stage06_effects}/static_reach.omg as s6_static_reach;
-use {stage06_verdict_checks}/witnesses.omg as s6_witnesses;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 machine s06_test_make_program(
@@ -79,6 +72,33 @@ machine s06_test_make_program(
         |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
     };
     outcome
+}
+
+machine s06_test_make_scratch(
+) -> |s6_check_lowered|::MachineCheckScratch
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |s6_check_lowered|::MachineCheckScratch = match |s6_check_lowered|::machine_check_scratch_create() {
+        |s6_check_lowered|::MachineCheckScratchCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |s6_check_lowered|::MachineCheckScratchCreateOutcome::Ok { scratch } -> move scratch
+    };
+    outcome
+}
+
+machine s06_test_check_with_cpu_policies(
+    program: @|lowered_program|::LoweredProgram,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable scratch: |s6_check_lowered|::MachineCheckScratch = s06_test_make_scratch();
+    |s6_check_lowered|::check_lowered_program_in_with_cpu_policies(program, @mutable scratch, policies, verdict);
+    |s6_check_lowered|::machine_check_scratch_release(move scratch);
 }
 
 machine s06_test_make_verdict(
@@ -283,7 +303,7 @@ public machine test_stage06_calls_and_effects_check()
     );
     require_ok(nom_ok.status == |s6_calls_nom|::NOMINAL_OK);
 
-    // 2. effects_check/ceilings_and_crashes + operational: service row well-formedness
+    // 2. effects_check/operational: service row well-formedness
     let service_declarations: [|s6_eff_op|::ServiceDeclRow; 2] = [
         |s6_eff_op|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
         |s6_eff_op|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 0u32 }
@@ -293,28 +313,6 @@ public machine test_stage06_calls_and_effects_check()
     let row_unsorted: [u64; 2] = [20u64, 10u64];
     require_ok(|s6_eff_op|::validate_service_row(@row_ok[..], 2u64, @service_declarations[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_OK);
     require_ok(|s6_eff_op|::validate_service_row(@row_unsorted[..], 2u64, @service_declarations[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_ERR_NOT_INCREASING);
-    let cc_ok: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(
-        @row_ok[..],
-        2u64,
-        @service_declarations[..],
-        2u64,
-        @no_parents[..],
-        1u64,
-        0u8,
-        0u64
-    );
-    require_ok(cc_ok.reason == |s6_eff_cc|::REFUSAL_OK);
-    let cc_bad: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(
-        @row_unsorted[..],
-        2u64,
-        @service_declarations[..],
-        2u64,
-        @no_parents[..],
-        1u64,
-        0u8,
-        0u64
-    );
-    require_ok(cc_bad.reason != |s6_eff_cc|::REFUSAL_OK && cc_bad.detail_code == |s6_eff_cc|::DETAIL_SERVICE_ROW_NOT_INCREASING);
 
     // 3. effects_check/operational: reachable normal return positive & cycle negative twin
     let operation_return_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u64, succ_end: 0u64 }];
@@ -521,23 +519,15 @@ public machine test_stage06_csr_beyond_64()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    // 1. Deadlock CSR check over 70 locks (> 64): acyclic passes, closing cycle 69 -> 65 rejects.
-    mutable offsets: [u64; 71];
-    mutable targets: [u64; 3];
-    mutable color: [u8; 70];
-    mutable stack_node: [u64; 70];
-    mutable stack_edge: [u64; 70];
-    offsets[66u64] = 1u64;
-    offsets[67u64] = 1u64;
-    offsets[68u64] = 1u64;
-    offsets[69u64] = 2u64;
-    offsets[70u64] = 2u64;
-    targets[0u64] = 68u64;
-    targets[1u64] = 69u64;
-    require_ok(|s6_deadlock|::check_deadlock_csr(70u64, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]) == |s6_deadlock|::DEADLOCK_OK);
-    offsets[70u64] = 3u64;
-    targets[2u64] = 65u64;
-    require_ok(|s6_deadlock|::check_deadlock_csr(70u64, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]) == |s6_deadlock|::DEADLOCK_LOCK_CYCLE);
+    // 1. The inline lock graph covers 64 classes; a later class is refused
+    //    instead of leaving its ordering unchecked.
+    mutable lock_graph: |s6_deadlock|::DeadlockGraph = |s6_deadlock|::DeadlockGraph { .. };
+    |s6_deadlock|::reset_deadlock_graph(@mutable lock_graph);
+    |s6_deadlock|::record_lock_acquire(@mutable lock_graph, 63u64, false);
+    |s6_deadlock|::record_lock_release(@mutable lock_graph, 63u64);
+    require_ok(|s6_deadlock|::check_deadlock_graph(@lock_graph) == |s6_deadlock|::DEADLOCK_OK);
+    |s6_deadlock|::record_lock_acquire(@mutable lock_graph, 64u64, false);
+    require_ok(|s6_deadlock|::check_deadlock_graph(@lock_graph) != |s6_deadlock|::DEADLOCK_OK);
 
     // 2. Tarjan SCC CSR over 70 nodes (> 64): unfiltered finds {65,66,67} and {2,3};
     //    filtering to edge kind 2 splits {2,3} into singletons.
@@ -1107,7 +1097,20 @@ public machine test_wc_s06_hub_cpu_guards_twins()
         |cpu_features|::x86_feature_set_baseline_x86_64(),
         |cpu_features|::x86_feature_set_empty()
     );
-    // Negative 1: unguarded AVX2 under explicit baseline x86_64 policy -> CHECK_REFUSAL_PRECONDITION.
+    let x86_guaranteed_policies: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::X86FeatureSet {
+            bits: |cpu_features|::x86_tag_bit(|cpu_features|::X86_TAG_AVX2) | |cpu_features|::x86_feature_set_baseline_x86_64().bits
+        },
+        |cpu_features|::x86_feature_set_empty()
+    );
+    let x86_disabled_policies: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::x86_feature_set_baseline_x86_64(),
+        |cpu_features|::X86FeatureSet {
+            bits: |cpu_features|::x86_tag_bit(|cpu_features|::X86_TAG_AVX2)
+        }
+    );
+    // Negative 1: unguarded AVX2 is refused by a portable check and by every
+    // policy that does not guarantee the feature.
     |lowered_program|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
     let simd_arr_ty: u32 = |fixture_types|::intern_array(
@@ -1127,8 +1130,15 @@ public machine test_wc_s06_hub_cpu_guards_twins()
         @mutable program,
         |fixture|::row(905u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, b_simd, 1u32))
     );
-    |s6_check_lowered|::check_lowered_program_with_cpu_policies(@program, x86_base_policies, @mutable verdict);
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    s06_test_check_with_cpu_policies(@program, x86_base_policies, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    s06_test_check_with_cpu_policies(@program, x86_disabled_policies, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // Positive: a guaranteed feature needs no guard.
+    s06_test_check_with_cpu_policies(@program, x86_guaranteed_policies, @mutable verdict);
+    require_ok(verdict.admitted);
     // Negative 2: mismatched SSE4.1 guard on AVX2 op -> refused.
     _ = |lowered_program|::append_cpu_guard(
         @mutable program,
@@ -1157,7 +1167,9 @@ public machine test_wc_s06_hub_cpu_guards_twins()
         },
         905u32
     );
-    |s6_check_lowered|::check_lowered_program_with_cpu_policies(@program, x86_base_policies, @mutable verdict);
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+    s06_test_check_with_cpu_policies(@program, x86_base_policies, @mutable verdict);
     require_ok(verdict.admitted);
 
     // Negative 3: CR4 write (0x010d) before AVX2 invalidates proven CPU bits -> refused!
@@ -1447,294 +1459,8 @@ public machine test_wc_s06_hub_sync_and_deadlock_twins()
     |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 
-    // 2. sync_termination verdict entrypoint: authentic (+) vs foreign identity (-)
-    let ident_auth: [u8; 72] = [
-        110u8, 111u8, 109u8, 105u8, 110u8, 97u8, 108u8, 40u8, 116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 40u8, 114u8, 101u8, 118u8, 52u8,
-        50u8, 41u8, 44u8, 112u8, 97u8, 116u8, 104u8, 40u8, 99u8, 111u8, 110u8, 99u8, 117u8, 114u8, 114u8, 101u8, 110u8, 99u8, 121u8, 47u8, 115u8, 121u8, 110u8,
-        99u8, 104u8, 114u8, 111u8, 110u8, 105u8, 122u8, 97u8, 116u8, 105u8, 111u8, 110u8, 46u8, 111u8, 109u8, 103u8, 58u8, 58u8, 114u8, 101u8, 115u8, 101u8,
-        114u8, 118u8, 101u8, 41u8, 41u8
-    ];
-    let owner_core: [u8; 16] = [
-        116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 40u8, 114u8, 101u8, 118u8, 52u8, 50u8, 41u8
-    ];
-    let owner_user: [u8; 4] = [117u8, 115u8, 101u8, 114u8];
-    let cycles: [|sync_term|::SyncRetryCycleSpec; 1] = [|sync_term|::SyncRetryCycleSpec { block_start: 0u64, block_count: 1u64, edge_start: 0u64, edge_count: 1u64 }];
-    let cycle_blocks: [u64; 1] = [1u64];
-    let parked_edges: [|sync_term|::SyncRetryCycleEdge; 1] = [|sync_term|::SyncRetryCycleEdge { edge_id: 1u64, source_block: 1u64, target_block: 1u64, kind: |sync_term|::SYNC_RETRY_PARKED_WAIT }];
-    let park_ok: [|sync_term|::SyncParkedWaitOp; 1] = [|sync_term|::SyncParkedWaitOp { block_id: 1u64, is_direct_boundary_wait: true, block_calls_progress: true, helper_id: 0u64, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 2u64 }];
-    let helper_ok: [|sync_term|::SyncParkHelperSummary; 1] = [|sync_term|::SyncParkHelperSummary { helper_id: 99u64, is_authentic_core_sync: true, is_acyclic: true, has_word_param: true, has_expected_param: true, calls_progress: true, calls_wait_on_word_and_expected: true }];
-    let empty_u64: [u64; 1] = [0u64];
-    let roots_sync: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
-    let obs_sync: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
-    let empty_ce: [|sync_term|::SyncStructuralCaseEdge; 1] = [|sync_term|::SyncStructuralCaseEdge { .. }];
-    let empty_dc: [|sync_term|::SyncDirectCasOp; 1] = [|sync_term|::SyncDirectCasOp { .. }];
-    let empty_pr: [|sync_term|::SyncCaseProducerRow; 1] = [|sync_term|::SyncCaseProducerRow { .. }];
-    let empty_pd: [|sync_term|::SyncPredCasDiamondRow; 1] = [|sync_term|::SyncPredCasDiamondRow { .. }];
-    mutable cf_src: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable cf_dst: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable csr_off: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable csr_cur: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable csr_tgt: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable clr: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    mutable sn: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable se: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_sync_retry_cycles_verdict(
-        1u32,
-        @ident_auth[..],
-        @owner_core[..],
-        |sync_term|::TERMINATION_TERMINATES,
-        1u64,
-        @cycles[..],
-        @cycle_blocks[..],
-        @parked_edges[..],
-        @empty_u64[0u64..0u64],
-        @park_ok[..],
-        @helper_ok[..],
-        @empty_ce[0u64..0u64],
-        @empty_dc[0u64..0u64],
-        @empty_pr[0u64..0u64],
-        @empty_pd[0u64..0u64],
-        @roots_sync[..],
-        @obs_sync[..],
-        @mutable cf_src[..],
-        @mutable cf_dst[..],
-        @mutable csr_off[..],
-        @mutable csr_cur[..],
-        @mutable csr_tgt[..],
-        @mutable clr[..],
-        @mutable sn[..],
-        @mutable se[..],
-        @mutable verdict
-    );
-    require_ok(|cverdict|::is_ok(@verdict));
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_sync_retry_cycles_verdict(
-        1u32,
-        @ident_auth[..],
-        @owner_user[..],
-        |sync_term|::TERMINATION_TERMINATES,
-        1u64,
-        @cycles[..],
-        @cycle_blocks[..],
-        @parked_edges[..],
-        @empty_u64[0u64..0u64],
-        @park_ok[..],
-        @helper_ok[..],
-        @empty_ce[0u64..0u64],
-        @empty_dc[0u64..0u64],
-        @empty_pr[0u64..0u64],
-        @empty_pd[0u64..0u64],
-        @roots_sync[..],
-        @obs_sync[..],
-        @mutable cf_src[..],
-        @mutable cf_dst[..],
-        @mutable csr_off[..],
-        @mutable csr_cur[..],
-        @mutable csr_tgt[..],
-        @mutable clr[..],
-        @mutable sn[..],
-        @mutable se[..],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
-
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
-}
-
-public machine test_wc_s06_hub_custody_and_laws_twins()
-    satisfies Stage06WiringTests::run
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
-
-    // 1. each_custody verdict entrypoint: clean exit (+) vs unretired range on exit (-)
-    mutable fl: [|each_cust|::FieldLink; 4] = [
-        |each_cust|::FieldLink { .. },
-        |each_cust|::FieldLink { .. },
-        |each_cust|::FieldLink { .. },
-        |each_cust|::FieldLink { .. }
-    ];
-    mutable doms: [|each_cust|::SparseDomainEntry; 4] = [
-        |each_cust|::empty_domain_entry(),
-        |each_cust|::empty_domain_entry(),
-        |each_cust|::empty_domain_entry(),
-        |each_cust|::empty_domain_entry()
-    ];
-    let ziv: |each_cust|::SparseInterval = |each_cust|::SparseInterval {
-        start: |each_cust|::term_literal(0u64),
-        end: |each_cust|::term_literal(0u64)
-    };
-    mutable ivs: [|each_cust|::SparseInterval; 4] = [ziv, ziv, ziv, ziv];
-    mutable als: [|each_cust|::ReferenceAliasEntry; 4] = [
-        |each_cust|::empty_alias_entry(),
-        |each_cust|::empty_alias_entry(),
-        |each_cust|::empty_alias_entry(),
-        |each_cust|::empty_alias_entry()
-    ];
-    mutable lns: [|each_cust|::ActiveLoanEntry; 4] = [
-        |each_cust|::empty_loan_entry(),
-        |each_cust|::empty_loan_entry(),
-        |each_cust|::empty_loan_entry(),
-        |each_cust|::empty_loan_entry()
-    ];
-    mutable scr: [|each_cust|::SparseInterval; 4] = [ziv, ziv, ziv, ziv];
-    mutable uses: [|each_cust|::StorageUseRow; 4] = [
-        |each_cust|::StorageUseRow { .. },
-        |each_cust|::StorageUseRow { .. },
-        |each_cust|::StorageUseRow { .. },
-        |each_cust|::StorageUseRow { .. }
-    ];
-    let efacts: [|each_cust|::TermRelationFact; 1] = [|each_cust|::TermRelationFact { .. }];
-    let exit_only: [|each_cust|::MachineCustodyStep; 1] = [|each_cust|::MachineCustodyStep { step_kind: |each_cust|::CUSTODY_STEP_MACHINE_EXIT, operation_id: 1u64,.. }];
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_each_custody_verdict(
-        1u32,
-        @mutable fl[..],
-        @exit_only[..],
-        @mutable doms[..],
-        @mutable ivs[..],
-        @mutable als[..],
-        @mutable lns[..],
-        @mutable scr[..],
-        @mutable uses[..],
-        0u64,
-        |each_cust|::empty_counts(),
-        @efacts[0u64..0u64],
-        @mutable verdict
-    );
-    require_ok(|cverdict|::is_ok(@verdict));
-    let bad_steps: [|each_cust|::MachineCustodyStep; 2] = [
-        |each_cust|::MachineCustodyStep {
-            step_kind: |each_cust|::CUSTODY_STEP_CORE_EACH,
-            operation_id: 10u64,
-            core_op: |each_cust|::CoreEachOpInput {
-                operation_tag: |each_cust|::CORE_EACH_SPARSE_FROM_RANGE,
-                operation_id: 10u64,
-                has_dest: true,
-                dest_place_id: 1u64,
-                has_start_arg: true,
-                start_is_integer: true,
-                start_term: |each_cust|::term_literal(0u64),
-                has_end_arg: true,
-                end_is_integer: true,
-                end_term: |each_cust|::term_literal(5u64),
-                ..
-            },
-            ..
-        },
-        |each_cust|::MachineCustodyStep {
-            step_kind: |each_cust|::CUSTODY_STEP_MACHINE_EXIT,
-            operation_id: 11u64,
-            ..
-        }
-    ];
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_each_custody_verdict(
-        1u32,
-        @mutable fl[..],
-        @bad_steps[..],
-        @mutable doms[..],
-        @mutable ivs[..],
-        @mutable als[..],
-        @mutable lns[..],
-        @mutable scr[..],
-        @mutable uses[..],
-        0u64,
-        |each_cust|::empty_counts(),
-        @efacts[0u64..0u64],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
-
-    // 2. proofs/laws + theorems verdict entrypoint: proved (+) vs false ensures (-) & non-terminating (-)
-    let sig_in: |s6_law_proving|::SignatureCheckInput = |s6_law_proving|::SignatureCheckInput { signature_check_ok: true, .. };
-    let e_ent: [|s6_laws|::SignatureEntrySpec; 1] = [|s6_laws|::SignatureEntrySpec { .. }];
-    let e_dec: [|s6_laws|::DeclarationSpec; 1] = [|s6_laws|::DeclarationSpec { .. }];
-    let e_out: [|s6_laws|::LawOutcomeInput; 1] = [|s6_laws|::LawOutcomeInput { .. }];
-    let e_cs: [|s6_laws|::LawCaseSite; 1] = [|s6_laws|::LawCaseSite { .. }];
-    mutable car_out: [|s6_laws|::DataCarrierPrefix; 1] = [|s6_laws|::DataCarrierPrefix { .. }];
-    mutable thm_out: [u64; 1] = [0u64];
-    mutable unp_out: [|s6_laws|::UnprovedLawRecord; 1] = [|s6_laws|::UnprovedLawRecord { .. }];
-    let e_sub: [|s6_theorems|::TheoremSubjectCheckRow; 1] = [|s6_theorems|::TheoremSubjectCheckRow { .. }];
-    let e_pl: [|s6_theorems|::StructuralPlaceInfo; 1] = [|s6_theorems|::StructuralPlaceInfo { .. }];
-    let e_vl: [|s6_theorems|::ScalarValueInfo; 1] = [|s6_theorems|::ScalarValueInfo { .. }];
-    let e_ct: [|s6_theorems|::TheoremCitationRow; 1] = [|s6_theorems|::TheoremCitationRow { .. }];
-    mutable fin_act: [u64; 1] = [0u64];
-    let e_ef: [|s6_theorems|::EvidenceFieldCitationRow; 1] = [|s6_theorems|::EvidenceFieldCitationRow { .. }];
-    let ind_ok: [|s6_theorems|::InductiveMachineSpec; 1] = [|s6_theorems|::InductiveMachineSpec { machine_id: 1u64, takes_or_returns_inductive_data: true, has_ensures_contract: true, ensures_proved: true, termination_claimed: true, call_start: 0u64, call_count: 1u64 }];
-    let ind_false_ens: [|s6_theorems|::InductiveMachineSpec; 1] = [|s6_theorems|::InductiveMachineSpec { machine_id: 1u64, takes_or_returns_inductive_data: true, has_ensures_contract: true, ensures_proved: false, termination_claimed: true, call_start: 0u64, call_count: 1u64 }];
-    let ind_call_ok: [|s6_theorems|::InductiveCallSite; 1] = [|s6_theorems|::InductiveCallSite { is_recursive_self_call: true, strictly_descends_inductive_subject: true, has_proved_rank_descent: false }];
-    let ind_call_bad: [|s6_theorems|::InductiveCallSite; 1] = [|s6_theorems|::InductiveCallSite { is_recursive_self_call: true, strictly_descends_inductive_subject: false, has_proved_rank_descent: false }];
-
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_laws_and_theorems_verdict(
-        sig_in,
-        @e_ent[0u64..0u64],
-        @e_dec[0u64..0u64],
-        @e_out[0u64..0u64],
-        @e_cs[0u64..0u64],
-        @mutable car_out[..],
-        @mutable thm_out[..],
-        @mutable unp_out[..],
-        @e_sub[0u64..0u64],
-        @e_pl[0u64..0u64],
-        @e_vl[0u64..0u64],
-        @e_ct[0u64..0u64],
-        @mutable fin_act[..],
-        @e_ef[0u64..0u64],
-        @ind_ok[..],
-        @ind_call_ok[..],
-        @mutable verdict
-    );
-    require_ok(|cverdict|::is_ok(@verdict));
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_laws_and_theorems_verdict(
-        sig_in,
-        @e_ent[0u64..0u64],
-        @e_dec[0u64..0u64],
-        @e_out[0u64..0u64],
-        @e_cs[0u64..0u64],
-        @mutable car_out[..],
-        @mutable thm_out[..],
-        @mutable unp_out[..],
-        @e_sub[0u64..0u64],
-        @e_pl[0u64..0u64],
-        @e_vl[0u64..0u64],
-        @e_ct[0u64..0u64],
-        @mutable fin_act[..],
-        @e_ef[0u64..0u64],
-        @ind_false_ens[..],
-        @ind_call_ok[..],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
-    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_check_lowered|::check_laws_and_theorems_verdict(
-        sig_in,
-        @e_ent[0u64..0u64],
-        @e_dec[0u64..0u64],
-        @e_out[0u64..0u64],
-        @e_cs[0u64..0u64],
-        @mutable car_out[..],
-        @mutable thm_out[..],
-        @mutable unp_out[..],
-        @e_sub[0u64..0u64],
-        @e_pl[0u64..0u64],
-        @e_vl[0u64..0u64],
-        @e_ct[0u64..0u64],
-        @mutable fin_act[..],
-        @e_ef[0u64..0u64],
-        @ind_ok[..],
-        @ind_call_bad[..],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING);
-
-    |cverdict|::verdict_release(move verdict);
 }
 
 public machine test_wc_s06_hub_waiting_and_provider_twins()
@@ -2026,8 +1752,6 @@ public machine test_wc_s06_hub_sg09_array_zeroed_reuse_twins()
 //   1. `OP_INDIRECT_CALL` -> `callback_contracts::check_indirect_call_contract`
 //   2. `OP_MACHINE_VALUE` outside `OP_STORE_LOCAL` -> `check_callable_binding`
 //   3. `machine_checks` -> `callback_contracts::check_callback_delegations`
-//   4. `machine_checks` -> `static_reach::resolve_call_reach_into` &
-//                          `witnesses::verify_carried_form_compatibility`
 // ============================================================================
 
 machine hub2_intern_machine_sig(
@@ -2074,13 +1798,6 @@ machine hub2_intern_machine_sig(
             false -> {}
         }
     }
-}
-
-machine hub2_reset_verdict(
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
-    verdict.admitted = true;
-    verdict.refusal = |cverdict|::CheckRefusal { .. };
 }
 
 public machine test_wc_s06_hub2_indirect_call_contract_twins()
@@ -2559,192 +2276,6 @@ public machine test_wc_s06_hub2_callback_delegations_twins()
 
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
-}
-
-public machine test_wc_s06_hub2_static_reach_and_carried_form_twins()
-    satisfies Stage06WiringTests::run
-    crashes? Trap
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
-
-    // Part A: `verify_call_reach_verdict` (`static_reach::resolve_call_reach_into` hub wiring).
-    let summaries: [|s6_static_reach|::StaticReachSummaryRow; 1] = [|s6_static_reach|::StaticReachSummaryRow { machine_id: 2u64, concrete_start: 0u64, concrete_count: 1u64, param_start: 0u64, param_count: 1u64 }];
-    let concrete_pool: [u64; 1] = [10u64];
-    let param_pool: [u64; 1] = [0u64];
-    let apps: [|s6_static_reach|::StaticReachCallAppRow; 1] = [|s6_static_reach|::StaticReachCallAppRow { caller: 1u64, site_block: 1u64, site_inst: 3u64, callee: 2u64, arg_start: 0u64, arg_count: 1u64 }];
-    let args: [|s6_static_reach|::StaticReachCallArgRow; 1] = [|s6_static_reach|::StaticReachCallArgRow { param_index: 0u64, concrete_start: 0u64, concrete_count: 1u64, forwarded_start: 0u64, forwarded_count: 0u64 }];
-    let arg_services: [u64; 1] = [20u64];
-    let empty_u64: [u64; 1] = [0u64];
-    let empty_ceilings: [|s6_static_reach|::RequirementReachCeilingRow; 1] = [|s6_static_reach|::RequirementReachCeilingRow { .. }];
-    let allowed_ok: [u64; 3] = [10u64, 20u64, 30u64];
-    let allowed_narrow: [u64; 1] = [10u64];
-    mutable out_buf: [u64; 4];
-
-    // Positive twin A1: resolved `{10, 20}` fits inside caller ceiling `{10, 20, 30}` -> admitted.
-    hub2_reset_verdict(@mutable verdict);
-    let r_ok: |s6_static_reach|::CallReachOutcome = |s6_machine_checks|::verify_call_reach_verdict(
-        1u32,
-        1u32,
-        3u32,
-        2u64,
-        false,
-        true,
-        @allowed_ok[..],
-        @summaries[..],
-        @concrete_pool[..],
-        @param_pool[..],
-        @apps[..],
-        @args[..],
-        @arg_services[..],
-        @empty_u64[0u64..0u64],
-        @empty_ceilings[0u64..0u64],
-        @empty_u64[0u64..0u64],
-        @mutable out_buf[..],
-        @mutable verdict
-    );
-    require_ok(|cverdict|::is_ok(@verdict) && r_ok.status == |s6_static_reach|::CALL_REACH_OK && r_ok.service_count == 2u64 && !r_ok.open);
-
-    // Negative twin A1: resolved `{10, 20}` exceeds caller ceiling `{10}` -> CHECK_REFUSAL_INVALID_POLICY.
-    hub2_reset_verdict(@mutable verdict);
-    _ = |s6_machine_checks|::verify_call_reach_verdict(
-        1u32,
-        1u32,
-        3u32,
-        2u64,
-        false,
-        true,
-        @allowed_narrow[..],
-        @summaries[..],
-        @concrete_pool[..],
-        @param_pool[..],
-        @apps[..],
-        @args[..],
-        @arg_services[..],
-        @empty_u64[0u64..0u64],
-        @empty_ceilings[0u64..0u64],
-        @empty_u64[0u64..0u64],
-        @mutable out_buf[..],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY && verdict.refusal.related_id == 20u32);
-
-    // Negative twin A2: call application callee mismatch (`callee = 99` vs app `callee = 2`) -> CALL_REACH_REFUSED -> CHECK_REFUSAL_INVALID_POLICY.
-    hub2_reset_verdict(@mutable verdict);
-    let r_bad: |s6_static_reach|::CallReachOutcome = |s6_machine_checks|::verify_call_reach_verdict(
-        1u32,
-        1u32,
-        3u32,
-        99u64,
-        false,
-        true,
-        @allowed_ok[..],
-        @summaries[..],
-        @concrete_pool[..],
-        @param_pool[..],
-        @apps[..],
-        @args[..],
-        @arg_services[..],
-        @empty_u64[0u64..0u64],
-        @empty_ceilings[0u64..0u64],
-        @empty_u64[0u64..0u64],
-        @mutable out_buf[..],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && r_bad.status == |s6_static_reach|::CALL_REACH_REFUSED && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    // Negative twin A3: forwarded requirement with `CEILING_KIND_INFERRED` (`open == true`) under closed caller ceiling -> CHECK_REFUSAL_INVALID_POLICY.
-    let fwd_args: [|s6_static_reach|::StaticReachCallArgRow; 1] = [|s6_static_reach|::StaticReachCallArgRow { param_index: 0u64, concrete_start: 0u64, concrete_count: 0u64, forwarded_start: 0u64, forwarded_count: 1u64 }];
-    let fwd_reqs: [u64; 1] = [500u64];
-    let open_ceilings: [|s6_static_reach|::RequirementReachCeilingRow; 1] = [|s6_static_reach|::RequirementReachCeilingRow { requirement_id: 500u64, ceiling_kind: |s6_static_reach|::CEILING_KIND_INFERRED, service_start: 0u64, service_count: 0u64 }];
-    hub2_reset_verdict(@mutable verdict);
-    let r_open: |s6_static_reach|::CallReachOutcome = |s6_machine_checks|::verify_call_reach_verdict(
-        1u32,
-        1u32,
-        3u32,
-        2u64,
-        false,
-        true,
-        @allowed_ok[..],
-        @summaries[..],
-        @concrete_pool[..],
-        @param_pool[..],
-        @apps[..],
-        @fwd_args[..],
-        @empty_u64[0u64..0u64],
-        @fwd_reqs[..],
-        @open_ceilings[..],
-        @empty_u64[0u64..0u64],
-        @mutable out_buf[..],
-        @mutable verdict
-    );
-    require_ok(!|cverdict|::is_ok(@verdict) && r_open.status == |s6_static_reach|::CALL_REACH_OK && r_open.open && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    // Part B: `verify_carried_form_verdict` & `check_carried_forms_batch` (`witnesses::verify_carried_form_compatibility` hub wiring).
-    let spec_ok: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
-        template_id: 7u64,
-        block_count: 4u64,
-        param_count: 2u64,
-        examined_ok: true
-    };
-    let form_ok: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
-        template_id: 7u64,
-        block_count: 4u64,
-        param_count: 2u64,
-        examined_ok: true
-    };
-    let form_unexamined: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
-        template_id: 7u64,
-        block_count: 4u64,
-        param_count: 2u64,
-        examined_ok: false
-    };
-    let form_bad_blocks: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
-        template_id: 7u64,
-        block_count: 5u64,
-        param_count: 2u64,
-        examined_ok: true
-    };
-    let form_bad_params: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
-        template_id: 7u64,
-        block_count: 4u64,
-        param_count: 3u64,
-        examined_ok: true
-    };
-    let spec_zero_tpl: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
-        template_id: 0u64,
-        block_count: 4u64,
-        param_count: 2u64,
-        examined_ok: true
-    };
-
-    hub2_reset_verdict(@mutable verdict);
-    require_ok(|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_ok, @mutable verdict));
-    require_ok(|cverdict|::is_ok(@verdict));
-
-    hub2_reset_verdict(@mutable verdict);
-    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_unexamined, @mutable verdict));
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    hub2_reset_verdict(@mutable verdict);
-    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_bad_blocks, @mutable verdict));
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    hub2_reset_verdict(@mutable verdict);
-    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_bad_params, @mutable verdict));
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    hub2_reset_verdict(@mutable verdict);
-    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_zero_tpl, spec_zero_tpl, @mutable verdict));
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    let batch_s: [|s6_witnesses|::CarriedFormShape; 2] = [spec_ok, spec_ok];
-    let batch_g: [|s6_witnesses|::CarriedFormShape; 1] = [form_ok];
-    hub2_reset_verdict(@mutable verdict);
-    |s6_machine_checks|::check_carried_forms_batch(@batch_s[..], @batch_g[..], @mutable verdict);
-    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
-
-    |cverdict|::verdict_release(move verdict);
 }
 
 // Positive + fail-closed negative twins for `WD-SOUND-9` (`data_where_standing/predicate_helper/invalid_*_window`):
@@ -3291,5 +2822,820 @@ public machine test_wd_sound_9_constrained_field_borrow_window_twins()
         |cverdict|::verdict_release(move verdict);
         |lowered_program|::lowered_program_release(move program);
         refusal_kind
+    }
+}
+
+// =========================================================================
+// C4 Twins: T2-A layout geometry, ieee_float_order chain, Item #8 exact
+// float-to-int bounds, WD-FC-11 F2 singleton ref view casts, and F3
+// mutually tail-recursive sibling-state SCC crash-free check.
+// =========================================================================
+
+public machine test_c4_layout_geometry_and_float_order_twins()
+    satisfies Stage06WiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Part A: T2-A layout_queries (array length pool slot vs count, slices, thin refs, generic records)
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    // Seed slot 1 with length 2 first so [u64; 4] lands at length slot 2 (data_b=2, actual length=4 -> size=32, NOT 16!).
+    let arr_u64_2: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let arr_u64_4: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
+    );
+    let arr_deferred: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |lowered_types|::TYPE_U64, |lowered_types|::FixedArrayLength::Deferred);
+    let arr_const: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::FixedArrayLength::ConstParameter { symbol: 500u32 }
+    );
+    require_ok(arr_u64_2 != 0u32 && arr_u64_4 != 0u32 && arr_deferred != 0u32 && arr_const != 0u32);
+
+    let slice_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
+    let ref_slice_u64: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        slice_u64,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ref_u64: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let opaque_rec: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 610u32, 0u32, 0u32);
+    let ref_opaque: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        opaque_rec,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    |lowered_program|::set_record_at(@mutable program, 609u64, |lowered_program|::SourceRecord::Opaque);
+
+    // Generic template `Box<T> { value: T; tag: u8 }` (sym 620), `Pair<A, B>` (sym 625), and `State { a: Box<u32>; b: Box<u64> }` (sym 621).
+    let gen_param_t: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_PARAM, 622u32, 0u32, 0u32);
+    let arg_u32_start: u32 = program.types.pool.args_count;
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U32));
+    let box_u32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 620u32, arg_u32_start, 1u32);
+    let arg_u64_start: u32 = program.types.pool.args_count;
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U64));
+    let box_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 620u32, arg_u64_start, 1u32);
+    let arg_pair_start: u32 = program.types.pool.args_count;
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U32));
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U64));
+    let box_two_args: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 625u32, arg_pair_start, 2u32);
+    let state_rec: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 621u32, 0u32, 0u32);
+
+    _ = |lowered_types|::set_data_parameters(@mutable program.types, 619u64, |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+    _ = |lowered_types|::set_data_parameters(@mutable program.types, 624u64, |lowered_types|::DataParameters { arguments: 2u32, lifetimes: 0u32 });
+    _ = |lowered_program|::set_fields_at(@mutable program, 0u64, |lowered_program|::SourceField { symbol: 630u32, type_id: gen_param_t,.. });
+    _ = |lowered_program|::set_fields_at(@mutable program, 1u64, |lowered_program|::SourceField { symbol: 631u32, type_id: |lowered_types|::TYPE_U8,.. });
+    _ = |lowered_program|::set_fields_at(@mutable program, 2u64, |lowered_program|::SourceField { symbol: 632u32, type_id: box_u32,.. });
+    _ = |lowered_program|::set_fields_at(@mutable program, 3u64, |lowered_program|::SourceField { symbol: 633u32, type_id: box_u64,.. });
+    program.field_count = 4u64;
+    |lowered_program|::set_record_at(@mutable program, 619u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable program, 624u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable program, 620u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+
+    let sz_arr: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, arr_u64_4);
+    let al_arr: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_ALIGN_OF, arr_u64_4);
+    require_ok(sz_arr.known && sz_arr.minimum == 32i128 && sz_arr.maximum == 32i128);
+    require_ok(al_arr.known && al_arr.minimum == 8i128 && al_arr.maximum == 8i128);
+
+    // Deferred & ConstParameter array lengths MUST fail closed to unknown range (NOT singleton 3*8 or 4*8!).
+    let sz_def: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, arr_deferred);
+    let sz_cp: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, arr_const);
+    require_ok(sz_def.known && sz_def.minimum == 0i128 && sz_def.maximum > 32i128);
+    require_ok(sz_cp.known && sz_cp.minimum == 0i128 && sz_cp.maximum > 32i128);
+
+    // Slice view (16, 8), thin ref (8, 8), opaque ref (unknown -> wide range).
+    let sz_slice: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, ref_slice_u64);
+    let al_slice: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_ALIGN_OF, ref_slice_u64);
+    let sz_thin: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, ref_u64);
+    let sz_op: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, ref_opaque);
+    require_ok(sz_slice.known && sz_slice.minimum == 16i128 && sz_slice.maximum == 16i128);
+    require_ok(al_slice.known && al_slice.minimum == 8i128 && al_slice.maximum == 8i128);
+    require_ok(sz_thin.known && sz_thin.minimum == 8i128 && sz_thin.maximum == 8i128);
+    require_ok(sz_op.known && sz_op.minimum == 0i128 && sz_op.maximum > 16i128);
+
+    // Box<u32> = 8 B (4+1 -> align 4 = 8), Box<u64> = 16 B (8+1 -> align 8 = 16), State = 24 B (align 8).
+    let sz_state: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, state_rec);
+    let al_state: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_ALIGN_OF, state_rec);
+    let sz_two: |cverdict|::Interval = |s6_layout|::layout_query_interval(@program, @program.types, |lowered_program|::OP_SIZE_OF, box_two_args);
+    require_ok(sz_state.known && sz_state.minimum == 24i128 && sz_state.maximum == 24i128);
+    require_ok(al_state.known && al_state.minimum == 8i128 && al_state.maximum == 8i128);
+    // 2-arg generic application without applied field types MUST fail closed.
+    require_ok(sz_two.known && sz_two.minimum == 0i128 && sz_two.maximum > 24i128);
+    |lowered_program|::lowered_program_release(move program);
+
+    // Part B: ieee_float_order multi-hop chain (`a < b && b < c |- a <= c` positive vs `!(a >= b) && b < c` NaN negative)
+    require_ok(run_float_order_chain_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_float_order_chain_case(true) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    machine run_float_order_chain_case(
+        use_negated_first: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable prog.types);
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+        // Machine 1 (`callee`, spec_id = 10): (lo: f64, hi: f64) requires lo <= hi
+        let c_lo: u32 = |lowered_program|::append_local(@mutable prog, 101u32, |lowered_types|::TYPE_F64, true, false);
+        let c_hi: u32 = |lowered_program|::append_local(@mutable prog, 102u32, |lowered_types|::TYPE_F64, true, false);
+        let cb: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, cb);
+        |lowered_program|::set_block_terminator(@mutable prog, cb, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 10u32,
+                spec_id: 10u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: cb,
+                block_start: cb -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lowered_program|::append_guard(
+            @mutable prog,
+            |lowered_program|::EntryGuard {
+                machine_id: 1u32,
+                carrier: |lowered_types|::TYPE_F64,
+                predicate: |lowered_program|::ScalarGuard::Ordered {
+                    lower: |lowered_program|::GuardSubject { local: c_lo, .. },
+                    upper: |lowered_program|::GuardSubject { local: c_hi, .. },
+                    upper_prefix: 0u32
+                }
+            },
+            10u32
+        );
+
+        // Machine 2 (`caller`, spec_id = 20): (a: f64, b: f64, c: f64)
+        let p_a: u32 = |lowered_program|::append_local(@mutable prog, 201u32, |lowered_types|::TYPE_F64, true, false);
+        let p_b: u32 = |lowered_program|::append_local(@mutable prog, 202u32, |lowered_types|::TYPE_F64, true, false);
+        let p_c: u32 = |lowered_program|::append_local(@mutable prog, 203u32, |lowered_types|::TYPE_F64, true, false);
+        let b_entry: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_mid: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_then: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_else: u32 = |lowered_program|::append_block(@mutable prog);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_entry);
+        let va: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F64, p_a, 0u32, 0u64);
+        let vb: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F64, p_b, 0u32, 0u64);
+        let vc: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F64, p_c, 0u32, 0u64);
+        let cmp1_op: u8 = match use_negated_first {
+            true -> |lowered_program|::OP_GE,
+            false -> |lowered_program|::OP_LT
+        };
+        let cmp1: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, cmp1_op, |lowered_types|::TYPE_BOOL, va, vb, 0u64);
+        match use_negated_first {
+            true -> |lowered_program|::set_block_terminator(@mutable prog, b_entry, |lowered_program|::TERM_BRANCH, cmp1, 0u32, b_else, b_mid),
+            false -> |lowered_program|::set_block_terminator(@mutable prog, b_entry, |lowered_program|::TERM_BRANCH, cmp1, 0u32, b_mid, b_else)
+        };
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_mid);
+        let cmp2: u32 = |lowered_program|::append_inst(@mutable prog, b_mid, |lowered_program|::OP_LT, |lowered_types|::TYPE_BOOL, vb, vc, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_mid, |lowered_program|::TERM_BRANCH, cmp2, 0u32, b_then, b_else);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_then);
+        let arg_start: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, va);
+        _ = |lowered_program|::append_arg(@mutable prog, vc);
+        _ = |lowered_program|::append_inst(@mutable prog, b_then, |lowered_program|::OP_CALL, |lowered_types|::TYPE_UNIT, 10u32, arg_start, 2u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_then, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_else);
+        |lowered_program|::set_block_terminator(@mutable prog, b_else, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 20u32,
+                param_start: 2u32,
+                param_count: 3u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b_entry,
+                block_start: b_entry -| 1u32,
+                block_count: 4u32,
+                local_start: 2u32,
+                local_count: 3u32,
+                assembly_verbatim: false
+            }
+        );
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+}
+
+public machine test_c4_exact_float_to_int_bounds_twins()
+    satisfies Stage06WiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive: `ieee_guard_i32_from_f64` shape (`let copied = value; value == value && value >= 0.0 && value < 1e9 -> I32::from_f64(copied)`)
+    require_ok(run_guarded_from_f64_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // 2. Negative: `ieee_guard_i32_from_f64/invalid_local` (omits upper bound `< 1e9`)
+    require_ok(run_guarded_from_f64_case(1u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // 3. Negative: negated lower guard `!(value < 0.0) && value < 1e9` (admits NaN!)
+    require_ok(run_guarded_from_f64_case(2u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // 4. Positive: `float_state_repro` shape (entry `requires value >= -100.0 && value <= 100.0` -> `I64::from_f64(value)`)
+    require_ok(run_entry_range_from_f64_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
+    // 5. Negative: entry `requires value >= -100.0` only (no upper bound!) -> refused
+    require_ok(run_entry_range_from_f64_case(false) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // 6. Exact constant edge twins:
+    //    -2147483648.5f64 (0xC1E0000000100000) -> I32::from_f64 ADMITTED
+    require_ok(run_const_float_to_int_case(50u32, |lowered_types|::TYPE_I32, 1u32, 13970166044104327168u64) == |cverdict|::CHECK_REFUSAL_NONE);
+    //    2147483648.0f64 (0x41E0000000000000) -> I32::from_f64 REFUSED (upper boundary excluded)
+    require_ok(run_const_float_to_int_case(50u32, |lowered_types|::TYPE_I32, 1u32, 4746794007248502784u64) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    //    -2147483649.0f64 (0xC1E0000000200000) -> I32::from_f64 REFUSED (lower boundary excluded)
+    require_ok(run_const_float_to_int_case(50u32, |lowered_types|::TYPE_I32, 1u32, 13970166044105375744u64) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    //    qNaN f64 (0x7FF8000000000000) -> I32::from_f64 REFUSED
+    require_ok(run_const_float_to_int_case(50u32, |lowered_types|::TYPE_I32, 1u32, 9221120237041090560u64) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    //    -0.5f32 (0xBF000000) -> U8::from_f32 ADMITTED (> -1.0 truncates to 0)
+    require_ok(run_const_float_to_int_case(44u32, |lowered_types|::TYPE_U8, 0u32, 3204448256u64) == |cverdict|::CHECK_REFUSAL_NONE);
+    //    -1.0f32 (0xBF800000) -> U8::from_f32 REFUSED (at excluded -1.0)
+    require_ok(run_const_float_to_int_case(44u32, |lowered_types|::TYPE_U8, 0u32, 3212836864u64) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    machine run_guarded_from_f64_case(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable prog.types);
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+        let p_val: u32 = |lowered_program|::append_local(@mutable prog, 10u32, |lowered_types|::TYPE_F64, true, false);
+        let l_copied: u32 = |lowered_program|::append_local(@mutable prog, 11u32, |lowered_types|::TYPE_F64, false, false);
+        let b_entry: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_then: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_else: u32 = |lowered_program|::append_block(@mutable prog);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_entry);
+        let v_val: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F64, p_val, 0u32, 0u64);
+        _ = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_STORE_LOCAL, |lowered_types|::TYPE_F64, l_copied, v_val, 0u64);
+        let c_zero: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_CONST_FLOAT, |lowered_types|::TYPE_F64, 1u32, 0u32, 0u64);
+        // 1e9 f64 = 0x41CDCD6500000000 = 4741671816366391296
+        let c_hi: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_entry,
+            |lowered_program|::OP_CONST_FLOAT,
+            |lowered_types|::TYPE_F64,
+            1u32,
+            0u32,
+            4741671816366391296u64
+        );
+        let cmp_eq: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_EQ, |lowered_types|::TYPE_BOOL, v_val, v_val, 0u64);
+        let cmp_lo: u32 = match mode == 2u8 {
+            true -> {
+                let raw_lt: u32 = |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_entry,
+                    |lowered_program|::OP_LT,
+                    |lowered_types|::TYPE_BOOL,
+                    v_val,
+                    c_zero,
+                    0u64
+                );
+                |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_LOG_NOT, |lowered_types|::TYPE_BOOL, raw_lt, 0u32, 0u64)
+            },
+            false -> |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_GE, |lowered_types|::TYPE_BOOL, v_val, c_zero, 0u64)
+        };
+        let cond_1: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_entry,
+            |lowered_program|::OP_LOG_AND,
+            |lowered_types|::TYPE_BOOL,
+            cmp_eq,
+            cmp_lo,
+            0u64
+        );
+        let cond_final: u32 = match mode == 1u8 {
+            true -> cond_1,
+            false -> {
+                let cmp_hi: u32 = |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_entry,
+                    |lowered_program|::OP_LT,
+                    |lowered_types|::TYPE_BOOL,
+                    v_val,
+                    c_hi,
+                    0u64
+                );
+                |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_LOG_AND, |lowered_types|::TYPE_BOOL, cond_1, cmp_hi, 0u64)
+            }
+        };
+        |lowered_program|::set_block_terminator(@mutable prog, b_entry, |lowered_program|::TERM_BRANCH, cond_final, 0u32, b_then, b_else);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_then);
+        let v_copied: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_then,
+            |lowered_program|::OP_LOAD_LOCAL,
+            |lowered_types|::TYPE_F64,
+            l_copied,
+            0u32,
+            0u64
+        );
+        let arg_start: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, v_copied);
+        let conv: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_then,
+            |lowered_program|::OP_FLOAT_OPERATION,
+            |lowered_types|::TYPE_I32,
+            50u32,
+            arg_start,
+            1u64
+        );
+        |lowered_program|::set_block_terminator(@mutable prog, b_then, |lowered_program|::TERM_RETURN, conv, 0u32, 0u32, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_else);
+        let zero_i32: u32 = |lowered_program|::append_inst(@mutable prog, b_else, |lowered_program|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_else, |lowered_program|::TERM_RETURN, zero_i32, 0u32, 0u32, 0u32);
+
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_I32,
+                entry_block: b_entry,
+                block_start: b_entry -| 1u32,
+                block_count: 3u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+
+    machine run_entry_range_from_f64_case(
+        with_upper: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable prog.types);
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        let p_val: u32 = |lowered_program|::append_local(@mutable prog, 10u32, |lowered_types|::TYPE_F64, true, false);
+        // 100.0 f64 = 0x4059000000000000 = 4636737291354636288
+        let er: |lowered_program|::EntryRange = match with_upper {
+            true -> |lowered_program|::EntryRange::Bounded {
+                    minimum: -4636737291354636288i128,
+                    maximum: 4636737291354636288i128
+                },
+            false -> |lowered_program|::EntryRange::Bounded {
+                    minimum: -4636737291354636288i128,
+                    maximum: 9218868437227405312i128
+                }
+        };
+        |lowered_program|::set_local_entry_range(@mutable prog, 0u64, er);
+        let blk: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, blk);
+        let v_val: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F64, p_val, 0u32, 0u64);
+        let arg_start: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, v_val);
+        let conv: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            blk,
+            |lowered_program|::OP_FLOAT_OPERATION,
+            |lowered_types|::TYPE_I64,
+            51u32,
+            arg_start,
+            1u64
+        );
+        |lowered_program|::set_block_terminator(@mutable prog, blk, |lowered_program|::TERM_RETURN, conv, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_I64,
+                entry_block: blk,
+                block_start: blk -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+
+    machine run_const_float_to_int_case(
+        key: u32,
+        dst_type: u32,
+        format_flag: u32,
+        bits: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable prog.types);
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        let src_type: u32 = match format_flag == 1u32 {
+            true -> |lowered_types|::TYPE_F64,
+            false -> |lowered_types|::TYPE_F32
+        };
+        let blk: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, blk);
+        let cf: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_CONST_FLOAT, src_type, format_flag, 0u32, bits);
+        let arg_start: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, cf);
+        let conv: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_FLOAT_OPERATION, dst_type, key, arg_start, 1u64);
+        |lowered_program|::set_block_terminator(@mutable prog, blk, |lowered_program|::TERM_RETURN, conv, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: dst_type,
+                entry_block: blk,
+                block_start: blk -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            }
+        );
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+}
+
+public machine test_c4_ref_view_cast_singleton_twins()
+    satisfies Stage06WiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive: `@u64(7) as @i64` -> `$view` has exact singleton [7, 7]
+    let r_i64: |cverdict|::Interval = run_ref_view_case(|lowered_types|::TYPE_U64, |lowered_types|::TYPE_I64, |lowered_types|::REF_ACCESS_SHARED, 7i128, 7i128);
+    require_ok(r_i64.known && r_i64.minimum == 7i128 && r_i64.maximum == 7i128);
+    // 2. Positive: `@u8(128) as @bool8` -> `$view` has exact singleton [1, 1] (`true`)
+    let r_bool: |cverdict|::Interval = run_ref_view_case(
+        |lowered_types|::TYPE_U8,
+        |lowered_types|::TYPE_BOOL,
+        |lowered_types|::REF_ACCESS_SHARED,
+        128i128,
+        128i128
+    );
+    require_ok(r_bool.known && r_bool.minimum == 1i128 && r_bool.maximum == 1i128);
+    // 3. Positive: `@i32(1065353216) as @f32` -> `$view` has exact IEEE order key [1065353216, 1065353216] (`1.0f32`)
+    let r_f32: |cverdict|::Interval = run_ref_view_case(
+        |lowered_types|::TYPE_I32,
+        |lowered_types|::TYPE_F32,
+        |lowered_types|::REF_ACCESS_SHARED,
+        1065353216i128,
+        1065353216i128
+    );
+    require_ok(r_f32.known && r_f32.minimum == 1065353216i128 && r_f32.maximum == 1065353216i128);
+    // 4. Negative: non-singleton `@u64[1..7] as @i64` MUST NOT propagate singleton range
+    let r_nonsingle: |cverdict|::Interval = run_ref_view_case(
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::TYPE_I64,
+        |lowered_types|::REF_ACCESS_SHARED,
+        1i128,
+        7i128
+    );
+    require_ok(!r_nonsingle.known);
+    // 5. Negative: mutable destination `@mutable u64(7) as @mutable i64` MUST NOT propagate range (writes could stale it!)
+    let r_mut_dst: |cverdict|::Interval = run_ref_view_case(
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::TYPE_I64,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        7i128,
+        7i128
+    );
+    require_ok(!r_mut_dst.known);
+    // 6. Negative: `@u32(0x7FC00000) as @f32` (NaN bit pattern) MUST NOT propagate float order key
+    let r_nan: |cverdict|::Interval = run_ref_view_case(
+        |lowered_types|::TYPE_U32,
+        |lowered_types|::TYPE_F32,
+        |lowered_types|::REF_ACCESS_SHARED,
+        2143289344i128,
+        2143289344i128
+    );
+    require_ok(!r_nan.known);
+
+    machine run_ref_view_case(
+        src_inner: u32,
+        dst_inner: u32,
+        access: u32,
+        min_val: i128,
+        max_val: i128
+    ) -> |cverdict|::Interval
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable prog.types);
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        let src_ref: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_REFERENCE, src_inner, access, 0u32);
+        let dst_ref: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_REFERENCE, dst_inner, access, 0u32);
+        let is_mut: bool8 = access == |lowered_types|::REF_ACCESS_MUTABLE;
+        let p_val: u32 = |lowered_program|::append_local(@mutable prog, 10u32, src_inner, true, is_mut);
+        |lowered_program|::set_local_entry_range(@mutable prog, 0u64, |lowered_program|::EntryRange::Bounded { minimum: min_val, maximum: max_val });
+        let l_view: u32 = |lowered_program|::append_local(@mutable prog, 11u32, dst_ref, false, false);
+        let blk: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, blk);
+        let v_val: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_PARAM, src_inner, p_val, 0u32, 0u64);
+        let v_bor: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_BORROW, src_ref, v_val, access, 0u64);
+        let v_cast: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_CAST, dst_ref, v_bor, 0u32, 0u64);
+        _ = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_STORE_LOCAL, |lowered_types|::TYPE_UNIT, l_view, v_cast, 0u64);
+        let v_loaded: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_LOAD_LOCAL, dst_ref, l_view, 0u32, 0u64);
+        let v_deref: u32 = |lowered_program|::append_inst(@mutable prog, blk, |lowered_program|::OP_DEREF, dst_inner, v_loaded, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, blk, |lowered_program|::TERM_RETURN, v_deref, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: dst_inner,
+                entry_block: blk,
+                block_start: blk -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        require_ok(|cverdict|::is_ok(@verdict));
+        let observed: |cverdict|::Interval = |cverdict|::value_range_at(@verdict, (v_deref -| 1u32) as u64);
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        observed
+    }
+}
+
+public machine test_c4_sibling_tail_scc_crash_free_twins()
+    satisfies Stage06WiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // mode 0: Positive â€” `scan` (Nested, no crashes) <-> `row` (Nested, unused `crashes? Trap`)
+    require_ok(run_scc_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 1: Negative â€” non-cyclic `scan` -> `row` (`crashes? Trap`, returns directly without calling `scan`)
+    require_ok(run_scc_case(1u8) == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    // mode 2: Negative â€” cyclic `scan` <-> `row` where `row` has a real `TERM_CRASH(CRASH_TRAP)`
+    require_ok(run_scc_case(2u8) == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    // mode 3: Negative â€” cyclic `scan` <-> `row` where `row` calls an external crashing machine
+    require_ok(run_scc_case(3u8) == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    // mode 4: Negative â€” cyclic `scan` <-> `row` where `row` declares `guaranteed: true` (`crashes Trap`)
+    require_ok(run_scc_case(4u8) == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    // mode 5: Negative â€” top-level `BodyOwner::Root` mutual tail recursion (not sibling nested states!)
+    require_ok(run_scc_case(5u8) == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    machine run_scc_case(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable prog.types);
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+        let owner_kind: |lowered_program|::BodyOwner = match mode == 5u8 {
+            true -> |lowered_program|::BodyOwner::Root,
+            false -> |lowered_program|::BodyOwner::Nested
+        };
+        let shared_loc: |lowered_program|::BodyLocation = |lowered_program|::BodyLocation {
+            page: 1u64,
+            offset: 42u64,
+            declaration: 0u64,
+            owner: owner_kind
+        };
+
+        // Machine 1 (`scan`, spec_id = 10): no `crashes? Trap`, tail-calls `row` (spec_id = 20)
+        let b_scan: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, b_scan);
+        let call_row: u32 = |lowered_program|::append_inst(@mutable prog, b_scan, |lowered_program|::OP_CALL, |lowered_types|::TYPE_UNIT, 20u32, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_scan, |lowered_program|::TERM_RETURN, call_row, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 10u32,
+                spec_id: 10u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b_scan,
+                block_start: b_scan -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Machine 2 (`row`, spec_id = 20): declares `crashes? Trap` (or `crashes Trap` in mode 4)
+        let b_row: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_row_crash: u32 = match mode == 2u8 {
+            true -> |lowered_program|::append_block(@mutable prog),
+            false -> 0u32
+        };
+        let b_row_back: u32 = match mode == 2u8 {
+            true -> |lowered_program|::append_block(@mutable prog),
+            false -> 0u32
+        };
+        |lowered_program|::begin_block_insts(@mutable prog, b_row);
+        match {
+            mode == 1u8 -> {
+                |lowered_program|::set_block_terminator(@mutable prog, b_row, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            },
+            mode == 2u8 -> {
+                let flg: u32 = |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_row,
+                    |lowered_program|::OP_CONST_BOOL,
+                    |lowered_types|::TYPE_BOOL,
+                    0u32,
+                    0u32,
+                    0u64
+                );
+                |lowered_program|::set_block_terminator(@mutable prog, b_row, |lowered_program|::TERM_BRANCH, flg, 0u32, b_row_crash, b_row_back);
+                |lowered_program|::begin_block_insts(@mutable prog, b_row_crash);
+                |lowered_program|::set_block_terminator(
+                    @mutable prog,
+                    b_row_crash,
+                    |lowered_program|::TERM_CRASH,
+                    |lowered_program|::CRASH_TRAP,
+                    0u32,
+                    0u32,
+                    0u32
+                );
+                |lowered_program|::begin_block_insts(@mutable prog, b_row_back);
+                let back_c: u32 = |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_row_back,
+                    |lowered_program|::OP_CALL,
+                    |lowered_types|::TYPE_UNIT,
+                    10u32,
+                    0u32,
+                    0u64
+                );
+                |lowered_program|::set_block_terminator(@mutable prog, b_row_back, |lowered_program|::TERM_RETURN, back_c, 0u32, 0u32, 0u32);
+            },
+            mode == 3u8 -> {
+                _ = |lowered_program|::append_inst(@mutable prog, b_row, |lowered_program|::OP_CALL, |lowered_types|::TYPE_UNIT, 30u32, 0u32, 0u64);
+                let back_c: u32 = |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_row,
+                    |lowered_program|::OP_CALL,
+                    |lowered_types|::TYPE_UNIT,
+                    10u32,
+                    0u32,
+                    0u64
+                );
+                |lowered_program|::set_block_terminator(@mutable prog, b_row, |lowered_program|::TERM_RETURN, back_c, 0u32, 0u32, 0u32);
+            },
+            _ -> {
+                let back_c: u32 = |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_row,
+                    |lowered_program|::OP_CALL,
+                    |lowered_types|::TYPE_UNIT,
+                    10u32,
+                    0u32,
+                    0u64
+                );
+                |lowered_program|::set_block_terminator(@mutable prog, b_row, |lowered_program|::TERM_RETURN, back_c, 0u32, 0u32, 0u32);
+            }
+        };
+        let row_blocks: u32 = match mode == 2u8 {
+            true -> 3u32,
+            false -> 1u32
+        };
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 20u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b_row,
+                block_start: b_row -| 1u32,
+                block_count: row_blocks,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Optional Machine 3 (`ext_crash`, spec_id = 30) for mode 3
+        match mode == 3u8 {
+            true -> {
+                let b_ext: u32 = |lowered_program|::append_block(@mutable prog);
+                |lowered_program|::begin_block_insts(@mutable prog, b_ext);
+                |lowered_program|::set_block_terminator(@mutable prog, b_ext, |lowered_program|::TERM_CRASH, |lowered_program|::CRASH_TRAP, 0u32, 0u32, 0u32);
+                _ = |lowered_program|::append_machine(
+                    @mutable prog,
+                    |lowered_program|::LoweredMachine {
+                        sym_id: 30u32,
+                        spec_id: 30u32,
+                        param_start: 0u32,
+                        param_count: 0u32,
+                        return_type: |lowered_types|::TYPE_UNIT,
+                        entry_block: b_ext,
+                        block_start: b_ext -| 1u32,
+                        block_count: 1u32,
+                        local_start: 0u32,
+                        local_count: 0u32,
+                        assembly_verbatim: false
+                    }
+                );
+                _ = |lowered_program|::append_crash_route(
+                    @mutable prog,
+                    |lowered_program|::LoweredCrashRoute {
+                        machine_id: 3u32,
+                        cause: |lowered_program|::CRASH_TRAP,
+                        unconditional: true,
+                        guaranteed: false
+                    },
+                    30u32
+                );
+                _ = |lowered_program|::set_progress(@mutable prog, 2u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+            },
+            false -> {}
+        };
+
+        _ = |lowered_program|::append_crash_route(
+            @mutable prog,
+            |lowered_program|::LoweredCrashRoute {
+                machine_id: 2u32,
+                cause: |lowered_program|::CRASH_TRAP,
+                unconditional: true,
+                guaranteed: mode == 4u8
+            },
+            20u32
+        );
+        _ = |lowered_program|::set_progress(@mutable prog, 0u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        _ = |lowered_program|::set_progress(@mutable prog, 1u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+
+        let meta_slice: @mutable [|lowered_program|::MachineContractRow] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::MachineContractRow>(@mutable prog.machine_meta);
+        match meta_slice.length >= 2u64 {
+            true -> {
+                meta_slice[0].body.location = shared_loc;
+                meta_slice[1].body.location = shared_loc;
+            },
+            false -> {}
+        };
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
     }
 }

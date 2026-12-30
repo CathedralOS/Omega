@@ -7317,7 +7317,7 @@ machine check_instruction(
                                                 false -> {}
                                             };
                                         },
-                                        false -> {}
+                                        false -> propagate_reference_view_singleton_range(program, facts, instruction, instruction_id, verdict)
                                     };
                                 },
                                 instruction.imm_u64 <= 4294967295u64 && (|domain_checks|::reference_tag(program, facts, instruction) || |instruction_shapes|::literal_qualification(program, facts, verdict, instruction, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, workspace, verdict, block_idx, block_local_slot, instruction, inst_slot)) -> {
@@ -7344,7 +7344,7 @@ machine check_instruction(
                                             let copied: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
                                             |cverdict|::set_value_range(verdict, instruction_id, copied);
                                         },
-                                        false -> {}
+                                        false -> propagate_reference_view_singleton_range(program, facts, instruction, instruction_id, verdict)
                                     }
                                 },
                                 _ ->
@@ -8591,7 +8591,7 @@ machine check_instruction(
                     |cverdict|::set_value_range(
                         verdict,
                         instruction_id,
-                        |layout_queries|::layout_query_interval(program, @facts.pool, operation_code, instruction.arg_a)
+                        |layout_queries|::layout_query_interval(program, facts, operation_code, instruction.arg_a)
                     ),
                 false ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
@@ -8693,7 +8693,18 @@ machine check_instruction(
                         verdict
                     );
                     match |cverdict|::is_ok(verdict) {
-                        true -> check_float_operation_policy(facts, instruction, instruction_id, machine_idx, block_idx, workspace, verdict),
+                        true ->
+                            check_float_operation_policy(
+                                program,
+                                facts,
+                                instruction,
+                                instruction_id,
+                                machine_idx,
+                                block_idx,
+                                block_local_slot,
+                                workspace,
+                                verdict
+                            ),
                         false -> {}
                     };
                 },
@@ -9411,7 +9422,16 @@ machine check_instruction(
                                                     block_idx,
                                                     program.crash_route_count,
                                                     false
-                                                )) {
+                                                ) && !(!called.guaranteed && |crash_contracts|::sibling_tail_scc_crash_free(
+                                                    program,
+                                                    facts,
+                                                    workspace,
+                                                    machine_idx,
+                                                    callee_id,
+                                                    block_idx,
+                                                    instruction_id,
+                                                    |lowered_program|::CRASH_TRAP
+                                                ))) {
                                                 true ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
@@ -9442,7 +9462,16 @@ machine check_instruction(
                                                             block_idx,
                                                             program.crash_route_count,
                                                             false
-                                                        )) {
+                                                        ) && !(!called.guaranteed && |crash_contracts|::sibling_tail_scc_crash_free(
+                                                            program,
+                                                            facts,
+                                                            workspace,
+                                                            machine_idx,
+                                                            callee_id,
+                                                            block_idx,
+                                                            instruction_id,
+                                                            |lowered_program|::CRASH_ABORT
+                                                        ))) {
                                                         true ->
                                                             |cverdict|::record_refusal(
                                                                 verdict,
@@ -11300,12 +11329,769 @@ machine phi_add_fits_by_arms(
     }
 }
 
+const REF_VIEW_F32_INF_KEY: i128 = 2139095040i128;
+const REF_VIEW_F64_INF_KEY: i128 = 9218868437227405312i128;
+
+data SingletonScalarBits [copy] {
+    valid: bool8;
+    bits: u64;
+}
+
+machine scalar_singleton_bits(
+    value: i128,
+    width: u32,
+    signed: bool8
+) -> SingletonScalarBits {
+    let outcome: SingletonScalarBits = match {
+        !signed && width == 8u32 && value >= 0i128 && value <= 255i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        !signed && width == 16u32 && value >= 0i128 && value <= 65535i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        !signed && width == 32u32 && value >= 0i128 && value <= 4294967295i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        !signed && width == 64u32 && value >= 0i128 && value <= 18446744073709551615i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        signed && width == 8u32 && value >= 0i128 && value <= 127i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        signed && width == 8u32 && value >= -128i128 && value < 0i128 -> SingletonScalarBits { valid: true, bits: (value + 256i128) as u64 },
+        signed && width == 16u32 && value >= 0i128 && value <= 32767i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        signed && width == 16u32 && value >= -32768i128 && value < 0i128 -> SingletonScalarBits { valid: true, bits: (value + 65536i128) as u64 },
+        signed && width == 32u32 && value >= 0i128 && value <= 2147483647i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        signed && width == 32u32 && value >= -2147483648i128 && value < 0i128 -> SingletonScalarBits { valid: true, bits: (value + 4294967296i128) as u64 },
+        signed && width == 64u32 && value >= 0i128 && value <= 9223372036854775807i128 -> SingletonScalarBits { valid: true, bits: value as u64 },
+        signed && width == 64u32 && value >= -9223372036854775808i128 && value < 0i128 ->
+            SingletonScalarBits { valid: true, bits: (value + 18446744073709551616i128) as u64 },
+        _ -> SingletonScalarBits { valid: false, bits: 0u64 }
+    };
+    outcome
+}
+
+machine scalar_integer_from_bits(
+    bits: u64,
+    width: u32,
+    signed: bool8
+) -> |cverdict|::Interval {
+    let outcome: |cverdict|::Interval = match {
+        width == 8u32 -> {
+            let masked: u64 = bits & 255u64;
+            let value: i128 = match signed && masked >= 128u64 {
+                true -> (masked as i128) -% 256i128,
+                false -> masked as i128
+            };
+            |cverdict|::Interval { known: true, minimum: value, maximum: value }
+        },
+        width == 16u32 -> {
+            let masked: u64 = bits & 65535u64;
+            let value: i128 = match signed && masked >= 32768u64 {
+                true -> (masked as i128) -% 65536i128,
+                false -> masked as i128
+            };
+            |cverdict|::Interval { known: true, minimum: value, maximum: value }
+        },
+        width == 32u32 -> {
+            let masked: u64 = bits & 4294967295u64;
+            let value: i128 = match signed && masked >= 2147483648u64 {
+                true -> (masked as i128) -% 4294967296i128,
+                false -> masked as i128
+            };
+            |cverdict|::Interval { known: true, minimum: value, maximum: value }
+        },
+        width == 64u32 -> {
+            let value: i128 = match signed && bits >= 9223372036854775808u64 {
+                true -> (bits as i128) -% 18446744073709551616i128,
+                false -> bits as i128
+            };
+            |cverdict|::Interval { known: true, minimum: value, maximum: value }
+        },
+        _ -> |cverdict|::Interval { .. }
+    };
+    outcome
+}
+
+machine float_order_interval_from_bits(
+    bits: u64,
+    is_f64: bool8
+) -> |cverdict|::Interval {
+    let outcome: |cverdict|::Interval = match is_f64 {
+        true -> {
+            let is_nan: bool8 = (bits & 9218868437227405312u64) == 9218868437227405312u64 && (bits & 4503599627370495u64) != 0u64;
+            match is_nan {
+                true -> |cverdict|::Interval { .. },
+                false -> {
+                    let magnitude: u64 = bits & 9223372036854775807u64;
+                    let key: i128 = match {
+                        magnitude == 0u64 -> 0i128,
+                        (bits & 9223372036854775808u64) != 0u64 -> 0i128 -% (magnitude as i128),
+                        _ -> magnitude as i128
+                    };
+                    |cverdict|::Interval { known: true, minimum: key, maximum: key }
+                }
+            }
+        },
+        false -> {
+            let is_nan: bool8 = (bits & 2139095040u64) == 2139095040u64 && (bits & 8388607u64) != 0u64;
+            match is_nan {
+                true -> |cverdict|::Interval { .. },
+                false -> {
+                    let magnitude: u64 = bits & 2147483647u64;
+                    let key: i128 = match {
+                        magnitude == 0u64 -> 0i128,
+                        (bits & 2147483648u64) != 0u64 -> 0i128 -% (magnitude as i128),
+                        _ -> magnitude as i128
+                    };
+                    |cverdict|::Interval { known: true, minimum: key, maximum: key }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirror `ScalarRepresentationViewPair::view` ONLY on exact singletons for
+// shared-destination scalar reference views (`@S as @T` or `@mutable S as @T`).
+// Mutable destination views stay unknown so later writes cannot stale the range.
+machine propagate_reference_view_singleton_range(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    instruction: |lowered_program|::LoweredInst,
+    instruction_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let source: u64 = instruction.arg_a as u64;
+    match source > 0u64 && source <= program.insts.length && source <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
+            verdict,
+            source - 1u64
+        ) {
+        false -> {},
+        true -> {
+            let src_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1u64);
+            let src_ty: u32 = |lowered_program|::insts_at(program, source - 1u64).type_id as u32;
+            let dst_ty: u32 = instruction.type_id as u32;
+            let both_refs: bool8 = |lowered_types|::type_kind(@facts.pool, src_ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_kind(
+                @facts.pool,
+                dst_ty
+            ) == |lowered_types|::TY_KIND_REFERENCE;
+            let src_access: u32 = |lowered_types|::type_data_b(@facts.pool, src_ty);
+            let dst_access: u32 = |lowered_types|::type_data_b(@facts.pool, dst_ty);
+            let readable_shared_dst: bool8 = both_refs && (src_access == |lowered_types|::REF_ACCESS_SHARED || src_access == |lowered_types|::REF_ACCESS_MUTABLE)
+                && dst_access == |lowered_types|::REF_ACCESS_SHARED;
+            match src_range.known && src_range.minimum == src_range.maximum && readable_shared_dst {
+                false -> {},
+                true -> {
+                    let src_inner: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lowered_types|::type_data_a(@facts.pool, src_ty));
+                    let dst_inner: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lowered_types|::type_data_a(@facts.pool, dst_ty));
+                    let src_kind: u8 = |lowered_types|::type_kind(@facts.pool, src_inner);
+                    let dst_kind: u8 = |lowered_types|::type_kind(@facts.pool, dst_inner);
+                    let src_int: bool8 = src_kind == |lowered_types|::TY_KIND_INT && src_inner != |lowered_types|::TYPE_ADDRESS;
+                    let dst_int: bool8 = dst_kind == |lowered_types|::TY_KIND_INT && dst_inner != |lowered_types|::TYPE_ADDRESS;
+                    let src_bool: bool8 = |lowered_types|::is_boolean_type(@facts.pool, src_inner);
+                    let dst_bool: bool8 = |lowered_types|::is_boolean_type(@facts.pool, dst_inner);
+                    let src_w: u32 = |lowered_types|::type_data_b(@facts.pool, src_inner);
+                    let dst_w: u32 = |lowered_types|::type_data_b(@facts.pool, dst_inner);
+                    let src_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, src_inner);
+                    let dst_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, dst_inner);
+                    let viewed: |cverdict|::Interval = match {
+                        src_int && dst_int && src_w == dst_w && (src_w == 8u32 || src_w == 16u32 || src_w == 32u32 || src_w == 64u32) -> {
+                            let raw: SingletonScalarBits = scalar_singleton_bits(src_range.minimum, src_w, src_signed);
+                            match raw.valid {
+                                true -> scalar_integer_from_bits(raw.bits, dst_w, dst_signed),
+                                false -> |cverdict|::Interval { .. }
+                            }
+                        },
+                        src_int && src_w == 8u32 && dst_bool -> {
+                            let raw: SingletonScalarBits = scalar_singleton_bits(src_range.minimum, 8u32, src_signed);
+                            match raw.valid {
+                                true -> {
+                                    let bit: i128 = match (raw.bits & 255u64) != 0u64 {
+                                        true -> 1i128,
+                                        false -> 0i128
+                                    };
+                                    |cverdict|::Interval { known: true, minimum: bit, maximum: bit }
+                                },
+                                false -> |cverdict|::Interval { .. }
+                            }
+                        },
+                        src_bool && dst_int && dst_w == 8u32 ->
+                            match src_range.minimum == 0i128 || src_range.minimum == 1i128 {
+                                true -> |cverdict|::Interval {
+                                        known: true,
+                                        minimum: src_range.minimum,
+                                        maximum: src_range.minimum
+                                    },
+                                false -> |cverdict|::Interval { .. }
+                            },
+                        src_int && src_w == 32u32 && dst_inner == |lowered_types|::TYPE_F32 -> {
+                            let raw: SingletonScalarBits = scalar_singleton_bits(src_range.minimum, 32u32, src_signed);
+                            match raw.valid {
+                                true -> float_order_interval_from_bits(raw.bits, false),
+                                false -> |cverdict|::Interval { .. }
+                            }
+                        },
+                        src_int && src_w == 64u32 && dst_inner == |lowered_types|::TYPE_F64 -> {
+                            let raw: SingletonScalarBits = scalar_singleton_bits(src_range.minimum, 64u32, src_signed);
+                            match raw.valid {
+                                true -> float_order_interval_from_bits(raw.bits, true),
+                                false -> |cverdict|::Interval { .. }
+                            }
+                        },
+                        src_inner == |lowered_types|::TYPE_F32 && dst_int && dst_w == 32u32 && src_range.minimum != 0i128 && src_range.minimum >= -REF_VIEW_F32_INF_KEY && src_range.minimum <= REF_VIEW_F32_INF_KEY -> {
+                            let bits: u64 = match src_range.minimum > 0i128 {
+                                true -> src_range.minimum as u64,
+                                false -> 2147483648u64 | ((0i128 - src_range.minimum) as u64)
+                            };
+                            scalar_integer_from_bits(bits, 32u32, dst_signed)
+                        },
+                        src_inner == |lowered_types|::TYPE_F64 && dst_int && dst_w == 64u32 && src_range.minimum != 0i128 && src_range.minimum >= -REF_VIEW_F64_INF_KEY && src_range.minimum <= REF_VIEW_F64_INF_KEY -> {
+                            let bits: u64 = match src_range.minimum > 0i128 {
+                                true -> src_range.minimum as u64,
+                                false -> 9223372036854775808u64 | ((0i128 - src_range.minimum) as u64)
+                            };
+                            scalar_integer_from_bits(bits, 64u32, dst_signed)
+                        },
+                        _ -> |cverdict|::Interval { .. }
+                    };
+                    match viewed.known {
+                        true -> |cverdict|::set_value_range(verdict, instruction_id, viewed),
+                        false -> {}
+                    };
+                }
+            };
+        }
+    };
+}
+
+data FloatOrderBounds [copy] {
+    has_low: bool8;
+    low: i128;
+    has_high: bool8;
+    high: i128;
+}
+
+data FloatBranchItem [copy] {
+    expr_id: u32;
+    truth: bool8;
+}
+
+machine exact_float_to_int_domain(
+    key: u32
+) -> |cverdict|::Interval {
+    // Exact IEEE-754 order-key domains matching Rust `float_integer_conditions`
+    // (`source-rust/.../float_integer_conversions.rs:119-184`).
+    transition {
+        key == 40u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1124139007i128,
+                maximum: 1124073471i128
+            },
+        key == 41u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1191182591i128,
+                maximum: 1191182335i128
+            },
+        key == 42u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1325400064i128,
+                maximum: 1325400063i128
+            },
+        key == 43u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1593835520i128,
+                maximum: 1593835519i128
+            },
+        key == 44u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1065353215i128,
+                maximum: 1132462079i128
+            },
+        key == 45u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1065353215i128,
+                maximum: 1199570943i128
+            },
+        key == 46u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1065353215i128,
+                maximum: 1333788671i128
+            },
+        key == 47u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -1065353215i128,
+                maximum: 1602224127i128
+            },
+        key == 48u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4638742800563699711i128,
+                maximum: 4638707616191610879i128
+            },
+        key == 49u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4674736550649528319i128,
+                maximum: 4674736413210574847i128
+            },
+        key == 50u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4746794007250599935i128,
+                maximum: 4746794007248502783i128
+            },
+        key == 51u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4890909195324358656i128,
+                maximum: 4890909195324358655i128
+            },
+        key == 52u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4607182418800017407i128,
+                maximum: 4643211215818981375i128
+            },
+        key == 53u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4607182418800017407i128,
+                maximum: 4679240012837945343i128
+            },
+        key == 54u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4607182418800017407i128,
+                maximum: 4751297606875873279i128
+            },
+        key == 55u32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -4607182418800017407i128,
+                maximum: 4895412794951729151i128
+            },
+        _ -> |cverdict|::Interval { .. }
+    }
+}
+
+machine tighten_float_low(
+    bounds: FloatOrderBounds,
+    minimum: i128
+) -> FloatOrderBounds {
+    let next_low: i128 = match bounds.has_low && bounds.low > minimum {
+        true -> bounds.low,
+        false -> minimum
+    };
+    FloatOrderBounds {
+        has_low: true,
+        low: next_low,
+        has_high: bounds.has_high,
+        high: bounds.high
+    }
+}
+
+machine tighten_float_high(
+    bounds: FloatOrderBounds,
+    maximum: i128
+) -> FloatOrderBounds {
+    let next_high: i128 = match bounds.has_high && bounds.high < maximum {
+        true -> bounds.high,
+        false -> maximum
+    };
+    FloatOrderBounds {
+        has_low: bounds.has_low,
+        low: bounds.low,
+        has_high: true,
+        high: next_high
+    }
+}
+
+machine tighten_float_from_interval(
+    bounds: FloatOrderBounds,
+    interval: |cverdict|::Interval
+) -> FloatOrderBounds {
+    let outcome: FloatOrderBounds = match interval.known {
+        true -> tighten_float_high(tighten_float_low(bounds, interval.minimum), interval.maximum),
+        false -> bounds
+    };
+    outcome
+}
+
+machine float_canonical_key(
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u32,
+    steps: u64
+) -> u64
+    terminates by steps
+{
+    let outcome: u64 = match value_id == 0u32 {
+        true -> 0u64,
+        false -> {
+            let init_id: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+            match steps > 0u64 && init_id != 0u32 && init_id != value_id {
+                true -> float_canonical_key(program, init_id, steps - 1u64),
+                false -> {
+                    let local: u32 = |branch_bounds|::stable_local(program, value_id);
+                    match local != 0u32 {
+                        true -> 4294967296u64 +| (local as u64),
+                        false -> value_id as u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine float_value_order_interval(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    expected_float_type: u32,
+    value_id: u32,
+    steps: u64
+) -> |cverdict|::Interval
+    terminates by steps
+{
+    let slot: u64 = value_id as u64;
+    let outcome: |cverdict|::Interval = match slot == 0u64 || slot > program.insts.length {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot - 1u64);
+            let matching_type: bool8 = row.type_id == expected_float_type || (row.op == |lowered_program|::OP_CONST_FLOAT && row.type_id == |lowered_types|::TYPE_UNTYPED_FLOAT);
+            let from_verdict: |cverdict|::Interval = match matching_type && slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                true -> |cverdict|::value_range_at(verdict, slot - 1u64),
+                false -> |cverdict|::Interval { .. }
+            };
+            let from_const: |cverdict|::Interval = match !from_verdict.known && row.op == |lowered_program|::OP_CONST_FLOAT {
+                true ->
+                    match {
+                        expected_float_type == |lowered_types|::TYPE_F64 && row.arg_a == 1u32 -> |scalar_facts|::float_const_order_interval(row),
+                        expected_float_type == |lowered_types|::TYPE_F32 && row.arg_a == 0u32 -> |scalar_facts|::float_const_order_interval(row),
+                        _ -> |cverdict|::Interval { .. }
+                    },
+                false -> |cverdict|::Interval { .. }
+            };
+            match {
+                from_verdict.known -> from_verdict,
+                from_const.known -> from_const,
+                steps > 0u64 -> {
+                    let init_id: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+                    match init_id != 0u32 && init_id != value_id {
+                        true -> float_value_order_interval(program, verdict, expected_float_type, init_id, steps - 1u64),
+                        false -> |cverdict|::Interval { .. }
+                    }
+                },
+                _ -> |cverdict|::Interval { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_float_bounds_chain(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    expected_float_type: u32,
+    value_id: u32,
+    bounds: FloatOrderBounds,
+    steps: u64
+) -> FloatOrderBounds
+    terminates by steps
+{
+    let slot: u64 = value_id as u64;
+    let outcome: FloatOrderBounds = match slot == 0u64 || slot > program.insts.length {
+        true -> bounds,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot - 1u64);
+            let with_verdict: FloatOrderBounds = match slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && (row.type_id == expected_float_type || (row.op == |lowered_program|::OP_CONST_FLOAT
+                    && row.type_id == |lowered_types|::TYPE_UNTYPED_FLOAT)) {
+                true -> tighten_float_from_interval(bounds, |cverdict|::value_range_at(verdict, slot - 1u64)),
+                false -> bounds
+            };
+            let with_const: FloatOrderBounds = match row.op == |lowered_program|::OP_CONST_FLOAT && ((expected_float_type == |lowered_types|::TYPE_F64
+                    && row.arg_a == 1u32) || (expected_float_type == |lowered_types|::TYPE_F32 && row.arg_a == 0u32)) {
+                true -> tighten_float_from_interval(with_verdict, |scalar_facts|::float_const_order_interval(row)),
+                false -> with_verdict
+            };
+            let local_id: u32 = |branch_bounds|::stable_local(program, value_id);
+            let with_entry: FloatOrderBounds = match local_id > 0u32 && (local_id as u64) <= program.locals.length && row.type_id == expected_float_type {
+                false -> with_const,
+                true ->
+                    match |lowered_program|::local_entry_range_at(program, (local_id as u64) - 1u64) {
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } -> tighten_float_high(tighten_float_low(with_const, minimum), maximum),
+                        |lowered_program|::EntryRange::Unrestricted -> with_const
+                    }
+            };
+            let init_id: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+            match steps > 0u64 && init_id != 0u32 && init_id != value_id {
+                true -> seed_float_bounds_chain(program, verdict, expected_float_type, init_id, with_entry, steps - 1u64),
+                false -> with_entry
+            }
+        }
+    };
+    outcome
+}
+
+machine exact_float_to_int_proved(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_local_slot: u64,
+    key: u32,
+    inst: |lowered_program|::LoweredInst
+) -> bool8 {
+    let domain: |cverdict|::Interval = exact_float_to_int_domain(key);
+    let expected_float_type: u32 = match key >= 48u32 {
+        true -> |lowered_types|::TYPE_F64,
+        false -> |lowered_types|::TYPE_F32
+    };
+    let inf_key: i128 = match key >= 48u32 {
+        true -> REF_VIEW_F64_INF_KEY,
+        false -> REF_VIEW_F32_INF_KEY
+    };
+    let arg_slot: u64 = inst.arg_b as u64;
+    let outcome: bool8 = match !domain.known || inst.imm_u64 != 1u64 || arg_slot >= program.args.length || block_local_slot >= workspace.dominators.length {
+        true -> false,
+        false -> {
+            let arg_id: u32 = |lowered_program|::args_at(program, arg_slot);
+            let arg_pos: u64 = arg_id as u64;
+            match arg_pos == 0u64 || arg_pos > program.insts.length {
+                true -> false,
+                false -> {
+                    let target_key: u64 = float_canonical_key(program, arg_id, 4u64);
+                    let seeded: FloatOrderBounds = seed_float_bounds_chain(program, verdict, expected_float_type, arg_id, FloatOrderBounds { .. }, 4u64);
+                    let dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
+                    let branches: @[|branch_bounds|::Branch] = |check_workspace|::branches_slice(workspace);
+                    let after_pos: FloatOrderBounds = scan_dom_set(
+                        program,
+                        verdict,
+                        expected_float_type,
+                        inf_key,
+                        target_key,
+                        branches,
+                        @dom.positive,
+                        true,
+                        0u64,
+                        dom.positive.limit,
+                        seeded
+                    );
+                    let refined: FloatOrderBounds = scan_dom_set(
+                        program,
+                        verdict,
+                        expected_float_type,
+                        inf_key,
+                        target_key,
+                        branches,
+                        @dom.negative,
+                        false,
+                        0u64,
+                        dom.negative.limit,
+                        after_pos
+                    );
+                    refined.has_low && refined.has_high && refined.low <= refined.high && refined.low >= domain.minimum && refined.high <= domain.maximum
+                }
+            }
+        }
+    };
+    outcome
+
+    machine apply_true_float_cmp(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        expected_float_type: u32,
+        inf_key: i128,
+        target_key: u64,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        bounds: FloatOrderBounds
+    ) -> FloatOrderBounds {
+        let is_cmp: bool8 = op == |lowered_program|::OP_LT || op == |lowered_program|::OP_LE || op == |lowered_program|::OP_GT || op == |lowered_program|::OP_GE
+            || op == |lowered_program|::OP_EQ;
+        let outcome: FloatOrderBounds = match !is_cmp || target_key == 0u64 || lhs == 0u32 || rhs == 0u32 {
+            true -> bounds,
+            false -> {
+                let lhs_matches: bool8 = float_canonical_key(program, lhs, 4u64) == target_key;
+                let rhs_matches: bool8 = float_canonical_key(program, rhs, 4u64) == target_key;
+                let after_lhs: FloatOrderBounds = match lhs_matches {
+                    false -> bounds,
+                    true -> {
+                        let other: |cverdict|::Interval = float_value_order_interval(program, verdict, expected_float_type, rhs, 4u64);
+                        match other.known {
+                            false -> bounds,
+                            true ->
+                                match {
+                                    op == |lowered_program|::OP_EQ -> tighten_float_from_interval(bounds, other),
+                                    op == |lowered_program|::OP_LE -> tighten_float_high(bounds, other.maximum),
+                                    op == |lowered_program|::OP_LT && other.maximum >(0i128 -% inf_key) -> tighten_float_high(bounds, other.maximum -% 1i128),
+                                    op == |lowered_program|::OP_GE -> tighten_float_low(bounds, other.minimum),
+                                    op == |lowered_program|::OP_GT && other.minimum < inf_key && other.minimum < REF_VIEW_F64_INF_KEY ->
+                                        tighten_float_low(bounds, other.minimum +% 1i128),
+                                    _ -> bounds
+                                }
+                        }
+                    }
+                };
+                match rhs_matches {
+                    false -> after_lhs,
+                    true -> {
+                        let other: |cverdict|::Interval = float_value_order_interval(program, verdict, expected_float_type, lhs, 4u64);
+                        match other.known {
+                            false -> after_lhs,
+                            true ->
+                                match {
+                                    op == |lowered_program|::OP_EQ -> tighten_float_from_interval(after_lhs, other),
+                                    op == |lowered_program|::OP_GE -> tighten_float_high(after_lhs, other.maximum),
+                                    op == |lowered_program|::OP_GT && other.maximum >(0i128 -% inf_key) -> tighten_float_high(after_lhs, other.maximum -% 1i128),
+                                    op == |lowered_program|::OP_LE -> tighten_float_low(after_lhs, other.minimum),
+                                    op == |lowered_program|::OP_LT && other.minimum < inf_key && other.minimum < REF_VIEW_F64_INF_KEY ->
+                                        tighten_float_low(after_lhs, other.minimum +% 1i128),
+                                    _ -> after_lhs
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine seed_branch_work(
+        branch: |branch_bounds|::Branch,
+        truth: bool8,
+        stack: @mutable [FloatBranchItem]
+    ) -> u64
+        requires stack.length >= 2u64
+    {
+        let splits: bool8 = (truth && branch.op == |lowered_program|::OP_LOG_AND) || (!truth && branch.op == |lowered_program|::OP_LOG_OR);
+        let outcome: u64 = match {
+            splits && branch.left_value != 0u32 && branch.right_value != 0u32 -> {
+                stack[0] = FloatBranchItem { expr_id: branch.left_value, truth: truth };
+                stack[1] = FloatBranchItem { expr_id: branch.right_value, truth: truth };
+                2u64
+            },
+            branch.op == |lowered_program|::OP_LOG_NOT && branch.left_value != 0u32 -> {
+                stack[0] = FloatBranchItem { expr_id: branch.left_value, truth: !truth };
+                1u64
+            },
+            branch.op == |lowered_program|::OP_EQ && branch.left_value != 0u32 && branch.right_value == 0u32 && branch.right.range.known && branch.right.range.minimum == 1i128 && branch.right.range.maximum == 1i128 -> {
+                stack[0] = FloatBranchItem { expr_id: branch.left_value, truth: truth };
+                1u64
+            },
+            _ -> 0u64
+        };
+        outcome
+    }
+
+    machine drain_branch_work(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        expected_float_type: u32,
+        inf_key: i128,
+        target_key: u64,
+        stack: @mutable [FloatBranchItem],
+        depth: u64,
+        fuel: u64,
+        bounds: FloatOrderBounds
+    ) -> FloatOrderBounds
+        requires depth <= stack.length
+        terminates by fuel
+    {
+        let outcome: FloatOrderBounds = match fuel == 0u64 || depth == 0u64 {
+            true -> bounds,
+            false -> {
+                let rest: u64 = depth - 1u64;
+                let item: FloatBranchItem = stack[rest];
+                let init_id: u32 = |branch_bounds|::unique_immutable_init(program, item.expr_id);
+                let slot: u64 = init_id as u64;
+                match slot == 0u64 || slot > program.insts.length {
+                    true -> drain_branch_work(program, verdict, expected_float_type, inf_key, target_key, stack, rest, fuel - 1u64, bounds),
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot - 1u64);
+                        let splits: bool8 = (item.truth && row.op == |lowered_program|::OP_LOG_AND) || (!item.truth && row.op == |lowered_program|::OP_LOG_OR);
+                        match {
+                            row.op == |lowered_program|::OP_LOG_NOT && row.arg_a != 0u32 && rest < stack.length -> {
+                                stack[rest] = FloatBranchItem { expr_id: row.arg_a, truth: !item.truth };
+                                drain_branch_work(program, verdict, expected_float_type, inf_key, target_key, stack, rest + 1u64, fuel - 1u64, bounds)
+                            },
+                            splits && row.arg_a != 0u32 && row.arg_b != 0u32 && rest + 1u64 < stack.length -> {
+                                stack[rest] = FloatBranchItem { expr_id: row.arg_a, truth: item.truth };
+                                stack[rest + 1u64] = FloatBranchItem { expr_id: row.arg_b, truth: item.truth };
+                                drain_branch_work(program, verdict, expected_float_type, inf_key, target_key, stack, rest + 2u64, fuel - 1u64, bounds)
+                            },
+                            _ -> {
+                                // Only TRUE ordered float comparisons establish bounds;
+                                // negated float comparisons admit NaN and are never used.
+                                let next_bounds: FloatOrderBounds = match item.truth {
+                                    true ->
+                                        apply_true_float_cmp(program, verdict, expected_float_type, inf_key, target_key, row.op, row.arg_a, row.arg_b, bounds),
+                                    false -> bounds
+                                };
+                                drain_branch_work(program, verdict, expected_float_type, inf_key, target_key, stack, rest, fuel - 1u64, next_bounds)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_dom_set(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        expected_float_type: u32,
+        inf_key: i128,
+        target_key: u64,
+        branches: @[|branch_bounds|::Branch],
+        set: @|branch_bounds|::BlockSet,
+        truth: bool8,
+        slot: u64,
+        limit: u64,
+        bounds: FloatOrderBounds
+    ) -> FloatOrderBounds
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        let outcome: FloatOrderBounds = match slot >= limit || slot >= branches.length {
+            true -> bounds,
+            false -> {
+                let next_bounds: FloatOrderBounds = match |branch_bounds|::has_block(set, slot) {
+                    false -> bounds,
+                    true -> {
+                        let branch: |branch_bounds|::Branch = branches[slot];
+                        let after_direct: FloatOrderBounds = match truth {
+                            true ->
+                                apply_true_float_cmp(
+                                    program,
+                                    verdict,
+                                    expected_float_type,
+                                    inf_key,
+                                    target_key,
+                                    branch.op,
+                                    branch.left_value,
+                                    branch.right_value,
+                                    bounds
+                                ),
+                            false -> bounds
+                        };
+                        mutable work: [FloatBranchItem; 16];
+                        let seeded_count: u64 = seed_branch_work(branch, truth, @mutable work[..]);
+                        match seeded_count <= 16u64 {
+                            true ->
+                                drain_branch_work(
+                                    program,
+                                    verdict,
+                                    expected_float_type,
+                                    inf_key,
+                                    target_key,
+                                    @mutable work[..],
+                                    seeded_count,
+                                    32u64,
+                                    after_direct
+                                ),
+                            false -> after_direct
+                        }
+                    }
+                };
+                scan_dom_set(program, verdict, expected_float_type, inf_key, target_key, branches, set, truth, slot + 1u64, limit, next_bounds)
+            }
+        };
+        outcome
+    }
+}
+
 machine check_float_operation_policy(
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lowered_program|::LoweredInst,
     inst_id: u32,
     machine_idx: u32,
     block_idx: u32,
+    block_local_slot: u64,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
@@ -11318,6 +12104,18 @@ machine check_float_operation_policy(
             let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, carrier_type);
             let range: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
             match {
+                inst.selection == 0u32 -> {
+                    match !workspace.normal_path || exact_float_to_int_proved(program, verdict, workspace, block_local_slot, key, inst) {
+                        true -> {
+                            |check_workspace|::record_discharged_obligation(verdict);
+                            match range.known {
+                                true -> |cverdict|::set_value_range(verdict, inst_id, range),
+                                false -> {}
+                            };
+                        },
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a)
+                    };
+                },
                 inst.selection == 2u32 -> {
                     match range.known {
                         true -> |cverdict|::set_value_range(verdict, inst_id, range),
@@ -16553,145 +17351,9 @@ public machine lookup_packed_primitive_id(
     }
 }
 
-// Collects proven CPU feature bits for `arch` from `program.cpu_guards` for
-// `machine_idx` and from dominating `OP_CPU_SUPPORTS` branches, invalidating
-// dynamic probe facts after any intervening CR0/CR4 write via `#30127`.
-public machine collect_proven_cpu_bits_for_site(
-    program: @|lowered_program|::LoweredProgram,
-    machine_idx: u32,
-    block_idx: u32,
-    instruction_id: u32,
-    arch: u8
-) -> u32 {
-    let entry_bits: u32 = collect_entry_guards(program, machine_idx, arch, 0u64, program.cpu_guard_count, 0u32);
-    let block_slot: u64 = (block_idx as u64) -| 1u64;
-    let mslot: u64 = (machine_idx as u64) -| 1u64;
-    let has_cr_write: bool8 = match block_idx > 0u32 && block_slot < program.blocks.length {
-        true -> {
-            let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
-            block_has_vector_control_write_before(program, blk.inst_start as u64, instruction_id, blk.inst_count as u64)
-        },
-        false -> false
-    };
-    let branch_bits: u32 = match machine_idx > 0u32 && mslot < program.machines.length {
-        true -> {
-            let mrow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, mslot);
-            collect_predecessor_cpu_probes(program, mrow.block_start as u64, mrow.block_count as u64, block_idx, arch, 0u32)
-        },
-        false -> 0u32
-    };
-    let combined: u32 = entry_bits | branch_bits;
-    let final_bits: u32 = |asm_obl|::invalidate_cpu_supports_after_vector_control_write(combined, has_cr_write);
-    final_bits
-
-    machine cpu_tag_bit_for_arch(
-        target_arch: u8,
-        feature_tag: u8
-    ) -> u32
-        reaches none
-    {
-        let bit: u32 = match target_arch == |cpu_features|::CPU_ARCH_X86_64 {
-            true -> |cpu_features|::x86_tag_bit(feature_tag),
-            false ->
-                match target_arch == |cpu_features|::CPU_ARCH_AARCH64 {
-                    true -> |cpu_features|::aarch64_tag_bit(feature_tag),
-                    false -> 0u32
-                }
-        };
-        bit
-    }
-
-    machine collect_entry_guards(
-        program: @|lowered_program|::LoweredProgram,
-        machine_idx: u32,
-        arch: u8,
-        index: u64,
-        limit: u64,
-        acc: u32
-    ) -> u32
-        requires index <= limit
-        terminates by limit - index
-    {
-        let outcome: u32 = match index >= limit || index >= program.cpu_guards.length {
-            true -> acc,
-            false -> {
-                let row: |lowered_program|::CpuFeatureGuard = |lowered_program|::cpu_guards_at(program, index);
-                let next_acc: u32 = match row.machine_id == machine_idx {
-                    false -> acc,
-                    true -> {
-                        let a_bit: u32 = match row.arch_a == arch {
-                            true -> cpu_tag_bit_for_arch(row.arch_a, row.feature_a),
-                            false -> 0u32
-                        };
-                        let b_bit: u32 = match row.has_alt && row.arch_b == arch {
-                            true -> cpu_tag_bit_for_arch(row.arch_b, row.feature_b),
-                            false -> 0u32
-                        };
-                        acc | a_bit | b_bit
-                    }
-                };
-                collect_entry_guards(program, machine_idx, arch, index + 1u64, limit, next_acc)
-            }
-        };
-        outcome
-    }
-
-    machine block_has_vector_control_write_before(
-        program: @|lowered_program|::LoweredProgram,
-        cursor: u64,
-        before_inst_id: u32,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining == 0u64 || cursor >= program.insts.length || (cursor +| 1u64) >= (before_inst_id as u64) {
-            true -> false,
-            false -> {
-                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-                match row.op == |lowered_program|::OP_REGISTER_ACCESS && (row.arg_a == 0x010au32 || row.arg_a == 0x010du32) {
-                    true -> true,
-                    false -> block_has_vector_control_write_before(program, cursor +| 1u64, before_inst_id, remaining - 1u64)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine collect_predecessor_cpu_probes(
-        program: @|lowered_program|::LoweredProgram,
-        block_at: u64,
-        remaining: u64,
-        target_block_id: u32,
-        arch: u8,
-        acc: u32
-    ) -> u32
-        terminates by remaining
-    {
-        let outcome: u32 = match remaining == 0u64 || block_at >= program.blocks.length {
-            true -> acc,
-            false -> {
-                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_at);
-                let next_acc: u32 = match blk.terminator_kind == |lowered_program|::TERM_BRANCH && blk.term_target_true == target_block_id && blk.term_target_false != target_block_id
-                        && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < program.insts.length {
-                    true -> {
-                        let cond: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (blk.term_val_a - 1u32) as u64);
-                        match cond.op == |lowered_program|::OP_CPU_SUPPORTS && cond.arg_a <= 255u32 && cond.arg_b <= 255u32 && (cond.arg_a as u8) == arch {
-                            true -> acc | cpu_tag_bit_for_arch(cond.arg_a as u8, cond.arg_b as u8),
-                            false -> acc
-                        }
-                    },
-                    false -> acc
-                };
-                collect_predecessor_cpu_probes(program, block_at +| 1u64, remaining - 1u64, target_block_id, arch, next_acc)
-            }
-        };
-        outcome
-    }
-}
-
-// Wires `#30127` `check_packed_op_cpu_guard` into `OP_PACKED_OPERATION` when the
-// enclosing machine declares `cpu_guards` or probes `OP_CPU_SUPPORTS` (or writes
-// CR0/CR4 vector control state before the packed op).
+// Every packed operation must have its CPU features on each architecture it can
+// run on. A selected target supplies that architecture and its policies. A
+// portable check requires the operation on every supported baseline.
 machine check_packed_op_obligations(
     program: @|lowered_program|::LoweredProgram,
     instruction: |lowered_program|::LoweredInst,
@@ -16702,123 +17364,108 @@ machine check_packed_op_obligations(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
-    let wire_tag: u8 = |lowered_program|::packed_op_wire_tag(instruction.arg_a);
-    let selector: u8 = |lowered_program|::packed_op_selector(instruction.arg_a);
-    let prim_id: u16 = lookup_packed_primitive_id(wire_tag, selector);
-    match (prim_id as u64) >= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
-        true -> {},
-        false -> {
-            let inferred_arch: u8 = infer_machine_cpu_arch(program, machine_idx);
-            match inferred_arch == 255u8 {
-                true -> {},
-                false -> {
-                    let policies: |cpu_features|::TargetCpuFeaturePolicies = match inferred_arch == |cpu_features|::CPU_ARCH_AARCH64 {
-                        true ->
-                            |cpu_features|::target_cpu_policies_aarch64(
-                                |cpu_features|::aarch64_feature_set_baseline_aarch64(),
-                                |cpu_features|::aarch64_feature_set_empty()
-                            ),
-                        false ->
-                            |cpu_features|::target_cpu_policies_x86_64(
-                                |cpu_features|::x86_feature_set_baseline_x86_64(),
-                                |cpu_features|::x86_feature_set_empty()
-                            )
-                    };
-                    let proven_bits: u32 = collect_proven_cpu_bits_for_site(program, machine_idx, block_idx, instruction_id, inferred_arch);
-                    let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
-                    let guard_res: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(prim_id, policies, proven_bits, routes.trap.unconditional);
-                    match guard_res.status == |asm_obl|::CPU_GUARD_OK || guard_res.status == |asm_obl|::CPU_GUARD_OK_VIA_TRAP {
-                        true -> {},
-                        false ->
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, instruction_id, prim_id as u32)
-                    };
-                }
-            };
-        }
+    let primitive_id: u16 = lookup_packed_primitive_id(
+        |lowered_program|::packed_op_wire_tag(instruction.arg_a),
+        |lowered_program|::packed_op_selector(instruction.arg_a)
+    );
+    let supported: bool8 = block_local_slot < workspace.dominators.length && match workspace.has_cpu_policies {
+        true -> holds_under(program, workspace, primitive_id, workspace.cpu_policies, instruction_id, block_local_slot, machine_idx),
+        false ->
+            holds_under(
+                program,
+                workspace,
+                primitive_id,
+                |cpu_features|::target_cpu_policies_x86_64(|cpu_features|::x86_feature_set_baseline_x86_64(), |cpu_features|::x86_feature_set_empty()),
+                instruction_id,
+                block_local_slot,
+                machine_idx
+            ) && holds_under(
+                program,
+                workspace,
+                primitive_id,
+                |cpu_features|::target_cpu_policies_aarch64(|cpu_features|::aarch64_feature_set_baseline_aarch64(), |cpu_features|::aarch64_feature_set_empty()),
+                instruction_id,
+                block_local_slot,
+                machine_idx
+            )
+    };
+    match supported {
+        true -> |check_workspace|::record_discharged_obligation(verdict),
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, instruction_id, primitive_id as u32)
     };
 
-    machine infer_machine_cpu_arch(
+    machine holds_under(
         program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        primitive_id: u16,
+        policies: |cpu_features|::TargetCpuFeaturePolicies,
+        instruction_id: u32,
+        block_local_slot: u64,
         machine_idx: u32
-    ) -> u8 {
-        let from_guards: u8 = scan_guards(program, machine_idx, 0u64, program.cpu_guard_count);
-        let outcome: u8 = match from_guards != 255u8 {
-            true -> from_guards,
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length
+    {
+        let requirement: |asm_obl|::PackedFeatureRequirement = |asm_obl|::packed_op_required_features(primitive_id);
+        let required_bits: u32 = match policies.architecture == |cpu_features|::CPU_ARCH_X86_64 {
+            true -> requirement.x86_64_bits,
+            false -> requirement.aarch64_bits
+        };
+        let proven_bits: u32 = |guards|::proven_cpu_feature_bits(
+            program,
+            workspace,
+            machine_idx,
+            block_local_slot,
+            instruction_id,
+            policies.architecture,
+            required_bits
+        );
+        let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
+        let guard: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(primitive_id, policies, proven_bits, routes.trap.unconditional);
+        // A missing feature owns the conditional trap
+        // `cpu_supports(baseline) && !cpu_supports(feature)`. A disabled
+        // feature has no runtime trap to fall back on.
+        guard.status == |asm_obl|::CPU_GUARD_OK || guard.status == |asm_obl|::CPU_GUARD_OK_VIA_TRAP || (guard.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD
+            && guard.missing_bits != 0u32 && routes_cover_missing(program, machine_idx, policies.architecture, guard.missing_bits, 0u8))
+    }
+
+    machine routes_cover_missing(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        architecture: u8,
+        missing_bits: u32,
+        ordinal: u8
+    ) -> bool8
+        requires ordinal <= 32u8
+        terminates by 32u8 - ordinal
+    {
+        let outcome: bool8 = match ordinal >= 32u8 {
+            true -> true,
             false -> {
-                let mslot: u64 = (machine_idx as u64) -| 1u64;
-                match machine_idx > 0u32 && mslot < program.machines.length {
-                    true -> {
-                        let mrow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, mslot);
-                        scan_blocks_for_probe(program, mrow.block_start as u64, mrow.block_count as u64)
-                    },
-                    false -> 255u8
+                let is_x86: bool8 = architecture == |cpu_features|::CPU_ARCH_X86_64;
+                let feature_bit: u32 = 1u32 << (ordinal as u32);
+                let feature_tag: u8 = ordinal + 1u8;
+                let baseline_tag: u8 = match is_x86 {
+                    true -> |cpu_features|::X86_TAG_SSE2,
+                    false -> |cpu_features|::AARCH64_TAG_NEON
+                };
+                let covered: bool8 = (missing_bits & feature_bit) == 0u32 || |crash_conditions|::forwards_cpu_feature_crash(
+                    program,
+                    machine_idx,
+                    |lowered_program|::CRASH_TRAP,
+                    true,
+                    architecture,
+                    baseline_tag,
+                    architecture,
+                    feature_tag,
+                    program.crash_route_count
+                );
+                match covered {
+                    true -> routes_cover_missing(program, machine_idx, architecture, missing_bits, ordinal + 1u8),
+                    false -> false
                 }
             }
         };
         outcome
-
-        machine scan_guards(
-            program: @|lowered_program|::LoweredProgram,
-            machine_idx: u32,
-            index: u64,
-            limit: u64
-        ) -> u8
-            requires index <= limit
-            terminates by limit - index
-        {
-            let outcome: u8 = match index >= limit || index >= program.cpu_guards.length {
-                true -> 255u8,
-                false -> {
-                    let row: |lowered_program|::CpuFeatureGuard = |lowered_program|::cpu_guards_at(program, index);
-                    match row.machine_id == machine_idx {
-                        true -> row.arch_a,
-                        false -> scan_guards(program, machine_idx, index + 1u64, limit)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_blocks_for_probe(
-            program: @|lowered_program|::LoweredProgram,
-            block_at: u64,
-            remaining: u64
-        ) -> u8
-            terminates by remaining
-        {
-            let outcome: u8 = match remaining == 0u64 || block_at >= program.blocks.length {
-                true -> 255u8,
-                false -> {
-                    let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_at);
-                    let found: u8 = scan_insts_for_probe(program, blk.inst_start as u64, blk.inst_count as u64);
-                    match found != 255u8 {
-                        true -> found,
-                        false -> scan_blocks_for_probe(program, block_at +| 1u64, remaining - 1u64)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_insts_for_probe(
-            program: @|lowered_program|::LoweredProgram,
-            cursor: u64,
-            remaining: u64
-        ) -> u8
-            terminates by remaining
-        {
-            let outcome: u8 = match remaining == 0u64 || cursor >= program.insts.length {
-                true -> 255u8,
-                false -> {
-                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-                    match row.op == |lowered_program|::OP_CPU_SUPPORTS && row.arg_a <= 255u32 {
-                        true -> row.arg_a as u8,
-                        false -> scan_insts_for_probe(program, cursor +| 1u64, remaining - 1u64)
-                    }
-                }
-            };
-            outcome
-        }
     }
 }
 

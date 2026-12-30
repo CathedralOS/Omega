@@ -7,6 +7,7 @@ use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 
 public trait MachineWaveTests {
     machine run()
@@ -2563,6 +2564,18 @@ machine run_packed_op_case(
     _ = |lowered_program|::append_machine(
         @mutable program,
         |fixture|::row(724u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, blk, 1u32))
+    );
+    _ = |lowered_program|::append_cpu_guard(
+        @mutable program,
+        |lowered_program|::CpuFeatureGuard {
+            machine_id: 1u32,
+            arch_a: |cpu_features|::CPU_ARCH_X86_64,
+            feature_a: |cpu_features|::X86_TAG_AVX2,
+            has_alt: true,
+            arch_b: |cpu_features|::CPU_ARCH_AARCH64,
+            feature_b: |cpu_features|::AARCH64_TAG_DOT_PROD
+        },
+        724u32
     );
     |support|::check_and_release_refusal_kind(move program)
 }
