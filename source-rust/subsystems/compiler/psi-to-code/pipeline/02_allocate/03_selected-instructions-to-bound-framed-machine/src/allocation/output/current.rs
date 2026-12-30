@@ -8,9 +8,8 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::AllocatedProgram;
 use selected_instruction_analyses::SelectedProgramView;
 use selected_instruction_analyses::{
-    MachineEffectStageError, OwnedSelectedProgram, SelectedOptimizationRecord, SelectedProgramRef,
-    ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness, derive_machine_effects,
-    prepared_machine_effect_catalog,
+    OwnedSelectedProgram, SelectedOptimizationRecord, SelectedProgramRef,
+    ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness,
 };
 use selected_instructions::PreAllocationMachineEffectPlan;
 
@@ -42,90 +41,6 @@ pub(crate) struct CurrentAllocation {
 }
 
 impl CurrentAllocation {
-    pub(crate) fn parallel_drop(self) {
-        let Self {
-            program,
-            selected,
-            replay_analyses,
-            range_roots,
-            legality_roots,
-            homes,
-            manifest,
-            environment,
-            effects,
-            evidence,
-            selections: _,
-            budget: _,
-            history,
-            publication,
-        } = self;
-        drop(program);
-        drop(selected);
-        drop(effects);
-        drop(homes);
-        drop(replay_analyses);
-        drop(legality_roots);
-        drop(range_roots);
-        drop(manifest);
-        drop(environment);
-        drop(evidence);
-        drop(history);
-        drop(publication);
-    }
-
-    // Freeze the borrowed `AllocationOutput` into owned state and admit the
-    // machine-effect catalog for the final post-recovery program. Machine
-    // lowering derives each function's effects as it lowers that function.
-    pub(crate) fn capture(
-        source: &AllocationOutput<'_>,
-        publication: Arc<register_homes::AllocationPublicationFacts>,
-        retain_replay: bool,
-    ) -> Result<Self, MachineEffectStageError> {
-        let environment = source.register_environment();
-        let catalog = prepared_machine_effect_catalog(
-            source.selected_plan().target,
-            environment.constraints(),
-        )?;
-        let effects =
-            derive_machine_effects(source.selected(), environment, &catalog)?.into_roots();
-        let selected = OwnedSelectedProgram::retain(source.selected());
-        let ranges_plan = source.ranges().plan();
-        let range_roots = register_homes::LiveRangeRoots {
-            selected: Arc::clone(&ranges_plan.selected),
-            optimization_unit: ranges_plan.optimization_unit,
-            work_schedule: ranges_plan.work_schedule,
-        };
-        let legality_plan = source.legality().plan();
-        let legality_roots = register_homes::AllocationLegalityRoots {
-            selected: Arc::clone(&legality_plan.selected),
-            register_environment: legality_plan.register_environment,
-        };
-        let replay_analyses = retain_replay.then(|| ReplayAllocationAnalyses {
-            liveness: source.liveness().clone(),
-            ranges: source.ranges().clone(),
-            legality: source.legality().clone(),
-        });
-        Ok(Self {
-            program: AllocatedProgram {
-                selected: selected.shared_selected_plan(),
-                homes: source.homes().shared_plan(),
-            },
-            selected,
-            replay_analyses,
-            range_roots,
-            legality_roots,
-            homes: source.homes().clone(),
-            manifest: source.post_allocation_manifest().clone(),
-            environment: source.register_environment().clone(),
-            effects: Arc::new(effects),
-            evidence: source.evidence().clone(),
-            selections: source.selections().clone(),
-            budget: source.budget_per_pass(),
-            history: source.history().clone(),
-            publication,
-        })
-    }
-
     pub(crate) fn from_streamed_audit(
         selected: OwnedSelectedProgram,
         liveness: ValidatedLiveness,

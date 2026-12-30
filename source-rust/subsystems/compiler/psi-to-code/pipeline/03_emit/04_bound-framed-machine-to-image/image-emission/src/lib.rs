@@ -90,7 +90,7 @@ pub use object::component_object::{ComponentFunctionImage, prepare_component_fun
 pub use object::component_shared_image::{
     ComponentSharedContainer, ComponentSharedImage, ComponentSharedImageEmissionError,
     ForeignSharedLibraryContainer, emit_component_shared_image,
-    emit_foreign_shared_library_container, emit_foreign_shared_library_container_for_platform,
+    emit_foreign_shared_library_container_for_platform,
 };
 mod order {
     pub(crate) fn strictly_increasing<T, K: Ord>(rows: &[T], key: impl Fn(&T) -> K) -> bool {
@@ -131,8 +131,7 @@ pub(crate) use object_artifact::{
 };
 
 pub use function_fragments::{
-    StreamedFunctionProjection, prepare_object_for_image, prepare_streamed_object_for_image,
-    project_streamed_function,
+    StreamedFunctionProjection, prepare_streamed_object_for_image, project_streamed_function,
 };
 
 #[path = "entries/hosted/hosted_cohort.rs"]

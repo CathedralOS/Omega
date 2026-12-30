@@ -1,15 +1,6 @@
 #![forbid(unsafe_code)]
 
-// We assign physical register homes and execute admitted register-pressure
-// recovery over the selected instruction program. `stage_register_allocation`
-// in `../../allocate_registers.rs` consumes the `SelectedBody` from selected
-// instruction optimization, which carries the current program, its validated
-// analyses, and its `SelectedOptimizationRecord`. The entry point runs the
-// allocation procedure named by the selected recovery catalog entry (or plain
-// home assignment), falls back to runtime spilling when pressure remains, and
-// publishes one `AllocationResult` carrying the framed native body and optional
-// replay evidence.
-//
+// Streaming allocation chooses a recovery procedure for each function.
 // Register allocation must satisfy target register views, storage/write-unit
 // aliasing, fixed-operand pins, tied operands, directional early clobbers, and
 // ABI call reservations without inventing unchecked moves or silently altering
@@ -108,8 +99,8 @@ pub use rewrites::{
 pub use selected_input::ValidatedSelectedAnalysis;
 
 pub(crate) use assignment::recovery::{
-    assign_with_runtime_recovery, exceeds_registers, fixed_view_allocation,
-    pressure_rematerialization_allocation, recover_without_candidate_views,
+    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
+    recover_without_candidate_views,
 };
 
 pub(crate) use assignment::baseline::{
@@ -138,11 +129,10 @@ pub(crate) use rewrites::{
 };
 
 pub(crate) use output::AllocationAdmissionError;
-pub use output::{AllocationOutput, AllocationResult, RetainedAllocation};
+pub use output::RetainedAllocation;
 
 pub use preservation::{
-    AllocatedCalleeSavedRequirementError, AllocatedCalleeSavedRequirementPolicy,
-    ValidatedAllocatedCalleeSavedRequirements, stage_allocated_callee_saved_requirements,
+    AllocatedCalleeSavedRequirementError, ValidatedAllocatedCalleeSavedRequirements,
 };
 
 pub use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};

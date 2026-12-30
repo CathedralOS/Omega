@@ -970,11 +970,21 @@ impl PreparedEmissionSession {
             .map_err(|error| {
                 StreamedEmissionError::Encoding(FunctionBodyEncodingError::FrameProtocol(error))
             })?;
-            let full_encoding =
-                assemble_audit_encoding(&instructions_program.machine, &frame_plan, &emissions)
-                    .map_err(|error| {
-                        StreamedEmissionError::Encoding(FunctionBodyEncodingError::Encoding(error))
-                    })?;
+            let full_encoding = assemble_audit_encoding(
+                &instructions_program.machine,
+                &frame_plan,
+                emissions.iter().map(|emission| {
+                    let audit = emission.audit.as_ref().expect("audit snapshot present");
+                    (
+                        emission.encoding_counts,
+                        audit.enc_rows.as_slice(),
+                        &audit.enc_store,
+                    )
+                }),
+            )
+            .map_err(|error| {
+                StreamedEmissionError::Encoding(FunctionBodyEncodingError::Encoding(error))
+            })?;
             let full_encoding = Arc::new(full_encoding);
             encoding_admission::validate_current_selected_form_encoding(
                 &instructions_program,
@@ -1294,31 +1304,26 @@ fn assemble_protocol_plan<Origin>(
     })
 }
 
-fn assemble_audit_encoding(
+pub(crate) fn assemble_audit_encoding<'audit>(
     machine: &Arc<post_allocation_machine::PostAllocationMachinePlan>,
     frame_plan: &Arc<TargetFrameLayoutPlan>,
-    emissions: &[StreamedFunctionEmission],
+    snapshots: impl Iterator<
+        Item = (
+            SelectedFormEncodingCounts,
+            &'audit [SelectedFormEncodingRow],
+            &'audit SelectedFormEncodedRowStore,
+        ),
+    > + Clone,
 ) -> Result<SelectedFormEncoding, encoding_admission::OptimizedSelectedFormEncodingError> {
-    let total_rows: usize = emissions
-        .iter()
-        .map(|emission| {
-            emission
-                .audit
-                .as_ref()
-                .expect("audit snapshot present")
-                .enc_rows
-                .len()
-        })
-        .sum();
+    let total_rows: usize = snapshots.clone().map(|(_, rows, _)| rows.len()).sum();
     let mut rows = Vec::with_capacity(total_rows);
     let mut merged_store = SelectedFormEncodedRowStore::with_row_capacity(total_rows);
     let mut counts = SelectedFormEncodingCounts::default();
-    for emission in emissions {
-        counts = add_counts(counts, emission.encoding_counts)?;
-        let audit = emission.audit.as_ref().expect("audit snapshot present");
-        let (byte_base, addr_base, handle_map) = merged_store.merge_store(&audit.enc_store);
+    for (function_counts, function_rows, store) in snapshots {
+        counts = add_counts(counts, function_counts)?;
+        let (byte_base, addr_base, handle_map) = merged_store.merge_store(store);
         let start = rows.len();
-        rows.extend(audit.enc_rows.iter().cloned());
+        rows.extend_from_slice(function_rows);
         SelectedFormEncodedRowStore::remap_rows(
             &mut rows[start..],
             byte_base,

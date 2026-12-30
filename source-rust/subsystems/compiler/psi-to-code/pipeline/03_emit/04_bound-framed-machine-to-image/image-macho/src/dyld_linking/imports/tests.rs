@@ -421,8 +421,9 @@ fn more_than_fifteen_dylibs_emit_canonical_uleb_bind_ordinals_on_arm64_and_x86_6
             "ordinal 17 must encode canonically as [0x20, 0x11]"
         );
 
-        let output = crate::emit_macho_executable(image)
-            .expect("17-dylib Mach-O executable must emit and self-validate");
+        let output =
+            crate::emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos)
+                .expect("17-dylib Mach-O executable must emit and self-validate");
         image::verify_macho64_image(&output.bytes)
             .expect("emitted 17-dylib Mach-O executable must pass verify_macho64_image");
         super::validate_macho_import_binding_pairing(

@@ -1,13 +1,12 @@
 // Tier 4 kind-bucketed SoA collector, L1d-tiled 16-wide SIMD batch encoder,
-// direct per-worker footprint cache, and parallel worker merger for Native 07.
+// and direct per-worker footprint cache for Native 07.
 //
 // Each worker traverses its function slice once, validating frame addresses and
 // per-row contracts, binning homogeneous x86-64 instruction families into
 // fixed-capacity L1d-resident SoA tiles (`TILE_CAPACITY = 1024`), and flushing
 // tiles through 16-wide SIMD batch encoders + 16-wide SIMD declared-size checks.
 // Remaining target/call/cold instructions route directly to `row_encoding`.
-// After encoding, worker row remapping and byte/address buffer assembly run in
-// parallel across workers with per-worker count reduction.
+// Streaming emission snapshots rows only when retaining audit inputs.
 
 use super::row_encoding::{self, ControlFormTable, RowEncodingInputs, RowEncodingScratch};
 use encoding_admission::{OptimizedSelectedFormEncodingError as Error, frame_address};
@@ -24,25 +23,22 @@ use isa_x86_64::simd_batch::{
 use machine_code::{
     DeferredControlEncodingReason, ImageAddressFields, ResolvedPhysicalAddress,
     SelectedFormDecodedFootprintHandle, SelectedFormEncodedByteSpan, SelectedFormEncodedRowStore,
-    SelectedFormEncoding, SelectedFormEncodingCounts, SelectedFormEncodingRow,
-    SelectedFormEncodingState, SelectedFormImageAddressFixup, SelectedFormMachineDisposition,
-    TargetFrameLayoutPlan,
+    SelectedFormEncodingCounts, SelectedFormEncodingRow, SelectedFormEncodingState,
+    SelectedFormImageAddressFixup, SelectedFormMachineDisposition,
 };
 use post_allocation_machine::{
     PhysicalAddressOperation, PostAllocationMachineFunction, PostAllocationMachineInstruction,
-    PostAllocationMachinePlan,
 };
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, MachineAlternative,
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineSizeKnowledge,
-    SelectedFunction, SelectedFunctions, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind as Kind, terminator_instruction,
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind as Kind,
+    terminator_instruction,
 };
 use semantic_vocabulary::IntegerValue;
 use std::sync::Arc;
-use target::{Architecture, NativeTarget};
-use worker_budget::prelude::*;
+use target::NativeTarget;
 
 const TILE_CAPACITY: usize = 1024;
 
@@ -5820,209 +5816,4 @@ impl WorkerBatchState {
         let store = self.encoded.snapshot_function(&mut rows);
         (rows, store)
     }
-}
-
-struct WorkerChunk {
-    rows: Vec<SelectedFormEncodingRow>,
-    store: SelectedFormEncodedRowStore,
-    counts: SelectedFormEncodingCounts,
-}
-
-/// Encodes every function in `machine` across parallel worker batches using
-/// L1d-tiled homogeneous kind buckets + 16-wide SIMD encoding on x86-64, then
-/// merges worker row spans, bytes, and addresses in parallel.
-pub(super) fn encode_functions(
-    functions: &SelectedFunctions,
-    machine: &Arc<PostAllocationMachinePlan>,
-    physical: &ValidatedPhysicalRegisterModel,
-    shared_frame: &Arc<TargetFrameLayoutPlan>,
-) -> Result<SelectedFormEncoding, Error> {
-    let target = machine.target;
-    let row_count = machine.rows.instruction_count();
-    if functions.len() != machine.functions().len() {
-        return Err(Error::FunctionRosterMismatch);
-    }
-    let use_x86_64_simd_batch = target.architecture == Architecture::X86_64
-        && physical.identity() == isa_x86_64::validated_x86_64_physical_register_model().identity();
-    let use_aarch64_fast_batch = target.architecture == Architecture::Aarch64
-        && physical.identity()
-            == isa_aarch64::validated_aarch64_physical_register_model().identity();
-
-    let machines = machine.functions();
-    let ranges = optimization_core::function_ranges::instruction_ranges(
-        machines
-            .iter()
-            .map(|function| function.instructions().len()),
-        worker_budget::current_workers(),
-    );
-    let mut parts: Vec<WorkerChunk> = ranges
-        .into_par_iter()
-        .map(|(range, capacity)| {
-            let mut state = WorkerBatchState::new(capacity);
-            for index in range {
-                let machine_function = machines.get(index).ok_or(Error::FunctionRosterMismatch)?;
-                state.encode_function(
-                    target,
-                    use_x86_64_simd_batch,
-                    use_aarch64_fast_batch,
-                    &functions[index],
-                    &machine_function,
-                    shared_frame.functions.get(index),
-                    physical,
-                )?;
-            }
-            state.flush_all()?;
-            Ok::<_, Error>(WorkerChunk {
-                rows: state.rows,
-                store: state.encoded,
-                counts: state.counts,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    if parts.is_empty() {
-        let mut encoded = SelectedFormEncodedRowStore::new();
-        encoded.seal();
-        return Ok(SelectedFormEncoding {
-            machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
-            rows: Vec::new(),
-            encoded: Arc::new(encoded),
-            frame: Some(Arc::clone(shared_frame)),
-            counts: SelectedFormEncodingCounts::default(),
-        });
-    }
-
-    if parts.len() == 1 {
-        let mut only = parts.pop().expect("non-empty parts");
-        only.store.seal();
-        return Ok(SelectedFormEncoding {
-            machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
-            rows: only.rows,
-            encoded: Arc::new(only.store),
-            frame: Some(Arc::clone(shared_frame)),
-            counts: only.counts,
-        });
-    }
-
-    // Reduce worker counts and compute prefix byte/address bases in O(workers).
-    let mut counts = SelectedFormEncodingCounts::default();
-    let mut byte_bases = Vec::with_capacity(parts.len());
-    let mut addr_bases = Vec::with_capacity(parts.len());
-    let mut total_bytes = 0usize;
-    let mut total_addrs = 0usize;
-    for chunk in &parts {
-        counts = add_counts(counts, chunk.counts)?;
-        byte_bases.push(u32::try_from(total_bytes).expect("encoded byte store exceeds u32"));
-        addr_bases.push(u32::try_from(total_addrs).expect("encoded address store exceeds u32"));
-        total_bytes += chunk.store.byte_len();
-        total_addrs += chunk.store.address_len();
-    }
-
-    // Merge only the deduplicated footprint tables sequentially (~1k entries per worker).
-    let part_count = parts.len();
-    let (first_slice, rest_slices) = parts.split_at_mut(1);
-    let mut merged_store = std::mem::take(&mut first_slice[0].store);
-    let mut handle_maps: Vec<Vec<SelectedFormDecodedFootprintHandle>> =
-        Vec::with_capacity(rest_slices.len());
-    for chunk in rest_slices.iter() {
-        handle_maps.push(merged_store.merge_footprints_only(&chunk.store));
-    }
-
-    // Remap worker row offsets and footprint handles in parallel across workers 1..N.
-    rest_slices
-        .par_iter_mut()
-        .enumerate()
-        .for_each(|(offset_index, chunk)| {
-            let part_index = offset_index + 1;
-            SelectedFormEncodedRowStore::remap_rows(
-                &mut chunk.rows,
-                byte_bases[part_index],
-                addr_bases[part_index],
-                &handle_maps[offset_index],
-            );
-        });
-
-    // Assemble contiguous byte and address buffers in parallel across all workers.
-    let first_bytes_len = merged_store.byte_len();
-    let first_addrs_len = merged_store.address_len();
-    let mut merged_bytes = vec![0u8; total_bytes];
-    let mut byte_targets: Vec<&mut [u8]> = Vec::with_capacity(part_count);
-    {
-        let mut remaining_bytes = merged_bytes.as_mut_slice();
-        let (first_dst, rest) = remaining_bytes.split_at_mut(first_bytes_len);
-        byte_targets.push(first_dst);
-        remaining_bytes = rest;
-        for chunk in rest_slices.iter() {
-            let (dst, rest) = remaining_bytes.split_at_mut(chunk.store.byte_len());
-            byte_targets.push(dst);
-            remaining_bytes = rest;
-        }
-    }
-    let first_bytes_src = merged_store.bytes_slice();
-    byte_targets
-        .into_par_iter()
-        .enumerate()
-        .for_each(|(part_index, dst)| {
-            let src = if part_index == 0 {
-                first_bytes_src
-            } else {
-                rest_slices[part_index - 1].store.bytes_slice()
-            };
-            dst.copy_from_slice(src);
-        });
-
-    let mut merged_addresses = Vec::new();
-    if total_addrs > 0 {
-        let placeholder_addr = if first_addrs_len > 0 {
-            merged_store.addresses_slice()[0]
-        } else {
-            rest_slices
-                .iter()
-                .find_map(|chunk| chunk.store.addresses_slice().first().copied())
-                .expect("total_addrs > 0 guarantees at least one address")
-        };
-        merged_addresses.resize(total_addrs, placeholder_addr);
-        let mut addr_targets: Vec<&mut [ResolvedPhysicalAddress]> = Vec::with_capacity(part_count);
-        {
-            let mut remaining_addrs = merged_addresses.as_mut_slice();
-            let (first_dst, rest) = remaining_addrs.split_at_mut(first_addrs_len);
-            addr_targets.push(first_dst);
-            remaining_addrs = rest;
-            for chunk in rest_slices.iter() {
-                let (dst, rest) = remaining_addrs.split_at_mut(chunk.store.address_len());
-                addr_targets.push(dst);
-                remaining_addrs = rest;
-            }
-        }
-        let first_addrs_src = merged_store.addresses_slice();
-        addr_targets
-            .into_par_iter()
-            .enumerate()
-            .for_each(|(part_index, dst)| {
-                let src = if part_index == 0 {
-                    first_addrs_src
-                } else {
-                    rest_slices[part_index - 1].store.addresses_slice()
-                };
-                dst.copy_from_slice(src);
-            });
-    }
-
-    merged_store.replace_bytes_and_addresses(merged_bytes, merged_addresses);
-    merged_store.seal();
-
-    let mut iter = parts.into_iter();
-    let mut rows = iter.next().expect("non-empty parts").rows;
-    rows.reserve_exact(row_count.saturating_sub(rows.len()));
-    for mut chunk in iter {
-        rows.append(&mut chunk.rows);
-    }
-
-    Ok(SelectedFormEncoding {
-        machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
-        rows,
-        encoded: Arc::new(merged_store),
-        frame: Some(Arc::clone(shared_frame)),
-        counts,
-    })
 }

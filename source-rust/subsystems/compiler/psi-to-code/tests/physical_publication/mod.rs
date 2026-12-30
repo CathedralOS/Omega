@@ -916,8 +916,8 @@ fn other_frame_plan(
 
 #[test]
 fn object_publication_rejects_placed_code_from_a_different_program() {
-    let (_, scalar, scalar_archive) = check_publication(false, true);
-    let (_, boundary, boundary_archive) = check_publication(true, true);
+    let (_, scalar, scalar_archive, scalar_projections) = check_publication(false, true);
+    let (_, boundary, boundary_archive, _) = check_publication(true, true);
     let scalar = scalar.unwrap();
     let boundary = boundary.unwrap();
     let object = scalar.fragment_source();
@@ -971,7 +971,11 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
             .contains("not requested")
     );
     let layout = object.frame_application_for_audit().relaxed_layout();
-    let mut emitted = image_emission::prepare_object_for_image(object.published_object()).unwrap();
+    let mut emitted = image_emission::prepare_streamed_object_for_image(
+        object.published_object(),
+        scalar_projections,
+    )
+    .unwrap();
     assert!(emitted.fragment_replay().is_none());
     let wrong = boundary.clone().attach_to(&mut emitted).unwrap_err();
     assert!(
@@ -993,19 +997,20 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
 #[test]
 fn physical_publication_rejoins_emitted_object_and_receiver() {
     for through_boundary in [false, true] {
-        let (ordinary, _, _) = check_publication(through_boundary, false);
-        let (audited, originals, archive) = check_publication(through_boundary, true);
+        let (ordinary, _, _, _) = check_publication(through_boundary, false);
+        let (audited, originals, archive, projections) = check_publication(through_boundary, true);
         assert_eq!(
             ordinary, audited,
             "retaining originals changes no artifact identity"
         );
         if !through_boundary {
             let first = originals.expect("explicitly retained target");
-            let (again, second, second_archive) = check_publication(through_boundary, true);
+            let (again, second, second_archive, _) = check_publication(through_boundary, true);
             let second = second.expect("separately retained target");
             assert_eq!(again, audited);
-            let mut emitted = image_emission::prepare_object_for_image(
+            let mut emitted = image_emission::prepare_streamed_object_for_image(
                 first.fragment_source().published_object(),
+                projections,
             )
             .unwrap();
             assert!(second.clone().attach_to(&mut emitted).is_err());
@@ -1046,6 +1051,7 @@ fn check_publication(
     native_artifact::NativeArtifactIdentity,
     Option<image_emission::FragmentReplay>,
     published_object_verification::RetainedStageInputs,
+    Vec<image_emission::StreamedFunctionProjection>,
 ) {
     check_canonical_publication(
         constant_artifact(through_boundary),
@@ -1146,6 +1152,7 @@ fn check_canonical_publication(
     native_artifact::NativeArtifactIdentity,
     Option<image_emission::FragmentReplay>,
     published_object_verification::RetainedStageInputs,
+    Vec<image_emission::StreamedFunctionProjection>,
 ) {
     let profile = target::TargetProfile::WindowsX64;
     let (bootstrap_entry, coverage, selected, admitted) =
@@ -1215,6 +1222,7 @@ fn check_canonical_publication(
     let crate::driver::register::compile_body::BodyObject {
         projection,
         originals,
+        audit_projections,
         ..
     } = projection;
     let archive =
@@ -1334,7 +1342,7 @@ fn check_canonical_publication(
         identity,
         "artifact identity is independent of the receiver's evidence pass"
     );
-    (identity, originals, archive)
+    (identity, originals, archive, audit_projections)
 }
 
 #[test]

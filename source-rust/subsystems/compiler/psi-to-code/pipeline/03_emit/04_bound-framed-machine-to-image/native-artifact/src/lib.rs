@@ -18,7 +18,7 @@
 // objects, executable images, selected provider plans, and domain-separated
 // digest commitments.
 //
-// `emit_fragment_object` and `publish_fragment_object` prepare independently
+// `emit_streamed_fragment_object` and `publish_fragment_object` prepare independently
 // issued `PublishedFunctionObject`s for image composition via `image_emission`,
 // verifying hosted receiver or UEFI physical entry bindings before returning a
 // `PublishedFragmentObject`. `ProgramImageInput::emit` assembles the image
@@ -55,8 +55,8 @@ pub use component_product::{NativeComponentProduct, NativeComponentPublicationRe
 
 pub use fragment_object_publication::{
     CohortFragmentObject, FragmentObjectProjection, FragmentObjectPublicationRequest,
-    PublishedFragmentObject, emit_fragment_object, emit_streamed_fragment_object,
-    publish_cohort_fragment_object, publish_fragment_object,
+    PublishedFragmentObject, emit_streamed_fragment_object, publish_cohort_fragment_object,
+    publish_fragment_object,
 };
 pub use image::in_image_directory;
 pub use image_emission::NativeForeignAdapterImage;
@@ -75,7 +75,7 @@ pub(crate) use native_artifact::{
 };
 pub use package_publication::{
     NativePackagePublicationReceipt, PackagePublicationComponent, apple_executable_leaf,
-    publish_apple_application_package, publish_macos_application_package,
+    publish_apple_application_package,
 };
 pub use runtime_provisions::{
     AdmittedRuntimeProgram, TerminalCallableRuntimeProvisions, TerminalRuntimeHostProvision,

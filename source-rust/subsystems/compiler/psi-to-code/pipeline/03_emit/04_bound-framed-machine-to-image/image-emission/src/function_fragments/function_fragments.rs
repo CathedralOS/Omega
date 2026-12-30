@@ -4,7 +4,7 @@
 
 // `function_fragments` bridges stage 14's `PublishedFunctionObject` into an
 // `ObjectArtifact` ready for image composition, and independently validates
-// that projection when audited. `production::prepare_object_for_image` unpacks
+// that projection when audited. `production::prepare_streamed_object_for_image` unpacks
 // the issued sections once, projects per-function stack envelopes, semantic
 // attributions, structural parameters/calls, port effects, boundary
 // settlements, and image-data selections, and attaches any retained
@@ -45,8 +45,7 @@ pub(crate) mod validation;
 pub use error::FunctionFragmentObjectArtifactError;
 pub(crate) use production::ProjectedObject;
 pub use production::{
-    StreamedFunctionProjection, prepare_object_for_image, prepare_streamed_object_for_image,
-    project_streamed_function,
+    StreamedFunctionProjection, prepare_streamed_object_for_image, project_streamed_function,
 };
 pub(crate) use validation::validate_available as validate_available_object;
 

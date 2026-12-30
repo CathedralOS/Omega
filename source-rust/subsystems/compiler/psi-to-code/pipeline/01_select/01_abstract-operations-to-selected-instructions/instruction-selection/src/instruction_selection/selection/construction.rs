@@ -9,8 +9,10 @@
 pub(crate) use super::scalar_graph;
 pub(crate) use crate::input::BoundExecutionPlan;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
+#[cfg(feature = "test-support")]
 pub(crate) use selected_instructions::SelectedInstructionPlan;
 
+#[cfg(feature = "test-support")]
 pub(crate) use crate::instruction_selection::selection::constraints::require_key_rows;
 
 pub(crate) mod caller_ranges;
@@ -20,22 +22,7 @@ pub(super) fn build_plan(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedInstructionPlan, SelectedInstructionError> {
-    let mut sources = legalized
-        .plan()
-        .scalar_functions
-        .iter()
-        .map(crate::input::FunctionSource::Retained)
-        .collect::<Vec<_>>();
-    build_plan_with_deferral::<crate::SingleRange>(legalized, &mut sources, environment, false)
-        .map(|(plan, _)| plan)
-}
-
-pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
-    legalized: &BoundExecutionPlan<'_>,
-    sources: &mut [crate::input::FunctionSource<'_>],
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    allow_defer_contracts: bool,
-) -> Result<(SelectedInstructionPlan, scalar_graph::ContractDeferral), SelectedInstructionError> {
+    let sources: Vec<_> = legalized.plan().scalar_functions.iter().collect();
     let target = legalized.plan();
     if target.target != environment.target() {
         return Err(SelectedInstructionError::custody());
@@ -48,7 +35,6 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     // of rescanning every function on every thread.
     let mut unique_catalogs = Vec::new();
     for source in sources.iter() {
-        let source = source.function();
         let entry = source.native_layout_inputs();
         let key = (
             entry.0.as_ptr() as usize,
@@ -95,16 +81,19 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         .map_err(|_| SelectedInstructionError::custody())
     };
     let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
-    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized, sources);
-    let backings_result = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
-        target,
-        sources
-            .iter()
-            .map(crate::input::FunctionSource::function)
-            .collect(),
-        legalized.callable_invocations(),
-        &external_entries,
-    );
+    let PlanStreamingFacts {
+        dispatch,
+        external_entries,
+        ..
+    } = scan_plan_streaming_facts_in::<crate::SingleRange>(legalized, &sources, &[]);
+    let backings_result =
+        super::foreign_scalar_backings::ForeignScalarBackingsIndex::new_in::<crate::SingleRange>(
+            target,
+            sources.clone(),
+            &[],
+            legalized.callable_invocations(),
+            &external_entries,
+        );
     let contracts_result = selected_instructions::SelectedProgramContracts::new(
         target.borrowed_storage_layouts.clone(),
         target.profile,
@@ -115,7 +104,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     .map_err(SelectedInstructionError::custody_because);
     let proofs = {
         let index = backings_result?;
-        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+        let parts = legalized_operations::function_ranges::map_ranges::<crate::SingleRange, _>(
             sources.len(),
             |range| {
                 let layouts = geometry()?;
@@ -138,7 +127,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(legalized.x86_deployment_features)
         .with_optional_microarch_profile(legalized.microarch_profile)
-        .with_pgo_profile(legalized.pgo_profile.cloned().unwrap_or_default())
+        .with_pgo_profile(optimization_core::PgoProfile::default())
         .with_auto_vectorization(legalized.allow_auto_vectorize)
         .with_proved_value_ranges(target.proved_value_ranges.clone())
         .with_inlined_origins(std::sync::Arc::clone(&target.inlined_origins))
@@ -148,8 +137,8 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         && legalized.allow_auto_vectorize
         && legalized.allow_opportunistic_vector_registers;
     let defer_contracts = scalar_graph::ContractDeferral {
-        provenance: allow_defer_contracts,
-        structural: allow_defer_contracts && !defer_loops,
+        provenance: false,
+        structural: false,
     };
     selection.allow_auto_vectorize &= !defer_loops;
     use selected_instruction_analyses::feature_availability::{
@@ -188,8 +177,8 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         }
     };
     let analysis = dispatch.then(|| X86DispatchAnalysis::new(Some(&base_contracts), None));
-    let mut jobs: Vec<_> = sources.iter_mut().enumerate().collect();
-    let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+    let mut jobs: Vec<_> = sources.iter().enumerate().collect();
+    let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
         &mut jobs,
         |chunk| {
             let native_geometry = geometry()?;
@@ -201,7 +190,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                 .iter_mut()
                 .map(|(ordinal, input)| {
                     let index = *ordinal;
-                    let source = input.function();
+                    let source = **input;
                     let backings =
                         super::foreign_scalar_backings::ForeignScalarBackings(&proofs[index]);
                     let (declarations, inputs) = source.native_layout_inputs();
@@ -232,13 +221,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                     } else {
                         record(&mut callers, &bundle);
                     }
-                    // Retain only blocks that could need a second width
-                    // selection after the caller feature proofs arrive.
-                    if !dispatch
-                        || !needs_wide_reselect(source, legalized.x86_deployment_features, None)
-                    {
-                        input.release_blocks();
-                    }
+
                     Ok::<_, SelectedInstructionError>(bundle)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -266,14 +249,14 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         // Feature proofs are in machine order. Reassociate the mutable slots
         // with source ordinals so failures stay in source order and replacement
         // drops the old graph immediately, even if every function changes.
-        let mut inputs: Vec<_> = sources.iter_mut().enumerate().collect();
-        inputs.sort_unstable_by_key(|(_, source)| source.function().machine);
+        let mut inputs: Vec<_> = sources.iter().enumerate().collect();
+        inputs.sort_unstable_by_key(|(_, source)| source.machine);
         let mut jobs: Vec<_> = inputs
             .into_iter()
             .zip(bundles.iter_mut().zip(&entries))
             .collect();
         jobs.sort_unstable_by_key(|((index, _), _)| *index);
-        let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+        let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
             &mut jobs,
             |chunk| {
                 let native_geometry = geometry()?;
@@ -284,7 +267,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                 let mut callers = caller_ranges::CallerFacts::default();
                 for ((ordinal, input), (bundle, entry)) in chunk {
                     let index = *ordinal;
-                    let source = input.function();
+                    let source = **input;
                     let backings =
                         super::foreign_scalar_backings::ForeignScalarBackings(&proofs[index]);
                     if bundle.function.machine != source.machine {
@@ -297,7 +280,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                     if !needs_wide_reselect(source, legalized.x86_deployment_features, Some(&proof))
                     {
                         record(&mut callers, bundle);
-                        input.release_blocks();
+
                         continue;
                     }
                     let (declarations, inputs) = source.native_layout_inputs();
@@ -322,7 +305,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                         &mut reselect_scratch,
                         &mut instructions,
                     )?;
-                    input.release_blocks();
+
                     **bundle = replacement;
                     record(&mut callers, bundle);
                 }
@@ -337,7 +320,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         caller_ranges::resolve(&expected, facts).ok_or_else(SelectedInstructionError::custody)?;
     if defer_loops {
         let mut jobs: Vec<_> = bundles.iter_mut().zip(entries).collect();
-        let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+        let parts = legalized_operations::function_ranges::map_chunks_mut::<crate::SingleRange, _, _>(
             &mut jobs,
             |chunk| {
                 for (bundle, entry) in chunk {
@@ -370,17 +353,14 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         .collect();
     let contracts =
         std::sync::Arc::new(base_contracts.with_selected_value_ranges(selected_value_ranges));
-    Ok((
-        SelectedInstructionPlan {
-            contracts,
-            psi: target.psi,
-            work_schedule: target.work_schedule,
-            target: target.target,
-            entry: target.entry,
-            functions,
-        },
-        defer_contracts,
-    ))
+    Ok(SelectedInstructionPlan {
+        contracts,
+        psi: target.psi,
+        work_schedule: target.work_schedule,
+        target: target.target,
+        entry: target.entry,
+        functions,
+    })
 }
 
 /// Deferred selection has already projected scalar and caller facts by the
@@ -471,17 +451,6 @@ pub(crate) struct PlanStreamingFacts {
     pub(crate) has_fixed_activations: bool,
     pub(crate) external_entries: Vec<semantic_vocabulary::MachineId>,
     pub(crate) code_layout_machines: Vec<semantic_vocabulary::MachineId>,
-}
-
-pub(crate) fn scan_plan_streaming_facts(
-    legalized: &BoundExecutionPlan<'_>,
-    sources: &[&legalized_operations::LegalizedScalarFunction],
-) -> PlanStreamingFacts {
-    scan_plan_streaming_facts_in::<legalized_operations::function_ranges::SingleRange>(
-        legalized,
-        sources,
-        &[],
-    )
 }
 
 pub(crate) fn scan_plan_streaming_facts_in<
@@ -721,19 +690,4 @@ pub(crate) fn scan_plan_streaming_facts_in<
         external_entries: entries,
         code_layout_machines,
     }
-}
-
-/// Selection also excludes installation handlers and address-taken machines
-/// from the direct-call convention, and checks whether explicit AVX feature
-/// probes require caller proofs before wide reselection.
-fn scan_entry_and_dispatch_facts(
-    legalized: &BoundExecutionPlan<'_>,
-    sources: &[crate::input::FunctionSource<'_>],
-) -> (bool, Vec<semantic_vocabulary::MachineId>) {
-    let functions: Vec<_> = sources
-        .iter()
-        .map(crate::input::FunctionSource::function)
-        .collect();
-    let facts = scan_plan_streaming_facts(legalized, &functions);
-    (facts.dispatch, facts.external_entries)
 }

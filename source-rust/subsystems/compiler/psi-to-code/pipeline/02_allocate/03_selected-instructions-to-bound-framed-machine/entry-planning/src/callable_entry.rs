@@ -78,29 +78,6 @@ pub fn plan_callable_entry_transport(
 
 /// A prepared worker is an ordinary reached machine in the physical unit.
 /// Its own ABI and CPU footprint govern its entry even when it is not the root.
-pub fn plan_fixed_worker_entry(
-    body: &frame_planning::PhysicalFrameProgram,
-    worker: semantic_vocabulary::MachineId,
-    installations: installation_admission::EntryInstallationResources<'_>,
-) -> Result<PlannedCallableEntryTransport, Error> {
-    let abi = body
-        .instructions
-        .contracts
-        .function_abi(worker)
-        .ok_or(Error::Mismatch("fixed worker has no physical ABI"))?;
-    let inbound = abi
-        .ordinary_entry
-        .as_deref()
-        .ok_or(Error::Mismatch("fixed worker has no ordinary entry ABI"))?;
-    let ordinals = (0..inbound.plan().call.parameters.len())
-        .map(|index| {
-            u32::try_from(index)
-                .map_err(|_| Error::Mismatch("fixed worker parameter ordinal overflows"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    plan_entry_transport(body, worker, installations, inbound.plan(), &ordinals, None)
-}
-
 pub(crate) fn plan_streamed_fixed_worker_entry(
     body: &frame_planning::PhysicalFrameProgram,
     cpu_summaries: &[frame_planning::body_cpu::StreamedFunctionCpuSummary],

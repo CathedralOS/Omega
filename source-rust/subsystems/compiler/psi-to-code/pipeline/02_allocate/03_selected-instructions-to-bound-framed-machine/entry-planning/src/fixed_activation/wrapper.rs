@@ -1,6 +1,6 @@
 // Support submodule for `fixed_activation`: lowers the ordinary caller ABI into
 // the private fixed-activation helper protocol without inferring case numbers or payload positions.
-use super::{plan_streamed_transfer_for_storage, plan_transfer_for_storage};
+use super::plan_streamed_transfer_for_storage;
 use crate::bridge_values::{Encoding, ValueStorage, WordLocation, value_storage};
 use calling_conventions::{CallingPolicy, MachineRegister as R, ValueClass};
 use physical_recipes::fixed_activation::{FixedCall, FixedCallPlan, FixedControlLayout};
@@ -61,14 +61,6 @@ impl HelperAbi {
     }
 }
 
-pub fn plan_call(
-    body: &frame_planning::PhysicalFrameProgram,
-    installations: installation_admission::EntryInstallationResources<'_>,
-    binding: &NormalizedForeignCallBinding,
-) -> Result<bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>> {
-    plan_call_inner(body, installations, binding, None)
-}
-
 pub fn plan_streamed_call(
     body: &frame_planning::PhysicalFrameProgram,
     installations: installation_admission::EntryInstallationResources<'_>,
@@ -76,24 +68,6 @@ pub fn plan_streamed_call(
     stack_records: &[frame_planning::streaming::StreamedStackFunctionRecord],
     cpu_summaries: &[frame_planning::body_cpu::StreamedFunctionCpuSummary],
     facts: &frame_planning::streaming::StreamedFixedActivationFacts,
-) -> Result<bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>> {
-    plan_call_inner(
-        body,
-        installations,
-        binding,
-        Some((stack_records, cpu_summaries, facts)),
-    )
-}
-
-fn plan_call_inner(
-    body: &frame_planning::PhysicalFrameProgram,
-    installations: installation_admission::EntryInstallationResources<'_>,
-    binding: &NormalizedForeignCallBinding,
-    streamed: Option<(
-        &[frame_planning::streaming::StreamedStackFunctionRecord],
-        &[frame_planning::body_cpu::StreamedFunctionCpuSummary],
-        &frame_planning::streaming::StreamedFixedActivationFacts,
-    )>,
 ) -> Result<bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>> {
     let target = body.instructions.target;
     let architecture = target.architecture;
@@ -107,12 +81,7 @@ fn plan_call_inner(
         return Err("fixed activation target differs from body target");
     }
     if matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. }) {
-        match streamed {
-            Some((stack_records, _, facts)) => {
-                require_streamed_stepped_park(body, stack_records, facts, fixed.boundary)?;
-            }
-            None => require_stepped_park(body, fixed.boundary)?,
-        }
+        require_streamed_stepped_park(body, stack_records, facts, fixed.boundary)?;
     }
     let frame = Frame::for_binding(binding).ok_or("invalid fixed activation ABI frame")?;
     let worker = match fixed.action {
@@ -131,25 +100,18 @@ fn plan_call_inner(
     let mut transfer = None;
     let mut entry_bridge = None;
     if let Some((worker, storage)) = worker {
-        let entry = match streamed {
-            Some((_, cpu_summaries, _)) => crate::callable_entry::plan_streamed_fixed_worker_entry(
-                body,
-                cpu_summaries,
-                worker,
-                installations,
-            ),
-            None => crate::callable_entry::plan_fixed_worker_entry(body, worker, installations),
-        }
+        let entry = crate::callable_entry::plan_streamed_fixed_worker_entry(
+            body,
+            cpu_summaries,
+            worker,
+            installations,
+        )
         .map_err(|_| "fixed worker has no callable physical entry")?;
         if matches!(fixed.action, Action::Step { .. } | Action::StepSplit { .. }) {
             entry_bridge = entry.clone().into_parts().bridge;
         }
-        transfer = Some(match streamed {
-            Some((stack_records, _, facts)) => {
-                plan_streamed_transfer_for_storage(body, entry, storage, stack_records, facts)?.1
-            }
-            None => plan_transfer_for_storage(body, entry, storage)?.1,
-        });
+        transfer =
+            Some(plan_streamed_transfer_for_storage(body, entry, storage, stack_records, facts)?.1);
     }
     let (model, scratch, address_scratch) = match architecture {
         target::Architecture::X86_64 => (
@@ -641,71 +603,6 @@ fn require_streamed_stepped_park(
             .any(|(entry_machine, boundaries)| {
                 *entry_machine == machine && boundaries.contains(&boundary)
             })
-        {
-            return Err("native park is reachable without stepping an owned activation");
-        }
-        pending.extend(call_node.calls.iter().map(|call| call.target));
-    }
-    Ok(())
-}
-
-/// An ordinary process or callback entry has no activation owner in R12.
-/// Follow its solved machine calls. A Step helper transfers to the selected
-/// worker on a separate stack, so it deliberately introduces no edge here.
-fn require_stepped_park(
-    body: &frame_planning::PhysicalFrameProgram,
-    boundary: semantic_vocabulary::BoundaryMachineId,
-) -> Result<()> {
-    let root = body.instructions.entry;
-    let graph = frame_planning::EntryStackProgramPlanning {
-        frame: body,
-        entry: root,
-    }
-    .plan()?;
-    let sorted_calls = if graph
-        .functions
-        .is_sorted_by_key(|function| function.machine)
-    {
-        None
-    } else {
-        let mut calls: Vec<_> = graph
-            .functions
-            .iter()
-            .map(|function| (function.machine, function))
-            .collect();
-        calls.sort_unstable_by_key(|(machine, _)| *machine);
-        Some(calls)
-    };
-    let mut visited = vec![false; graph.functions.len()];
-    let mut pending = vec![root];
-    while let Some(machine) = pending.pop() {
-        let (position, call_node) = match &sorted_calls {
-            None => {
-                let position = graph
-                    .functions
-                    .binary_search_by_key(&machine, |function| function.machine)
-                    .map_err(|_| "entry call lacks a solved call graph")?;
-                (position, &graph.functions[position])
-            }
-            Some(calls) => {
-                let position = calls
-                    .binary_search_by_key(&machine, |(id, _)| *id)
-                    .map_err(|_| "entry call lacks a solved call graph")?;
-                (position, calls[position].1)
-            }
-        };
-        if visited[position] {
-            continue;
-        }
-        visited[position] = true;
-        let function = body
-            .instructions
-            .function(machine)
-            .ok_or("entry call has no compiled function")?;
-        if function
-            .normalized_foreign_calls
-            .iter()
-            .any(|record| record.call.boundary == boundary)
         {
             return Err("native park is reachable without stepping an owned activation");
         }

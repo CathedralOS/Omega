@@ -415,55 +415,8 @@ pub fn emit_retained_native_body_for_audit(
             .expect("attach Stage 00 PSIOEVD evidence seals");
     }
 
-    // 3. Stage 04 target lowering with retain_original = true.
-    let target_output = target_lowering::lower_abstract_body(
-        admitted.input.into_optimization_input(),
-        selections,
-        optimization_core::OptimizationWorkBudget::new(
-            10_000_000, 10_000_000, 10_000_000, 10_000_000, 10_000_000,
-        )
-        .expect("valid optimization work budget"),
-        target_lowering::OptimizedTargetLoweringRequest {
-            target: profile.native_target(),
-            settlements: &[],
-            installation: admitted.providers.installation,
-        },
-        true,
-    )
-    .expect("lower abstract body with retained originals");
-    let retained_target = target_output
-        .replay
-        .expect("retain_original=true must retain target operations");
-
-    // 4. Stage 05 instruction selection -> Stage 06 selected rewrites -> Stage 07 register allocation.
-    let selected =
-        instruction_selection::select_instructions(instruction_selection::SelectionInput {
-            body: target_output.plan,
-            entry_execution: None,
-            stack: Vec::new(),
-        })
-        .expect("select instructions");
-    let optimized = selected_rewrites::optimize_selected_instructions(selected)
-        .expect("optimize selected instructions");
-    let allocation = register_allocation::stage_register_allocation(optimized.program)
-        .expect("stage register allocation");
-
-    // 5. Stage 08-12 entry planning -> encoding -> layout -> object publication.
-    let prepared = entry_planning::plan(entry_planning::FunctionBodyPlanning(allocation.program))
-        .expect("plan entry body");
-    let bound = entry_planning::plan(entry_planning::FunctionBodyBinding {
-        body: prepared,
-        handlers: &entry_planning::RetainedHandlerMeasurements::default(),
-        root: None,
-    })
-    .expect("bind entry body");
-    let encoded = placement::encoding::encode(bound).expect("encode physical body");
-    let retained_encoding = encoded.current().clone();
-    let fragments = std::sync::atomic::AtomicU64::new(0);
-    let resolution =
-        placement::publish_function_body(encoded, &fragments).expect("publish function body");
-    let projection =
-        native_artifact::emit_fragment_object(resolution.published).expect("emit fragment object");
+    let (projection, retained) =
+        native_compiler::test_support::stream_retained_body(admitted, profile, selections);
     let published = native_artifact::publish_fragment_object(
         projection,
         native_artifact::FragmentObjectPublicationRequest {
@@ -476,17 +429,6 @@ pub fn emit_retained_native_body_for_audit(
     )
     .expect("publish fragment object");
 
-    // 6. Build REAL non-empty RetainedStageInputs.
-    let retained = std::sync::Arc::new(published_object_verification::RetainedPhysicalInputs {
-        target_operations: retained_target,
-        selection: optimized.replay.expect("retained selection"),
-        allocation: allocation.replay.expect("retained allocation"),
-        machine: allocation.machine_replay.expect("retained machine"),
-        encoding: retained_encoding,
-        baseline_layout: resolution
-            .baseline_for_audit
-            .expect("retained baseline layout"),
-    });
     let archive =
         published_object_verification::RetainedStageInputs::from_bodies(Some(retained), Vec::new())
             .expect("build retained stage inputs");

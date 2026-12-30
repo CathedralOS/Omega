@@ -20,7 +20,6 @@ use crate::allocation::{
     StagedOptimizedFixedViewCopyCustodyReceipt, ValidatedAllocationLegality,
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
 };
-use optimization_core::{OptimizationSelections, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
 
 pub fn stage_optimized_selected_reanalysis(
@@ -54,7 +53,7 @@ impl StagedOptimizedSelectedReanalysis {
     }
 
     staged_producer_accessors!(
-        transformation; register_environment, allocator_availability, selections, budget_per_pass
+        transformation; register_environment, allocator_availability
     );
 
     validated_analysis_accessors!();

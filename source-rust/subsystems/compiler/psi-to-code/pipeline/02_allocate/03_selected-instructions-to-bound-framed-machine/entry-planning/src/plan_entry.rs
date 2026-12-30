@@ -1,27 +1,11 @@
-// Crate anchor for Stage 09 (`entry-planning`): drives function-body preparation,
-// entry/adapter recipe planning, installed-handler measurement, and final
-// installation binding before Stage 11 encoding.
-//
-// Callers interact exclusively through the sealed `plan(request)` function so
-// every Stage 09 artifact carries the private `PhysicalRecipeOrigin` marker (and,
-// once bound, `bound_framed_machine::issuer::BINDER`). A typical lifecycle runs:
-// `FunctionBodyPlanning` on each Stage 07 `FramedNativeBody`, then entry/adapter
-// planning (`HostedProgramEntryRequest`, `PhysicalEntryPlanning`,
-// `CallableEntryTransportPlanning`, `PrivateFunctionEntryPlanning`,
-// `ForeignAdapterPlanning`), and finally `FunctionBodyBinding` and `*EntryBinding` to
-// hand sealed artifacts to Stage 11. Streamed compilation enters through
-// `streaming` (`prepare_streamed_function_body`, `measure_streamed_installed_handler`,
-// `bind_streamed_function_body`).
-//
-// Internal planning submodules and Stage 07 frame types stay private behind this
-// facade; the `compile_fail` doc-tests below enforce that callers cannot bypass
-// `FramedNativeBody`, forge `PhysicalRecipeOrigin`, or submit unsealed requests.
-//
+// Streamed bodies are prepared before handler measurement and bound after it.
+// Entry and adapter recipes use the sealed planning requests below.
+
 //! Stage 09 entry planning and installation binding: plan function frames,
 //! imports, hosted/physical/callable/foreign entries, measure retained
 //! installed interrupt handlers, and close installation bindings for Stage 11.
 //!
-//! Callers enter through the single sealed [`plan`] entry point. Foreign
+//! Entry and adapter callers use the sealed [`plan`] entry point. Foreign
 //! representations and internal stage modules stay behind this boundary:
 //!
 //! Foreign types from Stage 09 frame planning are not re-exported:
@@ -52,13 +36,6 @@
 //! Unsealed requests cannot enter Stage 09:
 //! ```compile_fail,E0277
 //! let _ = entry_planning::plan(());
-//! ```
-//!
-//! Body planning requires a `FramedNativeBody` issued by Stage 07:
-//! ```compile_fail,E0308
-//! fn bypass(bare: post_allocation_machine::PostAllocationMachineProgram) {
-//!     let _ = entry_planning::plan(entry_planning::FunctionBodyPlanning(bare));
-//! }
 //! ```
 //!
 //! Installation binding requires a recipe issued by this planner:
@@ -130,7 +107,7 @@ pub struct PhysicalRecipeOrigin(());
 
 pub use callable_entry::{CallableEntryError, PlannedCallableEntryTransport, PlannedPrivateEntry};
 pub use hosted_program::{HostedProgramEntryRequest, PlannedHostedProgramEntry};
-pub use imports::{BodyPreparationError, PreparedFunctionBody};
+pub use imports::BodyPreparationError;
 pub use installation_binding::installed_handlers::{
     Error as InstalledHandlerError, MeasuredInstalledHandler,
 };
@@ -157,20 +134,6 @@ pub trait PlanningRequest: sealed::PlanningRequestSealed {}
 pub fn plan<R: PlanningRequest>(request: R) -> R::Output {
     request.execute()
 }
-
-/// Plan the private references, import recipes, and emission facts for one
-/// Stage 07 framed body before cross-body handler measurement.
-pub struct FunctionBodyPlanning(pub frame_planning::FramedNativeBody);
-
-impl sealed::PlanningRequestSealed for FunctionBodyPlanning {
-    type Output = Result<PreparedFunctionBody, BodyPreparationError>;
-
-    fn execute(self) -> Self::Output {
-        imports::plan_function_body(self.0)
-    }
-}
-
-impl PlanningRequest for FunctionBodyPlanning {}
 
 impl sealed::PlanningRequestSealed for HostedProgramEntryRequest<'_> {
     type Output = Result<PlannedHostedProgramEntry, diagnostics::Diagnostic>;
@@ -261,24 +224,6 @@ impl sealed::PlanningRequestSealed for ForeignAdapterPlanning {
 }
 
 impl PlanningRequest for ForeignAdapterPlanning {}
-
-/// Bind one prepared function body against retained handler measurements and
-/// an optional physical stack root, issuing a Stage 11-ready [`BoundFunctionBody`].
-pub struct FunctionBodyBinding<'a> {
-    pub body: PreparedFunctionBody,
-    pub handlers: &'a RetainedHandlerMeasurements,
-    pub root: Option<installation_conditions::InstalledPhysicalStackRoot>,
-}
-
-impl sealed::PlanningRequestSealed for FunctionBodyBinding<'_> {
-    type Output = Result<BoundFunctionBody, &'static str>;
-
-    fn execute(self) -> Self::Output {
-        installation_binding::bind_function_body(self.body, self.handlers, self.root)
-    }
-}
-
-impl PlanningRequest for FunctionBodyBinding<'_> {}
 
 /// Bind one planned hosted program entry for Stage 11 encoding.
 pub struct HostedEntryBinding(pub PlannedHostedProgramEntry);

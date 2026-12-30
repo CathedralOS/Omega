@@ -117,6 +117,7 @@ pub fn emit_component_shared_image(
         export_symbol,
         slot_commitment,
         crate::component_export_symbol(&slot_commitment).into_bytes(),
+        body.profile(),
     );
     let emitted = emitted.and_then(|image| {
         let validation =
@@ -164,19 +165,6 @@ impl ForeignSharedLibraryContainer {
             Self::Pe(image) => image.into_output(),
         }
     }
-}
-
-pub fn emit_foreign_shared_library_container(
-    image: image::FinalImage,
-    library_name: Vec<u8>,
-    exports: Vec<image::SharedLibraryExport>,
-) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
-    emit_foreign_shared_library_container_for_platform(
-        image,
-        library_name,
-        exports,
-        target::MachoPlatform::Macos,
-    )
 }
 
 pub fn emit_foreign_shared_library_container_for_platform(
@@ -227,6 +215,7 @@ pub(crate) fn emit_shared_function_container(
     export_symbol: image::FinalImageSymbolHandle,
     slot_commitment: [u8; 32],
     name: Vec<u8>,
+    profile: Option<target::TargetProfile>,
 ) -> Result<ComponentSharedContainer, (image::FinalImage, Diagnostic)> {
     match image.target.object_format {
         target::ObjectFormat::Elf => crate::image_elf::emit_elf_shared_component(
@@ -242,19 +231,28 @@ pub(crate) fn emit_shared_function_container(
             let (image, _, diagnostic) = error.into_parts();
             (image, diagnostic)
         }),
-        target::ObjectFormat::MachO => image_macho::emit_macho_shared_component(
-            image,
-            vec![image_macho::MachoComponentExport {
-                symbol: export_symbol,
-                name,
-                slot_commitment,
-            }],
-        )
-        .map(ComponentSharedContainer::MachO)
-        .map_err(|error| {
-            let (image, _, diagnostic) = error.into_parts();
-            (image, diagnostic)
-        }),
+        target::ObjectFormat::MachO => {
+            let Some(platform) = profile.and_then(target::TargetProfile::macho_platform) else {
+                return Err((
+                    image,
+                    emission_error("Mach-O shared component requires an Apple deployment profile"),
+                ));
+            };
+            image_macho::emit_macho_shared_component_for_platform(
+                image,
+                vec![image_macho::MachoComponentExport {
+                    symbol: export_symbol,
+                    name,
+                    slot_commitment,
+                }],
+                platform,
+            )
+            .map(ComponentSharedContainer::MachO)
+            .map_err(|error| {
+                let (image, _, diagnostic) = error.into_parts();
+                (image, diagnostic)
+            })
+        }
         target::ObjectFormat::Coff => image_pe::emit_pe_shared_component(
             image,
             vec![image_pe::PeComponentExport {

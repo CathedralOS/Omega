@@ -16,7 +16,6 @@ use crate::allocation::{
     ValidatedFixedPrecoloredSegmentHomes, ValidatedFixedPrecoloredSplitRequirements,
     ValidatedLiveRanges, WorkDefect,
 };
-use optimization_core::OptimizationSelections;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::SelectedProgram;
 
@@ -73,14 +72,6 @@ impl StagedOptimizedFixedPrecoloredSegmentHomes {
 
     pub const fn register_environment(&self) -> &ValidatedTargetRegisterEnvironment {
         self.source.register_environment()
-    }
-
-    pub fn selections(&self) -> &OptimizationSelections {
-        self.source.selections()
-    }
-
-    pub fn budget_per_pass(&self) -> OptimizationWorkBudget {
-        self.source.budget_per_pass()
     }
 
     pub const fn split_requirements(&self) -> &ValidatedFixedPrecoloredSplitRequirements {

@@ -125,21 +125,6 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         self.has_query_site[index]
     }
 
-    pub(crate) fn new(
-        program: &'program LegalizedOperationPlan,
-        functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
-        callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
-        external_entries: &[MachineId],
-    ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
-        Self::new_in::<legalized_operations::function_ranges::SingleRange>(
-            program,
-            functions,
-            &[],
-            callable_invocations,
-            external_entries,
-        )
-    }
-
     pub(crate) fn new_in<Workers: legalized_operations::function_ranges::FunctionRanges>(
         program: &'program LegalizedOperationPlan,
         functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
@@ -1370,9 +1355,12 @@ ownership: Vec::new().into(),
             target,
         )
         .unwrap();
-        let index_ok = ForeignScalarBackingsIndex::new(
+        let index_ok = ForeignScalarBackingsIndex::new_in::<
+            legalized_operations::function_ranges::SingleRange,
+        >(
             &plan_ok,
             plan_ok.scalar_functions.iter().collect(),
+            &[],
             &callable_invocations,
             &[entry_id, callback_id],
         )
@@ -1410,9 +1398,12 @@ ownership: Vec::new().into(),
             target,
         )
         .unwrap();
-        let index_bad = ForeignScalarBackingsIndex::new(
+        let index_bad = ForeignScalarBackingsIndex::new_in::<
+            legalized_operations::function_ranges::SingleRange,
+        >(
             &plan_bad,
             plan_bad.scalar_functions.iter().collect(),
+            &[],
             &callable_invocations,
             &[entry_id, callback_id],
         )

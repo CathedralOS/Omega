@@ -69,7 +69,7 @@ pub use analyses::{
 };
 pub(crate) use analyses::{
     CompactLiveRangeStageError, OptimizedLiveRangeCustodyError, OptimizedLivenessCustodyError,
-    stage_optimized_live_ranges, stage_optimized_live_ranges_compact, stage_optimized_liveness,
+    stage_optimized_live_ranges_compact,
 };
 
 pub(crate) use rewrites::{

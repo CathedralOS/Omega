@@ -87,32 +87,6 @@ pub(super) fn settlement_record(
     })
 }
 
-pub(super) fn settlement(
-    container: &ObjectEmissionInput,
-    fragment: &machine_code::FunctionFragment,
-    machine: MachineId,
-    frame: &machine_code::FunctionTargetFrameLayout,
-    located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
-) -> Result<ObjectBoundarySettlement, Error> {
-    let settlement = settlement_record(
-        container.text_section().target,
-        fragment,
-        frame,
-        source::publication_function(container, machine)?,
-        located,
-    )?;
-    let placed = container
-        .text_section()
-        .function(machine)
-        .ok_or(Error::Mismatch("byte output placed function"))?;
-    let code_offset = settlement.code_offset;
-    Ok(ObjectBoundarySettlement {
-        machine,
-        text_offset: placed_text_offset(placed.section_offset, code_offset)?,
-        settlement,
-    })
-}
-
 pub(super) fn validate(
     container: &ObjectEmissionInput,
     fragment: &machine_code::FunctionFragment,

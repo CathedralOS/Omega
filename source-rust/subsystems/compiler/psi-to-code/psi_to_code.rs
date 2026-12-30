@@ -62,6 +62,52 @@ pub mod test_support {
     };
     pub use crate::driver::runtime::foreign_adapters::compile_runtime_foreign_adapter;
 
+    /// Stream an admitted fixture and retain its stage inputs for independent audits.
+    pub fn stream_retained_body(
+        admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'_>,
+        profile: target::TargetProfile,
+        selections: &optimization_core::OptimizationSelections,
+    ) -> (
+        native_artifact::FragmentObjectProjection,
+        std::sync::Arc<published_object_verification::RetainedPhysicalInputs>,
+    ) {
+        use crate::driver::{
+            observations::NativePipelineObservation,
+            register::{RegisterWorkers, compile_body},
+        };
+        let observation = NativePipelineObservation::new(profile, NativePipelineUnit::Application);
+        let target = target_lowering::lower_abstract_body_in::<RegisterWorkers>(
+            admitted.input.into_optimization_input(),
+            selections,
+            optimization_core::OptimizationWorkBudget::new(
+                10_000_000, 10_000_000, 10_000_000, 10_000_000, 10_000_000,
+            )
+            .expect("valid optimization work budget"),
+            target_lowering::OptimizedTargetLoweringRequest {
+                target: profile.native_target(),
+                settlements: &admitted.providers.settlements,
+                installation: admitted.providers.installation,
+            },
+            true,
+        )
+        .expect("lower abstract body with retained originals");
+        let physical =
+            compile_body::stream_physical_body(target, None, Vec::new(), true, &observation)
+                .expect("stream physical body");
+        let bound = physical
+            .bind(
+                &entry_planning::RetainedHandlerMeasurements::default(),
+                None,
+            )
+            .expect("bind physical body");
+        let body = compile_body::publish_streamed_body_for_unit_fixture(bound, &observation)
+            .expect("publish streamed body");
+        (
+            body.projection,
+            body.originals.expect("retained physical inputs"),
+        )
+    }
+
     /// Inspect the same stage inputs retained for validators during native emission.
     pub fn emit_retaining_stages(
         program: super::NativeProgram,

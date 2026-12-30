@@ -3,42 +3,6 @@
 use super::*;
 use crate::register_mask::RegisterMask;
 
-/// Derive callee-save storage. Only a body that retains its stage inputs
-/// (`audit`) replays the derivation through frame admission; every build keeps
-/// the root, budget and coverage checks the derivation itself enforces.
-pub(crate) fn stage_non_authoritative_callee_save_storage(
-    source: &AllocatedCalleeSavedRequirements,
-    environment: &ValidatedTargetRegisterEnvironment,
-    policy: NonAuthoritativeCalleeSaveStoragePolicy,
-    budget: OptimizationWorkBudget,
-    audit: bool,
-) -> Result<ValidatedNonAuthoritativeCalleeSaveStorage, NonAuthoritativeCalleeSaveStorageError> {
-    let plan = admit_storage_plan(
-        source,
-        environment,
-        policy,
-        budget,
-        derive_storage_functions,
-    )?;
-    if audit {
-        validate_non_authoritative_callee_save_storage(source, environment, plan)
-    } else {
-        Ok(seal_admitted_callee_save_storage(plan))
-    }
-}
-
-fn derive_storage_functions(
-    source: &AllocatedCalleeSavedRequirementPlan,
-    catalog: &ValidatedPreservationStorageCatalog,
-) -> Result<Vec<FunctionNonAuthoritativeCalleeSaveStorage>, NonAuthoritativeCalleeSaveStorageError>
-{
-    let mut functions = Vec::with_capacity(source.functions.len());
-    for function in &source.functions {
-        functions.push(derive_storage_function(function, catalog)?);
-    }
-    Ok(functions)
-}
-
 pub(crate) fn derive_storage_function(
     source: &FunctionAllocatedCalleeSavedRequirements,
     catalog: &ValidatedPreservationStorageCatalog,

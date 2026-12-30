@@ -1398,12 +1398,10 @@ pub(crate) fn stream_physical_body(
         ..Default::default()
     };
 
-    let audit_body_facts = retain_stage_inputs.then(|| selection_session.clone_body_facts());
     let finalized_alloc = alloc_session
         .finalize(
             collected_facts,
             &selection_session.semantic().program,
-            audit_body_facts,
             opt_history,
             any_structural_changes,
             pair_rule_phase,
@@ -1481,6 +1479,8 @@ pub(crate) struct BodyObject {
     pub originals: Option<Arc<published_object_verification::RetainedPhysicalInputs>>,
     #[cfg(test)]
     pub pcc_witness: Arc<[u8]>,
+    #[cfg(test)]
+    pub audit_projections: Vec<image_emission::StreamedFunctionProjection>,
 }
 
 pub(crate) fn publish_streamed_body_with_index(
@@ -1491,7 +1491,7 @@ pub(crate) fn publish_streamed_body_with_index(
     publish_streamed_body_inner(bound, Some(pcc_index), observation)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn publish_streamed_body_for_unit_fixture(
     bound: BoundStreamedBody,
     observation: &NativePipelineObservation,
@@ -1617,10 +1617,18 @@ fn publish_streamed_body_inner(
         ));
     }
 
+    #[cfg(test)]
+    let audit_projections = if retained.is_some() {
+        projections.clone()
+    } else {
+        Vec::new()
+    };
     let projection = native_artifact::emit_streamed_fragment_object(published, projections)
         .map_err(BodyEmissionError::Object)?;
 
     Ok(BodyObject {
+        #[cfg(test)]
+        audit_projections,
         projection,
         originals: retained,
         #[cfg(test)]
@@ -1639,6 +1647,7 @@ fn object_publication_error(
     ])
 }
 
+#[derive(Debug)]
 pub(crate) enum BodyEmissionError {
     Installation(&'static str),
     Physical(OptimizedVerifiedPhysicalPipelineError),

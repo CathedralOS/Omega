@@ -1,30 +1,14 @@
-// Stage 09's second phase binds guarded installations against the complete
-// retained physical program and seals each body for Stage 11 encoding.
-//
-// After every body is framed, the driver measures each retained installed
-// handler and collects them into `RetainedHandlerMeasurements` (sorted and
-// deduplicated by `(installation_machine, operation, placement_index)`). When
-// binding a `PreparedFunctionBody`, we match each installation guard in that
-// body against its exact retained measurement — destructuring every non-arrival
-// field so any future field addition forces an explicit check — verify the
-// resulting `BoundInstallationAuthority`, plan any fixed-activation calls
-// referenced by the body, and issue a `BoundFunctionBody` through
-// `bound_framed_machine::issuer::BINDER`.
-//
-// This module only binds already-prepared bodies against already-measured
-// handlers. Per-handler stack and fault measurement lives in
-// `installed_handlers.rs`; entry-recipe sealing lives in `entries.rs`.
-//
-// Guard-matching and duplicate-rejection unit tests live in `tests.rs`.
+// Match installation guards against retained handler measurements during
+// streamed binding. Entry recipes are sealed separately in entries.rs.
 
-use installation_admission::{BoundInstallationAuthority, PlannedInstallationResources};
-use installation_conditions::{InstalledInterruptStackRequirement, InstalledPhysicalStackRoot};
+use installation_admission::BoundInstallationAuthority;
+use installation_conditions::InstalledInterruptStackRequirement;
 /// Bind planner-issued entry recipes for encoding. Callable entries leave their CPU
 /// measurements here once installation binding has used them.
 pub mod entries;
 
 pub mod installed_handlers;
-use frame_planning::PhysicalFrameProgram;
+
 use installed_handlers::MeasuredInstalledHandler;
 use std::sync::Arc;
 
@@ -133,77 +117,6 @@ pub type BoundFunctionBody = bound_framed_machine::BoundFunctionBody<
     BoundInstallationAuthority,
     BoundBodyPublication,
 >;
-
-pub fn bind_function_body(
-    body: crate::imports::PreparedFunctionBody,
-    handlers: &RetainedHandlerMeasurements,
-    root: Option<InstalledPhysicalStackRoot>,
-) -> Result<BoundFunctionBody, &'static str> {
-    let (program, facts, resources) = body.into_parts();
-    let installations = Arc::new(bind_frame(&program.frame, resources, handlers, root)?);
-    let mut fixed_activations: Vec<
-        bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>,
-    > = Vec::new();
-    for call in program
-        .frame
-        .instructions
-        .functions
-        .iter()
-        .flat_map(|function| &function.normalized_foreign_calls)
-    {
-        let binding = &call.call.binding;
-        if binding.fixed_activation().is_some()
-            && !fixed_activations
-                .iter()
-                .any(|planned| &planned.parts().call().binding == binding)
-        {
-            fixed_activations.push(crate::fixed_activation::plan_call(
-                &program.frame,
-                installations.for_entry_planning(),
-                binding,
-            )?);
-        }
-    }
-    let publication = Arc::new(BoundBodyContracts {
-        facts,
-        installations: Arc::clone(&installations),
-    });
-    let subject = publication.encoding_subject(program.frame.frame.shared_plan())?;
-    let retain_original = publication.facts.semantic.retains_stage_inputs();
-    let check_branches = publication.needs_installed_branch_checks();
-    let requirements = machine_code::layout::BoundEncodingRequirements::new(
-        subject,
-        publication,
-        retain_original,
-        check_branches,
-    );
-    Ok(BoundFunctionBody::from_binding(
-        bound_framed_machine::issuer::BINDER,
-        program,
-        installations,
-        fixed_activations,
-        requirements,
-    ))
-}
-
-/// Join each installer operand to the measured private body at that exact placement.
-fn bind_frame(
-    frame: &PhysicalFrameProgram,
-    resources: Arc<PlannedInstallationResources>,
-    handlers: &RetainedHandlerMeasurements,
-    root: Option<InstalledPhysicalStackRoot>,
-) -> Result<BoundInstallationAuthority, &'static str> {
-    let requirements = resources.installed_stack_requirements();
-    let measured = if requirements.is_empty() {
-        Vec::new()
-    } else {
-        requirements
-            .iter()
-            .map(|guard| handlers.measure_guard(guard))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    BoundInstallationAuthority::verify(&frame.instructions, &frame.frame, resources, measured, root)
-}
 
 #[cfg(test)]
 mod tests;

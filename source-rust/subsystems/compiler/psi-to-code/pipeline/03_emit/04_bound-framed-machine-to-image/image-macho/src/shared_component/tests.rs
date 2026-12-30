@@ -1,7 +1,10 @@
 // Unit and round-trip tests for Mach-O `MH_DYLIB` shared components, foreign
 // shared libraries, and export-trie validation.
 
-use super::{MachoComponentExport, emit_macho_foreign_shared_library, emit_macho_shared_component};
+use super::{
+    MachoComponentExport, emit_macho_foreign_shared_library_for_platform,
+    emit_macho_shared_component_for_platform,
+};
 use crate::test_support::{
     add_relocation, add_symbol, commands, find_command_offset, segment, segment_offset, word,
 };
@@ -78,8 +81,12 @@ fn dylib_preserves_original_exports_and_rebases_under_its_own_segment_order() {
         let (original, exports) = image(target);
         let text = original.memory.text.clone();
         let data = original.memory.data.clone();
-        let emitted =
-            emit_macho_shared_component(original, exports.clone()).expect("emit actual dylib");
+        let emitted = emit_macho_shared_component_for_platform(
+            original,
+            exports.clone(),
+            target::MachoPlatform::Macos,
+        )
+        .expect("emit actual dylib");
         assert_eq!(emitted.image().memory.text, text);
         assert_eq!(emitted.image().memory.data, data);
         assert_eq!(emitted.exports(), exports);
@@ -165,9 +172,10 @@ fn rejected_exports_return_the_complete_original_image_and_roster() {
     let data = original.memory.data.clone();
     exports.push(exports[0].clone());
     let expected = exports.clone();
-    let (returned, exports, diagnostic) = emit_macho_shared_component(original, exports)
-        .unwrap_err()
-        .into_parts();
+    let (returned, exports, diagnostic) =
+        emit_macho_shared_component_for_platform(original, exports, target::MachoPlatform::Macos)
+            .unwrap_err()
+            .into_parts();
     assert_eq!(returned.memory.text, text);
     assert_eq!(returned.memory.data, data);
     assert_eq!(exports, expected);
@@ -304,7 +312,7 @@ fn foreign_shared_library_exports_text_and_relocated_data_tables() {
             }
         }
 
-        let emitted = emit_macho_foreign_shared_library(
+        let emitted = emit_macho_foreign_shared_library_for_platform(
             img,
             b"@rpath/libplugin.dylib".to_vec(),
             vec![
@@ -319,6 +327,7 @@ fn foreign_shared_library_exports_text_and_relocated_data_tables() {
                     ordinal: None,
                 },
             ],
+            target::MachoPlatform::Macos,
         )
         .expect("foreign Mach-O dylib emits and passes export-trie + rebase validation");
         assert!(!emitted.contents().is_empty());
@@ -366,10 +375,11 @@ fn foreign_shared_library_rejects_bss_and_ordinal_exports() {
         },
     ] {
         assert!(
-            emit_macho_foreign_shared_library(
+            emit_macho_foreign_shared_library_for_platform(
                 img.clone(),
                 b"@rpath/libbad.dylib".to_vec(),
                 vec![rejected_export],
+                target::MachoPlatform::Macos
             )
             .is_err()
         );
@@ -379,7 +389,9 @@ fn foreign_shared_library_rejects_bss_and_ordinal_exports() {
 #[test]
 fn validate_export_trie_checks_header_dyld_info_linkedit_and_signature() {
     let (img, exports) = image(target::NativeTarget::macos_arm64());
-    let emitted = emit_macho_shared_component(img, exports).expect("shared component emits");
+    let emitted =
+        emit_macho_shared_component_for_platform(img, exports, target::MachoPlatform::Macos)
+            .expect("shared component emits");
     let base = emitted.contents().to_vec();
     let shared_exports = as_shared_exports(emitted.exports());
     let text_offset = word(segment(&base, b"__TEXT\0\0\0\0\0\0\0\0\0\0"), 72 + 48) as usize;

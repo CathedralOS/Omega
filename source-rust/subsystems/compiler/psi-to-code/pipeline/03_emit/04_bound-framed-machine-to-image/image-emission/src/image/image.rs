@@ -92,10 +92,14 @@ fn shared_sections_match_owned_images_with_and_without_literal_tail() {
         (NativeTarget::windows_x64(), |image| {
             image_pe::emit_pe_executable(image, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES)
         }),
-        (
-            NativeTarget::macos_x64(),
-            image_macho::emit_macho_executable,
-        ),
+        (NativeTarget::macos_x64(), |image| {
+            image_macho::emit_macho_program_for_platform(
+                image,
+                None,
+                0,
+                target::MachoPlatform::Macos,
+            )
+        }),
     ] {
         for tail in [&[][..], b"literal!"] {
             let mut text = vec![0xc3; 16];

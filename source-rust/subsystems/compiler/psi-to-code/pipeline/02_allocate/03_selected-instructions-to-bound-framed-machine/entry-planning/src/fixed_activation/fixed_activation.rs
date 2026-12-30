@@ -28,7 +28,7 @@ use crate::{
 };
 use calling_conventions::{CallingPolicy, EntryControl, ValueShape};
 use machine_code::physical_stack::{StackEntry, derive_physical_stack_demand};
-pub use wrapper::{plan_call, plan_streamed_call};
+pub use wrapper::plan_streamed_call;
 
 use physical_recipes::fixed_activation::{
     FixedControlLayout, FixedTransfer, FixedTransferPlan, SplitSwitchSite,
@@ -638,21 +638,7 @@ pub fn plan_transfer(
     ),
     &'static str,
 > {
-    plan_transfer_for_storage(frame, entry, TerminalActivationStorage::Fixed)
-}
-
-/// Bind a Fixed or Split activation transfer to the same measured worker.
-pub fn plan_transfer_for_storage(
-    frame: &frame_planning::PhysicalFrameProgram,
-    entry: PlannedCallableEntryTransport,
-    storage: TerminalActivationStorage,
-) -> Result<
-    (
-        FixedActivationLayout,
-        FixedTransferPlan<crate::PhysicalRecipeOrigin>,
-    ),
-    &'static str,
-> {
+    let storage = TerminalActivationStorage::Fixed;
     let (layout, transfer) =
         FixedActivationLayout::measure_with_source(frame, entry, storage, None)?;
     let plan = FixedTransferPlan::from_planner(crate::PhysicalRecipeOrigin(()), transfer);

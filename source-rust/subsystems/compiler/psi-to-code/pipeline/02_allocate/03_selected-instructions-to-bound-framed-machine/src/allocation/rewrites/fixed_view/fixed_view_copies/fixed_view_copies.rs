@@ -15,8 +15,7 @@ use crate::allocation::{
     ValidatedAllocatorAvailability,
 };
 use optimization_core::{
-    OptimizationSelectionIdentity, OptimizationSelections, OptimizationUnitIdentity,
-    OptimizationWorkUsage,
+    OptimizationSelectionIdentity, OptimizationUnitIdentity, OptimizationWorkUsage,
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
 
@@ -50,8 +49,7 @@ pub struct StagedOptimizedFixedViewCopies {
 
 impl StagedOptimizedFixedViewCopies {
     staged_producer_accessors!(
-        source; source_legality_stage, register_environment, allocator_availability, selections,
-        budget_per_pass
+        source; source_legality_stage, register_environment, allocator_availability
     );
 
     pub const fn copies(&self) -> &MaterializedFixedViewCopies {

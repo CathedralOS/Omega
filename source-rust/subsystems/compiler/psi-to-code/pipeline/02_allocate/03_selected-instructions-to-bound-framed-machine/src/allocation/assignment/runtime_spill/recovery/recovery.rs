@@ -174,7 +174,7 @@ fn seal_recovery_facts(
     selected: &impl ValidatedSelectedAnalysis,
     retain_liveness: bool,
 ) -> Result<RuntimeSpillFacts, RuntimeSpillAllocationError> {
-    let (liveness, ranges, legality) = unsealed
+    let (_liveness, ranges, legality) = unsealed
         .seal_from_anchor_counts(
             &source.anchor_range_counts,
             source.anchor_legality_counts.as_ref(),
@@ -187,7 +187,8 @@ fn seal_recovery_facts(
         )
         .map_err(RuntimeSpillAllocationError::Legality)?;
     Ok(RuntimeSpillFacts {
-        liveness,
+        #[cfg(test)]
+        liveness: _liveness,
         ranges,
         legality,
     })
@@ -323,6 +324,7 @@ fn publish_recovery(
         &homes,
     )?;
     Ok(RuntimeSpillAllocation {
+        #[cfg(test)]
         source,
         last: RuntimeSpillStep { rewrite },
         facts,

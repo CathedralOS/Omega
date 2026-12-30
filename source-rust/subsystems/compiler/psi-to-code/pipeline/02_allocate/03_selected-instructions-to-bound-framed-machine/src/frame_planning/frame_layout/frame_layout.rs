@@ -1,24 +1,5 @@
-// We assign concrete stack-frame geometry, callee-save coordinates, return-address
-// custody, and stack-probe plans for every function after register allocation and
-// before frame-protocol or body encoding.
-//
-// `stage_target_frame_layout` drives three steps:
-//   1. `prepare_frame_demands` collects per-function call presence, link-register
-//      writes, local overlay groups, and stable-address loans from the
-//      post-allocation machine plan.
-//   2. `derive_frame_layout` verifies root and function-roster identity across
-//      the machine plan, callee-saved requirements, and abstract callee-save
-//      storage, then runs `function_layout` per function (in parallel when the
-//      worker budget allows).
-//   3. Inside `function_layout`, we validate outgoing ABI slots (plus the maximum
-//      shadow area required by any call in the function), place locals/spills with
-//      padding reuse and overlay sharing via `place_storage`, align the total
-//      frame to the ABI stack residue (or keep leaf spill-only System V frames
-//      inside the 128-byte red zone), top-align x86-64 callee-save slots above
-//      locals, verify non-overlay local disjointness, and compute the OS stack-
-//      commit probe cadence.
-//   4. On default builds we seal the derived layout directly; only `audit` builds
-//      replay the derivation through `frame_admission::frame_layout`.
+// Streaming allocation calls function_layout for each frame. It validates ABI
+// slots, places local and spill storage, aligns callee saves and plans stack probes.
 
 // Scope boundary: this module owns stack coordinates and unwind metadata only.
 // Choosing prologue/epilogue machine instructions and recording their state
@@ -30,15 +11,9 @@
 // and contract tests live in `tests.rs`.
 
 use frame_admission::frame_layout::*;
-use optimization_core::OptimizationWorkBudget;
-use post_allocation_machine::PostAllocationMachinePlan;
 use register_environment::{ValidatedTargetRegisterEnvironment, selected_abi_preservation};
-use register_homes::{
-    AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirements,
-    FunctionAllocatedCalleeSavedRequirements,
-};
+use register_homes::FunctionAllocatedCalleeSavedRequirements;
 use register_model::{RegisterUnitId, ValidatedPreservationStorageCatalog};
-use std::sync::Arc;
 use target::NativeTarget;
 
 mod allocated_facts;
@@ -49,189 +24,9 @@ mod storage;
 pub(crate) use allocated_facts::{
     StreamedAllocatedFactsAcc, bind_allocated_facts, verify_allocated_facts,
 };
-pub(crate) use callee_save_storage::{
-    derive_storage_function, stage_non_authoritative_callee_save_storage,
-};
+pub(crate) use callee_save_storage::derive_storage_function;
 pub use scalar::{Riscv64Frame, ScalarFrame, plan_riscv64_frame_extended, plan_scalar_frame};
 use storage::{FrameArea, place_storage};
-
-/// Derive the frame layout. `function_layout` enforces the slot, alignment,
-/// overflow and frame-size rules while it places each function, so only a body
-/// that retains its stage inputs (`audit`) replays them through frame admission.
-pub(crate) fn stage_target_frame_layout(
-    machine: &Arc<PostAllocationMachinePlan>,
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    selected_functions: &selected_instructions::SelectedFunctions,
-    requirements: &AllocatedCalleeSavedRequirements,
-    storage: &ValidatedNonAuthoritativeCalleeSaveStorage,
-    environment: &ValidatedTargetRegisterEnvironment,
-    policy: TargetFrameLayoutPolicy,
-    audit: bool,
-) -> Result<ValidatedTargetFrameLayout, TargetFrameLayoutError> {
-    let prove_vex_xmm_saves = || {
-        if environment.target().architecture == target::Architecture::X86_64 {
-            let vec256_class = environment
-                .physical()
-                .model()
-                .view_named("ymm0")
-                .map(|view| view.class);
-            selected_instruction_analyses::feature_availability::frame_avx_entries(
-                selected_functions,
-                contracts,
-                vec256_class,
-            )
-        } else {
-            vec![false; machine.functions().len()]
-        }
-    };
-    let demands = Arc::new(prepare_frame_demands(machine, environment)?);
-    let use_vex_xmm_saves = prove_vex_xmm_saves();
-    let plan = derive_frame_layout(
-        machine,
-        &demands,
-        &use_vex_xmm_saves,
-        requirements,
-        storage,
-        environment,
-        policy,
-    )?;
-    if audit {
-        validate_target_frame_demands(demands, requirements, storage, environment, plan)
-    } else {
-        seal_derived_target_frame_layout(demands, requirements, storage, environment, plan)
-    }
-}
-
-fn derive_frame_layout(
-    machine: &Arc<PostAllocationMachinePlan>,
-    demands: &machine_code::frame_demands::MachineFrameDemands,
-    use_vex_xmm_saves: &[bool],
-    requirements: &AllocatedCalleeSavedRequirements,
-    storage: &ValidatedNonAuthoritativeCalleeSaveStorage,
-    environment: &ValidatedTargetRegisterEnvironment,
-    policy: TargetFrameLayoutPolicy,
-) -> Result<TargetFrameLayoutPlan, TargetFrameLayoutError> {
-    fn eq_arc<T: PartialEq>(left: &Arc<T>, right: &Arc<T>) -> bool {
-        Arc::ptr_eq(left, right) || **left == **right
-    }
-    let machine_plan = machine;
-    let requirement_plan: &register_homes::AllocatedCalleeSavedRequirementPlan = requirements;
-    let storage_plan = storage.plan();
-    if machine_plan.target != environment.target()
-        || machine_plan.register_environment != environment.identity()
-        || machine_plan.physical_register_model != environment.physical().identity()
-        || !requirement_plan.selected.names(&machine_plan.selected)
-        || requirement_plan.homes != machine_plan.homes
-        || !eq_arc(
-            &requirement_plan.post_allocation_manifest,
-            &machine_plan.post_allocation_manifest,
-        )
-        || requirement_plan.register_environment != environment.identity()
-        || requirement_plan.physical_register_model != environment.physical().identity()
-        || requirement_plan.target != environment.target()
-        || !eq_arc(&storage_plan.callee_saved_requirements, requirements)
-        || storage_plan.register_environment != environment.identity()
-        || storage_plan.physical_register_model != environment.physical().identity()
-        || storage_plan.target != environment.target()
-        || storage_plan.abi != requirement_plan.abi
-    {
-        return Err(TargetFrameLayoutError::RootMismatch);
-    }
-
-    if machine_plan.functions().len() != requirement_plan.functions.len()
-        || machine_plan.functions().len() != storage_plan.functions.len()
-    {
-        return Err(TargetFrameLayoutError::FunctionRosterMismatch);
-    }
-
-    let machines = machine_plan.functions();
-    let functions = if machines.is_empty() {
-        Vec::new()
-    } else {
-        let constants = resolve_target_frame_constants(environment, requirement_plan.abi)?;
-        let layout_one =
-            |(index, ((machine_function, requirement_function), storage_function)): (
-                usize,
-                (
-                    (
-                        post_allocation_machine::PostAllocationMachineFunction,
-                        &FunctionAllocatedCalleeSavedRequirements,
-                    ),
-                    &FunctionNonAuthoritativeCalleeSaveStorage,
-                ),
-            )| {
-                if machine_function.machine != requirement_function.machine
-                    || machine_function.machine != storage_function.machine
-                {
-                    return Err(TargetFrameLayoutError::FunctionRosterMismatch);
-                }
-                let demand = &demands.functions[index];
-                let callee_save_slots = storage_function
-                    .slots
-                    .iter()
-                    .map(|slot| CalleeSaveFrameSlot {
-                        abstract_slot: slot.id,
-                        storage_view: slot.storage_view,
-                        frame_offset_bytes: slot.abstract_offset_bytes,
-                        size_bytes: slot.size_bytes,
-                        alignment_bytes: slot.alignment_bytes,
-                    })
-                    .collect::<Vec<_>>();
-                let mut layout = function_layout(
-                    constants,
-                    policy,
-                    machine_function.machine,
-                    demand.call_shadow_bytes,
-                    demand.writes_link_register,
-                    demand.uses_uncommitted_stack,
-                    machine_function.outgoing_arguments,
-                    machine_function.local_storage_slots,
-                    &demand.local_overlays,
-                    demand.stable_address_loans.clone(),
-                    storage_function.abstract_area_bytes,
-                    callee_save_slots,
-                )?;
-                layout.use_vex_xmm_saves = use_vex_xmm_saves.get(index).copied().unwrap_or(false);
-                let selected = machine_plan
-                    .selected
-                    .functions
-                    .get(index)
-                    .ok_or(TargetFrameLayoutError::FunctionRosterMismatch)?;
-                bind_allocated_facts(&mut layout, selected, machine_function, environment)?;
-                Ok(layout)
-            };
-        use worker_budget::prelude::*;
-        (0..machines.len())
-            .into_par_iter()
-            .map(|index| {
-                let function = machines
-                    .get(index)
-                    .ok_or(TargetFrameLayoutError::FunctionRosterMismatch)?;
-                layout_one((
-                    index,
-                    (
-                        (function, &requirement_plan.functions[index]),
-                        &storage_plan.functions[index],
-                    ),
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
-
-    Ok(TargetFrameLayoutPlan {
-        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
-            machine,
-        ),
-        callee_saved_requirements: Arc::clone(requirements),
-        callee_save_storage: storage.shared_plan(),
-        register_environment: environment.identity(),
-        physical_register_model: environment.physical().identity(),
-        target: environment.target(),
-        abi: requirement_plan.abi,
-        policy,
-        functions,
-    })
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct TargetFrameConstants {

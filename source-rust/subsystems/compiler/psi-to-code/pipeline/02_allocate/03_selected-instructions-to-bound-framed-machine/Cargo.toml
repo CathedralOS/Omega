@@ -13,7 +13,6 @@ test-support = []
 [dependencies]
 arena = { path = "../../../../../../foundation/arena" }
 worker-budget = { path = "../../../../foundation/worker-budget" }
-selected-body = { path = "../../../representations/selected-instructions/published" }
 post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
 operation-evidence = { path = "../../../representations/operation-evidence" }
 operation-operands = { path = "../../../representations/operation-operands" }
