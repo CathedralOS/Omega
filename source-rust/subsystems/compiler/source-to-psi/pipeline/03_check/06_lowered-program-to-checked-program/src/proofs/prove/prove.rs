@@ -2808,9 +2808,9 @@ impl<'a> Prover<'a> {
                 self.active_goals.pop();
                 return direct;
             }
-            if self.steps_exhausted {
-                self.remaining_steps = budget;
-                self.steps_exhausted = false;
+            if self.steps_exhausted || self.remaining_steps == 0 {
+                self.active_goals.pop();
+                return direct;
             }
         }
         let unreach = self.unreachable(goal);
