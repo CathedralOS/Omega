@@ -154,12 +154,17 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
             })
             .ok_or_else(invalid)?;
         let pool = &self.context.typed.type_pool;
-        let mut row = pool.row(type_id).ok_or_else(invalid)?;
-        if row.kind == typed_trees::side_table::TypeKind::Reference {
-            row = pool
-                .row(TypeId::new(row.data_first).ok_or_else(invalid)?)
-                .ok_or_else(invalid)?;
-        }
+        // A generic helper names its own parameter here. Resolve it
+        // in the caller before looking up the sum and its payload types.
+        let argument = pool.row(type_id).ok_or_else(invalid)?;
+        let subject_id = if argument.kind == typed_trees::side_table::TypeKind::Reference {
+            TypeId::new(argument.data_first).ok_or_else(invalid)?
+        } else {
+            type_id
+        };
+        let concrete =
+            substitute_generic_param_type(&self.context, subject_id, self.spec_type_args);
+        let row = pool.row(concrete).ok_or_else(invalid)?;
         let definition = self
             .context
             .item_for_symbol(row.data_first)
