@@ -2319,3 +2319,831 @@ public machine test_nominal_cleanup_invoke_owned_retire_and_fail_closed_twins()
     };
     |publisher|::release_arena(move arena);
 }
+
+// Multi-field partial-move settlement twins (Stage 07 `cleanup.omg`):
+// - Positive twins:
+//   1. AuditPacket-shaped 5-field `[linear]` parameter destructured via
+//      `OP_MOVE_STRUCTURAL_VALUE` + 5-field `[linear]` block-local & `[affine]`
+//      wrapper owning `[linear]` fields via direct projected call args.
+//   2. Mixed 3-field `[affine]` partial move (2 of 3 fields) on both parameter
+//      and inherited local crossing `carry`, emitting ONLY the 1 unmoved
+//      `DiscardResidual` + `RetireHome`.
+//   3. Multi-block sequential partial moves with strict sibling-branch
+//      isolation and order-independent join set equality (`{1, 2} == {2, 1}`).
+//   4. `OP_DECOMPOSE_STRUCTURAL_VALUE` followed by 2 field moves on a
+//      `has_nominal_cleanup` record.
+// - Fail-closed negative twins:
+//   1. Unmoved `[linear]` sibling on `[linear]` parent and `[affine]` wrapper
+//      with `owns_linear_claim`.
+//   2. Duplicate field move (same-block param, same-block local, cross-block).
+//   3. Whole + projected move conflict on the same place.
+//   4. Mismatched projection sets at a CFG join.
+//   5. Undecomposed `has_nominal_cleanup` partial move, duplicate
+//      `OP_DECOMPOSE_STRUCTURAL_VALUE`, and mixed sum variants (`Case 1` + `Case 2`).
+public machine multi_field_partial_move_settlement_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_audit_packet_five_field_linear_twins();
+    test_mixed_affine_partial_and_inherited_twins();
+    test_multiblock_branch_isolation_and_join_twins();
+    test_decompose_nominal_and_mixed_sum_twins();
+}
+
+machine seed_linear_packet_types(
+    input: @mutable |codec|::CanonicalPublishInput
+)
+    crashes? Trap
+{
+    |publisher|::require_test_input(input);
+    input.structural_type_count = 3u64;
+    // Type 1: LinearHandle [linear] { handle: u64 }
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    // Type 2: AuditPacket [linear] { f1..f5: LinearHandle }
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        first_field: 1u64,
+        field_count: 5u64,
+        ..
+    };
+    // Type 3: AffineLinearWrapper [affine, owns_linear_claim] { a, b: LinearHandle }
+    input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: true,
+        first_field: 6u64,
+        field_count: 2u64,
+        ..
+    };
+    input.structural_field_count = 8u64;
+    input.structural_fields[0] = |codec|::PublishedStructuralField { id: 1u64, field_type: |fields|::FieldType::Scalar { .. }, .. };
+    input.structural_fields[1] = child(2u64, 1u64);
+    input.structural_fields[2] = child(3u64, 1u64);
+    input.structural_fields[3] = child(4u64, 1u64);
+    input.structural_fields[4] = child(5u64, 1u64);
+    input.structural_fields[5] = child(6u64, 1u64);
+    input.structural_fields[6] = child(7u64, 1u64);
+    input.structural_fields[7] = child(8u64, 1u64);
+}
+
+machine test_audit_packet_five_field_linear_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive 1A: 5-field [linear] AuditPacket parameter destructured via OP_MOVE_STRUCTURAL_VALUE.
+    mutable arena_a: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_a: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_a);
+    |publisher|::require_test_input(@input_a);
+    seed_linear_packet_types(@mutable input_a);
+    input_a.structural_place_count = 6u64;
+    input_a.structural_param_count = 1u64;
+    input_a.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_a.path_seg_count = 5u64;
+    input_a.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    input_a.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+    input_a.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 4u64, .. };
+    input_a.path_segs[3] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 5u64, .. };
+    input_a.path_segs[4] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 6u64, .. };
+    input_a.struct_op_result_count = 5u64;
+    input_a.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_a.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: 3u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_a.struct_op_results[2] = |codec|::PublishedStructOpResult {
+        place_id: 4u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_a.struct_op_results[3] = |codec|::PublishedStructOpResult {
+        place_id: 5u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_a.struct_op_results[4] = |codec|::PublishedStructOpResult {
+        place_id: 6u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_a.struct_arg_count = 10u64;
+    input_a.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_a.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    input_a.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 2u32,
+        seg_count: 1u32
+    };
+    input_a.struct_args[3] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 3u32,
+        seg_count: 1u32
+    };
+    input_a.struct_args[4] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 4u32,
+        seg_count: 1u32
+    };
+    // Release calls consume the extracted places in reverse order.
+    input_a.struct_args[5] = |codec|::PublishedStructArg { place_id: 6u64, access: |tags|::ACCESS_OWNED, .. };
+    input_a.struct_args[6] = |codec|::PublishedStructArg { place_id: 5u64, access: |tags|::ACCESS_OWNED, .. };
+    input_a.struct_args[7] = |codec|::PublishedStructArg { place_id: 4u64, access: |tags|::ACCESS_OWNED, .. };
+    input_a.struct_args[8] = |codec|::PublishedStructArg { place_id: 3u64, access: |tags|::ACCESS_OWNED, .. };
+    input_a.struct_args[9] = |codec|::PublishedStructArg { place_id: 2u64, access: |tags|::ACCESS_OWNED, .. };
+    input_a.struct_op_count = 5u64;
+    input_a.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        first_a: 0u32,
+        count_a: 1u32,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input_a.struct_ops[1] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        first_a: 1u32,
+        count_a: 1u32,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        ..
+    };
+    input_a.struct_ops[2] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        first_a: 2u32,
+        count_a: 1u32,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 2u32,
+        ..
+    };
+    input_a.struct_ops[3] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        first_a: 3u32,
+        count_a: 1u32,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 3u32,
+        ..
+    };
+    input_a.struct_ops[4] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        first_a: 4u32,
+        count_a: 1u32,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 4u32,
+        ..
+    };
+    input_a.op_count = 5u64;
+    input_a.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+    input_a.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1u64, .. };
+    input_a.ops[2] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 2u64, .. };
+    input_a.ops[3] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 3u64, .. };
+    input_a.ops[4] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 4u64, .. };
+
+    let param_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, .. };
+    mutable flow_a: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::return_discards(@mutable input_a, @param_roots, @mutable flow_a, 0u64, 0u64, 0u64, false));
+    check(input_a.cleanup_action_count == 1u64);
+    check(input_a.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_a.cleanup_actions[0].place_id == 1u64);
+    |cleanup|::release(move flow_a);
+
+    // Negative 1A: leaving 1 of 5 [linear] fields unmoved MUST fail closed.
+    input_a.cleanup_action_count = 0u64;
+    input_a.block_ext_count = 0u64;
+    input_a.struct_arg_count = 4u64;
+    input_a.struct_op_count = 0u64;
+    input_a.op_count = 0u64;
+    mutable flow_unmoved: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_a, @param_roots, @mutable flow_unmoved, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_unmoved);
+
+    // Negative 1B: duplicate projected move of field 2 on parameter MUST fail closed.
+    input_a.cleanup_action_count = 0u64;
+    input_a.block_ext_count = 0u64;
+    input_a.struct_arg_count = 5u64;
+    input_a.struct_args[4] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    mutable flow_dup: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_a, @param_roots, @mutable flow_dup, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_dup);
+
+    // Negative 1C: whole + projected move conflict on parameter MUST fail closed.
+    input_a.cleanup_action_count = 0u64;
+    input_a.block_ext_count = 0u64;
+    input_a.struct_arg_count = 2u64;
+    input_a.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+    input_a.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    mutable flow_conflict: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_a, @param_roots, @mutable flow_conflict, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_conflict);
+    |publisher|::release_arena(move arena_a);
+
+    // Positive 1B: 5-field [linear] block-local settled via direct projected call args (no OP_MOVE_STRUCTURAL_VALUE).
+    mutable arena_b: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_b: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_b);
+    |publisher|::require_test_input(@input_b);
+    seed_linear_packet_types(@mutable input_b);
+    input_b.structural_place_count = 1u64;
+    input_b.struct_op_result_count = 1u64;
+    input_b.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_b.struct_op_count = 1u64;
+    input_b.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input_b.op_count = 1u64;
+    input_b.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+    input_b.path_seg_count = 5u64;
+    input_b.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    input_b.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+    input_b.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 4u64, .. };
+    input_b.path_segs[3] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 5u64, .. };
+    input_b.path_segs[4] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 6u64, .. };
+    input_b.struct_arg_count = 5u64;
+    input_b.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_b.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    input_b.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 2u32,
+        seg_count: 1u32
+    };
+    input_b.struct_args[3] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 3u32,
+        seg_count: 1u32
+    };
+    input_b.struct_args[4] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 4u32,
+        seg_count: 1u32
+    };
+    let local_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    mutable flow_b: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::return_discards(@mutable input_b, @local_roots, @mutable flow_b, 0u64, 0u64, 0u64, false));
+    check(input_b.cleanup_action_count == 1u64);
+    check(input_b.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_b.cleanup_actions[0].place_id == 1u64);
+    |cleanup|::release(move flow_b);
+
+    // Negative 1D: duplicate field move on block-local MUST fail closed.
+    input_b.cleanup_action_count = 0u64;
+    input_b.block_ext_count = 0u64;
+    input_b.struct_args[4] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    mutable flow_local_dup: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_b, @local_roots, @mutable flow_local_dup, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_local_dup);
+    |publisher|::release_arena(move arena_b);
+
+    // Positive 1C + Negative 1E: [affine] wrapper owning 2 [linear] fields (owns_linear_claim == true).
+    mutable arena_c: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_c: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_c);
+    |publisher|::require_test_input(@input_c);
+    seed_linear_packet_types(@mutable input_c);
+    input_c.structural_place_count = 1u64;
+    input_c.structural_param_count = 1u64;
+    input_c.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 3u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input_c.path_seg_count = 2u64;
+    input_c.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 7u64, .. };
+    input_c.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 8u64, .. };
+    input_c.struct_arg_count = 2u64;
+    input_c.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_c.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    mutable flow_c: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::return_discards(@mutable input_c, @param_roots, @mutable flow_c, 0u64, 0u64, 0u64, false));
+    check(input_c.cleanup_action_count == 1u64);
+    check(input_c.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_c.cleanup_actions[0].place_id == 1u64);
+    |cleanup|::release(move flow_c);
+
+    // Negative 1E: moving only 1 of 2 [linear] fields out of affine wrapper MUST fail closed.
+    input_c.cleanup_action_count = 0u64;
+    input_c.block_ext_count = 0u64;
+    input_c.struct_arg_count = 1u64;
+    mutable flow_c_neg: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_c, @param_roots, @mutable flow_c_neg, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_c_neg);
+    |publisher|::release_arena(move arena_c);
+}
+
+machine seed_affine_triple_types(
+    input: @mutable |codec|::CanonicalPublishInput
+)
+    crashes? Trap
+{
+    |publisher|::require_test_input(input);
+    record_type(input);
+    input.structural_type_count = 2u64;
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        first_field: 0u64,
+        field_count: 3u64,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    input.structural_field_count = 3u64;
+    input.structural_fields[0] = child(1u64, 1u64);
+    input.structural_fields[1] = child(2u64, 1u64);
+    input.structural_fields[2] = child(3u64, 1u64);
+}
+
+machine test_mixed_affine_partial_and_inherited_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive 2A: moving fields 1 and 3 out of 3-field affine parameter emits ONLY DiscardResidual(field 2) + RetireHome.
+    mutable arena_p: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_p: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_p);
+    |publisher|::require_test_input(@input_p);
+    seed_affine_triple_types(@mutable input_p);
+    input_p.structural_place_count = 1u64;
+    input_p.structural_param_count = 1u64;
+    input_p.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input_p.path_seg_count = 2u64;
+    input_p.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    input_p.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+    input_p.struct_arg_count = 2u64;
+    input_p.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_p.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    let roots_p: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, .. };
+    mutable flow_p: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::return_discards(@mutable input_p, @roots_p, @mutable flow_p, 0u64, 0u64, 0u64, false));
+    check(input_p.cleanup_action_count == 2u64);
+    check(input_p.cleanup_actions[0].tag == 2u8 && input_p.cleanup_actions[0].place_id == 1u64);
+    let residual_seg_p: u64 = input_p.cleanup_actions[0].first_seg as u64;
+    match residual_seg_p < input_p.path_segs.length {
+        true -> check(input_p.path_segs[residual_seg_p].u64_a == 2u64),
+        false -> {
+            crash Trap;
+        }
+    };
+    check(input_p.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_p.cleanup_actions[1].place_id == 1u64);
+    |cleanup|::release(move flow_p);
+    |publisher|::release_arena(move arena_p);
+
+    // Positive 2B: moving fields 1 and 3 out of an inherited affine local across `carry` settles ONLY field 2 + RetireHome on the edge.
+    mutable arena_i: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_i: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_i);
+    |publisher|::require_test_input(@input_i);
+    seed_affine_triple_types(@mutable input_i);
+    input_i.structural_place_count = 1u64;
+    input_i.path_seg_count = 2u64;
+    input_i.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    input_i.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+    input_i.struct_arg_count = 2u64;
+    input_i.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_i.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+
+    mutable flow_i: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_i, 3u64, 0u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable flow_i.entries, 1u64));
+    match flow_i.entries.length >= 1u64 {
+        true -> {
+            let entries_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow_i.entries);
+            entries_mut[0] = 1u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    flow_i.entry_used = 1u64;
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|cleanup|::PlaceUse>(@mutable flow_i.places, 1u64));
+    match flow_i.places.length >= 1u64 {
+        true -> {
+            let places_mut: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow_i.places);
+            places_mut[0].structural_type = 2u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let roots_i: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        inherited: |cleanup|::InheritedLocals { start: 0u64, count: 1u64 },
+        ..
+    };
+    check(|cleanup|::carry(@mutable input_i, @roots_i, @mutable flow_i, 0u64, 2u64));
+    check(input_i.cleanup_action_count == 2u64);
+    check(input_i.cleanup_actions[0].tag == 2u8 && input_i.cleanup_actions[0].place_id == 1u64);
+    let residual_seg_i: u64 = input_i.cleanup_actions[0].first_seg as u64;
+    match residual_seg_i < input_i.path_segs.length {
+        true -> check(input_i.path_segs[residual_seg_i].u64_a == 2u64),
+        false -> {
+            crash Trap;
+        }
+    };
+    check(input_i.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_i.cleanup_actions[1].place_id == 1u64);
+    let join_i: |cleanup|::BlockRoots = match 1u64 < flow_i.blocks.length {
+        true -> |cleanup|::enter(@mutable flow_i, 1u64, 0u64, 0u64, 2u64),
+        false -> |cleanup|::BlockRoots { .. }
+    };
+    check(join_i.inherited.count == 0u64);
+    |cleanup|::release(move flow_i);
+    |publisher|::release_arena(move arena_i);
+}
+
+machine test_multiblock_branch_isolation_and_join_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena_m: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_m: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_m);
+    |publisher|::require_test_input(@input_m);
+    seed_affine_triple_types(@mutable input_m);
+    input_m.structural_place_count = 1u64;
+    input_m.structural_param_count = 1u64;
+    input_m.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input_m.path_seg_count = 3u64;
+    input_m.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    input_m.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    input_m.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+
+    // Positive 3A: Block 0 moves field 1 and carries to Block 1 (target 2) and Block 2 (target 3).
+    // Block 1 moves field 2 and returns (1 residual: field 3).
+    // Block 2 moves nothing and returns (2 residuals: field 3, field 2 â€” zero cross-branch pollution!).
+    mutable flow_m: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_m, 6u64, 0u64));
+    input_m.struct_arg_count = 1u64;
+    input_m.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    let block0: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, first_arg: 0u64, .. };
+    check(|cleanup|::carry(@mutable input_m, @block0, @mutable flow_m, 0u64, 2u64));
+    check(|cleanup|::carry(@mutable input_m, @block0, @mutable flow_m, 0u64, 3u64));
+    check(|cleanup|::carry(@mutable input_m, @block0, @mutable flow_m, 0u64, 5u64));
+
+    // Block 1 (slot 1, target 2): moves field 2 at arg slot 1.
+    let block1: |cleanup|::BlockRoots = match 1u64 < flow_m.blocks.length {
+        true -> |cleanup|::enter(@mutable flow_m, 1u64, 0u64, 1u64, 1u64),
+        false -> |cleanup|::BlockRoots { .. }
+    };
+    input_m.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    input_m.struct_arg_count = 2u64;
+    check(|cleanup|::return_discards(@mutable input_m, @block1, @mutable flow_m, 0u64, 0u64, 1u64, false));
+    check(input_m.cleanup_action_count == 2u64);
+    let b1_seg: u64 = input_m.cleanup_actions[0].first_seg as u64;
+    match b1_seg < input_m.path_segs.length {
+        true -> check(input_m.cleanup_actions[0].tag == 2u8 && input_m.path_segs[b1_seg].u64_a == 3u64),
+        false -> {
+            crash Trap;
+        }
+    };
+    check(input_m.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_m.cleanup_actions[1].place_id == 1u64);
+
+    // Block 2 (slot 2, target 3): moves nothing more -> MUST still see only field 1 moved (residuals: 3 and 2)!
+    let block2_before: u64 = input_m.cleanup_action_count;
+    let block2: |cleanup|::BlockRoots = match 2u64 < flow_m.blocks.length {
+        true -> |cleanup|::enter(@mutable flow_m, 2u64, 0u64, 1u64, 2u64),
+        false -> |cleanup|::BlockRoots { .. }
+    };
+    check(|cleanup|::return_discards(@mutable input_m, @block2, @mutable flow_m, 0u64, 0u64, 2u64, false));
+    check(input_m.cleanup_action_count == block2_before + 3u64);
+    check(block2_before == 2u64);
+    let b2_seg0: u64 = input_m.cleanup_actions[2].first_seg as u64;
+    let b2_seg1: u64 = input_m.cleanup_actions[3].first_seg as u64;
+    match b2_seg0 < input_m.path_segs.length && b2_seg1 < input_m.path_segs.length {
+        true -> {
+            check(input_m.cleanup_actions[2].tag == 2u8 && input_m.path_segs[b2_seg0].u64_a == 3u64);
+            check(input_m.cleanup_actions[3].tag == 2u8 && input_m.path_segs[b2_seg1].u64_a == 2u64);
+            check(input_m.cleanup_actions[4].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative 3A: cross-block duplicate move of field 1 in Block 4 (slot 4, target 5) MUST fail closed.
+    let block4_dup: |cleanup|::BlockRoots = match 4u64 < flow_m.blocks.length {
+        true -> |cleanup|::enter(@mutable flow_m, 4u64, 0u64, 1u64, 2u64),
+        false -> |cleanup|::BlockRoots { .. }
+    };
+    input_m.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_m.struct_arg_count = 3u64;
+    check(!|cleanup|::return_discards(@mutable input_m, @block4_dup, @mutable flow_m, 0u64, 0u64, 4u64, false));
+
+    // Positive 3B + Negative 3B: order-independent join set equality (`{1, 2}` vs `{2, 1}` succeeds; `{1}` fails closed).
+    mutable flow_j: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_j, 5u64, 0u64));
+    input_m.cleanup_action_count = 0u64;
+    input_m.block_ext_count = 0u64;
+    input_m.struct_arg_count = 2u64;
+    input_m.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_m.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    let arm_a: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, first_arg: 0u64, .. };
+    check(|cleanup|::carry(@mutable input_m, @arm_a, @mutable flow_j, 0u64, 4u64));
+    // Arm B moves field 2 then field 1 (reversed order) -> MUST match Arm A at join block 4!
+    input_m.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    input_m.struct_args[3] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_m.struct_arg_count = 4u64;
+    let arm_b: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, first_arg: 2u64, .. };
+    check(|cleanup|::carry(@mutable input_m, @arm_b, @mutable flow_j, 1u64, 4u64));
+    // Arm C moves only field 1 -> mismatched set cardinality MUST fail closed at join block 4!
+    input_m.struct_args[4] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_m.struct_arg_count = 5u64;
+    let arm_c: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, first_arg: 4u64, .. };
+    check(!|cleanup|::carry(@mutable input_m, @arm_c, @mutable flow_j, 2u64, 4u64));
+
+    |cleanup|::release(move flow_j);
+    |cleanup|::release(move flow_m);
+    |publisher|::release_arena(move arena_m);
+}
+
+machine test_decompose_nominal_and_mixed_sum_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive 4A + Negative 4A/4B: has_nominal_cleanup record requires OP_DECOMPOSE_STRUCTURAL_VALUE before field moves.
+    mutable arena_d: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_d: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_d);
+    |publisher|::require_test_input(@input_d);
+    input_d.structural_type_count = 3u64;
+    input_d.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    input_d.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        has_nominal_cleanup: true,
+        cleanup_machine: 2u64,
+        owns_linear_claim: true,
+        first_field: 1u64,
+        field_count: 2u64,
+        ..
+    };
+    input_d.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |types|::TAG_SUM,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        first_case: 0u64,
+        case_count: 2u64,
+        ..
+    };
+    input_d.structural_field_count = 5u64;
+    input_d.structural_fields[0] = |codec|::PublishedStructuralField { id: 1u64, field_type: |fields|::FieldType::Scalar { .. }, .. };
+    input_d.structural_fields[1] = child(2u64, 1u64);
+    input_d.structural_fields[2] = child(3u64, 1u64);
+    input_d.structural_fields[3] = child(4u64, 1u64);
+    input_d.structural_fields[4] = child(5u64, 1u64);
+    input_d.structural_case_count = 2u64;
+    input_d.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1u64, first_field: 3u64, field_count: 1u64, .. };
+    input_d.structural_cases[1] = |codec|::PublishedStructuralCase { id: 2u64, first_field: 4u64, field_count: 1u64, .. };
+
+    input_d.structural_place_count = 1u64;
+    input_d.structural_param_count = 1u64;
+    input_d.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input_d.path_seg_count = 2u64;
+    input_d.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    input_d.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+
+    // Positive 4A: DecomposeStructuralValue + projected moves of both linear fields succeeds & emits RetireHome.
+    check(|codec|::push_decompose_structural_value(@mutable input_d, 1u64, 1u64));
+    input_d.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_d.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    input_d.struct_arg_count = 3u64;
+    let roots_d: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, .. };
+    mutable flow_d: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::return_discards(@mutable input_d, @roots_d, @mutable flow_d, 0u64, 0u64, 0u64, false));
+    check(input_d.cleanup_action_count == 1u64);
+    check(input_d.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input_d.cleanup_actions[0].place_id == 1u64);
+    |cleanup|::release(move flow_d);
+
+    // Negative 4A: undecomposed has_nominal_cleanup partial move MUST fail closed.
+    input_d.cleanup_action_count = 0u64;
+    input_d.block_ext_count = 0u64;
+    input_d.struct_op_count = 0u64;
+    input_d.op_count = 0u64;
+    input_d.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input_d.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1u32,
+        seg_count: 1u32
+    };
+    input_d.struct_arg_count = 2u64;
+    mutable flow_undecomposed: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_d, @roots_d, @mutable flow_undecomposed, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_undecomposed);
+
+    // Negative 4B: duplicate OP_DECOMPOSE_STRUCTURAL_VALUE on the same place MUST fail closed.
+    input_d.struct_op_count = 0u64;
+    input_d.struct_arg_count = 0u64;
+    input_d.op_count = 0u64;
+    check(|codec|::push_decompose_structural_value(@mutable input_d, 1u64, 1u64));
+    check(|codec|::push_decompose_structural_value(@mutable input_d, 2u64, 1u64));
+    mutable flow_dup_decomp: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::index_transfers(@input_d, @mutable flow_dup_decomp));
+    |cleanup|::release(move flow_dup_decomp);
+
+    // Negative 4C: mixed sum variants (Case 1.field 4 + Case 2.field 5) on the same place MUST fail closed.
+    input_d.cleanup_action_count = 0u64;
+    input_d.block_ext_count = 0u64;
+    input_d.struct_op_count = 0u64;
+    input_d.op_count = 0u64;
+    input_d.structural_params[0].structural_type = 3u64;
+    input_d.path_seg_count = 4u64;
+    input_d.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_CASE, u64_a: 1u64, .. };
+    input_d.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 4u64, .. };
+    input_d.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_CASE, u64_a: 2u64, .. };
+    input_d.path_segs[3] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 5u64, .. };
+    input_d.struct_arg_count = 2u64;
+    input_d.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 2u32
+    };
+    input_d.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 2u32,
+        seg_count: 2u32
+    };
+    mutable flow_mixed_sum: |cleanup|::ParameterFlow = make_flow();
+    check(!|cleanup|::return_discards(@mutable input_d, @roots_d, @mutable flow_mixed_sum, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_mixed_sum);
+    |publisher|::release_arena(move arena_d);
+}
