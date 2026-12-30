@@ -1,0 +1,549 @@
+// Phase 3B Pillar 1 (`psi/semantics/descriptors/**`):
+// Pure `reaches none` caller-owned-scratch adapter wiring all eight descriptor
+// semantics packages: dataflow engine & transfer, lifetimes index, regions,
+// transport, membership presentations, primitive store memberships, and
+// descriptor results core.
+
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as byte_preds;
+use {psi_machine_calls}/call_contexts.omg as call_ctx;
+use {psi_descriptor_dataflow_engine}/engine.omg as df_engine;
+use {psi_descriptor_dataflow_engine}/engine_dispatch.omg as df_dispatch;
+use {psi_descriptor_dataflow_transfer}/overlap_tracker.omg as df_overlap;
+use {psi_descriptor_dataflow_transfer}/transfer.omg as df_transfer;
+use {psi_descriptor_dataflow_transfer}/transfer_policy.omg as df_policy;
+use {psi_semantics_descriptor_lifetimes_index}/index.omg as lt_index;
+use {descriptor_regions}/descriptor_regions.omg as lt_regions;
+use {psi_semantics_descriptor_lifetimes_transport}/transport.omg as lt_transport;
+use {psi_semantics_membership_presentations}/membership_presentations.omg as memb_pres;
+use {primitive_store_memberships}/primitive_store_memberships.omg as prim_store;
+use {descriptor_results_core}/descriptor_results_core.omg as results_core;
+use refusals.omg;
+
+public const DESC_ERR_READ_DEPTH: u32 = 100u32;
+public const DESC_ERR_ORIGIN_ROOTS: u32 = 101u32;
+public const DESC_ERR_OVERLAP_CONFLICT: u32 = 102u32;
+public const DESC_ERR_CLEANUP_SEQUENCE: u32 = 103u32;
+public const DESC_ERR_LITERAL_VIEW_CONTRACT: u32 = 104u32;
+public const DESC_ERR_UNRESOLVED_NON_VIEW: u32 = 105u32;
+public const DESC_ERR_UNKNOWN_PACKET: u32 = 106u32;
+public const DESC_ERR_ORIGIN_ACCESS_ESCAPE: u32 = 107u32;
+public const DESC_ERR_LEAF_SLOT_MATCH: u32 = 108u32;
+public const DESC_ERR_RPO_GRAPH: u32 = 109u32;
+public const DESC_ERR_PRESENTATION_CARRIER: u32 = 110u32;
+public const DESC_ERR_INTRINSIC_PLAN: u32 = 111u32;
+public const DESC_ERR_BYTE_STORE_CONFLICT: u32 = 112u32;
+public const DESC_ERR_REQUIRED_DOMAIN_CLOSURE: u32 = 113u32;
+public const DESC_ERR_INVOCATION_OWNERS: u32 = 114u32;
+public const DESC_ERR_FLOW_CSR_INVALID: u32 = 115u32;
+public const DESC_ERR_FIXED_INTERVAL: u32 = 116u32;
+
+public data DescriptorStageConfig [copy] {
+    machine_id: u64;
+    read_depth: u64;
+    cleanup_target_edge: u64;
+    has_literal_view_check: bool8;
+    literal_view_access: u8;
+    literal_view_path: |lt_regions|::ResultPath;
+    parameter_count: u64;
+    has_origin_access_check: bool8;
+    origin_access_input: |lt_regions|::OriginAccessCheckInput;
+    rpo_node_count: u64;
+    rpo_entry_node: u64;
+    has_presentation_check: bool8;
+    presentation_domain_id: u32;
+    presentation_dest_carrier: u32;
+    presentation_unchanged: bool8;
+    has_byte_store_check: bool8;
+    byte_store_has_existing_scalar: bool8;
+    byte_store_enclosing: |byte_preds|::ByteSequencePredicateSet;
+    has_domain_closure_check: bool8;
+    domain_closure_root_slot: u64;
+    domain_closure_fuel: u64;
+    step_is_normal_exit: bool8;
+    has_fixed_interval_check: bool8;
+    fixed_interval_start: u64;
+    fixed_interval_end: u64;
+    fixed_interval_length: u64;
+}
+
+public data DescriptorScratchSizes [copy] {
+    origin_roots: u64;
+    overlap_entries: u64;
+    packet_indices: u64;
+    matched_slots: u64;
+    rpo_nodes: u64;
+    theory_frames: u64;
+    theory_marks: u64;
+    intrinsic_plan: u64;
+    intrinsic_entails: u64;
+    closure_slots: u64;
+    leaf_indices: u64;
+}
+
+public machine required_descriptor_scratch(
+    origin_record_count: u64,
+    write_location_count: u64,
+    unknown_packet_count: u64,
+    result_leaf_count: u64,
+    rpo_node_count: u64,
+    presentation_domain_count: u64,
+    primitive_domain_count: u64,
+    restriction_count: u64,
+    shape_count: u64
+) -> DescriptorScratchSizes
+    reaches none
+{
+    let theory_frames: u64 = presentation_domain_count +| 1u64;
+    let entail_cap: u64 = primitive_domain_count *| restriction_count;
+    DescriptorScratchSizes {
+        origin_roots: origin_record_count,
+        overlap_entries: write_location_count,
+        packet_indices: unknown_packet_count,
+        matched_slots: result_leaf_count,
+        rpo_nodes: rpo_node_count,
+        theory_frames: theory_frames,
+        theory_marks: presentation_domain_count,
+        intrinsic_plan: primitive_domain_count,
+        intrinsic_entails: entail_cap,
+        closure_slots: primitive_domain_count,
+        leaf_indices: shape_count
+    }
+}
+
+public machine verify_descriptors_stage_with_scratch(
+    config: @DescriptorStageConfig,
+    origin_records: @[|df_dispatch|::OriginRecord],
+    local_formations: @[u64],
+    write_locations: @[|df_overlap|::WriteDestinationSpan],
+    write_segments: @[u64],
+    cleanup_calls: @[|df_policy|::CleanupCallMeta],
+    region_segments: @[|lt_regions|::PathSegmentRow],
+    dynamic_regions: @[|lt_regions|::DynamicRegionRow],
+    unresolved_paths: @[|lt_regions|::ResultPath],
+    view_slot_paths: @[|lt_regions|::ResultPath],
+    unknown_expected_types: @[u64],
+    unknown_packets: @[|lt_regions|::UnknownPacketRow],
+    packet_origins: @[|lt_regions|::PacketOriginRow],
+    result_leaves: @[|lt_regions|::ResultPath],
+    result_slots: @[|lt_regions|::ResultSlot],
+    rpo_forward_offsets: @[u64],
+    rpo_forward_targets: @[u64],
+    presentation_domains: @[|memb_pres|::DomainDeclRow],
+    presentation_reqs: @[u32],
+    primitive_domains: @[|prim_store|::DomainDeclRow],
+    primitive_restrictions: @[|prim_store|::ScalarRestrictionRow],
+    primitive_prereqs: @[u64],
+    invocation_owners: @[|call_ctx|::InvocationOwner],
+    successor_edges: @[u64],
+    shape_kinds: @[u8],
+    out_origin_roots: @mutable [u64],
+    overlap_entries_scratch: @mutable [|df_overlap|::WriteDestinationSpan],
+    packet_indices_scratch: @mutable [u64],
+    matched_slots_scratch: @mutable [u64],
+    rpo_order_scratch: @mutable [u64],
+    rpo_rank_scratch: @mutable [u64],
+    rpo_dfs_nodes_scratch: @mutable [u64],
+    rpo_dfs_cursors_scratch: @mutable [u64],
+    rpo_visited_scratch: @mutable [bool8],
+    theory_pending_scratch: @mutable [|memb_pres|::TheoryFrame],
+    theory_marks_scratch: @mutable [u8],
+    intrinsic_plan_scratch: @mutable [|prim_store|::IntrinsicPlanRow],
+    intrinsic_entails_scratch: @mutable [u64],
+    closure_state_scratch: @mutable [u64],
+    closure_pending_sem_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_out_slots_scratch: @mutable [u64],
+    leaf_indices_scratch: @mutable [u64]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let needed: DescriptorScratchSizes = required_descriptor_scratch(
+        origin_records.length,
+        write_locations.length,
+        unknown_packets.length,
+        result_leaves.length,
+        config.rpo_node_count,
+        presentation_domains.length,
+        primitive_domains.length,
+        primitive_restrictions.length,
+        shape_kinds.length
+    );
+    let scratch_ok: bool8 = out_origin_roots.length >= needed.origin_roots && overlap_entries_scratch.length >= write_locations.length && packet_indices_scratch.length >= needed.packet_indices
+        && matched_slots_scratch.length >= needed.matched_slots && rpo_order_scratch.length >= needed.rpo_nodes && rpo_rank_scratch.length >= needed.rpo_nodes
+        && rpo_dfs_nodes_scratch.length >= needed.rpo_nodes && rpo_dfs_cursors_scratch.length >= needed.rpo_nodes && rpo_visited_scratch.length >= needed.rpo_nodes
+        && (!config.has_presentation_check || (theory_pending_scratch.length >= needed.theory_frames && theory_marks_scratch.length >= needed.theory_marks))
+        && intrinsic_plan_scratch.length >= needed.intrinsic_plan && intrinsic_entails_scratch.length >= needed.intrinsic_entails && (!config.has_domain_closure_check
+        || (closure_state_scratch.length >= needed.closure_slots && closure_pending_sem_scratch.length >= needed.closure_slots && closure_pending_done_scratch.length == closure_pending_sem_scratch.length
+        && closure_out_slots_scratch.length >= needed.closure_slots)) && leaf_indices_scratch.length >= shape_kinds.length;
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        !scratch_ok || write_locations.length > overlap_entries_scratch.length || shape_kinds.length > leaf_indices_scratch.length || (config.has_domain_closure_check && closure_pending_sem_scratch.length != closure_pending_done_scratch.length) ->
+            |refusals|::refused_scratch(|refusals|::SUBSYSTEM_DESCRIPTORS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, needed.rpo_nodes),
+        _ ->
+            verify_descriptors_checked(
+                config,
+                origin_records,
+                local_formations,
+                write_locations,
+                write_segments,
+                cleanup_calls,
+                region_segments,
+                dynamic_regions,
+                unresolved_paths,
+                view_slot_paths,
+                unknown_expected_types,
+                unknown_packets,
+                packet_origins,
+                result_leaves,
+                result_slots,
+                rpo_forward_offsets,
+                rpo_forward_targets,
+                presentation_domains,
+                presentation_reqs,
+                primitive_domains,
+                primitive_restrictions,
+                primitive_prereqs,
+                invocation_owners,
+                successor_edges,
+                shape_kinds,
+                out_origin_roots,
+                overlap_entries_scratch,
+                packet_indices_scratch,
+                matched_slots_scratch,
+                rpo_order_scratch,
+                rpo_rank_scratch,
+                rpo_dfs_nodes_scratch,
+                rpo_dfs_cursors_scratch,
+                rpo_visited_scratch,
+                theory_pending_scratch,
+                theory_marks_scratch,
+                intrinsic_plan_scratch,
+                intrinsic_entails_scratch,
+                closure_state_scratch,
+                closure_pending_sem_scratch,
+                closure_pending_done_scratch,
+                closure_out_slots_scratch,
+                leaf_indices_scratch
+            )
+    };
+    outcome
+}
+
+machine verify_descriptors_checked(
+    config: @DescriptorStageConfig,
+    origin_records: @[|df_dispatch|::OriginRecord],
+    local_formations: @[u64],
+    write_locations: @[|df_overlap|::WriteDestinationSpan],
+    write_segments: @[u64],
+    cleanup_calls: @[|df_policy|::CleanupCallMeta],
+    region_segments: @[|lt_regions|::PathSegmentRow],
+    dynamic_regions: @[|lt_regions|::DynamicRegionRow],
+    unresolved_paths: @[|lt_regions|::ResultPath],
+    view_slot_paths: @[|lt_regions|::ResultPath],
+    unknown_expected_types: @[u64],
+    unknown_packets: @[|lt_regions|::UnknownPacketRow],
+    packet_origins: @[|lt_regions|::PacketOriginRow],
+    result_leaves: @[|lt_regions|::ResultPath],
+    result_slots: @[|lt_regions|::ResultSlot],
+    rpo_forward_offsets: @[u64],
+    rpo_forward_targets: @[u64],
+    presentation_domains: @[|memb_pres|::DomainDeclRow],
+    presentation_reqs: @[u32],
+    primitive_domains: @[|prim_store|::DomainDeclRow],
+    primitive_restrictions: @[|prim_store|::ScalarRestrictionRow],
+    primitive_prereqs: @[u64],
+    invocation_owners: @[|call_ctx|::InvocationOwner],
+    successor_edges: @[u64],
+    shape_kinds: @[u8],
+    out_origin_roots: @mutable [u64],
+    overlap_entries_scratch: @mutable [|df_overlap|::WriteDestinationSpan],
+    packet_indices_scratch: @mutable [u64],
+    matched_slots_scratch: @mutable [u64],
+    rpo_order_scratch: @mutable [u64],
+    rpo_rank_scratch: @mutable [u64],
+    rpo_dfs_nodes_scratch: @mutable [u64],
+    rpo_dfs_cursors_scratch: @mutable [u64],
+    rpo_visited_scratch: @mutable [bool8],
+    theory_pending_scratch: @mutable [|memb_pres|::TheoryFrame],
+    theory_marks_scratch: @mutable [u8],
+    intrinsic_plan_scratch: @mutable [|prim_store|::IntrinsicPlanRow],
+    intrinsic_entails_scratch: @mutable [u64],
+    closure_state_scratch: @mutable [u64],
+    closure_pending_sem_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_out_slots_scratch: @mutable [u64],
+    leaf_indices_scratch: @mutable [u64]
+) -> |refusals|::StageVerifyOutcome
+    requires write_locations.length <= overlap_entries_scratch.length
+    requires shape_kinds.length <= leaf_indices_scratch.length
+    requires !config.has_domain_closure_check || closure_pending_sem_scratch.length == closure_pending_done_scratch.length
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        // 1. Dataflow engine read depth & direct origin root collection.
+        !|df_engine|::engine_descriptor_read_depth_can_enter(config.read_depth) ->
+            |refusals|::refused(|refusals|::REFUSAL_ACCESS_REFERENT, |refusals|::SUBSYSTEM_DESCRIPTORS, DESC_ERR_READ_DEPTH, machine_id, config.read_depth),
+        origin_records.length > 0u64 && !|df_engine|::engine_collect_direct_origin_roots(origin_records, local_formations, out_origin_roots).ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_ORIGIN_ROOTS,
+                machine_id,
+                origin_records.length
+            ),
+        // 2. Dataflow transfer overlap tracking & cleanup sequence validation.
+        !check_write_overlaps(write_locations, write_segments, overlap_entries_scratch, 0u64, 0u64) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_OVERLAP_CONFLICT,
+                machine_id,
+                write_locations.length
+            ),
+        cleanup_calls.length > 0u64 && (config.cleanup_target_edge == 0u64 || !|df_transfer|::validate_cleanup_sequence(cleanup_calls, config.cleanup_target_edge).valid) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_CLEANUP_SEQUENCE,
+                machine_id,
+                config.cleanup_target_edge
+            ),
+        // 3. Lifetimes index fixed element interval & leaf index extraction.
+        config.has_fixed_interval_check && !|lt_index|::valid_fixed_element_interval(config.fixed_interval_start, config.fixed_interval_end, config.fixed_interval_length) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_FIXED_INTERVAL,
+                machine_id,
+                config.fixed_interval_end
+            ),
+        _ -> {
+            _ = |lt_index|::collect_leaf_indices(shape_kinds, leaf_indices_scratch);
+            verify_descriptor_regions_and_transport(
+                config,
+                region_segments,
+                dynamic_regions,
+                unresolved_paths,
+                view_slot_paths,
+                unknown_expected_types,
+                unknown_packets,
+                packet_origins,
+                result_leaves,
+                result_slots,
+                rpo_forward_offsets,
+                rpo_forward_targets,
+                presentation_domains,
+                presentation_reqs,
+                primitive_domains,
+                primitive_restrictions,
+                primitive_prereqs,
+                invocation_owners,
+                successor_edges,
+                packet_indices_scratch,
+                matched_slots_scratch,
+                rpo_order_scratch,
+                rpo_rank_scratch,
+                rpo_dfs_nodes_scratch,
+                rpo_dfs_cursors_scratch,
+                rpo_visited_scratch,
+                theory_pending_scratch,
+                theory_marks_scratch,
+                intrinsic_plan_scratch,
+                intrinsic_entails_scratch,
+                closure_state_scratch,
+                closure_pending_sem_scratch,
+                closure_pending_done_scratch,
+                closure_out_slots_scratch
+            )
+        }
+    };
+    outcome
+}
+
+machine check_write_overlaps(
+    writes: @[|df_overlap|::WriteDestinationSpan],
+    segments: @[u64],
+    tracker: @mutable [|df_overlap|::WriteDestinationSpan],
+    write_index: u64,
+    active_count: u64
+) -> bool8
+    requires write_index <= writes.length
+    requires active_count <= tracker.length
+    terminates by writes.length - write_index
+    reaches none
+{
+    let outcome: bool8 = match write_index == writes.length {
+        true -> true,
+        false -> {
+            let entry: |df_overlap|::WriteDestinationSpan = writes[write_index];
+            let inserted: |df_overlap|::InsertOutcome = |df_transfer|::overlap_tracker_check_and_insert_spans(
+                tracker,
+                active_count,
+                segments,
+                entry.location,
+                entry.strong,
+                entry.parameter
+            );
+            match inserted.status {
+                |df_overlap|::InsertStatus::Accepted -> check_write_overlaps(writes, segments, tracker, write_index + 1u64, inserted.count),
+                |df_overlap|::InsertStatus::Conflict -> false,
+                |df_overlap|::InsertStatus::InvalidLocation -> false,
+                |df_overlap|::InsertStatus::Full -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_descriptor_regions_and_transport(
+    config: @DescriptorStageConfig,
+    region_segments: @[|lt_regions|::PathSegmentRow],
+    dynamic_regions: @[|lt_regions|::DynamicRegionRow],
+    unresolved_paths: @[|lt_regions|::ResultPath],
+    view_slot_paths: @[|lt_regions|::ResultPath],
+    unknown_expected_types: @[u64],
+    unknown_packets: @[|lt_regions|::UnknownPacketRow],
+    packet_origins: @[|lt_regions|::PacketOriginRow],
+    result_leaves: @[|lt_regions|::ResultPath],
+    result_slots: @[|lt_regions|::ResultSlot],
+    rpo_forward_offsets: @[u64],
+    rpo_forward_targets: @[u64],
+    presentation_domains: @[|memb_pres|::DomainDeclRow],
+    presentation_reqs: @[u32],
+    primitive_domains: @[|prim_store|::DomainDeclRow],
+    primitive_restrictions: @[|prim_store|::ScalarRestrictionRow],
+    primitive_prereqs: @[u64],
+    invocation_owners: @[|call_ctx|::InvocationOwner],
+    successor_edges: @[u64],
+    packet_indices_scratch: @mutable [u64],
+    matched_slots_scratch: @mutable [u64],
+    rpo_order_scratch: @mutable [u64],
+    rpo_rank_scratch: @mutable [u64],
+    rpo_dfs_nodes_scratch: @mutable [u64],
+    rpo_dfs_cursors_scratch: @mutable [u64],
+    rpo_visited_scratch: @mutable [bool8],
+    theory_pending_scratch: @mutable [|memb_pres|::TheoryFrame],
+    theory_marks_scratch: @mutable [u8],
+    intrinsic_plan_scratch: @mutable [|prim_store|::IntrinsicPlanRow],
+    intrinsic_entails_scratch: @mutable [u64],
+    closure_state_scratch: @mutable [u64],
+    closure_pending_sem_scratch: @mutable [u64],
+    closure_pending_done_scratch: @mutable [bool8],
+    closure_out_slots_scratch: @mutable [u64]
+) -> |refusals|::StageVerifyOutcome
+    requires !config.has_domain_closure_check || closure_pending_sem_scratch.length == closure_pending_done_scratch.length
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let literal_status: u64 = match config.has_literal_view_check {
+        false -> |lt_regions|::ERR_OK,
+        true ->
+            |lt_regions|::validate_literal_view_contract(
+                config.literal_view_access,
+                config.literal_view_path,
+                region_segments,
+                dynamic_regions,
+                config.parameter_count
+            )
+    };
+    let unresolved_status: u64 = match unresolved_paths.length == 0u64 {
+        true -> |lt_regions|::ERR_OK,
+        false -> |lt_regions|::check_unresolved_slots_are_views(unresolved_paths, view_slot_paths, region_segments)
+    };
+    let unknown_status: u64 = match unknown_packets.length == 0u64 {
+        true -> |lt_regions|::ERR_OK,
+        false -> |lt_regions|::validate_unknown_packets(unknown_expected_types, unknown_packets, packet_origins, config.parameter_count, packet_indices_scratch)
+    };
+    let origin_access_status: u64 = match config.has_origin_access_check {
+        false -> |lt_regions|::ERR_OK,
+        true -> |lt_regions|::validate_reference_origin_access_and_escape(config.origin_access_input)
+    };
+    let leaf_match_status: u64 = match result_leaves.length == 0u64 {
+        true -> |lt_regions|::ERR_OK,
+        false -> |lt_regions|::match_sorted_leaves_to_unique_slots(result_leaves, result_slots, region_segments, matched_slots_scratch)
+    };
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        literal_status != |lt_regions|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_LITERAL_VIEW_CONTRACT,
+                machine_id,
+                literal_status
+            ),
+        unresolved_status != |lt_regions|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_UNRESOLVED_NON_VIEW,
+                machine_id,
+                unresolved_status
+            ),
+        unknown_status != |lt_regions|::ERR_OK ->
+            |refusals|::refused(|refusals|::REFUSAL_ACCESS_REFERENT, |refusals|::SUBSYSTEM_DESCRIPTORS, DESC_ERR_UNKNOWN_PACKET, machine_id, unknown_status),
+        origin_access_status != |lt_regions|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_ORIGIN_ACCESS_ESCAPE,
+                machine_id,
+                origin_access_status
+            ),
+        leaf_match_status != |lt_regions|::ERR_OK ->
+            |refusals|::refused(|refusals|::REFUSAL_ACCESS_REFERENT, |refusals|::SUBSYSTEM_DESCRIPTORS, DESC_ERR_LEAF_SLOT_MATCH, machine_id, leaf_match_status),
+        // 4. Transport RPO graph & results-core CSR / owner validation.
+        config.rpo_node_count > 0u64 && !|results_core|::forward_csr_is_valid(config.rpo_node_count, rpo_forward_offsets, rpo_forward_targets) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_FLOW_CSR_INVALID,
+                machine_id,
+                config.rpo_node_count
+            ),
+        config.rpo_node_count > 0u64 && !|lt_transport|::transport_build_rpo_order_csr(config.rpo_node_count, config.rpo_entry_node, rpo_forward_offsets, rpo_forward_targets, rpo_order_scratch, rpo_rank_scratch, rpo_dfs_nodes_scratch, rpo_dfs_cursors_scratch, rpo_visited_scratch) ->
+            |refusals|::refused(|refusals|::REFUSAL_ACCESS_REFERENT, |refusals|::SUBSYSTEM_DESCRIPTORS, DESC_ERR_RPO_GRAPH, machine_id, config.rpo_entry_node),
+        invocation_owners.length > 0u64 && !|results_core|::validate_step_invocation_owners(invocation_owners, config.step_is_normal_exit, successor_edges) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_INVOCATION_OWNERS,
+                machine_id,
+                invocation_owners.length
+            ),
+        // 5. Membership presentations & primitive store memberships.
+        config.has_presentation_check && |memb_pres|::present_domain_for_carrier_with_scratch(presentation_domains, presentation_domains.length, presentation_reqs, config.presentation_domain_id, config.presentation_dest_carrier, config.presentation_unchanged, theory_pending_scratch, theory_marks_scratch).status != |memb_pres|::MP_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_PRESENTATION_CARRIER,
+                machine_id,
+                config.presentation_domain_id as u64
+            ),
+        primitive_domains.length > 0u64 && |prim_store|::prepare_intrinsic_memberships(primitive_domains, primitive_restrictions, intrinsic_plan_scratch, intrinsic_entails_scratch).overflow ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_INTRINSIC_PLAN,
+                machine_id,
+                primitive_domains.length
+            ),
+        config.has_byte_store_check && |prim_store|::narrow_byte_store_restriction(config.byte_store_has_existing_scalar, config.byte_store_enclosing).status == |prim_store|::STORE_RESTR_ERR_CONFLICT ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_BYTE_STORE_CONFLICT,
+                machine_id,
+                config.byte_store_enclosing.bits as u64
+            ),
+        config.has_domain_closure_check && !|prim_store|::required_domains_closure(primitive_domains, primitive_prereqs, config.domain_closure_root_slot, closure_state_scratch, closure_pending_sem_scratch, closure_pending_done_scratch, closure_out_slots_scratch, config.domain_closure_fuel).ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_DESCRIPTORS,
+                DESC_ERR_REQUIRED_DOMAIN_CLOSURE,
+                machine_id,
+                config.domain_closure_root_slot
+            ),
+        _ -> |refusals|::admitted()
+    };
+    outcome
+}

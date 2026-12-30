@@ -1,0 +1,105 @@
+use {omega}/build/dependency.omg;
+use descriptors_calls_and_scalars_test.omg as stage_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_verify_descriptors_calls_and_scalars" };
+    // Shared pure compiler foundation & Psi wire / machines vocabulary.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/codecs/structural/type_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../machines/calls" }));
+    // Pillar 1: psi/semantics/descriptors/**.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/dataflow/engine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/dataflow/transfer" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/lifetimes/index" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/lifetimes/regions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/lifetimes/transport" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/membership-presentations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/primitive-store-memberships" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/descriptors/results-core" }));
+    // Pillar 2: psi/semantics/proofs/membership_facts/**.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/membership_facts/analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/membership_facts/contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/membership_facts/inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/membership_facts/promises" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/membership_facts/state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/proofs/membership_facts/validation" }));
+    // Pillar 3: psi/semantics/invocations/**.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/boundary-invocations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/boundary-results" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/callable-envelopes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/callable_values/terminal-projection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls/call-composition-and-layout-target" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls/call-composition-views" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls/callable-reachable" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls/callable-refinement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls/callable-solver" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/calls/caller-matching" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/invocations/synchronous-calls" }));
+    // Pillar 4: psi/semantics/scalars/**.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/byte-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/arrays" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/evaluation-roots" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/producers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/qualifications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/requirements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/observations/target-ranges" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/scalars/proof-bearing-scalar" }));
+    // Pillar 5: psi/artifact/wire/foundation_validation/{machines, calls, scalars, storage, structural, values}.
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/machines/machine_foundations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/machines/operation_validation" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/calls/boundary_contracts" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/calls/call_foundations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/calls/callable_contracts" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/calls/calling_signatures" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/scalars/applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/scalars/fields" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/scalars/observations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/storage/element_views" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/storage/storage_foundations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/structural/fields" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/structural/transfers" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/structural/type_foundations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/values/byte_sequences" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/values/case_path_foundations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/values/opaque_representations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../artifact/wire/foundation_validation/values/value_foundations" })
+    );
+    _ = builder.tests.group::<|stage_tests|::DescriptorsCallsAndScalarsTests::run>();
+}

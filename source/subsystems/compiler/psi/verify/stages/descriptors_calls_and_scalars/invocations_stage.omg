@@ -1,0 +1,882 @@
+// Phase 3B Pillar 3 (`psi/semantics/invocations/**`):
+// Pure `reaches none` caller-owned-scratch adapter wiring all invocation
+// semantics packages: boundary invocations & results, callable envelopes,
+// terminal projection, dependent call matching, layout target / composition
+// views, callable reachability, callable refinement, callable solver,
+// caller matching, and synchronous calls / service reach.
+
+use {psi_semantics_boundary_invocations}/boundary.omg as boundary_inv;
+use {psi_semantics_boundary_invocations}/prepared_owner.omg;
+use {boundary_results}/boundary_results.omg as boundary_res;
+use {callable_envelopes}/callable_envelopes.omg as envelopes;
+use {callable_values_terminal_projection}/callable_values_terminal.omg as term_proj;
+use {calls}/calls.omg as dep_calls;
+use {call_composition_and_layout_target}/call_composition_and_layout_target.omg as layout_target;
+use {call_composition_views}/call_composition_views.omg as comp_views;
+use {callable_reachable}/callable_reachable.omg as reachable;
+use {callable_refinement}/callable_refinement.omg as refinement;
+use {callable_solver}/callable_solver.omg as solver;
+use {caller_matching}/caller_matching.omg as caller_match;
+use {synchronous_calls}/synchronous_calls.omg as sync_calls;
+use refusals.omg;
+
+public const INV_ERR_ENVELOPE_INVALID: u32 = 300u32;
+public const INV_ERR_ENVELOPE_REFINE: u32 = 301u32;
+public const INV_ERR_TERM_PREMISES: u32 = 302u32;
+public const INV_ERR_REACHABLE_CALLABLES: u32 = 303u32;
+public const INV_ERR_REFINEMENT_SUBST: u32 = 304u32;
+public const INV_ERR_CALLABLE_SOLVER: u32 = 305u32;
+public const INV_ERR_TERMINAL_PROJECTION: u32 = 306u32;
+public const INV_ERR_DEPENDENT_ARGUMENT: u32 = 307u32;
+public const INV_ERR_CALLER_MATCH: u32 = 308u32;
+public const INV_ERR_UNAUTHORIZED_ROUTED_DOMAIN: u32 = 309u32;
+public const INV_ERR_LAYOUT_TARGET_VIEW: u32 = 310u32;
+public const INV_ERR_BOUNDED_BYTE_CAPACITY: u32 = 311u32;
+public const INV_ERR_BOUNDARY_PROVIDER_CHOICE: u32 = 312u32;
+public const INV_ERR_BOUNDARY_COMPLETION_STORAGE: u32 = 313u32;
+public const INV_ERR_BOUNDARY_RESULT_OUTPUTS: u32 = 314u32;
+public const INV_ERR_BOUNDARY_RESULT_FRONTIER: u32 = 315u32;
+public const INV_ERR_SYNC_CLOSURE: u32 = 316u32;
+public const INV_ERR_INSTALLED_REACH_BOUNDS: u32 = 317u32;
+public const INV_ERR_CHECKED_PARK_ARGS: u32 = 318u32;
+
+public data InvocationsStageConfig [copy] {
+    machine_id: u64;
+    // Callable envelope + refinement flags.
+    has_envelope_check: bool8;
+    required_envelope_flags: |envelopes|::EnvelopeFlags;
+    selected_envelope_flags: |envelopes|::EnvelopeFlags;
+    has_envelope_refine_check: bool8;
+    has_term_premises_check: bool8;
+    term_structural_param_count: u64;
+    // Reachable callables.
+    reachable_machine_count: u64;
+    reachable_initial_roots_mask: u64;
+    // Callable refinement substitution.
+    has_refinement_subst_check: bool8;
+    required_crash_policy: u64;
+    selected_crash_policy: u64;
+    required_result_shape: |refinement|::ResultShape;
+    selected_result_shape: |refinement|::ResultShape;
+    // Callable solver.
+    has_solver_check: bool8;
+    solver_root_def_index: u64;
+    // Terminal projection.
+    has_terminal_row_check: bool8;
+    terminal_has_boundary: bool8;
+    terminal_boundary_declared: bool8;
+    terminal_target_kind: u64;
+    terminal_unresolved_ceiling: bool8;
+    terminal_ceiling_contract_found: bool8;
+    terminal_ceiling_envelope_nonempty: bool8;
+    // Dependent call argument matching.
+    has_dependent_call_check: bool8;
+    dep_call_context: |dep_calls|::CallContext;
+    dep_actual_root: u64;
+    dep_expected_root: u64;
+    // Caller matching & domain routing.
+    has_caller_match_check: bool8;
+    caller_machine_input: |caller_match|::MachineCallerInput;
+    caller_domain_closure_fuel: u64;
+    // Layout target & bounded byte capacity.
+    has_stored_view_check: bool8;
+    stored_view_arg_access: u64;
+    stored_view_expected_access: u64;
+    stored_view_has_proj_quals: bool8;
+    stored_view_path_empty: bool8;
+    stored_view_shared_byte_view: bool8;
+    stored_view_field_carrier: u64;
+    has_bounded_byte_check: bool8;
+    bounded_byte_shape: |comp_views|::TypeShapeSpec;
+    // Boundary invocations & results.
+    has_completion_storage_check: bool8;
+    comp_has_receipts: bool8;
+    comp_arity_matches: bool8;
+    comp_has_retained_guarantee: bool8;
+    comp_result_valid: bool8;
+    comp_plain_result: bool8;
+    comp_has_result_lifetimes: bool8;
+    comp_ref_outputs_empty: bool8;
+    has_park_args_check: bool8;
+    park_is_plain: bool8;
+    park_is_lease: bool8;
+    park_arg_count: u64;
+    park_formal_count: u64;
+    park_first_is_owned: bool8;
+    park_receipt_count: u64;
+    park_receipt0_arg_index: u32;
+    park_receipt0_path_empty: bool8;
+    has_boundary_ref_outputs_check: bool8;
+    boundary_is_lease_get_mut: bool8;
+    boundary_covers_writable: bool8;
+    has_boundary_frontier_check: bool8;
+    frontier_has_result_regions: bool8;
+    frontier_has_declared_lifetimes: bool8;
+    frontier_result_is_structural: bool8;
+    frontier_result_has_borrowed_storage: bool8;
+    frontier_group_count: u64;
+    // Synchronous closure & installed reach bounds.
+    has_sync_closure_check: bool8;
+    sync_root_machine: u64;
+}
+
+public data InvocationsScratchSizes [copy] {
+    reachable_sites: u64;
+    reachable_machines: u64;
+    refinement_values: u64;
+    refinement_places: u64;
+    solver_slots: u64;
+    solver_lookup: u64;
+    dep_call_pairs: u64;
+    caller_domain_closure: u64;
+    sync_machines: u64;
+    sync_boundaries: u64;
+    sync_pending: u64;
+    installed_reach: u64;
+}
+
+public machine required_invocations_scratch(
+    reachable_site_count: u64,
+    reachable_machine_count: u64,
+    refinement_scalar_count: u64,
+    refinement_struct_count: u64,
+    solver_def_count: u64,
+    dep_call_type_count: u64,
+    caller_domain_count: u64,
+    sync_machine_count: u64,
+    sync_boundary_count: u64,
+    installed_reach_count: u64
+) -> InvocationsScratchSizes
+    reaches none
+{
+    let solver_lookup: u64 = match solver_def_count == 0u64 {
+        true -> 0u64,
+        false -> |refusals|::next_power_of_two_double(solver_def_count)
+    };
+    InvocationsScratchSizes {
+        reachable_sites: reachable_site_count,
+        reachable_machines: reachable_machine_count,
+        refinement_values: refinement_scalar_count +| 1u64,
+        refinement_places: refinement_struct_count +| 1u64,
+        solver_slots: solver_def_count,
+        solver_lookup: solver_lookup,
+        dep_call_pairs: dep_call_type_count +| 1u64,
+        caller_domain_closure: caller_domain_count,
+        sync_machines: sync_machine_count,
+        sync_boundaries: sync_boundary_count,
+        sync_pending: sync_machine_count +| sync_boundary_count,
+        installed_reach: installed_reach_count
+    }
+}
+
+public machine verify_invocations_stage_with_scratch(
+    config: @InvocationsStageConfig,
+    // Callable envelopes.
+    env_types: @[|envelopes|::StructuralTypeDecl],
+    env_fields: @[|envelopes|::StructuralFieldDecl],
+    env_cases: @[|envelopes|::StructuralCaseDecl],
+    env_domains: @[|envelopes|::StructuralDomainDecl],
+    env_services: @[u64],
+    env_order: @[u32],
+    env_scalar_kinds: @[u32],
+    env_struct_types: @[u64],
+    env_service_reach: @[u64],
+    env_invocations: @[|envelopes|::TerminalCallableInvocation],
+    env_premises: @[|envelopes|::TerminalCallableTerminationPremise],
+    env_inv_pool: @[|envelopes|::PathStep],
+    env_prem_pool: @[|envelopes|::PathStep],
+    sel_env_services: @[u64],
+    sel_env_invocations: @[|envelopes|::TerminalCallableInvocation],
+    sel_env_inv_pool: @[|envelopes|::PathStep],
+    sel_env_premises: @[|envelopes|::TerminalCallableTerminationPremise],
+    sel_env_prem_pool: @[|envelopes|::PathStep],
+    // Reachable callables.
+    reachable_sites: @[|reachable|::CallSiteDesc],
+    // Callable refinement substitution.
+    req_param_order: @[u64],
+    sel_param_order: @[u64],
+    req_scalars: @[|refinement|::ScalarFormal],
+    sel_scalars: @[|refinement|::ScalarFormal],
+    req_erased_scalars: @[|refinement|::ScalarFormal],
+    sel_erased_scalars: @[|refinement|::ScalarFormal],
+    req_erased_proofs: @[u64],
+    sel_erased_proofs: @[u64],
+    req_structurals: @[|refinement|::StructuralFormal],
+    sel_structurals: @[|refinement|::StructuralFormal],
+    // Callable solver.
+    solver_defs: @[|solver|::QueryDef],
+    solver_sources: @[|solver|::SourceRow],
+    solver_segs: @[|solver|::PathSeg],
+    // Dependent calls.
+    dep_types: @[|dep_calls|::CallTypeDesc],
+    dep_fields: @[|dep_calls|::CallFieldDesc],
+    dep_cases: @[|dep_calls|::CallCaseDesc],
+    dep_bindings: @[|dep_calls|::ParamBinding],
+    // Caller matching.
+    caller_static_args: @[u64],
+    caller_telescope: @[|caller_match|::TelescopeParamRow],
+    caller_domains: @[|caller_match|::DomainDeclRow],
+    caller_req_edges: @[u64],
+    caller_required_seeds: @[u64],
+    caller_delivered_seeds: @[u64],
+    // Boundary invocations & results.
+    provider_choices: @[|boundary_inv|::ProviderChoiceRow],
+    completion_args: @[|boundary_inv|::CompletionArgRow],
+    boundary_param_accesses: @[u64],
+    boundary_ref_outputs: @[|boundary_res|::BoundaryRefOutputRow],
+    boundary_ref_deps: @[|boundary_res|::BoundaryDepRow],
+    boundary_frontier_inputs: @[|boundary_res|::BoundaryDepRow],
+    // Synchronous calls & installed reach bounds.
+    sync_machines: @[|sync_calls|::MachineRow],
+    sync_boundaries: @[|sync_calls|::BoundaryRow],
+    sync_edges: @[|sync_calls|::CallableRef],
+    sync_step_workers: @[|sync_calls|::BoundaryBinding],
+    sync_bindings: @[|sync_calls|::BoundaryBinding],
+    sync_install_reqs: @[u64],
+    installed_fixed_masks: @[u64],
+    installed_deps_masks: @[u64],
+    installed_ceilings: @[u64],
+    // Caller-owned scratch slices.
+    reach_selected_scratch: @mutable [u64],
+    reach_unresolved_scratch: @mutable [bool8],
+    reach_formal_desc_scratch: @mutable [u64],
+    reach_formal_inputs_scratch: @mutable [u64],
+    reach_formal_active_scratch: @mutable [bool8],
+    reach_formal_ceiling_scratch: @mutable [bool8],
+    refinement_values_scratch: @mutable [|refinement|::IdPair],
+    refinement_places_scratch: @mutable [|refinement|::IdPair],
+    solver_slots_scratch: @mutable [|solver|::QuerySlot],
+    solver_lookup_scratch: @mutable [u64],
+    dep_call_pairs_scratch: @mutable [|dep_calls|::PairSlot],
+    caller_req_closure_scratch: @mutable [u64],
+    caller_deliv_closure_scratch: @mutable [u64],
+    sync_visited_m_scratch: @mutable [bool8],
+    sync_visited_b_scratch: @mutable [bool8],
+    sync_out_m_scratch: @mutable [u64],
+    sync_out_b_scratch: @mutable [u64],
+    sync_pending_scratch: @mutable [|sync_calls|::CallableRef],
+    installed_resolved_scratch: @mutable [u64]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let needed: InvocationsScratchSizes = required_invocations_scratch(
+        reachable_sites.length,
+        config.reachable_machine_count,
+        req_scalars.length +| req_erased_scalars.length +| req_erased_proofs.length,
+        req_structurals.length,
+        solver_defs.length,
+        dep_types.length,
+        caller_domains.length,
+        sync_machines.length,
+        sync_boundaries.length,
+        installed_fixed_masks.length
+    );
+    let reach_ok: bool8 = reachable_sites.length == 0u64 || (reach_selected_scratch.length >= needed.reachable_sites && reach_unresolved_scratch.length >= needed.reachable_sites
+        && reach_formal_desc_scratch.length >= needed.reachable_machines && reach_formal_inputs_scratch.length >= needed.reachable_machines && reach_formal_active_scratch.length >= needed.reachable_machines
+        && reach_formal_ceiling_scratch.length >= needed.reachable_machines);
+    let solver_ok: bool8 = !config.has_solver_check || (solver_slots_scratch.length >= needed.solver_slots && needed.solver_lookup > 0u64 && solver_lookup_scratch.length >= needed.solver_lookup
+        && (solver_lookup_scratch.length & (solver_lookup_scratch.length - 1u64)) == 0u64);
+    let sync_ok: bool8 = !config.has_sync_closure_check || (sync_visited_m_scratch.length >= needed.sync_machines && sync_visited_b_scratch.length >= needed.sync_boundaries
+        && sync_out_m_scratch.length >= needed.sync_machines && sync_out_b_scratch.length >= needed.sync_boundaries && sync_pending_scratch.length >= needed.sync_pending);
+    let scratch_ok: bool8 = reach_ok && (!config.has_refinement_subst_check || (refinement_values_scratch.length >= needed.refinement_values && refinement_places_scratch.length >= needed.refinement_places))
+        && solver_ok && (!config.has_dependent_call_check || dep_call_pairs_scratch.length >= needed.dep_call_pairs) && (caller_delivered_seeds.length == 0u64
+        || (caller_req_closure_scratch.length >= needed.caller_domain_closure && caller_deliv_closure_scratch.length >= needed.caller_domain_closure))
+        && sync_ok && installed_resolved_scratch.length >= needed.installed_reach;
+    let outcome: |refusals|::StageVerifyOutcome = match !scratch_ok {
+        true -> |refusals|::refused_scratch(|refusals|::SUBSYSTEM_INVOCATIONS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, needed.solver_lookup),
+        false ->
+            verify_invocations_part_one(
+                config,
+                env_types,
+                env_fields,
+                env_cases,
+                env_domains,
+                env_services,
+                env_order,
+                env_scalar_kinds,
+                env_struct_types,
+                env_service_reach,
+                env_invocations,
+                env_premises,
+                env_inv_pool,
+                env_prem_pool,
+                sel_env_services,
+                sel_env_invocations,
+                sel_env_inv_pool,
+                sel_env_premises,
+                sel_env_prem_pool,
+                reachable_sites,
+                req_param_order,
+                sel_param_order,
+                req_scalars,
+                sel_scalars,
+                req_erased_scalars,
+                sel_erased_scalars,
+                req_erased_proofs,
+                sel_erased_proofs,
+                req_structurals,
+                sel_structurals,
+                solver_defs,
+                solver_sources,
+                solver_segs,
+                dep_types,
+                dep_fields,
+                dep_cases,
+                dep_bindings,
+                caller_static_args,
+                caller_telescope,
+                caller_domains,
+                caller_req_edges,
+                caller_required_seeds,
+                caller_delivered_seeds,
+                provider_choices,
+                completion_args,
+                boundary_param_accesses,
+                boundary_ref_outputs,
+                boundary_ref_deps,
+                boundary_frontier_inputs,
+                sync_machines,
+                sync_boundaries,
+                sync_edges,
+                sync_step_workers,
+                sync_bindings,
+                sync_install_reqs,
+                installed_fixed_masks,
+                installed_deps_masks,
+                installed_ceilings,
+                reach_selected_scratch,
+                reach_unresolved_scratch,
+                reach_formal_desc_scratch,
+                reach_formal_inputs_scratch,
+                reach_formal_active_scratch,
+                reach_formal_ceiling_scratch,
+                refinement_values_scratch,
+                refinement_places_scratch,
+                solver_slots_scratch,
+                solver_lookup_scratch,
+                dep_call_pairs_scratch,
+                caller_req_closure_scratch,
+                caller_deliv_closure_scratch,
+                sync_visited_m_scratch,
+                sync_visited_b_scratch,
+                sync_out_m_scratch,
+                sync_out_b_scratch,
+                sync_pending_scratch,
+                installed_resolved_scratch
+            )
+    };
+    outcome
+}
+
+machine verify_invocations_part_one(
+    config: @InvocationsStageConfig,
+    env_types: @[|envelopes|::StructuralTypeDecl],
+    env_fields: @[|envelopes|::StructuralFieldDecl],
+    env_cases: @[|envelopes|::StructuralCaseDecl],
+    env_domains: @[|envelopes|::StructuralDomainDecl],
+    env_services: @[u64],
+    env_order: @[u32],
+    env_scalar_kinds: @[u32],
+    env_struct_types: @[u64],
+    env_service_reach: @[u64],
+    env_invocations: @[|envelopes|::TerminalCallableInvocation],
+    env_premises: @[|envelopes|::TerminalCallableTerminationPremise],
+    env_inv_pool: @[|envelopes|::PathStep],
+    env_prem_pool: @[|envelopes|::PathStep],
+    sel_env_services: @[u64],
+    sel_env_invocations: @[|envelopes|::TerminalCallableInvocation],
+    sel_env_inv_pool: @[|envelopes|::PathStep],
+    sel_env_premises: @[|envelopes|::TerminalCallableTerminationPremise],
+    sel_env_prem_pool: @[|envelopes|::PathStep],
+    reachable_sites: @[|reachable|::CallSiteDesc],
+    req_param_order: @[u64],
+    sel_param_order: @[u64],
+    req_scalars: @[|refinement|::ScalarFormal],
+    sel_scalars: @[|refinement|::ScalarFormal],
+    req_erased_scalars: @[|refinement|::ScalarFormal],
+    sel_erased_scalars: @[|refinement|::ScalarFormal],
+    req_erased_proofs: @[u64],
+    sel_erased_proofs: @[u64],
+    req_structurals: @[|refinement|::StructuralFormal],
+    sel_structurals: @[|refinement|::StructuralFormal],
+    solver_defs: @[|solver|::QueryDef],
+    solver_sources: @[|solver|::SourceRow],
+    solver_segs: @[|solver|::PathSeg],
+    dep_types: @[|dep_calls|::CallTypeDesc],
+    dep_fields: @[|dep_calls|::CallFieldDesc],
+    dep_cases: @[|dep_calls|::CallCaseDesc],
+    dep_bindings: @[|dep_calls|::ParamBinding],
+    caller_static_args: @[u64],
+    caller_telescope: @[|caller_match|::TelescopeParamRow],
+    caller_domains: @[|caller_match|::DomainDeclRow],
+    caller_req_edges: @[u64],
+    caller_required_seeds: @[u64],
+    caller_delivered_seeds: @[u64],
+    provider_choices: @[|boundary_inv|::ProviderChoiceRow],
+    completion_args: @[|boundary_inv|::CompletionArgRow],
+    boundary_param_accesses: @[u64],
+    boundary_ref_outputs: @[|boundary_res|::BoundaryRefOutputRow],
+    boundary_ref_deps: @[|boundary_res|::BoundaryDepRow],
+    boundary_frontier_inputs: @[|boundary_res|::BoundaryDepRow],
+    sync_machines: @[|sync_calls|::MachineRow],
+    sync_boundaries: @[|sync_calls|::BoundaryRow],
+    sync_edges: @[|sync_calls|::CallableRef],
+    sync_step_workers: @[|sync_calls|::BoundaryBinding],
+    sync_bindings: @[|sync_calls|::BoundaryBinding],
+    sync_install_reqs: @[u64],
+    installed_fixed_masks: @[u64],
+    installed_deps_masks: @[u64],
+    installed_ceilings: @[u64],
+    reach_selected_scratch: @mutable [u64],
+    reach_unresolved_scratch: @mutable [bool8],
+    reach_formal_desc_scratch: @mutable [u64],
+    reach_formal_inputs_scratch: @mutable [u64],
+    reach_formal_active_scratch: @mutable [bool8],
+    reach_formal_ceiling_scratch: @mutable [bool8],
+    refinement_values_scratch: @mutable [|refinement|::IdPair],
+    refinement_places_scratch: @mutable [|refinement|::IdPair],
+    solver_slots_scratch: @mutable [|solver|::QuerySlot],
+    solver_lookup_scratch: @mutable [u64],
+    dep_call_pairs_scratch: @mutable [|dep_calls|::PairSlot],
+    caller_req_closure_scratch: @mutable [u64],
+    caller_deliv_closure_scratch: @mutable [u64],
+    sync_visited_m_scratch: @mutable [bool8],
+    sync_visited_b_scratch: @mutable [bool8],
+    sync_out_m_scratch: @mutable [u64],
+    sync_out_b_scratch: @mutable [u64],
+    sync_pending_scratch: @mutable [|sync_calls|::CallableRef],
+    installed_resolved_scratch: @mutable [u64]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let env_code: u32 = match !config.has_envelope_check {
+        true -> |envelopes|::ENV_OK,
+        false ->
+            |envelopes|::validate_envelope(
+                env_types,
+                env_fields,
+                env_cases,
+                env_domains,
+                env_services,
+                env_order,
+                env_scalar_kinds,
+                env_struct_types,
+                env_service_reach,
+                env_invocations,
+                config.required_envelope_flags,
+                env_premises,
+                env_inv_pool,
+                env_prem_pool
+            )
+    };
+    let refine_env_code: u32 = match !config.has_envelope_refine_check {
+        true -> |envelopes|::ENV_OK,
+        false ->
+            |envelopes|::callable_envelope_refines(
+                env_service_reach,
+                sel_env_services,
+                env_invocations,
+                env_inv_pool,
+                sel_env_invocations,
+                sel_env_inv_pool,
+                config.required_envelope_flags,
+                config.selected_envelope_flags,
+                env_premises,
+                env_prem_pool,
+                sel_env_premises,
+                sel_env_prem_pool
+            )
+    };
+    let term_prem_status: u8 = match !config.has_term_premises_check {
+        true -> |envelopes|::TERM_PREMISE_OK,
+        false -> |envelopes|::verify_termination_premises_subjects(env_premises, env_prem_pool, config.term_structural_param_count, env_domains).status
+    };
+    let reach_ok: bool8 = match reachable_sites.length == 0u64 {
+        true -> true,
+        false ->
+            |reachable|::solve_reachable_callables_into(
+                config.reachable_machine_count,
+                reachable_sites,
+                config.reachable_initial_roots_mask,
+                reach_selected_scratch,
+                reach_unresolved_scratch,
+                reach_formal_desc_scratch,
+                reach_formal_inputs_scratch,
+                reach_formal_active_scratch,
+                reach_formal_ceiling_scratch
+            ).ok
+    };
+    let subst_status: u64 = match !config.has_refinement_subst_check {
+        true -> |refinement|::ERR_OK,
+        false ->
+            |refinement|::build_refinement_substitutions(
+                config.required_crash_policy,
+                config.selected_crash_policy,
+                req_param_order,
+                sel_param_order,
+                req_scalars,
+                sel_scalars,
+                req_erased_scalars,
+                sel_erased_scalars,
+                req_erased_proofs,
+                sel_erased_proofs,
+                req_structurals,
+                sel_structurals,
+                config.required_result_shape,
+                config.selected_result_shape,
+                refinement_values_scratch,
+                refinement_places_scratch
+            ).status
+    };
+    let solver_status: u8 = match !config.has_solver_check {
+        true -> |solver|::SOLVE_OK,
+        false ->
+            |solver|::resolve_callable_value(
+                solver_defs,
+                solver_sources,
+                solver_segs,
+                config.solver_root_def_index,
+                solver_slots_scratch,
+                solver_lookup_scratch
+            ).status
+    };
+    let term_row_status: u64 = match !config.has_terminal_row_check {
+        true -> |term_proj|::REACH_ROW_OK,
+        false ->
+            |term_proj|::validate_reached_invocation_row(
+                config.terminal_has_boundary,
+                config.terminal_boundary_declared,
+                config.terminal_target_kind,
+                config.terminal_unresolved_ceiling,
+                config.terminal_ceiling_contract_found,
+                config.terminal_ceiling_envelope_nonempty
+            )
+    };
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        env_code != |envelopes|::ENV_OK ->
+            |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REACH, |refusals|::SUBSYSTEM_INVOCATIONS, INV_ERR_ENVELOPE_INVALID, machine_id, env_code as u64),
+        refine_env_code != |envelopes|::ENV_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_ENVELOPE_REFINE,
+                machine_id,
+                refine_env_code as u64
+            ),
+        term_prem_status != |envelopes|::TERM_PREMISE_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_TERM_PREMISES,
+                machine_id,
+                term_prem_status as u64
+            ),
+        !reach_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_REACH,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_REACHABLE_CALLABLES,
+                machine_id,
+                reachable_sites.length
+            ),
+        subst_status != |refinement|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_REFINEMENT_SUBST,
+                machine_id,
+                subst_status
+            ),
+        solver_status != |solver|::SOLVE_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_REACH,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_CALLABLE_SOLVER,
+                machine_id,
+                solver_status as u64
+            ),
+        term_row_status != |term_proj|::REACH_ROW_OK ->
+            |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REACH, |refusals|::SUBSYSTEM_INVOCATIONS, INV_ERR_TERMINAL_PROJECTION, machine_id, term_row_status),
+        _ ->
+            verify_invocations_part_two(
+                config,
+                dep_types,
+                dep_fields,
+                dep_cases,
+                dep_bindings,
+                caller_static_args,
+                caller_telescope,
+                caller_domains,
+                caller_req_edges,
+                caller_required_seeds,
+                caller_delivered_seeds,
+                provider_choices,
+                completion_args,
+                boundary_param_accesses,
+                boundary_ref_outputs,
+                boundary_ref_deps,
+                boundary_frontier_inputs,
+                sync_machines,
+                sync_boundaries,
+                sync_edges,
+                sync_step_workers,
+                sync_bindings,
+                sync_install_reqs,
+                installed_fixed_masks,
+                installed_deps_masks,
+                installed_ceilings,
+                dep_call_pairs_scratch,
+                caller_req_closure_scratch,
+                caller_deliv_closure_scratch,
+                sync_visited_m_scratch,
+                sync_visited_b_scratch,
+                sync_out_m_scratch,
+                sync_out_b_scratch,
+                sync_pending_scratch,
+                installed_resolved_scratch
+            )
+    };
+    outcome
+}
+
+machine verify_invocations_part_two(
+    config: @InvocationsStageConfig,
+    dep_types: @[|dep_calls|::CallTypeDesc],
+    dep_fields: @[|dep_calls|::CallFieldDesc],
+    dep_cases: @[|dep_calls|::CallCaseDesc],
+    dep_bindings: @[|dep_calls|::ParamBinding],
+    caller_static_args: @[u64],
+    caller_telescope: @[|caller_match|::TelescopeParamRow],
+    caller_domains: @[|caller_match|::DomainDeclRow],
+    caller_req_edges: @[u64],
+    caller_required_seeds: @[u64],
+    caller_delivered_seeds: @[u64],
+    provider_choices: @[|boundary_inv|::ProviderChoiceRow],
+    completion_args: @[|boundary_inv|::CompletionArgRow],
+    boundary_param_accesses: @[u64],
+    boundary_ref_outputs: @[|boundary_res|::BoundaryRefOutputRow],
+    boundary_ref_deps: @[|boundary_res|::BoundaryDepRow],
+    boundary_frontier_inputs: @[|boundary_res|::BoundaryDepRow],
+    sync_machines: @[|sync_calls|::MachineRow],
+    sync_boundaries: @[|sync_calls|::BoundaryRow],
+    sync_edges: @[|sync_calls|::CallableRef],
+    sync_step_workers: @[|sync_calls|::BoundaryBinding],
+    sync_bindings: @[|sync_calls|::BoundaryBinding],
+    sync_install_reqs: @[u64],
+    installed_fixed_masks: @[u64],
+    installed_deps_masks: @[u64],
+    installed_ceilings: @[u64],
+    dep_call_pairs_scratch: @mutable [|dep_calls|::PairSlot],
+    caller_req_closure_scratch: @mutable [u64],
+    caller_deliv_closure_scratch: @mutable [u64],
+    sync_visited_m_scratch: @mutable [bool8],
+    sync_visited_b_scratch: @mutable [bool8],
+    sync_out_m_scratch: @mutable [u64],
+    sync_out_b_scratch: @mutable [u64],
+    sync_pending_scratch: @mutable [|sync_calls|::CallableRef],
+    installed_resolved_scratch: @mutable [u64]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let dep_arg_ok: bool8 = !config.has_dependent_call_check || |dep_calls|::dependent_argument_matches(
+        dep_types,
+        dep_fields,
+        dep_cases,
+        config.dep_call_context,
+        dep_bindings,
+        config.dep_actual_root,
+        config.dep_expected_root,
+        dep_call_pairs_scratch
+    );
+    let caller_match_ok: bool8 = !config.has_caller_match_check || |caller_match|::caller_matches_machine(
+        config.caller_machine_input,
+        caller_static_args,
+        caller_telescope
+    ) == |caller_match|::MATCH_TRUE;
+    let unauthorized_domain: |caller_match|::LookupU64 = match caller_delivered_seeds.length == 0u64 {
+        true -> |caller_match|::LookupU64 { found: false, value: 0u64 },
+        false ->
+            |caller_match|::find_unauthorized_routed_domain(
+                caller_domains,
+                caller_req_edges,
+                caller_required_seeds,
+                caller_delivered_seeds,
+                caller_req_closure_scratch,
+                caller_deliv_closure_scratch,
+                config.caller_domain_closure_fuel
+            )
+    };
+    let stored_view_ok: bool8 = !config.has_stored_view_check || |layout_target|::allows_stored_view_field_presentation(
+        config.stored_view_arg_access,
+        config.stored_view_expected_access,
+        config.stored_view_has_proj_quals,
+        config.stored_view_path_empty,
+        config.stored_view_shared_byte_view,
+        config.stored_view_field_carrier
+    );
+    let bounded_byte_ok: bool8 = !config.has_bounded_byte_check || |comp_views|::fixed_byte_extent(config.bounded_byte_shape).found;
+    let provider_choice_ok: bool8 = provider_choices.length == 0u64 || |boundary_inv|::select_unique_provider_choice(provider_choices).ok;
+    let completion_storage_ok: bool8 = !config.has_completion_storage_check || |boundary_inv|::boundary_completion_preserves_storage(
+        config.comp_has_receipts,
+        config.comp_arity_matches,
+        config.comp_has_retained_guarantee,
+        config.comp_result_valid,
+        config.comp_plain_result,
+        config.comp_has_result_lifetimes,
+        config.comp_ref_outputs_empty,
+        completion_args
+    );
+    let park_args_ok: bool8 = !config.has_park_args_check || |prepared_owner|::checked_park_args_valid(
+        config.park_is_plain,
+        config.park_is_lease,
+        config.park_arg_count,
+        config.park_formal_count,
+        config.park_first_is_owned,
+        config.park_receipt_count,
+        config.park_receipt0_arg_index,
+        config.park_receipt0_path_empty
+    );
+    let boundary_outputs_code: u64 = match !config.has_boundary_ref_outputs_check {
+        true -> |boundary_res|::ERR_OK,
+        false ->
+            |boundary_res|::validate_declared_reference_outputs(
+                config.boundary_is_lease_get_mut,
+                config.boundary_covers_writable,
+                boundary_param_accesses,
+                boundary_ref_outputs,
+                boundary_ref_deps
+            )
+    };
+    let boundary_frontier_code: u64 = match !config.has_boundary_frontier_check {
+        true -> |boundary_res|::ERR_OK,
+        false ->
+            |boundary_res|::validate_result_lifetime_frontier(
+                config.frontier_has_result_regions,
+                config.frontier_has_declared_lifetimes,
+                config.frontier_result_is_structural,
+                config.frontier_result_has_borrowed_storage,
+                config.frontier_group_count,
+                boundary_param_accesses,
+                boundary_frontier_inputs
+            )
+    };
+    let sync_closure_status: u8 = match !config.has_sync_closure_check {
+        true -> |sync_calls|::REACH_OK,
+        false ->
+            |sync_calls|::collect_synchronous_closure(
+                sync_machines,
+                sync_boundaries,
+                sync_edges,
+                sync_step_workers,
+                sync_bindings,
+                sync_install_reqs,
+                config.sync_root_machine,
+                sync_visited_m_scratch,
+                sync_visited_b_scratch,
+                sync_out_m_scratch,
+                sync_out_b_scratch,
+                sync_pending_scratch
+            ).status
+    };
+    let installed_reach_status: u8 = match installed_fixed_masks.length == 0u64 {
+        true -> |sync_calls|::REACH_OK,
+        false ->
+            |sync_calls|::validate_installed_reach_bounds(
+                installed_fixed_masks,
+                installed_deps_masks,
+                installed_ceilings,
+                installed_fixed_masks.length,
+                installed_resolved_scratch
+            )
+    };
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        !dep_arg_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_DEPENDENT_ARGUMENT,
+                machine_id,
+                config.dep_expected_root
+            ),
+        !caller_match_ok ->
+            |refusals|::refused(|refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT, |refusals|::SUBSYSTEM_INVOCATIONS, INV_ERR_CALLER_MATCH, machine_id, 0u64),
+        unauthorized_domain.found ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_UNAUTHORIZED_ROUTED_DOMAIN,
+                machine_id,
+                unauthorized_domain.value
+            ),
+        !stored_view_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_LAYOUT_TARGET_VIEW,
+                machine_id,
+                config.stored_view_expected_access
+            ),
+        !bounded_byte_ok ->
+            |refusals|::refused(|refusals|::REFUSAL_ACCESS_REFERENT, |refusals|::SUBSYSTEM_INVOCATIONS, INV_ERR_BOUNDED_BYTE_CAPACITY, machine_id, 0u64),
+        !provider_choice_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_BOUNDARY_PROVIDER_CHOICE,
+                machine_id,
+                provider_choices.length
+            ),
+        !completion_storage_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_BOUNDARY_COMPLETION_STORAGE,
+                machine_id,
+                completion_args.length
+            ),
+        !park_args_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_CHECKED_PARK_ARGS,
+                machine_id,
+                config.park_arg_count
+            ),
+        boundary_outputs_code != |boundary_res|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_BOUNDARY_RESULT_OUTPUTS,
+                machine_id,
+                boundary_outputs_code
+            ),
+        boundary_frontier_code != |boundary_res|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_BOUNDARY_RESULT_FRONTIER,
+                machine_id,
+                boundary_frontier_code
+            ),
+        sync_closure_status != |sync_calls|::REACH_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_EFFECT_CONTRACT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_SYNC_CLOSURE,
+                machine_id,
+                sync_closure_status as u64
+            ),
+        installed_reach_status != |sync_calls|::REACH_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_EFFECT_CONTRACT,
+                |refusals|::SUBSYSTEM_INVOCATIONS,
+                INV_ERR_INSTALLED_REACH_BOUNDS,
+                machine_id,
+                installed_reach_status as u64
+            ),
+        _ -> |refusals|::admitted()
+    };
+    outcome
+}

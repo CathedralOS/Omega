@@ -1,0 +1,2425 @@
+// Positive, fail-closed negative, and undersized-scratch refusal twins for
+// Phase 3B (`V2-3`: `psi/verify/stages/descriptors_calls_and_scalars/`).
+
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as byte_preds;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_ops;
+use {psi_machine_calls}/call_contexts.omg as call_ctx;
+use {psi_descriptor_dataflow_engine}/engine_dispatch.omg as df_dispatch;
+use {psi_descriptor_dataflow_transfer}/overlap_tracker.omg as df_overlap;
+use {psi_descriptor_dataflow_transfer}/transfer_policy.omg as df_policy;
+use {descriptor_regions}/descriptor_regions.omg as lt_regions;
+use {psi_semantics_membership_presentations}/membership_presentations.omg as memb_pres;
+use {primitive_store_memberships}/primitive_store_memberships.omg as prim_store;
+use {membership_state}/membership_state.omg as m_state;
+use {membership_analysis}/membership_analysis.omg as m_analysis;
+use {membership_inputs}/membership_inputs.omg as m_inputs;
+use {membership_promises}/membership_promises.omg as m_promises;
+use {membership_validation}/membership_validation.omg as m_validation;
+use {psi_semantics_boundary_invocations}/boundary.omg as boundary_inv;
+use {boundary_results}/boundary_results.omg as boundary_res;
+use {callable_envelopes}/callable_envelopes.omg as envelopes;
+use {callable_values_terminal_projection}/callable_values_terminal.omg as term_proj;
+use {calls}/calls.omg as dep_calls;
+use {callable_reachable}/callable_reachable.omg as reachable;
+use {callable_refinement}/callable_refinement.omg as refinement;
+use {callable_solver}/callable_solver.omg as solver;
+use {caller_matching}/caller_matching.omg as caller_match;
+use {synchronous_calls}/synchronous_calls.omg as sync_calls;
+use {psi_semantics_scalar_producers}/unchanged_scalar.omg as producers_origin;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as qualifications;
+use {scalar_evaluation_roots}/scalar_evaluation_roots.omg as eval_roots;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as proof_bearing;
+use {psi_semantics_byte_operations}/byte_carriers.omg;
+use {psi_semantics_byte_operations}/operation_bounds.omg as op_bounds;
+use {psi_semantics_scalar_arrays}/scalar_array.omg as scalar_arrays;
+use {psi_semantics_scalar_target_ranges}/analysis/guards.omg as range_guards;
+use {psi_semantics_scalar_target_ranges}/analysis/scalar_target_ranges.omg as target_ranges;
+use {psi_semantics_scalar_requirements}/arrival_storage.omg;
+use {psi_wire_machine_foundations}/machine_foundations.omg as wf_machine;
+use {psi_wire_operation_validation}/operation_validation.omg as wf_op;
+use {psi_wire_scalar_boundary_contracts}/scalar_boundary_contracts.omg as wf_boundary_scalar;
+use {psi_wire_call_foundations}/call_foundations.omg as wf_call;
+use {psi_wire_callable_contracts}/callable_contracts.omg as wf_callable_contract;
+use {psi_wire_calling_signatures}/calling_signatures.omg as wf_calling_sig;
+use {psi_wire_scalar_applications}/scalar_applications.omg as wf_scalar_app;
+use {psi_wire_scalar_fields}/scalar_fields.omg as wf_scalar_field;
+use {psi_wire_scalar_observations}/scalar_observations.omg as wf_scalar_obs;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as wf_struct_type;
+use {psi_wire_case_path_foundations}/case_path_foundations.omg as wf_case_path;
+use {psi_wire_opaque_representations}/opaque_representations.omg as wf_opaque;
+use {psi_wire_value_foundations}/value_foundations.omg as wf_value;
+use refusals.omg;
+use streaming_body_bridge.omg as streaming;
+use descriptors_stage.omg as descriptors;
+use membership_facts_stage.omg as membership;
+use invocations_stage.omg as invocations;
+use scalars_stage.omg as scalars;
+use wire_foundations_stage.omg as wire_foundations;
+use descriptors_calls_and_scalars.omg as stage;
+
+public trait DescriptorsCallsAndScalarsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine refused_with(
+    outcome: |refusals|::StageVerifyOutcome,
+    expected_verify_code: u8,
+    expected_subsystem: u8,
+    expected_sub_code: u32
+) -> bool8
+    reaches none
+{
+    transition outcome {
+        |refusals|::StageVerifyOutcome::Admitted -> false,
+        |refusals|::StageVerifyOutcome::Refused { reason } ->
+            reason.verify_code == expected_verify_code && reason.subsystem == expected_subsystem && reason.sub_code == expected_sub_code
+    }
+}
+
+machine u64_scalar_type(
+) -> |scalar_body|::ScalarType
+    reaches none
+{
+    |scalar_body|::ScalarType {
+        tag: |decl_places|::SCALAR_INTEGER,
+        width: 64u16,
+        signed: false,
+        is_address: false,
+        contract_id: 0u64,
+        qualifications: 0u64
+    }
+}
+
+machine u8_scalar_type(
+) -> |scalar_body|::ScalarType
+    reaches none
+{
+    |scalar_body|::ScalarType {
+        tag: |decl_places|::SCALAR_INTEGER,
+        width: 8u16,
+        signed: false,
+        is_address: false,
+        contract_id: 0u64,
+        qualifications: 0u64
+    }
+}
+
+// --- Test 1: Scratch sizing helpers & power-of-two probe capacity ---
+
+public machine test_scratch_sizing_helpers()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    require_true(|scalars|::required_scalar_origin_probe_slots(0u64) == 2u64);
+    require_true(|scalars|::required_scalar_origin_probe_slots(1u64) == 2u64);
+    require_true(|scalars|::required_scalar_origin_probe_slots(2u64) == 4u64);
+    require_true(|scalars|::required_scalar_origin_probe_slots(3u64) == 8u64);
+    require_true(|scalars|::required_scalar_origin_probe_slots(65u64) == 256u64);
+    require_true(|scalars|::required_scalar_origin_probe_slots(2100u64) == 8192u64);
+    require_true(|refusals|::next_power_of_two_double(4611686018427387905u64) == 0u64);
+
+    let sizing_inputs: |stage|::StageSizingInputs = |stage|::StageSizingInputs {
+        max_machine_values: 80u64,
+        origin_record_count: 10u64,
+        write_location_count: 4u64,
+        unknown_packet_count: 2u64,
+        result_leaf_count: 3u64,
+        rpo_node_count: 6u64,
+        presentation_domain_count: 5u64,
+        primitive_domain_count: 4u64,
+        restriction_count: 3u64,
+        shape_count: 7u64,
+        state_domain_edge_count: 80u64,
+        input_domain_edge_count: 12u64,
+        promise_domain_edge_count: 8u64,
+        join_block_count: 6u64,
+        flow_node_count: 9u64,
+        candidate_promise_count: 4u64,
+        scalar_fact_count: 5u64,
+        reachable_site_count: 3u64,
+        reachable_machine_count: 4u64,
+        refinement_scalar_count: 2u64,
+        refinement_struct_count: 2u64,
+        solver_def_count: 5u64,
+        dep_call_type_count: 4u64,
+        caller_domain_count: 6u64,
+        sync_machine_count: 3u64,
+        sync_boundary_count: 2u64,
+        installed_reach_count: 3u64,
+        scalar_origin_row_count: 80u64,
+        selected_body_count: 3u64,
+        eval_machine_count: 3u64,
+        eval_type_count: 2u64,
+        eval_app_count: 4u64,
+        eval_root_machine_count: 2u64,
+        range_step_count: 5u64,
+        block_root_count: 4u64,
+        boundary_decl_count: 2u64,
+        body_contract_count: 3u64,
+        telescope_runtime_count: 2u64,
+        telescope_direct_cb_count: 1u64,
+        pending_raw_count: 4u64,
+        sealed_coord_count: 2u64,
+        field_type_node_count: 3u64,
+        obs_term_node_count: 5u64,
+        direct_field_count: 3u64,
+        case_field_count: 2u64
+    };
+    let reqs: |stage|::StageScratchRequirements = |stage|::compute_stage_scratch_requirements(@sizing_inputs);
+    require_true(reqs.streaming.probe_slots == 256u64);
+    require_true(reqs.descriptors.intrinsic_entails == 12u64);
+    require_true(reqs.membership.visited_u32 == 81u64);
+    require_true(reqs.membership.visited_u64 == 13u64);
+    require_true(reqs.invocations.solver_lookup == 16u64);
+    require_true(reqs.scalars.origin_probe_slots == 256u64);
+    require_true(reqs.wire_foundations.bit_ranges == 5u64);
+}
+
+// --- Test 2: Streaming machine body bridge (positive + negative + scratch twins) ---
+
+public machine test_streaming_body_bridge_twins()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    mutable machines: [|streaming|::StreamingMachineSpan; 2] = [
+        |streaming|::StreamingMachineSpan {
+            machine_id: 1u64,
+            first_parameter: 0u64,
+            parameter_count: 1u64,
+            first_operation: 0u64,
+            operation_count: 4u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            callable_parameter: 0u64,
+            recursive_group: 0u64
+        },
+        |streaming|::StreamingMachineSpan {
+            machine_id: 2u64,
+            first_parameter: 1u64,
+            parameter_count: 1u64,
+            first_operation: 4u64,
+            operation_count: 0u64,
+            first_block: 1u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            callable_parameter: 0u64,
+            recursive_group: 0u64
+        }
+    ];
+    mutable graph_rows: [|scope|::GraphMachine; 2];
+    graph_rows[0u64].decl.
+
+    machine = 1u64;
+
+    graph_rows[0u64].decl.parameter_count = 1u64;
+    graph_rows[1u64].decl.
+
+    machine = 2u64;
+
+    graph_rows[1u64].decl.parameter_count = 1u64;
+
+    mutable catalog_machines: [|catalog|::MachineEntryRow; 2];
+    catalog_machines[0u64].body.machine_id = 1u64;
+    catalog_machines[1u64].body.machine_id = 2u64;
+
+    mutable structural_types: [|structural_cat|::StructuralRow; 1];
+    structural_types[0u64].header.type_id = 10u64;
+
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1];
+    boundary_machines[0u64].boundary_id = 77u64;
+
+    mutable abi_sigs: [|access_calling|::CallingAbiSignatureRow; 1];
+    abi_sigs[0u64].signature_id = 1u64;
+    abi_sigs[0u64].physical_owner_ok = true;
+    abi_sigs[0u64].storage_ok = true;
+
+    mutable policy_reqs: [|access_calling|::CallingPolicyRequestRow; 1];
+    policy_reqs[0u64].declaration_ok = true;
+    policy_reqs[0u64].instances_ok = true;
+
+    mutable contracts: [|callables|::CallableContractRow; 1];
+    contracts[0u64].contract_id = 55u64;
+
+    mutable descriptors: [|callables|::MachineDescriptorRow; 1];
+    descriptors[0u64].descriptor_id = 1u64;
+    descriptors[0u64].contract_id = 55u64;
+    descriptors[0u64].machine_id = 2u64;
+
+    mutable machine_envs: [|callables|::OptionalEnvelopeRow; 1];
+    machine_envs[0u64].present = true;
+    machine_envs[0u64].owner_id = 1u64;
+
+    mutable boundary_envs: [|callables|::OptionalEnvelopeRow; 1];
+    boundary_envs[0u64].present = true;
+    boundary_envs[0u64].owner_id = 77u64;
+
+    let params: [|scalar_body|::ScalarValue; 2] = [
+        |scalar_body|::ScalarValue { id: 10u64, scalar_type: u64_scalar_type() },
+        |scalar_body|::ScalarValue { id: 20u64, scalar_type: u64_scalar_type() }
+    ];
+    mutable ops: [|scalar_body|::ScalarOperation; 4];
+    // Op 0: exact add with valid obligation.
+    ops[0u64].id = 1u64;
+    ops[0u64].kind = |proof_bearing|::TAG_EXACT_ADD;
+    ops[0u64].obligation = 900u64;
+    ops[0u64].result = |scalar_body|::ScalarValue { id: 11u64, scalar_type: u64_scalar_type() };
+    // Op 1: direct scalar call to machine 2 with matching arity 1.
+    ops[1u64].id = 2u64;
+    ops[1u64].kind = |scalar_body|::DIRECT_CALL;
+    ops[1u64].call_kind = |scalar_body|::CALL_SCALAR;
+    ops[1u64].callee = 2u64;
+    ops[1u64].argument_start = 0u64;
+    ops[1u64].argument_count = 1u64;
+    ops[1u64].result = |scalar_body|::ScalarValue { id: 12u64, scalar_type: u64_scalar_type() };
+    // Op 2: byte sequence read producing u8 scalar.
+    ops[2u64].id = 3u64;
+    ops[2u64].kind = |structural_ops|::OP_BYTE_SEQUENCE_READ;
+    ops[2u64].runtime_index_slot = 1u16;
+    ops[2u64].result = |scalar_body|::ScalarValue { id: 13u64, scalar_type: u8_scalar_type() };
+    // Op 3: CALL_MACHINE referencing declared contract 55.
+    ops[3u64].id = 4u64;
+    ops[3u64].kind = |scalar_body|::CALL_MACHINE;
+    ops[3u64].callee = 55u64;
+    ops[3u64].result = |scalar_body|::ScalarValue { id: 14u64, scalar_type: u64_scalar_type() };
+
+    let args: [u64; 1] = [10u64];
+    mutable blocks: [|scalar_body|::ScalarBlock; 2];
+    blocks[0u64].id = 1u64;
+    blocks[0u64].first_op = 0u64;
+    blocks[0u64].op_count = 4u64;
+    blocks[0u64].exit = |scalar_body|::ScalarExit::ExternalCompletion { edge: 1u64, boundary: 77u64, value: 14u64 };
+    blocks[1u64].id = 1u64;
+    blocks[1u64].first_op = 4u64;
+    blocks[1u64].op_count = 0u64;
+    blocks[1u64].exit = |scalar_body|::ScalarExit::Return { edge: 2u64, value: 20u64 };
+
+    mutable rt_indices: [|scalar_body|::RuntimeIndex; 1];
+    rt_indices[0u64].byte_word_width = 1u64;
+
+    mutable origin_rows: [|producers_origin|::ScalarOriginRow; 8];
+    mutable dfs_frames: [|producers_origin|::DfsFrame; 8];
+    mutable visit_marks: [u8; 8];
+    mutable done_ids: [u64; 8];
+    mutable probe_slots: [u32; 16];
+
+    // Positive: admitted.
+    let positive: |refusals|::StageVerifyOutcome = |streaming|::verify_streaming_bodies_with_scratch(
+        @machines[..],
+        @graph_rows[..],
+        @catalog_machines[..],
+        @structural_types[..],
+        @boundary_machines[..],
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @contracts[..],
+        @descriptors[..],
+        @machine_envs[..],
+        @boundary_envs[..],
+        @params[..],
+        @ops[..],
+        @args[..],
+        @blocks[..],
+        @rt_indices[..],
+        true,
+        @mutable origin_rows[..],
+        @mutable dfs_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_ids[..],
+        @mutable probe_slots[..]
+    );
+    require_true(|refusals|::is_admitted(positive));
+
+    // Undersized origin scratch twin: refused fail-closed.
+    mutable short_origin_rows: [|producers_origin|::ScalarOriginRow; 2];
+    let short_res: |refusals|::StageVerifyOutcome = |streaming|::verify_streaming_bodies_with_scratch(
+        @machines[..],
+        @graph_rows[..],
+        @catalog_machines[..],
+        @structural_types[..],
+        @boundary_machines[..],
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @contracts[..],
+        @descriptors[..],
+        @machine_envs[..],
+        @boundary_envs[..],
+        @params[..],
+        @ops[..],
+        @args[..],
+        @blocks[..],
+        @rt_indices[..],
+        true,
+        @mutable short_origin_rows[..],
+        @mutable dfs_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_ids[..],
+        @mutable probe_slots[..]
+    );
+    require_true(refused_with(short_res, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_STREAMING_BODY, |refusals|::SUBCODE_SCRATCH_UNDERSIZED));
+
+    // Non-power-of-two probe slots twin: refused fail-closed.
+    mutable bad_pow2_slots: [u32; 17];
+    let pow2_res: |refusals|::StageVerifyOutcome = |streaming|::verify_streaming_bodies_with_scratch(
+        @machines[..],
+        @graph_rows[..],
+        @catalog_machines[..],
+        @structural_types[..],
+        @boundary_machines[..],
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @contracts[..],
+        @descriptors[..],
+        @machine_envs[..],
+        @boundary_envs[..],
+        @params[..],
+        @ops[..],
+        @args[..],
+        @blocks[..],
+        @rt_indices[..],
+        true,
+        @mutable origin_rows[..],
+        @mutable dfs_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_ids[..],
+        @mutable bad_pow2_slots[..]
+    );
+    require_true(refused_with(pow2_res, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_STREAMING_BODY, |refusals|::SUBCODE_SCRATCH_NON_POWER_OF_TWO));
+
+    // Negative twin 1: missing obligation on proof-bearing exact add.
+    ops[0u64].obligation = 0u64;
+    let neg_obl: |refusals|::StageVerifyOutcome = |streaming|::verify_streaming_bodies_with_scratch(
+        @machines[..],
+        @graph_rows[..],
+        @catalog_machines[..],
+        @structural_types[..],
+        @boundary_machines[..],
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @contracts[..],
+        @descriptors[..],
+        @machine_envs[..],
+        @boundary_envs[..],
+        @params[..],
+        @ops[..],
+        @args[..],
+        @blocks[..],
+        @rt_indices[..],
+        true,
+        @mutable origin_rows[..],
+        @mutable dfs_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_ids[..],
+        @mutable probe_slots[..]
+    );
+    require_true(refused_with(
+        neg_obl,
+        |refusals|::REFUSAL_MACHINE_OPERATION,
+        |refusals|::SUBSYSTEM_STREAMING_BODY,
+        |streaming|::STREAM_ERR_PROOF_BEARING_OBLIGATION
+    ));
+    ops[0u64].obligation = 900u64;
+
+    // Negative twin 2: direct call missing target machine.
+    ops[1u64].callee = 999u64;
+    let neg_callee: |refusals|::StageVerifyOutcome = |streaming|::verify_streaming_bodies_with_scratch(
+        @machines[..],
+        @graph_rows[..],
+        @catalog_machines[..],
+        @structural_types[..],
+        @boundary_machines[..],
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @contracts[..],
+        @descriptors[..],
+        @machine_envs[..],
+        @boundary_envs[..],
+        @params[..],
+        @ops[..],
+        @args[..],
+        @blocks[..],
+        @rt_indices[..],
+        true,
+        @mutable origin_rows[..],
+        @mutable dfs_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_ids[..],
+        @mutable probe_slots[..]
+    );
+    require_true(refused_with(
+        neg_callee,
+        |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+        |refusals|::SUBSYSTEM_STREAMING_BODY,
+        |streaming|::STREAM_ERR_DIRECT_CALL_TARGET
+    ));
+    ops[1u64].callee = 2u64;
+
+    // Negative twin 3: duplicate SSA value ID caught by `unchanged_scalar_identity_with_probe_scratch`.
+    ops[3u64].result.id = 11u64;
+    let neg_dup: |refusals|::StageVerifyOutcome = |streaming|::verify_streaming_bodies_with_scratch(
+        @machines[..],
+        @graph_rows[..],
+        @catalog_machines[..],
+        @structural_types[..],
+        @boundary_machines[..],
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @contracts[..],
+        @descriptors[..],
+        @machine_envs[..],
+        @boundary_envs[..],
+        @params[..],
+        @ops[..],
+        @args[..],
+        @blocks[..],
+        @rt_indices[..],
+        true,
+        @mutable origin_rows[..],
+        @mutable dfs_frames[..],
+        @mutable visit_marks[..],
+        @mutable done_ids[..],
+        @mutable probe_slots[..]
+    );
+    require_true(refused_with(
+        neg_dup,
+        |refusals|::REFUSAL_SCALAR_CLOSURE,
+        |refusals|::SUBSYSTEM_STREAMING_BODY,
+        |streaming|::STREAM_ERR_SCALAR_ORIGIN_DUPLICATE
+    ));
+}
+
+// --- Test 3: Descriptors stage (positive + overlap conflict + undersized scratch) ---
+
+public machine test_descriptors_stage_twins()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    mutable config: |descriptors|::DescriptorStageConfig = zero_value::<|descriptors|::DescriptorStageConfig>();
+    config.machine_id = 1u64;
+    config.read_depth = 0u64;
+    config.cleanup_target_edge = 10u64;
+    config.rpo_node_count = 2u64;
+    config.rpo_entry_node = 0u64;
+    config.has_byte_store_check = true;
+    config.byte_store_has_existing_scalar = false;
+    config.byte_store_enclosing = |byte_preds|::bp_set_empty();
+    config.step_is_normal_exit = true;
+    config.has_fixed_interval_check = true;
+    config.fixed_interval_start = 1u64;
+    config.fixed_interval_end = 3u64;
+    config.fixed_interval_length = 4u64;
+
+    let origin_records: [|df_dispatch|::OriginRecord; 0] = [];
+    let local_formations: [u64; 0] = [];
+    let write_segments: [u64; 2] = [1u64, 2u64];
+    mutable writes: [|df_overlap|::WriteDestinationSpan; 2] = [
+        |df_overlap|::WriteDestinationSpan {
+            location: |df_overlap|::LocationSpan { root: 1u64, seg_start: 0u64, seg_len: 1u64 },
+            strong: true,
+            parameter: 1u64
+        },
+        |df_overlap|::WriteDestinationSpan {
+            location: |df_overlap|::LocationSpan { root: 1u64, seg_start: 1u64, seg_len: 1u64 },
+            strong: true,
+            parameter: 2u64
+        }
+    ];
+    let cleanups: [|df_policy|::CleanupCallMeta; 0] = [];
+    let region_segs: [|lt_regions|::PathSegmentRow; 0] = [];
+    let dyn_regions: [|lt_regions|::DynamicRegionRow; 0] = [];
+    let unresolved: [|lt_regions|::ResultPath; 0] = [];
+    let view_slots: [|lt_regions|::ResultPath; 0] = [];
+    let unknown_types: [u64; 0] = [];
+    let unknown_packets: [|lt_regions|::UnknownPacketRow; 0] = [];
+    let packet_origins: [|lt_regions|::PacketOriginRow; 0] = [];
+    let result_leaves: [|lt_regions|::ResultPath; 0] = [];
+    let result_slots: [|lt_regions|::ResultSlot; 0] = [];
+    let rpo_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let rpo_targets: [u64; 1] = [1u64];
+    let pres_domains: [|memb_pres|::DomainDeclRow; 0] = [];
+    let pres_reqs: [u32; 0] = [];
+    let prim_domains: [|prim_store|::DomainDeclRow; 0] = [];
+    let prim_restrs: [|prim_store|::ScalarRestrictionRow; 0] = [];
+    let prim_prereqs: [u64; 0] = [];
+    let owners: [|call_ctx|::InvocationOwner; 0] = [];
+    let succ_edges: [u64; 0] = [];
+    let shapes: [u8; 2] = [0u8, 1u8];
+
+    mutable out_roots: [u64; 1];
+    mutable overlap_scratch: [|df_overlap|::WriteDestinationSpan; 2];
+    mutable packet_idx_scratch: [u64; 1];
+    mutable matched_scratch: [u64; 1];
+    mutable rpo_order: [u64; 2];
+    mutable rpo_rank: [u64; 2];
+    mutable rpo_dfs: [u64; 2];
+    mutable rpo_cursors: [u64; 2];
+    mutable rpo_visited: [bool8; 2];
+    mutable theory_pending: [|memb_pres|::TheoryFrame; 1];
+    mutable theory_marks: [u8; 1];
+    mutable intrinsic_plan: [|prim_store|::IntrinsicPlanRow; 1];
+    mutable intrinsic_entails: [u64; 1];
+    mutable closure_state: [u64; 1];
+    mutable closure_sem: [u64; 1];
+    mutable closure_done: [bool8; 1];
+    mutable closure_out: [u64; 1];
+    mutable leaf_idx: [u64; 2];
+
+    let ok_res: |refusals|::StageVerifyOutcome = |descriptors|::verify_descriptors_stage_with_scratch(
+        @config,
+        @origin_records[..],
+        @local_formations[..],
+        @writes[..],
+        @write_segments[..],
+        @cleanups[..],
+        @region_segs[..],
+        @dyn_regions[..],
+        @unresolved[..],
+        @view_slots[..],
+        @unknown_types[..],
+        @unknown_packets[..],
+        @packet_origins[..],
+        @result_leaves[..],
+        @result_slots[..],
+        @rpo_offsets[..],
+        @rpo_targets[..],
+        @pres_domains[..],
+        @pres_reqs[..],
+        @prim_domains[..],
+        @prim_restrs[..],
+        @prim_prereqs[..],
+        @owners[..],
+        @succ_edges[..],
+        @shapes[..],
+        @mutable out_roots[..],
+        @mutable overlap_scratch[..],
+        @mutable packet_idx_scratch[..],
+        @mutable matched_scratch[..],
+        @mutable rpo_order[..],
+        @mutable rpo_rank[..],
+        @mutable rpo_dfs[..],
+        @mutable rpo_cursors[..],
+        @mutable rpo_visited[..],
+        @mutable theory_pending[..],
+        @mutable theory_marks[..],
+        @mutable intrinsic_plan[..],
+        @mutable intrinsic_entails[..],
+        @mutable closure_state[..],
+        @mutable closure_sem[..],
+        @mutable closure_done[..],
+        @mutable closure_out[..],
+        @mutable leaf_idx[..]
+    );
+    require_true(|refusals|::is_admitted(ok_res));
+
+    // Negative twin: overlapping write destinations conflict.
+    writes[1u64].location.seg_start = 0u64;
+    let conflict_res: |refusals|::StageVerifyOutcome = |descriptors|::verify_descriptors_stage_with_scratch(
+        @config,
+        @origin_records[..],
+        @local_formations[..],
+        @writes[..],
+        @write_segments[..],
+        @cleanups[..],
+        @region_segs[..],
+        @dyn_regions[..],
+        @unresolved[..],
+        @view_slots[..],
+        @unknown_types[..],
+        @unknown_packets[..],
+        @packet_origins[..],
+        @result_leaves[..],
+        @result_slots[..],
+        @rpo_offsets[..],
+        @rpo_targets[..],
+        @pres_domains[..],
+        @pres_reqs[..],
+        @prim_domains[..],
+        @prim_restrs[..],
+        @prim_prereqs[..],
+        @owners[..],
+        @succ_edges[..],
+        @shapes[..],
+        @mutable out_roots[..],
+        @mutable overlap_scratch[..],
+        @mutable packet_idx_scratch[..],
+        @mutable matched_scratch[..],
+        @mutable rpo_order[..],
+        @mutable rpo_rank[..],
+        @mutable rpo_dfs[..],
+        @mutable rpo_cursors[..],
+        @mutable rpo_visited[..],
+        @mutable theory_pending[..],
+        @mutable theory_marks[..],
+        @mutable intrinsic_plan[..],
+        @mutable intrinsic_entails[..],
+        @mutable closure_state[..],
+        @mutable closure_sem[..],
+        @mutable closure_done[..],
+        @mutable closure_out[..],
+        @mutable leaf_idx[..]
+    );
+    require_true(refused_with(conflict_res, |refusals|::REFUSAL_ACCESS_REFERENT, |refusals|::SUBSYSTEM_DESCRIPTORS, |descriptors|::DESC_ERR_OVERLAP_CONFLICT));
+    writes[1u64].location.seg_start = 1u64;
+
+    // Undersized scratch twin.
+    mutable short_overlap: [|df_overlap|::WriteDestinationSpan; 1];
+    let oom_res: |refusals|::StageVerifyOutcome = |descriptors|::verify_descriptors_stage_with_scratch(
+        @config,
+        @origin_records[..],
+        @local_formations[..],
+        @writes[..],
+        @write_segments[..],
+        @cleanups[..],
+        @region_segs[..],
+        @dyn_regions[..],
+        @unresolved[..],
+        @view_slots[..],
+        @unknown_types[..],
+        @unknown_packets[..],
+        @packet_origins[..],
+        @result_leaves[..],
+        @result_slots[..],
+        @rpo_offsets[..],
+        @rpo_targets[..],
+        @pres_domains[..],
+        @pres_reqs[..],
+        @prim_domains[..],
+        @prim_restrs[..],
+        @prim_prereqs[..],
+        @owners[..],
+        @succ_edges[..],
+        @shapes[..],
+        @mutable out_roots[..],
+        @mutable short_overlap[..],
+        @mutable packet_idx_scratch[..],
+        @mutable matched_scratch[..],
+        @mutable rpo_order[..],
+        @mutable rpo_rank[..],
+        @mutable rpo_dfs[..],
+        @mutable rpo_cursors[..],
+        @mutable rpo_visited[..],
+        @mutable theory_pending[..],
+        @mutable theory_marks[..],
+        @mutable intrinsic_plan[..],
+        @mutable intrinsic_entails[..],
+        @mutable closure_state[..],
+        @mutable closure_sem[..],
+        @mutable closure_done[..],
+        @mutable closure_out[..],
+        @mutable leaf_idx[..]
+    );
+    require_true(refused_with(oom_res, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_DESCRIPTORS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED));
+}
+
+// --- Test 4: Membership facts stage + 80-hop V1-B `domain_supplies_with_scratch` ---
+
+public machine test_membership_facts_stage_twins()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    mutable config: |membership|::MembershipStageConfig = zero_value::<|membership|::MembershipStageConfig>();
+    config.machine_id = 7u64;
+    config.has_domain_lookup_check = true;
+    config.lookup_structural_domain_id = 1u64;
+
+    mutable roster: [|m_validation|::RosterRow; 2] = [
+        |m_validation|::RosterRow {
+            subject_kind: 0u8,
+            subject_id: 1u64,
+            domain_kind: 0u8,
+            domain_id: 10u64
+        },
+        |m_validation|::RosterRow {
+            subject_kind: 0u8,
+            subject_id: 2u64,
+            domain_kind: 0u8,
+            domain_id: 11u64
+        }
+    ];
+    let struct_domains: [|m_validation|::DomainDeclRow; 1] = [|m_validation|::DomainDeclRow { id: 1u64, carrier_id: 5u64 }];
+    let scalar_facts: [|m_validation|::ScalarFactRow; 0] = [];
+    let scalar_bindings: [|m_validation|::ScalarBindingRow; 0] = [];
+
+    // 80-hop transitive chain exceeding the legacy 64-slot stack limit.
+    mutable edges: [|m_state|::DomainEdge; 80];
+    fill_domain_chain(@mutable edges[..], 0u64);
+    mutable queries: [|membership|::DomainSupplyQuery; 1] = [|membership|::DomainSupplyQuery { actual_kind: |m_state|::DOM_SCALAR, actual_id: 1000u32, required_kind: |m_state|::DOM_SCALAR, required_id: 1080u32 }];
+    let join_targets: [u64; 0] = [];
+    let flow_nodes: [|m_analysis|::FlowNode; 0] = [];
+    let flow_edges: [|m_analysis|::FlowEdge; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let sel_rows: [|m_inputs|::MembershipRow; 0] = [];
+    let provided: [|m_inputs|::ProvidedFact; 0] = [];
+    let input_edges: [|m_inputs|::DomainEdge; 0] = [];
+    let decl_scalars: [|m_inputs|::DeclaredScalarDomain; 0] = [];
+    let promise_domains: [|m_promises|::DomainDecl; 0] = [];
+    let promise_params: [|m_promises|::StructuralParamSpec; 0] = [];
+    let promise_laws: [|m_promises|::ConservationLaw; 0] = [];
+    let promise_terms: [|m_promises|::ConservationSideTerm; 0] = [];
+    let candidates: [|m_promises|::CandidatePromiseRow; 0] = [];
+    let refinements: [|m_promises|::RefinementFact; 0] = [];
+    let promise_edges: [|m_promises|::DomainEdge; 0] = [];
+
+    mutable visited_u32: [u32; 81];
+    mutable visited_u64: [u64; 1];
+    mutable is_join: [bool8; 1];
+    mutable join_counts: [u64; 1];
+    mutable final_before: [u64; 1];
+    mutable positions: [|m_analysis|::MembershipPosition; 1];
+    mutable promises_out: [|m_promises|::ReturnPromise; 1];
+    mutable facts_out: [|m_validation|::ScalarFactRow; 1];
+
+    // Positive: 80-hop transitive domain supply succeeds with 81-element caller scratch.
+    let positive: |refusals|::StageVerifyOutcome = |membership|::verify_membership_facts_stage_with_scratch(
+        @config,
+        @roster[..],
+        @struct_domains[..],
+        @scalar_facts[..],
+        @scalar_bindings[..],
+        @edges[..],
+        @queries[..],
+        @join_targets[..],
+        0u64,
+        @flow_nodes[..],
+        @flow_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @sel_rows[..],
+        @provided[..],
+        @input_edges[..],
+        @decl_scalars[..],
+        @promise_domains[..],
+        @promise_params[..],
+        @promise_laws[..],
+        @promise_terms[..],
+        @candidates[..],
+        @refinements[..],
+        @refinements[..],
+        @refinements[..],
+        @promise_edges[..],
+        @mutable visited_u32[..],
+        @mutable visited_u64[..],
+        @mutable is_join[..],
+        @mutable join_counts[..],
+        @mutable final_before[..],
+        @mutable positions[..],
+        @mutable promises_out[..],
+        @mutable facts_out[..]
+    );
+    require_true(|refusals|::is_admitted(positive));
+
+    // Negative twin: unsupplied domain query refused fail-closed.
+    queries[0u64].required_id = 1099u32;
+    let unsupplied: |refusals|::StageVerifyOutcome = |membership|::verify_membership_facts_stage_with_scratch(
+        @config,
+        @roster[..],
+        @struct_domains[..],
+        @scalar_facts[..],
+        @scalar_bindings[..],
+        @edges[..],
+        @queries[..],
+        @join_targets[..],
+        0u64,
+        @flow_nodes[..],
+        @flow_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @sel_rows[..],
+        @provided[..],
+        @input_edges[..],
+        @decl_scalars[..],
+        @promise_domains[..],
+        @promise_params[..],
+        @promise_laws[..],
+        @promise_terms[..],
+        @candidates[..],
+        @refinements[..],
+        @refinements[..],
+        @refinements[..],
+        @promise_edges[..],
+        @mutable visited_u32[..],
+        @mutable visited_u64[..],
+        @mutable is_join[..],
+        @mutable join_counts[..],
+        @mutable final_before[..],
+        @mutable positions[..],
+        @mutable promises_out[..],
+        @mutable facts_out[..]
+    );
+    require_true(refused_with(unsupplied, |refusals|::REFUSAL_QUALIFICATION, |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS, |membership|::MEMB_ERR_DOMAIN_UNSUPPLIED));
+    queries[0u64].required_id = 1080u32;
+
+    // Undersized scratch twin: 16-element visited buffer rejected fail-closed.
+    mutable short_visited: [u32; 16];
+    let oom: |refusals|::StageVerifyOutcome = |membership|::verify_membership_facts_stage_with_scratch(
+        @config,
+        @roster[..],
+        @struct_domains[..],
+        @scalar_facts[..],
+        @scalar_bindings[..],
+        @edges[..],
+        @queries[..],
+        @join_targets[..],
+        0u64,
+        @flow_nodes[..],
+        @flow_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @sel_rows[..],
+        @provided[..],
+        @input_edges[..],
+        @decl_scalars[..],
+        @promise_domains[..],
+        @promise_params[..],
+        @promise_laws[..],
+        @promise_terms[..],
+        @candidates[..],
+        @refinements[..],
+        @refinements[..],
+        @refinements[..],
+        @promise_edges[..],
+        @mutable short_visited[..],
+        @mutable visited_u64[..],
+        @mutable is_join[..],
+        @mutable join_counts[..],
+        @mutable final_before[..],
+        @mutable positions[..],
+        @mutable promises_out[..],
+        @mutable facts_out[..]
+    );
+    require_true(refused_with(oom, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED));
+
+    machine fill_domain_chain(
+        out_edges: @mutable [|m_state|::DomainEdge],
+        edge_index: u64
+    )
+        requires out_edges.length == 80u64 && edge_index <= 80u64
+        terminates by 80u64 - edge_index
+        reaches none
+    {
+        match edge_index == 80u64 {
+            true -> {},
+            false -> {
+                out_edges[edge_index] = |m_state|::DomainEdge {
+                    domain_kind: |m_state|::DOM_SCALAR,
+                    from_id: (1000u64 + edge_index) as u32,
+                    req_id: (1001u64 + edge_index) as u32
+                };
+                fill_domain_chain(out_edges, edge_index + 1u64)
+            }
+        };
+    }
+}
+
+// --- Test 5: Invocations stage (positive + ceiling/provider negative + scratch twins) ---
+
+public machine test_invocations_stage_twins()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    mutable config: |invocations|::InvocationsStageConfig = zero_value::<|invocations|::InvocationsStageConfig>();
+    config.machine_id = 3u64;
+    config.has_terminal_row_check = true;
+    config.terminal_has_boundary = true;
+    config.terminal_boundary_declared = true;
+    config.terminal_target_kind = |term_proj|::REACH_TARGET_MACHINE;
+    config.has_park_args_check = true;
+    config.park_is_plain = true;
+    config.park_is_lease = false;
+    config.park_arg_count = 1u64;
+    config.park_formal_count = 1u64;
+    config.park_first_is_owned = true;
+    config.park_receipt_count = 1u64;
+    config.park_receipt0_arg_index = 0u32;
+    config.park_receipt0_path_empty = true;
+
+    let env_types: [|envelopes|::StructuralTypeDecl; 0] = [];
+    let env_fields: [|envelopes|::StructuralFieldDecl; 0] = [];
+    let env_cases: [|envelopes|::StructuralCaseDecl; 0] = [];
+    let env_domains: [|envelopes|::StructuralDomainDecl; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let env_invs: [|envelopes|::TerminalCallableInvocation; 0] = [];
+    let env_prems: [|envelopes|::TerminalCallableTerminationPremise; 0] = [];
+    let env_steps: [|envelopes|::PathStep; 0] = [];
+    let reach_sites: [|reachable|::CallSiteDesc; 0] = [];
+    let formals_s: [|refinement|::ScalarFormal; 0] = [];
+    let formals_st: [|refinement|::StructuralFormal; 0] = [];
+    let solver_defs: [|solver|::QueryDef; 0] = [];
+    let solver_srcs: [|solver|::SourceRow; 0] = [];
+    let solver_segs: [|solver|::PathSeg; 0] = [];
+    let dep_types: [|dep_calls|::CallTypeDesc; 0] = [];
+    let dep_fields: [|dep_calls|::CallFieldDesc; 0] = [];
+    let dep_cases: [|dep_calls|::CallCaseDesc; 0] = [];
+    let dep_bindings: [|dep_calls|::ParamBinding; 0] = [];
+    let caller_tele: [|caller_match|::TelescopeParamRow; 0] = [];
+    let caller_doms: [|caller_match|::DomainDeclRow; 0] = [];
+    mutable choices: [|boundary_inv|::ProviderChoiceRow; 2] = [
+        |boundary_inv|::ProviderChoiceRow { provider_id: 42u32, provider_decl: 7u32 },
+        |boundary_inv|::ProviderChoiceRow { provider_id: 42u32, provider_decl: 7u32 }
+    ];
+    let comp_args: [|boundary_inv|::CompletionArgRow; 0] = [];
+    let bref_outs: [|boundary_res|::BoundaryRefOutputRow; 0] = [];
+    let bref_deps: [|boundary_res|::BoundaryDepRow; 0] = [];
+    let sync_machines: [|sync_calls|::MachineRow; 0] = [];
+    let sync_bounds: [|sync_calls|::BoundaryRow; 0] = [];
+    let sync_edges: [|sync_calls|::CallableRef; 0] = [];
+    let sync_bindings: [|sync_calls|::BoundaryBinding; 0] = [];
+    mutable fixed_masks: [u64; 2] = [1u64, 2u64];
+    let deps_masks: [u64; 2] = [0u64, 1u64];
+    mutable ceilings: [u64; 2] = [1u64, 3u64];
+
+    mutable reach_sel: [u64; 1];
+    mutable reach_unres: [bool8; 1];
+    mutable reach_fd: [u64; 1];
+    mutable reach_fi: [u64; 1];
+    mutable reach_fa: [bool8; 1];
+    mutable reach_fc: [bool8; 1];
+    mutable ref_vals: [|refinement|::IdPair; 1];
+    mutable ref_places: [|refinement|::IdPair; 1];
+    mutable solv_slots: [|solver|::QuerySlot; 1];
+    mutable solv_lookup: [u64; 2];
+    mutable dep_pairs: [|dep_calls|::PairSlot; 1];
+    mutable req_cl: [u64; 1];
+    mutable deliv_cl: [u64; 1];
+    mutable sync_vm: [bool8; 1];
+    mutable sync_vb: [bool8; 1];
+    mutable sync_om: [u64; 1];
+    mutable sync_ob: [u64; 1];
+    mutable sync_pend: [|sync_calls|::CallableRef; 1];
+    mutable installed_res: [u64; 2];
+
+    let positive: |refusals|::StageVerifyOutcome = |invocations|::verify_invocations_stage_with_scratch(
+        @config,
+        @env_types[..],
+        @env_fields[..],
+        @env_cases[..],
+        @env_domains[..],
+        @empty_u64[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_prems[..],
+        @env_steps[..],
+        @env_steps[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_steps[..],
+        @env_prems[..],
+        @env_steps[..],
+        @reach_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_st[..],
+        @formals_st[..],
+        @solver_defs[..],
+        @solver_srcs[..],
+        @solver_segs[..],
+        @dep_types[..],
+        @dep_fields[..],
+        @dep_cases[..],
+        @dep_bindings[..],
+        @empty_u64[..],
+        @caller_tele[..],
+        @caller_doms[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @choices[..],
+        @comp_args[..],
+        @empty_u64[..],
+        @bref_outs[..],
+        @bref_deps[..],
+        @bref_deps[..],
+        @sync_machines[..],
+        @sync_bounds[..],
+        @sync_edges[..],
+        @sync_bindings[..],
+        @sync_bindings[..],
+        @empty_u64[..],
+        @fixed_masks[..],
+        @deps_masks[..],
+        @ceilings[..],
+        @mutable reach_sel[..],
+        @mutable reach_unres[..],
+        @mutable reach_fd[..],
+        @mutable reach_fi[..],
+        @mutable reach_fa[..],
+        @mutable reach_fc[..],
+        @mutable ref_vals[..],
+        @mutable ref_places[..],
+        @mutable solv_slots[..],
+        @mutable solv_lookup[..],
+        @mutable dep_pairs[..],
+        @mutable req_cl[..],
+        @mutable deliv_cl[..],
+        @mutable sync_vm[..],
+        @mutable sync_vb[..],
+        @mutable sync_om[..],
+        @mutable sync_ob[..],
+        @mutable sync_pend[..],
+        @mutable installed_res[..]
+    );
+    require_true(|refusals|::is_admitted(positive));
+
+    // Negative twin 1: installed service reach exceeds ceiling.
+    ceilings[1u64] = 2u64;
+    let exceed_res: |refusals|::StageVerifyOutcome = |invocations|::verify_invocations_stage_with_scratch(
+        @config,
+        @env_types[..],
+        @env_fields[..],
+        @env_cases[..],
+        @env_domains[..],
+        @empty_u64[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_prems[..],
+        @env_steps[..],
+        @env_steps[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_steps[..],
+        @env_prems[..],
+        @env_steps[..],
+        @reach_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_st[..],
+        @formals_st[..],
+        @solver_defs[..],
+        @solver_srcs[..],
+        @solver_segs[..],
+        @dep_types[..],
+        @dep_fields[..],
+        @dep_cases[..],
+        @dep_bindings[..],
+        @empty_u64[..],
+        @caller_tele[..],
+        @caller_doms[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @choices[..],
+        @comp_args[..],
+        @empty_u64[..],
+        @bref_outs[..],
+        @bref_deps[..],
+        @bref_deps[..],
+        @sync_machines[..],
+        @sync_bounds[..],
+        @sync_edges[..],
+        @sync_bindings[..],
+        @sync_bindings[..],
+        @empty_u64[..],
+        @fixed_masks[..],
+        @deps_masks[..],
+        @ceilings[..],
+        @mutable reach_sel[..],
+        @mutable reach_unres[..],
+        @mutable reach_fd[..],
+        @mutable reach_fi[..],
+        @mutable reach_fa[..],
+        @mutable reach_fc[..],
+        @mutable ref_vals[..],
+        @mutable ref_places[..],
+        @mutable solv_slots[..],
+        @mutable solv_lookup[..],
+        @mutable dep_pairs[..],
+        @mutable req_cl[..],
+        @mutable deliv_cl[..],
+        @mutable sync_vm[..],
+        @mutable sync_vb[..],
+        @mutable sync_om[..],
+        @mutable sync_ob[..],
+        @mutable sync_pend[..],
+        @mutable installed_res[..]
+    );
+    require_true(refused_with(exceed_res, |refusals|::REFUSAL_EFFECT_CONTRACT, |refusals|::SUBSYSTEM_INVOCATIONS, |invocations|::INV_ERR_INSTALLED_REACH_BOUNDS));
+    ceilings[1u64] = 3u64;
+
+    // Negative twin 2: ambiguous provider choice.
+    choices[1u64].provider_id = 99u32;
+    let ambig_res: |refusals|::StageVerifyOutcome = |invocations|::verify_invocations_stage_with_scratch(
+        @config,
+        @env_types[..],
+        @env_fields[..],
+        @env_cases[..],
+        @env_domains[..],
+        @empty_u64[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_prems[..],
+        @env_steps[..],
+        @env_steps[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_steps[..],
+        @env_prems[..],
+        @env_steps[..],
+        @reach_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_st[..],
+        @formals_st[..],
+        @solver_defs[..],
+        @solver_srcs[..],
+        @solver_segs[..],
+        @dep_types[..],
+        @dep_fields[..],
+        @dep_cases[..],
+        @dep_bindings[..],
+        @empty_u64[..],
+        @caller_tele[..],
+        @caller_doms[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @choices[..],
+        @comp_args[..],
+        @empty_u64[..],
+        @bref_outs[..],
+        @bref_deps[..],
+        @bref_deps[..],
+        @sync_machines[..],
+        @sync_bounds[..],
+        @sync_edges[..],
+        @sync_bindings[..],
+        @sync_bindings[..],
+        @empty_u64[..],
+        @fixed_masks[..],
+        @deps_masks[..],
+        @ceilings[..],
+        @mutable reach_sel[..],
+        @mutable reach_unres[..],
+        @mutable reach_fd[..],
+        @mutable reach_fi[..],
+        @mutable reach_fa[..],
+        @mutable reach_fc[..],
+        @mutable ref_vals[..],
+        @mutable ref_places[..],
+        @mutable solv_slots[..],
+        @mutable solv_lookup[..],
+        @mutable dep_pairs[..],
+        @mutable req_cl[..],
+        @mutable deliv_cl[..],
+        @mutable sync_vm[..],
+        @mutable sync_vb[..],
+        @mutable sync_om[..],
+        @mutable sync_ob[..],
+        @mutable sync_pend[..],
+        @mutable installed_res[..]
+    );
+    require_true(refused_with(
+        ambig_res,
+        |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+        |refusals|::SUBSYSTEM_INVOCATIONS,
+        |invocations|::INV_ERR_BOUNDARY_PROVIDER_CHOICE
+    ));
+    choices[1u64].provider_id = 42u32;
+
+    // Undersized scratch twin.
+    mutable short_installed: [u64; 1];
+    let oom_res: |refusals|::StageVerifyOutcome = |invocations|::verify_invocations_stage_with_scratch(
+        @config,
+        @env_types[..],
+        @env_fields[..],
+        @env_cases[..],
+        @env_domains[..],
+        @empty_u64[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_prems[..],
+        @env_steps[..],
+        @env_steps[..],
+        @empty_u64[..],
+        @env_invs[..],
+        @env_steps[..],
+        @env_prems[..],
+        @env_steps[..],
+        @reach_sites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @formals_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @formals_st[..],
+        @formals_st[..],
+        @solver_defs[..],
+        @solver_srcs[..],
+        @solver_segs[..],
+        @dep_types[..],
+        @dep_fields[..],
+        @dep_cases[..],
+        @dep_bindings[..],
+        @empty_u64[..],
+        @caller_tele[..],
+        @caller_doms[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @choices[..],
+        @comp_args[..],
+        @empty_u64[..],
+        @bref_outs[..],
+        @bref_deps[..],
+        @bref_deps[..],
+        @sync_machines[..],
+        @sync_bounds[..],
+        @sync_edges[..],
+        @sync_bindings[..],
+        @sync_bindings[..],
+        @empty_u64[..],
+        @fixed_masks[..],
+        @deps_masks[..],
+        @ceilings[..],
+        @mutable reach_sel[..],
+        @mutable reach_unres[..],
+        @mutable reach_fd[..],
+        @mutable reach_fi[..],
+        @mutable reach_fa[..],
+        @mutable reach_fc[..],
+        @mutable ref_vals[..],
+        @mutable ref_places[..],
+        @mutable solv_slots[..],
+        @mutable solv_lookup[..],
+        @mutable dep_pairs[..],
+        @mutable req_cl[..],
+        @mutable deliv_cl[..],
+        @mutable sync_vm[..],
+        @mutable sync_vb[..],
+        @mutable sync_om[..],
+        @mutable sync_ob[..],
+        @mutable sync_pend[..],
+        @mutable short_installed[..]
+    );
+    require_true(refused_with(oom_res, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_INVOCATIONS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED));
+}
+
+// --- Test 6: Scalars stage + 80-row V1-B `unchanged_scalar_identity_with_probe_scratch` ---
+
+public machine test_scalars_stage_twins()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    mutable config: |scalars|::ScalarsStageConfig = zero_value::<|scalars|::ScalarsStageConfig>();
+    config.machine_id = 5u64;
+    config.has_byte_op_check = true;
+    config.byte_op_kind = |op_bounds|::OP_BYTE_READ;
+    config.byte_op_result_qualified = false;
+    config.byte_op_is_integer = true;
+    config.byte_op_is_unsigned = true;
+    config.byte_op_is_address = false;
+    config.byte_op_bits = 8u16;
+    config.byte_op_operands_u64 = true;
+
+    mutable qual_domains: [|qualifications|::ScalarDomainRow; 2];
+    qual_domains[0u64].id = 10u64;
+    qual_domains[1u64].id = 20u64;
+    let qual_sets: [|qualifications|::ScalarSetRow; 1] = [|qualifications|::ScalarSetRow { id: 1u64, dom_start: 0u64, dom_len: 2u64 }];
+    let qual_pool: [u64; 2] = [10u64, 20u64];
+    let empty_u64: [u64; 0] = [];
+    let coercions: [|qualifications|::CoercionBodyCheck; 0] = [];
+    let returns: [|qualifications|::ReturnBodyCheck; 0] = [];
+    let edges: [|qualifications|::MachineEdgeBodyCheck; 0] = [];
+
+    // 80-row scalar origin chain verified with power-of-two 256-slot probe table.
+    mutable origin_rows: [|producers_origin|::ScalarOriginRow; 80];
+    mutable incoming_pool: [u32; 80];
+    fill_origin_chain(@mutable origin_rows[..], @mutable incoming_pool[..], 0u64);
+    let origin_queries: [|scalars|::ScalarOriginQuery; 1] = [|scalars|::ScalarOriginQuery { root_value_id: 500u32, expected_identity: 9001u64, require_exact_match: true }];
+
+    let eval_decls: [|eval_roots|::ScalarAppDecl; 0] = [];
+    let eval_deps: [|eval_roots|::AppDependency; 0] = [];
+    let eval_bindings: [|eval_roots|::BoundaryBinding; 0] = [];
+    let eval_mtypes: [|eval_roots|::MachineTypeUse; 0] = [];
+    let eval_mreads: [|eval_roots|::MachineAppRead; 0] = [];
+    let eval_tedges: [|eval_roots|::TypeEdge; 0] = [];
+    let eval_extents: [|eval_roots|::TypeArrayExtentApp; 0] = [];
+    let pbs_rows: [|proof_bearing|::ProofBearingRow; 0] = [];
+    let byte_fields: [|byte_carriers|::CarrierFieldRow; 0] = [];
+    let array_types: [|scalar_arrays|::ScalarArrayTypeRow; 0] = [];
+    let range_steps: [|range_guards|::StepRow; 0] = [];
+    mutable obl_ids: [u64; 2] = [101u64, 102u64];
+    let root_pairs: [|arrival_storage|::BlockRootPair; 2] = [
+        |arrival_storage|::BlockRootPair { block_id: 2u64, root_id: 1u64 },
+        |arrival_storage|::BlockRootPair { block_id: 1u64, root_id: 2u64 }
+    ];
+
+    mutable origin_frames: [|producers_origin|::DfsFrame; 80];
+    mutable origin_marks: [u8; 80];
+    mutable origin_done: [u64; 80];
+    mutable origin_probe: [u32; 256];
+    mutable sorted_bodies: [u64; 1];
+    mutable eval_vm: [bool8; 1];
+    mutable eval_vt: [bool8; 1];
+    mutable eval_wl: [u64; 1];
+    mutable eval_disc: [bool8; 1];
+    mutable eval_pend: [u64; 1];
+    mutable eval_curr: [u64; 1];
+    mutable eval_croots: [u64; 1];
+    mutable eval_out: [|eval_roots|::EvalEntry; 1];
+    mutable range_stack: [|target_ranges|::Interval; 1];
+    mutable seen_roots: [|arrival_storage|::BlockRootPair; 2];
+
+    let positive: |refusals|::StageVerifyOutcome = |scalars|::verify_scalars_stage_with_scratch(
+        @config,
+        @qual_domains[..],
+        @qual_sets[..],
+        @qual_pool[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @coercions[..],
+        @returns[..],
+        @edges[..],
+        @origin_rows[..],
+        @incoming_pool[..],
+        @origin_queries[..],
+        @eval_decls[..],
+        @empty_u64[..],
+        @eval_deps[..],
+        @eval_bindings[..],
+        @empty_u64[..],
+        @eval_mtypes[..],
+        @eval_mreads[..],
+        @eval_tedges[..],
+        @eval_extents[..],
+        @pbs_rows[..],
+        @byte_fields[..],
+        @array_types[..],
+        @range_steps[..],
+        @obl_ids[..],
+        @root_pairs[..],
+        @mutable origin_frames[..],
+        @mutable origin_marks[..],
+        @mutable origin_done[..],
+        @mutable origin_probe[..],
+        @mutable sorted_bodies[..],
+        @mutable eval_vm[..],
+        @mutable eval_vt[..],
+        @mutable eval_wl[..],
+        @mutable eval_disc[..],
+        @mutable eval_pend[..],
+        @mutable eval_curr[..],
+        @mutable eval_croots[..],
+        @mutable eval_out[..],
+        @mutable range_stack[..],
+        @mutable seen_roots[..]
+    );
+    require_true(|refusals|::is_admitted(positive));
+
+    // Negative twin 1: duplicate obligation ID.
+    obl_ids[1u64] = 101u64;
+    let dup_obl: |refusals|::StageVerifyOutcome = |scalars|::verify_scalars_stage_with_scratch(
+        @config,
+        @qual_domains[..],
+        @qual_sets[..],
+        @qual_pool[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @coercions[..],
+        @returns[..],
+        @edges[..],
+        @origin_rows[..],
+        @incoming_pool[..],
+        @origin_queries[..],
+        @eval_decls[..],
+        @empty_u64[..],
+        @eval_deps[..],
+        @eval_bindings[..],
+        @empty_u64[..],
+        @eval_mtypes[..],
+        @eval_mreads[..],
+        @eval_tedges[..],
+        @eval_extents[..],
+        @pbs_rows[..],
+        @byte_fields[..],
+        @array_types[..],
+        @range_steps[..],
+        @obl_ids[..],
+        @root_pairs[..],
+        @mutable origin_frames[..],
+        @mutable origin_marks[..],
+        @mutable origin_done[..],
+        @mutable origin_probe[..],
+        @mutable sorted_bodies[..],
+        @mutable eval_vm[..],
+        @mutable eval_vt[..],
+        @mutable eval_wl[..],
+        @mutable eval_disc[..],
+        @mutable eval_pend[..],
+        @mutable eval_curr[..],
+        @mutable eval_croots[..],
+        @mutable eval_out[..],
+        @mutable range_stack[..],
+        @mutable seen_roots[..]
+    );
+    require_true(refused_with(dup_obl, |refusals|::REFUSAL_MACHINE_OPERATION, |refusals|::SUBSYSTEM_SCALARS, |scalars|::SCALAR_ERR_DUPLICATE_OBLIGATION_ID));
+    obl_ids[1u64] = 102u64;
+
+    // Negative twin 2: non-power-of-two probe table rejected fail-closed.
+    mutable non_pow2_probe: [u32; 200];
+    let bad_probe: |refusals|::StageVerifyOutcome = |scalars|::verify_scalars_stage_with_scratch(
+        @config,
+        @qual_domains[..],
+        @qual_sets[..],
+        @qual_pool[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @coercions[..],
+        @returns[..],
+        @edges[..],
+        @origin_rows[..],
+        @incoming_pool[..],
+        @origin_queries[..],
+        @eval_decls[..],
+        @empty_u64[..],
+        @eval_deps[..],
+        @eval_bindings[..],
+        @empty_u64[..],
+        @eval_mtypes[..],
+        @eval_mreads[..],
+        @eval_tedges[..],
+        @eval_extents[..],
+        @pbs_rows[..],
+        @byte_fields[..],
+        @array_types[..],
+        @range_steps[..],
+        @obl_ids[..],
+        @root_pairs[..],
+        @mutable origin_frames[..],
+        @mutable origin_marks[..],
+        @mutable origin_done[..],
+        @mutable non_pow2_probe[..],
+        @mutable sorted_bodies[..],
+        @mutable eval_vm[..],
+        @mutable eval_vt[..],
+        @mutable eval_wl[..],
+        @mutable eval_disc[..],
+        @mutable eval_pend[..],
+        @mutable eval_curr[..],
+        @mutable eval_croots[..],
+        @mutable eval_out[..],
+        @mutable range_stack[..],
+        @mutable seen_roots[..]
+    );
+    require_true(refused_with(bad_probe, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_SCALARS, |refusals|::SUBCODE_SCRATCH_NON_POWER_OF_TWO));
+
+    machine fill_origin_chain(
+        rows: @mutable [|producers_origin|::ScalarOriginRow],
+        incoming: @mutable [u32],
+        row_index: u64
+    )
+        requires rows.length == 80u64 && incoming.length == 80u64 && row_index <= 80u64
+        terminates by 80u64 - row_index
+        reaches none
+    {
+        match row_index == 80u64 {
+            true -> {},
+            false -> {
+                let value_id: u32 = (500u64 + row_index) as u32;
+                match row_index == 79u64 {
+                    true -> {
+                        rows[row_index] = |producers_origin|::ScalarOriginRow {
+                            value_id: value_id,
+                            kind: |producers_origin|::ORIGIN_KNOWN,
+                            identity: 9001u64,
+                            incoming_start: 0u64,
+                            incoming_len: 0u64
+                        };
+                    },
+                    false -> {
+                        incoming[row_index] = (501u64 + row_index) as u32;
+                        rows[row_index] = |producers_origin|::ScalarOriginRow {
+                            value_id: value_id,
+                            kind: |producers_origin|::ORIGIN_INCOMING,
+                            identity: 0u64,
+                            incoming_start: row_index,
+                            incoming_len: 1u64
+                        };
+                    }
+                };
+                fill_origin_chain(rows, incoming, row_index + 1u64)
+            }
+        };
+    }
+}
+
+// --- Test 7: Wire foundations + unified end-to-end stage twins ---
+
+public machine test_wire_foundations_and_unified_stage_twins()
+    satisfies DescriptorsCallsAndScalarsTests::run
+    crashes? Trap
+{
+    mutable configs: |stage|::StageVerifyConfigs = zero_value::<|stage|::StageVerifyConfigs>();
+    configs.native_admission = true;
+    configs.wire_foundations.machine_id = 9u64;
+    configs.wire_foundations.has_atomic_access_check = true;
+    configs.wire_foundations.atomic_spec = |wf_op|::AtomicAccessSpec {
+        ordering_legal: true,
+        cell_found: true,
+        resident_scalar_type: 1u64,
+        cell_bounded: false,
+        modifies_resident: false,
+        has_resident_obligation: false,
+        observes_resident: true,
+        is_compare_exchange_once: false,
+        result_kind: 1u8,
+        result_scalar_type: 1u64,
+        once_result_plain_and_valid: false
+    };
+    configs.wire_foundations.has_machine_address_check = true;
+    configs.wire_foundations.machine_address_has_scalar = true;
+    configs.wire_foundations.machine_address_known = true;
+    configs.wire_foundations.machine_address_is_addr_int = true;
+    configs.wire_foundations.machine_address_quals_empty = true;
+
+    let empty_machines: [|streaming|::StreamingMachineSpan; 0] = [];
+    let empty_graph: [|scope|::GraphMachine; 0] = [];
+    let empty_cat_machines: [|catalog|::MachineEntryRow; 0] = [];
+    let empty_struct_types: [|structural_cat|::StructuralRow; 0] = [];
+    let empty_bounds: [|access_calling|::BoundaryMachineRow; 0] = [];
+    let empty_abis: [|access_calling|::CallingAbiSignatureRow; 0] = [];
+    let empty_pols: [|access_calling|::CallingPolicyRequestRow; 0] = [];
+    let empty_contracts: [|callables|::CallableContractRow; 0] = [];
+    let empty_descs: [|callables|::MachineDescriptorRow; 0] = [];
+    let empty_envs: [|callables|::OptionalEnvelopeRow; 0] = [];
+    let empty_params: [|scalar_body|::ScalarValue; 0] = [];
+    let empty_ops: [|scalar_body|::ScalarOperation; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_u8: [u8; 0] = [];
+    let empty_blocks: [|scalar_body|::ScalarBlock; 0] = [];
+    let empty_rts: [|scalar_body|::RuntimeIndex; 0] = [];
+    let empty_orig_recs: [|df_dispatch|::OriginRecord; 0] = [];
+    let empty_writes: [|df_overlap|::WriteDestinationSpan; 0] = [];
+    let empty_cleanups: [|df_policy|::CleanupCallMeta; 0] = [];
+    let empty_rsegs: [|lt_regions|::PathSegmentRow; 0] = [];
+    let empty_dregs: [|lt_regions|::DynamicRegionRow; 0] = [];
+    let empty_rpaths: [|lt_regions|::ResultPath; 0] = [];
+    let empty_upacks: [|lt_regions|::UnknownPacketRow; 0] = [];
+    let empty_porigs: [|lt_regions|::PacketOriginRow; 0] = [];
+    let empty_rslots: [|lt_regions|::ResultSlot; 0] = [];
+    let empty_pdoms: [|memb_pres|::DomainDeclRow; 0] = [];
+    let empty_prim_doms: [|prim_store|::DomainDeclRow; 0] = [];
+    let empty_prim_restr: [|prim_store|::ScalarRestrictionRow; 0] = [];
+    let empty_owners: [|call_ctx|::InvocationOwner; 0] = [];
+    let empty_roster: [|m_validation|::RosterRow; 0] = [];
+    let empty_sdoms: [|m_validation|::DomainDeclRow; 0] = [];
+    let empty_sfacts: [|m_validation|::ScalarFactRow; 0] = [];
+    let empty_sbinds: [|m_validation|::ScalarBindingRow; 0] = [];
+    let empty_sedges: [|m_state|::DomainEdge; 0] = [];
+    let empty_dqueries: [|membership|::DomainSupplyQuery; 0] = [];
+    let empty_fnodes: [|m_analysis|::FlowNode; 0] = [];
+    let empty_fedges: [|m_analysis|::FlowEdge; 0] = [];
+    let empty_mrows: [|m_inputs|::MembershipRow; 0] = [];
+    let empty_pfacts: [|m_inputs|::ProvidedFact; 0] = [];
+    let empty_iedges: [|m_inputs|::DomainEdge; 0] = [];
+    let empty_dscals: [|m_inputs|::DeclaredScalarDomain; 0] = [];
+    let empty_prdoms: [|m_promises|::DomainDecl; 0] = [];
+    let empty_prparams: [|m_promises|::StructuralParamSpec; 0] = [];
+    let empty_prlaws: [|m_promises|::ConservationLaw; 0] = [];
+    let empty_prterms: [|m_promises|::ConservationSideTerm; 0] = [];
+    let empty_prcands: [|m_promises|::CandidatePromiseRow; 0] = [];
+    let empty_prrefs: [|m_promises|::RefinementFact; 0] = [];
+    let empty_predges: [|m_promises|::DomainEdge; 0] = [];
+    let empty_etypes: [|envelopes|::StructuralTypeDecl; 0] = [];
+    let empty_efields: [|envelopes|::StructuralFieldDecl; 0] = [];
+    let empty_ecases: [|envelopes|::StructuralCaseDecl; 0] = [];
+    let empty_edoms: [|envelopes|::StructuralDomainDecl; 0] = [];
+    let empty_einvs: [|envelopes|::TerminalCallableInvocation; 0] = [];
+    let empty_eprems: [|envelopes|::TerminalCallableTerminationPremise; 0] = [];
+    let empty_esteps: [|envelopes|::PathStep; 0] = [];
+    let empty_rsites: [|reachable|::CallSiteDesc; 0] = [];
+    let empty_rfs: [|refinement|::ScalarFormal; 0] = [];
+    let empty_rfst: [|refinement|::StructuralFormal; 0] = [];
+    let empty_sdefs: [|solver|::QueryDef; 0] = [];
+    let empty_ssrcs: [|solver|::SourceRow; 0] = [];
+    let empty_ssegs: [|solver|::PathSeg; 0] = [];
+    let empty_dtypes: [|dep_calls|::CallTypeDesc; 0] = [];
+    let empty_dfields: [|dep_calls|::CallFieldDesc; 0] = [];
+    let empty_dcases: [|dep_calls|::CallCaseDesc; 0] = [];
+    let empty_dbinds: [|dep_calls|::ParamBinding; 0] = [];
+    let empty_ctele: [|caller_match|::TelescopeParamRow; 0] = [];
+    let empty_cdoms: [|caller_match|::DomainDeclRow; 0] = [];
+    let empty_pchoices: [|boundary_inv|::ProviderChoiceRow; 0] = [];
+    let empty_cargs: [|boundary_inv|::CompletionArgRow; 0] = [];
+    let empty_bouts: [|boundary_res|::BoundaryRefOutputRow; 0] = [];
+    let empty_bdeps: [|boundary_res|::BoundaryDepRow; 0] = [];
+    let empty_smachs: [|sync_calls|::MachineRow; 0] = [];
+    let empty_sbounds: [|sync_calls|::BoundaryRow; 0] = [];
+    let empty_scedges: [|sync_calls|::CallableRef; 0] = [];
+    let empty_sbbinds: [|sync_calls|::BoundaryBinding; 0] = [];
+    let empty_qdoms: [|qualifications|::ScalarDomainRow; 0] = [];
+    let empty_qsets: [|qualifications|::ScalarSetRow; 0] = [];
+    let empty_qcoerc: [|qualifications|::CoercionBodyCheck; 0] = [];
+    let empty_qrets: [|qualifications|::ReturnBodyCheck; 0] = [];
+    let empty_qedges: [|qualifications|::MachineEdgeBodyCheck; 0] = [];
+    let empty_orows: [|producers_origin|::ScalarOriginRow; 0] = [];
+    let empty_oqueries: [|scalars|::ScalarOriginQuery; 0] = [];
+    let empty_edecls: [|eval_roots|::ScalarAppDecl; 0] = [];
+    let empty_edeps: [|eval_roots|::AppDependency; 0] = [];
+    let empty_ebinds: [|eval_roots|::BoundaryBinding; 0] = [];
+    let empty_emtypes: [|eval_roots|::MachineTypeUse; 0] = [];
+    let empty_emreads: [|eval_roots|::MachineAppRead; 0] = [];
+    let empty_etedges: [|eval_roots|::TypeEdge; 0] = [];
+    let empty_eextents: [|eval_roots|::TypeArrayExtentApp; 0] = [];
+    let empty_pbs: [|proof_bearing|::ProofBearingRow; 0] = [];
+    let empty_bcfields: [|byte_carriers|::CarrierFieldRow; 0] = [];
+    let empty_atypes: [|scalar_arrays|::ScalarArrayTypeRow; 0] = [];
+    let empty_rsteps: [|range_guards|::StepRow; 0] = [];
+    let empty_bpairs: [|arrival_storage|::BlockRootPair; 0] = [];
+    let empty_wparams: [|wf_machine|::StructuralParamSpec; 0] = [];
+    let empty_wslots: [|wf_machine|::StructuralSlotSpec; 0] = [];
+    let empty_wprods: [|wf_machine|::OpProducerSpec; 0] = [];
+    let empty_wtnodes: [|wf_op|::TypeNode; 0] = [];
+    let empty_wdcarrs: [|wf_op|::DomainCarrier; 0] = [];
+    let empty_wpdecls: [|wf_op|::ParamDeclItem; 0] = [];
+    let empty_wpquals: [|wf_op|::ProjectedQualEntry; 0] = [];
+    let empty_wbsspecs: [|wf_boundary_scalar|::BoundaryScalarSpec; 0] = [];
+    let empty_wbsreqs: [|wf_boundary_scalar|::ScalarReqRow; 0] = [];
+    let empty_wbsdoms: [|wf_boundary_scalar|::ScalarDomainRow; 0] = [];
+    let empty_wbsqsets: [|wf_boundary_scalar|::QualSetRow; 0] = [];
+    let empty_wctrans: [|wf_call|::ClaimTransferEntry; 0] = [];
+    let empty_wccats: [|wf_callable_contract|::CatalogContractSpec; 0] = [];
+    let empty_wcmenvs: [|wf_callable_contract|::MachineEnvelopeSpec; 0] = [];
+    let empty_wcbdecls: [|wf_callable_contract|::BoundaryDeclSpec; 0] = [];
+    let empty_wcbenvs: [|wf_callable_contract|::BoundaryEnvelopeSpec; 0] = [];
+    let empty_wcinvs: [|wf_callable_contract|::InvocationEntry; 0] = [];
+    let body_cids: [u64; 2] = [10u64, 20u64];
+    let body_has_sel: [bool8; 2] = [false, false];
+    mutable decl_cids: [u64; 1] = [30u64];
+    let empty_wtparams: [|wf_calling_sig|::RuntimeFormalSpec; 0] = [];
+    let empty_wtbinds: [|wf_calling_sig|::CallbackBinderSpec; 0] = [];
+    let empty_wtdcbs: [|wf_calling_sig|::DirectCallbackSpec; 0] = [];
+    let empty_wsapps: [|wf_scalar_app|::ScalarAppSpec; 0] = [];
+    let empty_wepreds: [|wf_scalar_app|::ExpectedPredicateSpec; 0] = [];
+    let empty_weranges: [|wf_scalar_app|::ExpectedRangeSpec; 0] = [];
+    let empty_wsealed: [|wf_scalar_app|::SealedOperationCoord; 0] = [];
+    let empty_wfgnodes: [|wf_scalar_field|::TypeGraphNode; 0] = [];
+    let empty_wfgedges: [|wf_scalar_field|::TypeFieldEdge; 0] = [];
+    let empty_wffrows: [|wf_scalar_field|::FieldQualRow; 0] = [];
+    let empty_wonodes: [|wf_scalar_obs|::ObsTermNode; 0] = [];
+    let empty_wosparams: [|wf_scalar_obs|::StructuralParamSpec; 0] = [];
+    let empty_woscalparams: [|wf_scalar_obs|::ScalarParamSpec; 0] = [];
+    let empty_wopaths: [|wf_scalar_obs|::PathSegSpec; 0] = [];
+    let empty_wowrites: [|wf_scalar_obs|::PublishedWriteSpec; 0] = [];
+    let empty_wtfields: [|wf_struct_type|::FieldDeclSpec; 0] = [];
+    let empty_wtcases: [|wf_struct_type|::CaseDeclSpec; 0] = [];
+    let empty_wcpmachs: [|wf_case_path|::MachineRecord; 0] = [];
+    let empty_wcpslots: [|wf_case_path|::SlotBinding; 0] = [];
+    let empty_wcpblocks: [|wf_case_path|::BlockRecord; 0] = [];
+    let empty_wcpops: [|wf_case_path|::OpRecord; 0] = [];
+    let empty_wcpsteps: [|wf_case_path|::StepEntry; 0] = [];
+    let empty_wcpfacts: [|wf_case_path|::EstablishedCaseFact; 0] = [];
+    let empty_wopaque: [|wf_opaque|::OpaqueRelationSpec; 0] = [];
+    let empty_wpacked: [|wf_value|::PackedOperandSpec; 0] = [];
+
+    mutable sc_orows: [|producers_origin|::ScalarOriginRow; 2];
+    mutable sc_frames: [|producers_origin|::DfsFrame; 2];
+    mutable sc_marks: [u8; 2];
+    mutable sc_done: [u64; 2];
+    mutable sc_probe: [u32; 4];
+    mutable sc_u64_a: [u64; 4];
+    mutable sc_u64_b: [u64; 4];
+    mutable sc_u64_c: [u64; 4];
+    mutable sc_u64_d: [u64; 4];
+    mutable sc_u64_e: [u64; 4];
+    mutable sc_u64_f: [u64; 4];
+    mutable sc_u64_g: [u64; 4];
+    mutable sc_u64_h: [u64; 4];
+    mutable sc_u64_i: [u64; 4];
+    mutable sc_u64_j: [u64; 4];
+    mutable sc_u64_k: [u64; 4];
+    mutable sc_u64_l: [u64; 4];
+    mutable sc_u64_m: [u64; 4];
+    mutable sc_u64_n: [u64; 4];
+    mutable sc_u64_o: [u64; 4];
+    mutable sc_u64_p: [u64; 4];
+    mutable sc_u64_q: [u64; 4];
+    mutable sc_u64_r: [u64; 4];
+    mutable sc_u64_s: [u64; 4];
+    mutable sc_u64_t: [u64; 4];
+    mutable sc_u64_u: [u64; 4];
+    mutable sc_u64_v: [u64; 4];
+    mutable sc_u64_w: [u64; 4];
+    mutable sc_u64_x: [u64; 4];
+    mutable sc_u64_y: [u64; 4];
+    mutable sc_u64_z: [u64; 4];
+    mutable sc_u64_aa: [u64; 4];
+    mutable sc_u64_ab: [u64; 4];
+    mutable sc_u64_ac: [u64; 4];
+    mutable sc_u64_ad: [u64; 4];
+    mutable sc_u64_ae: [u64; 4];
+    mutable sc_u64_af: [u64; 4];
+    mutable sc_u64_ag: [u64; 4];
+    mutable sc_u32: [u32; 4];
+    mutable sc_u8: [u8; 4];
+    mutable sc_b_a: [bool8; 4];
+    mutable sc_b_b: [bool8; 4];
+    mutable sc_b_c: [bool8; 4];
+    mutable sc_b_d: [bool8; 4];
+    mutable sc_b_e: [bool8; 4];
+    mutable sc_b_f: [bool8; 4];
+    mutable sc_b_g: [bool8; 4];
+    mutable sc_b_h: [bool8; 4];
+    mutable sc_b_i: [bool8; 4];
+    mutable sc_b_j: [bool8; 4];
+    mutable sc_b_k: [bool8; 4];
+    mutable sc_b_l: [bool8; 4];
+    mutable sc_b_m: [bool8; 4];
+    mutable sc_overlap: [|df_overlap|::WriteDestinationSpan; 1];
+    mutable sc_tframe: [|memb_pres|::TheoryFrame; 1];
+    mutable sc_iplan: [|prim_store|::IntrinsicPlanRow; 1];
+    mutable sc_mpos: [|m_analysis|::MembershipPosition; 1];
+    mutable sc_mprom: [|m_promises|::ReturnPromise; 1];
+    mutable sc_sfact: [|m_validation|::ScalarFactRow; 1];
+    mutable sc_rval: [|refinement|::IdPair; 1];
+    mutable sc_rplc: [|refinement|::IdPair; 1];
+    mutable sc_sslot: [|solver|::QuerySlot; 1];
+    mutable sc_dpair: [|dep_calls|::PairSlot; 1];
+    mutable sc_spend: [|sync_calls|::CallableRef; 1];
+    mutable sc_eeval: [|eval_roots|::EvalEntry; 1];
+    mutable sc_rint: [|target_ranges|::Interval; 1];
+    mutable sc_broot: [|arrival_storage|::BlockRootPair; 1];
+    mutable sc_wbd: [|wf_callable_contract|::BoundaryDeclSpec; 1];
+    mutable sc_wpos: [|wf_calling_sig|::NativePosEntry; 1];
+    mutable sc_wseal: [|wf_scalar_app|::SealedOperationCoord; 1];
+    mutable sc_wwork: [|wf_scalar_obs|::WorkItem; 1];
+    mutable sc_wbit: [|wf_struct_type|::BitRangeSpec; 1];
+
+    // Positive: unified stage admits cleanly.
+    let unified_ok: |refusals|::StageVerifyOutcome = |stage|::verify_descriptors_calls_and_scalars_with_scratch(
+        @configs,
+        @empty_machines[..],
+        @empty_graph[..],
+        @empty_cat_machines[..],
+        @empty_struct_types[..],
+        @empty_bounds[..],
+        @empty_abis[..],
+        @empty_pols[..],
+        @empty_contracts[..],
+        @empty_descs[..],
+        @empty_envs[..],
+        @empty_envs[..],
+        @empty_params[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @empty_blocks[..],
+        @empty_rts[..],
+        @empty_orig_recs[..],
+        @empty_u64[..],
+        @empty_writes[..],
+        @empty_u64[..],
+        @empty_cleanups[..],
+        @empty_rsegs[..],
+        @empty_dregs[..],
+        @empty_rpaths[..],
+        @empty_rpaths[..],
+        @empty_u64[..],
+        @empty_upacks[..],
+        @empty_porigs[..],
+        @empty_rpaths[..],
+        @empty_rslots[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_pdoms[..],
+        @empty_u32[..],
+        @empty_prim_doms[..],
+        @empty_prim_restr[..],
+        @empty_u64[..],
+        @empty_owners[..],
+        @empty_u64[..],
+        @empty_u8[..],
+        @empty_roster[..],
+        @empty_sdoms[..],
+        @empty_sfacts[..],
+        @empty_sbinds[..],
+        @empty_sedges[..],
+        @empty_dqueries[..],
+        @empty_u64[..],
+        0u64,
+        @empty_fnodes[..],
+        @empty_fedges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_mrows[..],
+        @empty_pfacts[..],
+        @empty_iedges[..],
+        @empty_dscals[..],
+        @empty_prdoms[..],
+        @empty_prparams[..],
+        @empty_prlaws[..],
+        @empty_prterms[..],
+        @empty_prcands[..],
+        @empty_prrefs[..],
+        @empty_prrefs[..],
+        @empty_prrefs[..],
+        @empty_predges[..],
+        @empty_etypes[..],
+        @empty_efields[..],
+        @empty_ecases[..],
+        @empty_edoms[..],
+        @empty_u64[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_einvs[..],
+        @empty_eprems[..],
+        @empty_esteps[..],
+        @empty_esteps[..],
+        @empty_u64[..],
+        @empty_einvs[..],
+        @empty_esteps[..],
+        @empty_eprems[..],
+        @empty_esteps[..],
+        @empty_rsites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_rfs[..],
+        @empty_rfs[..],
+        @empty_rfs[..],
+        @empty_rfs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_rfst[..],
+        @empty_rfst[..],
+        @empty_sdefs[..],
+        @empty_ssrcs[..],
+        @empty_ssegs[..],
+        @empty_dtypes[..],
+        @empty_dfields[..],
+        @empty_dcases[..],
+        @empty_dbinds[..],
+        @empty_u64[..],
+        @empty_ctele[..],
+        @empty_cdoms[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_pchoices[..],
+        @empty_cargs[..],
+        @empty_u64[..],
+        @empty_bouts[..],
+        @empty_bdeps[..],
+        @empty_bdeps[..],
+        @empty_smachs[..],
+        @empty_sbounds[..],
+        @empty_scedges[..],
+        @empty_sbbinds[..],
+        @empty_sbbinds[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_qdoms[..],
+        @empty_qsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_qcoerc[..],
+        @empty_qrets[..],
+        @empty_qedges[..],
+        @empty_orows[..],
+        @empty_u32[..],
+        @empty_oqueries[..],
+        @empty_edecls[..],
+        @empty_u64[..],
+        @empty_edeps[..],
+        @empty_ebinds[..],
+        @empty_u64[..],
+        @empty_emtypes[..],
+        @empty_emreads[..],
+        @empty_etedges[..],
+        @empty_eextents[..],
+        @empty_pbs[..],
+        @empty_bcfields[..],
+        @empty_atypes[..],
+        @empty_rsteps[..],
+        @empty_u64[..],
+        @empty_bpairs[..],
+        @empty_wparams[..],
+        @empty_wslots[..],
+        @empty_wprods[..],
+        @empty_wtnodes[..],
+        @empty_wdcarrs[..],
+        @empty_wpdecls[..],
+        @empty_u64[..],
+        @empty_wpquals[..],
+        @empty_u64[..],
+        @empty_wbsspecs[..],
+        @empty_u64[..],
+        @empty_wbsreqs[..],
+        @empty_wbsdoms[..],
+        @empty_wbsqsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wctrans[..],
+        @empty_wccats[..],
+        @empty_wcmenvs[..],
+        @empty_wcbdecls[..],
+        @empty_wcbenvs[..],
+        @empty_u64[..],
+        @empty_wcinvs[..],
+        @body_cids[..],
+        @body_has_sel[..],
+        @decl_cids[..],
+        @empty_wtparams[..],
+        @empty_wtbinds[..],
+        @empty_wtdcbs[..],
+        @empty_wsapps[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wepreds[..],
+        @empty_wepreds[..],
+        @empty_weranges[..],
+        @empty_wsealed[..],
+        @empty_wfgnodes[..],
+        @empty_wfgedges[..],
+        @empty_wffrows[..],
+        @empty_wonodes[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wosparams[..],
+        @empty_woscalparams[..],
+        @empty_wopaths[..],
+        @empty_wowrites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wtfields[..],
+        @empty_wtcases[..],
+        @empty_wtfields[..],
+        @empty_wcpmachs[..],
+        @empty_wcpslots[..],
+        @empty_wcpblocks[..],
+        @empty_wcpops[..],
+        @empty_wcpsteps[..],
+        @empty_wcpfacts[..],
+        @empty_wopaque[..],
+        @empty_wpacked[..],
+        @mutable sc_orows[..],
+        @mutable sc_frames[..],
+        @mutable sc_marks[..],
+        @mutable sc_done[..],
+        @mutable sc_probe[..],
+        @mutable sc_u64_a[..],
+        @mutable sc_overlap[..],
+        @mutable sc_u64_b[..],
+        @mutable sc_u64_c[..],
+        @mutable sc_u64_d[..],
+        @mutable sc_u64_e[..],
+        @mutable sc_u64_f[..],
+        @mutable sc_u64_g[..],
+        @mutable sc_b_a[..],
+        @mutable sc_tframe[..],
+        @mutable sc_u8[..],
+        @mutable sc_iplan[..],
+        @mutable sc_u64_h[..],
+        @mutable sc_u64_i[..],
+        @mutable sc_u64_j[..],
+        @mutable sc_b_b[..],
+        @mutable sc_u64_k[..],
+        @mutable sc_u64_l[..],
+        @mutable sc_u32[..],
+        @mutable sc_u64_m[..],
+        @mutable sc_b_c[..],
+        @mutable sc_u64_n[..],
+        @mutable sc_u64_o[..],
+        @mutable sc_mpos[..],
+        @mutable sc_mprom[..],
+        @mutable sc_sfact[..],
+        @mutable sc_u64_p[..],
+        @mutable sc_b_d[..],
+        @mutable sc_u64_q[..],
+        @mutable sc_u64_r[..],
+        @mutable sc_b_e[..],
+        @mutable sc_b_f[..],
+        @mutable sc_rval[..],
+        @mutable sc_rplc[..],
+        @mutable sc_sslot[..],
+        @mutable sc_u64_s[..],
+        @mutable sc_dpair[..],
+        @mutable sc_u64_t[..],
+        @mutable sc_u64_u[..],
+        @mutable sc_b_g[..],
+        @mutable sc_b_h[..],
+        @mutable sc_u64_v[..],
+        @mutable sc_u64_w[..],
+        @mutable sc_spend[..],
+        @mutable sc_u64_x[..],
+        @mutable sc_u64_y[..],
+        @mutable sc_b_i[..],
+        @mutable sc_b_j[..],
+        @mutable sc_u64_z[..],
+        @mutable sc_b_k[..],
+        @mutable sc_u64_aa[..],
+        @mutable sc_u64_ab[..],
+        @mutable sc_u64_ac[..],
+        @mutable sc_eeval[..],
+        @mutable sc_rint[..],
+        @mutable sc_broot[..],
+        @mutable sc_wbd[..],
+        @mutable sc_u64_ad[..],
+        @mutable sc_wpos[..],
+        @mutable sc_u64_ae[..],
+        @mutable sc_wseal[..],
+        @mutable sc_u64_af[..],
+        @mutable sc_b_l[..],
+        @mutable sc_wwork[..],
+        @mutable sc_u64_ag[..],
+        @mutable sc_wbit[..]
+    );
+    require_true(|refusals|::is_admitted(unified_ok));
+
+    // Negative twin 1: overlapping body & declaration contract ID caught in wire foundations.
+    decl_cids[0u64] = 20u64;
+    let disjoint_fail: |refusals|::StageVerifyOutcome = |wire_foundations|::verify_wire_foundations_stage_with_scratch(
+        @configs.wire_foundations,
+        @empty_wparams[..],
+        @empty_wslots[..],
+        @empty_wprods[..],
+        @empty_wtnodes[..],
+        @empty_wdcarrs[..],
+        @empty_wpdecls[..],
+        @empty_u64[..],
+        @empty_wpquals[..],
+        @empty_u64[..],
+        @empty_wbsspecs[..],
+        @empty_u64[..],
+        @empty_wbsreqs[..],
+        @empty_wbsdoms[..],
+        @empty_wbsqsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wctrans[..],
+        @empty_wccats[..],
+        @empty_wcmenvs[..],
+        @empty_wcbdecls[..],
+        @empty_wcbenvs[..],
+        @empty_u64[..],
+        @empty_wcinvs[..],
+        @body_cids[..],
+        @body_has_sel[..],
+        @decl_cids[..],
+        @empty_wtparams[..],
+        @empty_wtbinds[..],
+        @empty_wtdcbs[..],
+        @empty_wsapps[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wepreds[..],
+        @empty_wepreds[..],
+        @empty_weranges[..],
+        @empty_wsealed[..],
+        @empty_wfgnodes[..],
+        @empty_wfgedges[..],
+        @empty_wffrows[..],
+        @empty_wonodes[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wosparams[..],
+        @empty_woscalparams[..],
+        @empty_wopaths[..],
+        @empty_wowrites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wtfields[..],
+        @empty_wtcases[..],
+        @empty_wtfields[..],
+        @empty_wcpmachs[..],
+        @empty_wcpslots[..],
+        @empty_wcpblocks[..],
+        @empty_wcpops[..],
+        @empty_wcpsteps[..],
+        @empty_wcpfacts[..],
+        @empty_wopaque[..],
+        @empty_wpacked[..],
+        @mutable sc_wbd[..],
+        @mutable sc_u64_ad[..],
+        @mutable sc_wpos[..],
+        @mutable sc_u64_ae[..],
+        @mutable sc_wseal[..],
+        @mutable sc_u64_af[..],
+        @mutable sc_b_l[..],
+        @mutable sc_wwork[..],
+        @mutable sc_u64_ag[..],
+        @mutable sc_wbit[..]
+    );
+    require_true(refused_with(
+        disjoint_fail,
+        |refusals|::REFUSAL_CALLABLE_REACH,
+        |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+        |wire_foundations|::WF_ERR_CALLABLE_DISJOINTNESS
+    ));
+    decl_cids[0u64] = 30u64;
+
+    // Negative twin 2: illegal atomic ordering refused via unified stage.
+    configs.wire_foundations.atomic_spec.ordering_legal = false;
+    let atomic_fail: |refusals|::StageVerifyOutcome = |wire_foundations|::verify_wire_foundations_stage_with_scratch(
+        @configs.wire_foundations,
+        @empty_wparams[..],
+        @empty_wslots[..],
+        @empty_wprods[..],
+        @empty_wtnodes[..],
+        @empty_wdcarrs[..],
+        @empty_wpdecls[..],
+        @empty_u64[..],
+        @empty_wpquals[..],
+        @empty_u64[..],
+        @empty_wbsspecs[..],
+        @empty_u64[..],
+        @empty_wbsreqs[..],
+        @empty_wbsdoms[..],
+        @empty_wbsqsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wctrans[..],
+        @empty_wccats[..],
+        @empty_wcmenvs[..],
+        @empty_wcbdecls[..],
+        @empty_wcbenvs[..],
+        @empty_u64[..],
+        @empty_wcinvs[..],
+        @body_cids[..],
+        @body_has_sel[..],
+        @decl_cids[..],
+        @empty_wtparams[..],
+        @empty_wtbinds[..],
+        @empty_wtdcbs[..],
+        @empty_wsapps[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wepreds[..],
+        @empty_wepreds[..],
+        @empty_weranges[..],
+        @empty_wsealed[..],
+        @empty_wfgnodes[..],
+        @empty_wfgedges[..],
+        @empty_wffrows[..],
+        @empty_wonodes[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wosparams[..],
+        @empty_woscalparams[..],
+        @empty_wopaths[..],
+        @empty_wowrites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wtfields[..],
+        @empty_wtcases[..],
+        @empty_wtfields[..],
+        @empty_wcpmachs[..],
+        @empty_wcpslots[..],
+        @empty_wcpblocks[..],
+        @empty_wcpops[..],
+        @empty_wcpsteps[..],
+        @empty_wcpfacts[..],
+        @empty_wopaque[..],
+        @empty_wpacked[..],
+        @mutable sc_wbd[..],
+        @mutable sc_u64_ad[..],
+        @mutable sc_wpos[..],
+        @mutable sc_u64_ae[..],
+        @mutable sc_wseal[..],
+        @mutable sc_u64_af[..],
+        @mutable sc_b_l[..],
+        @mutable sc_wwork[..],
+        @mutable sc_u64_ag[..],
+        @mutable sc_wbit[..]
+    );
+    require_true(refused_with(
+        atomic_fail,
+        |refusals|::REFUSAL_ATOMIC_ORDERING,
+        |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+        |wire_foundations|::WF_ERR_OP_ATOMIC_ACCESS
+    ));
+    configs.wire_foundations.atomic_spec.ordering_legal = true;
+
+    // Undersized scratch twin for wire foundations.
+    mutable short_sorted_body: [u64; 1];
+    let oom_wf: |refusals|::StageVerifyOutcome = |wire_foundations|::verify_wire_foundations_stage_with_scratch(
+        @configs.wire_foundations,
+        @empty_wparams[..],
+        @empty_wslots[..],
+        @empty_wprods[..],
+        @empty_wtnodes[..],
+        @empty_wdcarrs[..],
+        @empty_wpdecls[..],
+        @empty_u64[..],
+        @empty_wpquals[..],
+        @empty_u64[..],
+        @empty_wbsspecs[..],
+        @empty_u64[..],
+        @empty_wbsreqs[..],
+        @empty_wbsdoms[..],
+        @empty_wbsqsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wctrans[..],
+        @empty_wccats[..],
+        @empty_wcmenvs[..],
+        @empty_wcbdecls[..],
+        @empty_wcbenvs[..],
+        @empty_u64[..],
+        @empty_wcinvs[..],
+        @body_cids[..],
+        @body_has_sel[..],
+        @decl_cids[..],
+        @empty_wtparams[..],
+        @empty_wtbinds[..],
+        @empty_wtdcbs[..],
+        @empty_wsapps[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wepreds[..],
+        @empty_wepreds[..],
+        @empty_weranges[..],
+        @empty_wsealed[..],
+        @empty_wfgnodes[..],
+        @empty_wfgedges[..],
+        @empty_wffrows[..],
+        @empty_wonodes[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wosparams[..],
+        @empty_woscalparams[..],
+        @empty_wopaths[..],
+        @empty_wowrites[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_wtfields[..],
+        @empty_wtcases[..],
+        @empty_wtfields[..],
+        @empty_wcpmachs[..],
+        @empty_wcpslots[..],
+        @empty_wcpblocks[..],
+        @empty_wcpops[..],
+        @empty_wcpsteps[..],
+        @empty_wcpfacts[..],
+        @empty_wopaque[..],
+        @empty_wpacked[..],
+        @mutable sc_wbd[..],
+        @mutable short_sorted_body[..],
+        @mutable sc_wpos[..],
+        @mutable sc_u64_a[..],
+        @mutable sc_wseal[..],
+        @mutable sc_u64_b[..],
+        @mutable sc_b_l[..],
+        @mutable sc_wwork[..],
+        @mutable sc_u64_c[..],
+        @mutable sc_wbit[..]
+    );
+    require_true(refused_with(oom_wf, |refusals|::REFUSAL_RESOURCE_LIMIT, |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED));
+}

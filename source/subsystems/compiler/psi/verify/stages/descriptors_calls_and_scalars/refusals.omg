@@ -1,0 +1,125 @@
+// Structured fail-closed refusal vocabulary for Phase 3B (`V2-3`:
+// descriptors, membership facts, invocations, scalars, and wire foundation
+// validation). Numeric `REFUSAL_*` codes match `psi/verify/refusals.omg` 1:1
+// without importing `psi/verify`, keeping the package graph acyclic when `V3`
+// wires all four `psi/verify/stages/*` adapters into `psi/verify`.
+
+public const REFUSAL_RESOURCE_LIMIT: u8 = 2u8;
+public const REFUSAL_MACHINE_OPERATION: u8 = 15u8;
+public const REFUSAL_DIRECT_CALL_TARGET: u8 = 16u8;
+public const REFUSAL_CALLABLE_REACH: u8 = 19u8;
+public const REFUSAL_QUALIFICATION: u8 = 23u8;
+public const REFUSAL_SIGNATURE_PARAMETER: u8 = 24u8;
+public const REFUSAL_SCALAR_CLOSURE: u8 = 25u8;
+public const REFUSAL_EFFECT_CONTRACT: u8 = 27u8;
+public const REFUSAL_ATOMIC_ORDERING: u8 = 28u8;
+public const REFUSAL_ACCESS_REFERENT: u8 = 32u8;
+public const REFUSAL_CALLABLE_PACKAGE_CONTENT: u8 = 42u8;
+
+public const SUBSYSTEM_STREAMING_BODY: u8 = 1u8;
+public const SUBSYSTEM_DESCRIPTORS: u8 = 2u8;
+public const SUBSYSTEM_MEMBERSHIP_FACTS: u8 = 3u8;
+public const SUBSYSTEM_INVOCATIONS: u8 = 4u8;
+public const SUBSYSTEM_SCALARS: u8 = 5u8;
+public const SUBSYSTEM_WIRE_FOUNDATIONS: u8 = 6u8;
+
+public const SUBCODE_SCRATCH_UNDERSIZED: u32 = 1u32;
+public const SUBCODE_SCRATCH_NON_POWER_OF_TWO: u32 = 2u32;
+public const SUBCODE_INPUT_RANGE_INVALID: u32 = 3u32;
+
+public data StageVerifyRefusal [copy] {
+    verify_code: u8;
+    subsystem: u8;
+    sub_code: u32;
+    machine_id: u64;
+    detail: u64;
+}
+
+public data StageVerifyOutcome [copy] {
+    case Admitted;
+    case Refused(reason: StageVerifyRefusal);
+}
+
+public machine admitted(
+) -> StageVerifyOutcome
+    reaches none
+{
+    StageVerifyOutcome::Admitted
+}
+
+public machine refused(
+    verify_code: u8,
+    subsystem: u8,
+    sub_code: u32,
+    machine_id: u64,
+    detail: u64
+) -> StageVerifyOutcome
+    reaches none
+{
+    StageVerifyOutcome::Refused {
+        reason: StageVerifyRefusal {
+            verify_code: verify_code,
+            subsystem: subsystem,
+            sub_code: sub_code,
+            machine_id: machine_id,
+            detail: detail
+        }
+    }
+}
+
+public machine refused_scratch(
+    subsystem: u8,
+    sub_code: u32,
+    detail: u64
+) -> StageVerifyOutcome
+    reaches none
+{
+    refused(REFUSAL_RESOURCE_LIMIT, subsystem, sub_code, 0u64, detail)
+}
+
+public machine is_admitted(
+    outcome: StageVerifyOutcome
+) -> bool8
+    reaches none
+{
+    transition outcome {
+        StageVerifyOutcome::Admitted -> true,
+        StageVerifyOutcome::Refused { .. } -> false
+    }
+}
+
+// Compute the smallest power of two >= `2 * entry_count` (at least 2 when
+// `entry_count >= 1`, or 0 when `entry_count == 0`). Returns 0 on overflow
+// so callers can fail closed without panicking.
+public machine next_power_of_two_double(
+    entry_count: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match entry_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match entry_count > 4611686018427387904u64 {
+                true -> 0u64,
+                false -> grow_pow2(entry_count + entry_count, 2u64, 0u64)
+            }
+    };
+    outcome
+
+    machine grow_pow2(
+        target: u64,
+        power: u64,
+        step: u64
+    ) -> u64
+        requires step <= 63u64
+        terminates by 63u64 - step
+        reaches none
+    {
+        transition {
+            power >= target -> power,
+            step == 63u64 -> 0u64,
+            power >= 9223372036854775808u64 -> 0u64,
+            _ -> grow_pow2(target, power + power, step + 1u64)
+        }
+    }
+}
