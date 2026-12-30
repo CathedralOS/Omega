@@ -4,21 +4,101 @@ use super::{
     IntegerType, IntegerValue, PrimitiveJudgment, PropId, Proposition, PropositionContext,
     ScalarTerm, ScalarType, ValueId, decide_primitive,
 };
+use Proposition::IntegerMathLessOrEqual as MathLe;
 use proof_admission::{
     IntegerCastChainWitness, OnlineProofRule as Rule, OnlineProofStream, ProofError, ProofNode,
     ProofRule, ProofSystemMarker, verify_online_proof_stream,
 };
-use semantic_vocabulary::EvidenceIdentity;
+use semantic_vocabulary::{EvidenceIdentity, IntegerMathTerm as Math};
+
 use std::sync::Arc;
 use terminal_check_tables::{FactView, MachinePropositions, ScalarTermView, TermId};
 
+fn sum(left: &Math, right: &Math) -> Math {
+    Math::Add(left.clone().into(), right.clone().into())
+}
+fn difference(left: &Math, right: &Math) -> Math {
+    Math::Subtract(left.clone().into(), right.clone().into())
+}
+fn product(left: &Math, right: &Math) -> Math {
+    Math::Multiply(left.clone().into(), right.clone().into())
+}
+fn math_value(term: &Math) -> Option<ScalarTerm> {
+    let Math::MathValue { value, source_type } = term else {
+        return None;
+    };
+    Some(ScalarTerm::value(*value, ScalarType::Integer(*source_type)))
+}
+fn numeral(value: u64) -> Math {
+    Math::literal(IntegerValue::Unsigned(value.into()))
+}
+
 const NONE: u32 = u32::MAX;
+const SEARCH_STEPS: u32 = 4096;
+#[derive(Clone, Copy)]
+struct ShiftEndpoint {
+    bits: u64,
+    step: u32,
+    scope: Option<usize>,
+}
 
 #[derive(Clone, Copy)]
 struct Origin {
     row: u32,
     parent: u32,
-    part: u32,
+    evidence: Evidence,
+}
+#[derive(Clone, Copy)]
+enum Evidence {
+    Part(u32),
+    Exact(u32),
+    Boolean(u32),
+    Bound(u32),
+}
+
+#[derive(Clone, Copy)]
+enum Dependency {
+    Relation(u32),
+    Arithmetic(u32),
+    Cast(u32),
+    Image {
+        result: u32,
+        source: u32,
+        operation: Image,
+    },
+}
+#[derive(Clone, Copy)]
+enum Image {
+    Mask(u64),
+    Remainder(u64),
+    Divide(u64),
+    Shift(u32),
+}
+fn unsigned_image(term: &ScalarTerm) -> Option<(&ScalarTerm, Image)> {
+    if let ScalarTerm::IntegerBitwiseAnd { left, right, .. } = term {
+        return Some((left, Image::Mask(scalar_bits(right)?)));
+    }
+    if let ScalarTerm::ExactIntegerRemainder { left, right, .. }
+    | ScalarTerm::WrappingIntegerRemainder { left, right, .. } = term
+    {
+        return Some((left, Image::Remainder(scalar_bits(right)?.checked_sub(1)?)));
+    }
+    if let ScalarTerm::ExactIntegerDivide { left, right, .. }
+    | ScalarTerm::WrappingIntegerDivide { left, right, .. } = term
+    {
+        let divisor = scalar_bits(right)?;
+        return (divisor != 0).then_some((left, Image::Divide(divisor)));
+    }
+    if let ScalarTerm::WrappingIntegerShiftRight { value, count, .. } = term {
+        return Some((value, Image::Shift(scalar_bits(count)?.try_into().ok()?)));
+    }
+    None
+}
+#[derive(Clone, Copy)]
+struct Watch {
+    slot: u32,
+    previous: u32,
+    dependency: Dependency,
 }
 
 // Direction occupies the low bit. The signedness is invariant for a slot.
@@ -37,15 +117,15 @@ struct UfUndo {
 pub(crate) struct TrailWatermark {
     bounds: u32,
     unions: u32,
-    steps: u32,
-    rows: u32,
+    watches: u32,
+    relaxed_watches: u32,
     seen: u32,
     unsigned: u32,
     signed: u32,
     adds: u32,
     signed_adds: u32,
     equalities: u32,
-    origins: u32,
+    relaxed_bounds: u32,
     bool_vals: u32,
     bool_defs: u32,
     casts: u32,
@@ -177,9 +257,14 @@ pub(crate) struct DominatorTrailState {
     prop_seen_bits: Vec<u64>,
     prop_seen_origin: Vec<u32>,
     prop_seen_trail: Vec<u32>,
-    active_rows: Vec<u32>,
+    watch_heads: Vec<u32>,
+    inc_defs: Vec<u32>,
+    watches: Vec<Watch>,
+    relaxed_watches: u32,
+    relaxed_bounds: u32,
+    dirty: Vec<u32>,
     origins: Vec<Origin>,
-    needs_relaxation: bool,
+
     pub(crate) batch: TrailBatch,
 }
 fn length(len: usize) -> u32 {
@@ -226,6 +311,8 @@ impl DominatorTrailState {
         self.i64_lo.clear();
         self.i64_hi.clear();
         self.best.clear();
+        self.watch_heads.clear();
+        self.inc_defs.clear();
         self.uf_parent.clear();
         self.uf_rank.clear();
         self.uf_edge_premise.clear();
@@ -249,15 +336,15 @@ impl DominatorTrailState {
         TrailWatermark {
             bounds: length(self.bound_undo.len()),
             unions: length(self.uf_undo.len()),
-            steps: length(self.steps.len()),
-            rows: length(self.active_rows.len()),
+            watches: length(self.watches.len()),
+            relaxed_watches: self.relaxed_watches,
             seen: length(self.prop_seen_trail.len()),
             unsigned: length(self.rel_u64.left.len()),
             signed: length(self.rel_i64.left.len()),
             adds: length(self.arith_defs_u64.len()),
             signed_adds: length(self.arith_defs_i64.len()),
             equalities: length(self.nonval_eqs.len()),
-            origins: length(self.origins.len()),
+            relaxed_bounds: self.relaxed_bounds,
             bool_vals: length(self.bool_undo.len()),
             bool_defs: length(self.bool_defs.len()),
             casts: length(self.cast_defs.len()),
@@ -266,8 +353,11 @@ impl DominatorTrailState {
         }
     }
     pub(crate) fn pop_watermark(&mut self, mark: TrailWatermark) {
-        self.needs_relaxation |=
-            self.origins.len() != mark.origins as usize || self.steps.len() != mark.steps as usize;
+        self.relaxed_bounds = mark.relaxed_bounds;
+        self.relaxed_watches = mark.relaxed_watches;
+        for watch in self.watches.drain(mark.watches as usize..).rev() {
+            self.watch_heads[watch.slot as usize] = watch.previous;
+        }
         while self.bound_undo.len() > mark.bounds as usize {
             let undo = self.bound_undo.pop().expect("logged bound");
             self.set(
@@ -290,13 +380,23 @@ impl DominatorTrailState {
         for index in self.prop_seen_trail.drain(mark.seen as usize..) {
             self.prop_seen_bits[index as usize / 64] &= !(1 << (index % 64));
         }
-        self.steps.truncate(mark.steps as usize);
-        self.active_rows.truncate(mark.rows as usize);
-        self.origins.truncate(mark.origins as usize);
+        // Tighten logs one step per undo. Flatten logs one origin per seen id.
+        self.steps.truncate(mark.bounds as usize);
+        self.origins.truncate(mark.seen as usize);
         self.rel_u64.truncate(mark.unsigned);
         self.rel_i64.truncate(mark.signed);
-        self.arith_defs_u64.truncate(mark.adds as usize);
-        self.arith_defs_i64.truncate(mark.signed_adds as usize);
+        for (definitions, keep) in [
+            (&mut self.arith_defs_u64, mark.adds),
+            (&mut self.arith_defs_i64, mark.signed_adds),
+        ] {
+            for definition in &definitions[keep as usize..] {
+                let entry = &mut self.inc_defs[definition.result as usize];
+                if *entry >= keep {
+                    *entry = NONE;
+                }
+            }
+            definitions.truncate(keep as usize);
+        }
         self.nonval_eqs.truncate(mark.equalities as usize);
         for def in self.bool_defs.drain(mark.bool_defs as usize..).rev() {
             self.bool_heads[def.bool_slot as usize] = def.previous;
@@ -347,6 +447,8 @@ impl DominatorTrailState {
         self.slot_value_ids.push(*id);
         self.slot_kind.push(kind);
         self.best.push([NONE; 2]);
+        self.watch_heads.push(NONE);
+        self.inc_defs.push(NONE);
         self.uf_parent.push(slot);
         self.uf_rank.push(0);
         self.uf_edge_premise.push(NONE);
@@ -701,6 +803,11 @@ impl DominatorTrailState {
                 edges.right.push(second);
                 edges.source.push(source);
                 edges.strict.push(strict);
+                if source & ARITHMETIC_EDGE == 0 {
+                    let dependency = Dependency::Relation(length(edges.left.len() - 1));
+                    self.watch(first, dependency);
+                    self.watch(second, dependency);
+                }
             } else if let Some(bits) = scalar_bits(right) {
                 self.tighten(
                     first,
@@ -732,14 +839,14 @@ impl DominatorTrailState {
         axiom: bool,
     ) {
         let mut pending = self.bool_undo.len();
-        self.active_rows.push(row);
+
         self.flatten(
             arena,
             id,
             Origin {
                 row,
                 parent: NONE,
-                part: 0,
+                evidence: Evidence::Part(0),
             },
             axiom,
             0,
@@ -751,6 +858,42 @@ impl DominatorTrailState {
             self.propagate_bool_value(arena, slot);
             pending += 1;
         }
+    }
+    // Capture the witness now. A later strengthening can itself depend on
+    // this conclusion and must never be used to re-prove its premise.
+    fn implication_evidence(&self, arena: &MachinePropositions, id: PropId) -> Option<Evidence> {
+        if let Some(source) = self.seen(id) {
+            return Some(Evidence::Exact(source));
+        }
+        let view = arena.view(id)?;
+        if let FactView::Equal(left, right) = view
+            && let ScalarTermView::Value(
+                value,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ) = arena.scalar_view(left)?
+            && let ScalarTermView::Boolean(expected) = arena.scalar_view(right)?
+        {
+            let (truth, source) = self.get_bool_value(value)?;
+            return (truth == expected).then_some(Evidence::Boolean(source));
+        }
+        let (FactView::LessOrEqual(left, right) | FactView::LessThan(left, right)) = view else {
+            return None;
+        };
+        let left = arena.scalar_view(left)?.leaf()?;
+        let right = arena.scalar_view(right)?.leaf()?;
+        if left.scalar_type() != right.scalar_type() {
+            return None;
+        }
+        let (slot, upper, target) = if let Some(slot) = self.slot(&left) {
+            (slot, true, scalar_bits(&right)?)
+        } else {
+            (self.slot(&right)?, false, scalar_bits(&left)?)
+        };
+        let signed = self.slot_kind[slot as usize] != 0;
+        let (bits, step) = self.endpoint(slot, upper);
+        let delta = i128::from(matches!(view, FactView::LessThan(..)));
+        let distance = number(target, signed) - number(bits, signed);
+        ((if upper { distance } else { -distance }) >= delta).then_some(Evidence::Bound(step))
     }
     fn flatten(
         &mut self,
@@ -772,7 +915,7 @@ impl DominatorTrailState {
         }
         let source = length(self.origins.len());
         self.origins.push(origin);
-        self.needs_relaxation = true;
+
         self.prop_seen_origin[index] = source;
         self.prop_seen_bits[index / 64] |= 1 << (index % 64);
         self.prop_seen_trail.push(length(index));
@@ -784,7 +927,7 @@ impl DominatorTrailState {
                     Origin {
                         row: origin.row,
                         parent: source,
-                        part: length(part),
+                        evidence: Evidence::Part(length(part)),
                     },
                     false,
                     depth + 1,
@@ -824,6 +967,22 @@ impl DominatorTrailState {
             return;
         }
         if let FactView::Implication(premise_id, conclusion_id) = view {
+            if !matches!(arena.view(conclusion_id), Some(FactView::Falsehood))
+                && let Some(evidence) = self.implication_evidence(arena, premise_id)
+            {
+                self.flatten(
+                    arena,
+                    conclusion_id,
+                    Origin {
+                        row: origin.row,
+                        parent: source,
+                        evidence,
+                    },
+                    false,
+                    depth + 1,
+                );
+                return;
+            }
             // Negated boolean guard `(b == true) => Falsehood` establishes `b == false`,
             // and `(b == false) => Falsehood` establishes `b == true`.
             if matches!(arena.view(conclusion_id), Some(FactView::Falsehood))
@@ -1016,6 +1175,32 @@ impl DominatorTrailState {
             if let ScalarType::Integer(target_type) = result_type
                 && let Some(Proposition::Equal(_, ref rhs_term)) = arena.get(id)
             {
+                if target_type.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && target_type.is_computational()
+                    && rhs_term.scalar_type() == result_type
+                    && let Some((input, operation)) = unsigned_image(rhs_term)
+                    && input.scalar_type() == result_type
+                    && let Some(slot) = self.register(input)
+                    && let Some(result) = self.register(&ScalarTerm::value(result_id, result_type))
+                {
+                    self.watch(
+                        slot,
+                        Dependency::Image {
+                            result,
+                            source,
+                            operation,
+                        },
+                    );
+                    if matches!(operation, Image::Mask(_)) {
+                        self.relation(
+                            &ScalarTerm::value(result_id, result_type),
+                            input,
+                            ARITHMETIC_EDGE | source,
+                            false,
+                        );
+                    }
+                    return;
+                }
                 if let ScalarTerm::SaturatingIntegerAdd {
                     scalar_type,
                     left,
@@ -1076,6 +1261,7 @@ impl DominatorTrailState {
                         self.register(&ScalarTerm::value(result_id, result_type))
                 {
                     let _ = root_id;
+                    self.watch(root_slot, Dependency::Cast(length(self.cast_defs.len())));
                     self.cast_defs.push(CastDef {
                         target: target_slot,
                         root: root_slot,
@@ -1116,7 +1302,7 @@ impl DominatorTrailState {
         } else {
             return;
         };
-        if second == NONE
+        if (second == NONE || self.slot_kind[result as usize] == 0)
             && integer.is_computational()
             && number(literal, self.slot_kind[result as usize] != 0) >= 0
         {
@@ -1134,6 +1320,12 @@ impl DominatorTrailState {
             edges.right.push(to);
             edges.source.push(ARITHMETIC_EDGE | source);
             edges.strict.push(literal != 0);
+            if add && second != NONE && second != first {
+                edges.left.push(second);
+                edges.right.push(result);
+                edges.source.push(ARITHMETIC_EDGE | source);
+                edges.strict.push(false);
+            }
         }
         let defs = if self.slot_kind[result as usize] == 0 {
             &mut self.arith_defs_u64
@@ -1148,6 +1340,15 @@ impl DominatorTrailState {
             add,
             source,
         });
+        let index = length(defs.len() - 1);
+        if add && second == NONE && self.inc_defs[result as usize] == NONE {
+            self.inc_defs[result as usize] = index;
+        }
+        let dependency = Dependency::Arithmetic(index);
+        self.watch(first, dependency);
+        if second != NONE {
+            self.watch(second, dependency);
+        }
     }
     fn record(
         &mut self,
@@ -1176,81 +1377,149 @@ impl DominatorTrailState {
         if origin.parent == NONE {
             return Some(resolve(origin.row));
         }
-        let Proposition::Conjunction(parts) = self.premise(origin.parent, resolve)? else {
+        let parent = self.premise(origin.parent, resolve)?;
+        if let Evidence::Part(part) = origin.evidence {
+            let Proposition::Conjunction(parts) = parent else {
+                return None;
+            };
+            return parts.get(part as usize);
+        }
+        let Proposition::Implication { conclusion, .. } = parent else {
             return None;
         };
-        parts.get(origin.part as usize)
+        Some(conclusion)
+    }
+    fn watch(&mut self, slot: u32, dependency: Dependency) {
+        let head = &mut self.watch_heads[slot as usize];
+        self.watches.push(Watch {
+            slot,
+            previous: *head,
+            dependency,
+        });
+        *head = length(self.watches.len() - 1);
     }
     fn relax(&mut self) {
-        if !std::mem::take(&mut self.needs_relaxation) {
-            return;
-        }
+        // A watermark may precede the first query. Restore both pending suffixes
+        // on pop so a child cannot consume its parent's unprocessed inputs.
         for _wave in 0..8 {
-            let before = self.steps.len();
-            for signed in [false, true] {
-                let edges = if signed { &self.rel_i64 } else { &self.rel_u64 };
-                for index in 0..edges.left.len() {
-                    let edges = if signed { &self.rel_i64 } else { &self.rel_u64 };
-                    let (left, right, source, delta) = (
-                        edges.left[index],
-                        edges.right[index],
-                        edges.source[index],
-                        i128::from(edges.strict[index]),
-                    );
-                    // Arithmetic bounds use their own definition witnesses below.
-                    if source & ARITHMETIC_EDGE != 0 {
-                        continue;
-                    }
-                    let (high, first) = self.endpoint(right, true);
-                    let (low, second) = self.endpoint(left, false);
-                    self.tighten(
-                        left,
-                        true,
-                        number(high, signed) - delta,
-                        source,
-                        first,
-                        NONE,
-                    );
-                    self.tighten(
-                        right,
-                        false,
-                        number(low, signed) + delta,
-                        source,
-                        second,
-                        NONE,
-                    );
-                }
-                let defs = if signed {
-                    &self.arith_defs_i64
-                } else {
-                    &self.arith_defs_u64
-                };
-                for index in 0..defs.len() {
-                    let def = if signed {
-                        self.arith_defs_i64[index]
-                    } else {
-                        self.arith_defs_u64[index]
-                    };
-                    for upper in [false, true] {
-                        let (left, first) = self.endpoint(def.left, upper);
-                        let (right, second) = if def.right == NONE {
-                            (def.literal, NONE)
-                        } else {
-                            self.endpoint(def.right, upper == def.add)
-                        };
-                        let delta = number(right, signed);
-                        self.tighten(
-                            def.result,
-                            upper,
-                            number(left, signed) + if def.add { delta } else { -delta },
-                            def.source,
-                            first,
-                            second,
-                        );
-                    }
+            let end = length(self.watches.len());
+            let before = length(self.bound_undo.len());
+            if self.relaxed_bounds == before && self.relaxed_watches == end {
+                break;
+            }
+            for undo in &self.bound_undo[self.relaxed_bounds as usize..] {
+                if undo.old_step == NONE || undo.old_step < self.relaxed_bounds {
+                    self.dirty.push(undo.slot_and_direction >> 1);
                 }
             }
-            for index in 0..self.cast_defs.len() {
+            self.relaxed_bounds = before;
+            while let Some(slot) = self.dirty.pop() {
+                let mut cursor = self.watch_heads[slot as usize];
+                while cursor != NONE {
+                    let watch = self.watches[cursor as usize];
+                    if cursor < self.relaxed_watches {
+                        self.propagate(watch);
+                    }
+                    cursor = watch.previous;
+                }
+            }
+            for index in self.relaxed_watches..end {
+                self.propagate(self.watches[index as usize]);
+            }
+            self.relaxed_watches = end;
+        }
+        self.relaxed_bounds = length(self.bound_undo.len());
+    }
+    fn propagate(&mut self, watch: Watch) {
+        let signed = self.slot_kind[watch.slot as usize] != 0;
+        match watch.dependency {
+            Dependency::Relation(index) => {
+                let index = index as usize;
+                let edges = if signed { &self.rel_i64 } else { &self.rel_u64 };
+                let (left, right, source, delta) = (
+                    edges.left[index],
+                    edges.right[index],
+                    edges.source[index],
+                    i128::from(edges.strict[index]),
+                );
+                let (high, first) = self.endpoint(right, true);
+                let (low, second) = self.endpoint(left, false);
+                self.tighten(
+                    left,
+                    true,
+                    number(high, signed) - delta,
+                    source,
+                    first,
+                    NONE,
+                );
+                self.tighten(
+                    right,
+                    false,
+                    number(low, signed) + delta,
+                    source,
+                    second,
+                    NONE,
+                );
+            }
+            Dependency::Arithmetic(index) => {
+                let index = index as usize;
+                let def = if signed {
+                    self.arith_defs_i64[index]
+                } else {
+                    self.arith_defs_u64[index]
+                };
+                for upper in [false, true] {
+                    let (left, first) = self.endpoint(def.left, upper);
+                    let (right, second) = if def.right == NONE {
+                        (def.literal, NONE)
+                    } else {
+                        self.endpoint(def.right, upper == def.add)
+                    };
+                    let delta = number(right, signed);
+                    self.tighten(
+                        def.result,
+                        upper,
+                        number(left, signed) + if def.add { delta } else { -delta },
+                        def.source,
+                        first,
+                        second,
+                    );
+                }
+            }
+            Dependency::Image {
+                result,
+                source,
+                operation,
+            } => {
+                let (high, step) = self.endpoint(watch.slot, true);
+                let bits = match operation {
+                    Image::Mask(mask) => mask,
+                    Image::Remainder(maximum) => maximum.min(high),
+                    Image::Divide(divisor) => high / divisor,
+                    Image::Shift(count) => {
+                        // Wrapping shifts have no affine conversion. Each
+                        // case needs at least a dozen generation steps.
+                        let (low, lower) = self.endpoint(watch.slot, false);
+                        if high < low
+                            || high - low >= u64::from(SEARCH_STEPS / 12)
+                            || count
+                                >= u32::from(
+                                    self.slot_types[result as usize].bits().unwrap_or_default(),
+                                )
+                        {
+                            return;
+                        }
+                        let Some(bits) = high.checked_shr(count) else {
+                            return;
+                        };
+                        self.tighten(result, true, i128::from(bits), source, step, lower);
+                        return;
+                    }
+                };
+                self.tighten(result, true, i128::from(bits), source, step, NONE);
+            }
+            Dependency::Cast(index) => {
+                let index = index as usize;
                 let cast = self.cast_defs[index];
                 let root_signed = self.slot_kind[cast.root as usize] != 0;
                 for upper in [false, true] {
@@ -1265,9 +1534,6 @@ impl DominatorTrailState {
                         NONE,
                     );
                 }
-            }
-            if self.steps.len() == before {
-                break;
             }
         }
     }
@@ -1304,6 +1570,11 @@ pub(crate) struct TrailBatch {
     derived: Vec<Proposition>,
     tokens: Vec<TrailToken>,
     items: Vec<Item>,
+    row_status: Vec<(bool, usize)>,
+    row_results: Vec<(bool, usize)>,
+    union_slots: Vec<usize>,
+    slots: arena::DirectProbeTable<u64, usize>,
+    pending: Vec<Option<Verified>>,
 }
 struct Generator<'a, Resolve> {
     state: &'a DominatorTrailState,
@@ -1313,6 +1584,7 @@ struct Generator<'a, Resolve> {
     derived: &'a mut Vec<Proposition>,
     tokens: &'a mut Vec<TrailToken>,
     start: usize,
+    steps_remaining: u32,
 }
 impl DominatorTrailState {
     #[cfg(test)]
@@ -1354,6 +1626,7 @@ impl DominatorTrailState {
             derived: &mut derived,
             tokens: &mut tokens,
             start,
+            steps_remaining: SEARCH_STEPS,
         };
         if generator.query_conjunction(goal, hint, 0).is_some() {
             let tier = 0;
@@ -1373,9 +1646,8 @@ impl DominatorTrailState {
 }
 impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
     fn emit(&mut self, conclusion: Proposition, rule: Rule) -> Option<()> {
-        if self.tokens.len() - self.start >= 4096 {
-            return None;
-        }
+        self.steps_remaining = self.steps_remaining.checked_sub(1)?;
+
         let conclusion = if self.tokens.len() == self.start {
             Statement::Goal
         } else {
@@ -1391,20 +1663,55 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         Some(())
     }
     fn cite(&mut self, source: u32) -> Option<()> {
+        self.steps_remaining = self.steps_remaining.checked_sub(1)?;
         let origin = self.state.origins[source as usize];
         if origin.parent != NONE {
             let conclusion = self.state.premise(source, self.resolve)?.clone();
-            self.emit(
-                conclusion,
-                Rule::ConjunctionElimination {
-                    conjunct: origin.part as usize,
-                },
-            )?;
+            if let Evidence::Part(part) = origin.evidence {
+                self.emit(
+                    conclusion,
+                    Rule::ConjunctionElimination {
+                        conjunct: part as usize,
+                    },
+                )?;
+            } else {
+                self.emit(conclusion, Rule::ImplicationElimination)?;
+                let Proposition::Implication { premise, .. } =
+                    self.state.premise(origin.parent, self.resolve)?
+                else {
+                    return None;
+                };
+                match origin.evidence {
+                    Evidence::Part(_) => return None,
+                    Evidence::Exact(source) => self.cite(source)?,
+                    Evidence::Boolean(source) => {
+                        let Proposition::Equal(
+                            ScalarTerm::Value { id, .. },
+                            ScalarTerm::Boolean(truth),
+                        ) = premise.as_ref()
+                        else {
+                            return None;
+                        };
+                        self.emit_bool_value(*id, *truth, source)?;
+                    }
+                    Evidence::Bound(step) => {
+                        let (Proposition::LessThan(left, right)
+                        | Proposition::LessOrEqual(left, right)) = premise.as_ref()
+                        else {
+                            return None;
+                        };
+                        let (slot, upper, target) = if let Some(slot) = self.state.slot(left) {
+                            (slot, true, scalar_bits(right)?)
+                        } else {
+                            (self.state.slot(right)?, false, scalar_bits(left)?)
+                        };
+                        self.literal_bound(premise, slot, upper, target, step)?;
+                    }
+                }
+            }
             return self.cite(origin.parent);
         }
-        if self.tokens.len() - self.start >= 4096 {
-            return None;
-        }
+
         self.tokens.push(TrailToken {
             conclusion: Statement::Citation,
             rule: Rule::Assumption { index: 0 },
@@ -1834,6 +2141,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         hint: Option<usize>,
         depth: u8,
     ) -> Option<()> {
+        self.steps_remaining = self.steps_remaining.checked_sub(1)?;
         if depth > 12 {
             return None;
         }
@@ -1886,6 +2194,9 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             // Scan arms for any arm directly provable on the trail so cascading
             // short-circuit `&&`/`||` join arrivals discharge without full search.
             for (index, arm) in arms.iter().enumerate() {
+                if self.steps_remaining == 0 {
+                    return None;
+                }
                 let mark = self.tokens.len();
                 let checkpoint = self.derived.len();
                 if self.query_disjunct_hint(goal, index, arm, depth).is_some() {
@@ -2172,6 +2483,21 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 }
                 self.tokens.truncate(mark);
                 self.derived.truncate(checkpoint);
+                if !strict && depth < 12 {
+                    let defs = if self.state.slot_kind[first as usize] == 0 {
+                        &self.state.arith_defs_u64
+                    } else {
+                        &self.state.arith_defs_i64
+                    };
+                    if let Some(definition) = defs.get(self.state.inc_defs[first as usize] as usize)
+                        && definition.literal == 1
+                        && self.successor(definition, left, right, depth).is_some()
+                    {
+                        return Some(());
+                    }
+                    self.tokens.truncate(mark);
+                    self.derived.truncate(checkpoint);
+                }
                 let (high, first_step) = self.state.endpoint(first, true);
                 let (low, second_step) = self.state.endpoint(second, false);
                 let signed = self.state.slot_kind[first as usize] != 0;
@@ -2200,25 +2526,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             } else {
                 return self.primitive(goal, PrimitiveJudgment::ClosedIntegerRelation);
             };
-            let (bits, step) = self.state.endpoint(slot, upper);
-            if bits == target && !strict {
-                return self.bound(slot, upper, step, 0);
-            }
-            let middle = self.literal(slot, bits)?;
-            self.emit(goal.clone(), transitivity(strict))?;
-            if upper {
-                self.bound(slot, true, step, 0)?;
-                self.primitive(
-                    &order(middle, right.clone(), strict),
-                    PrimitiveJudgment::ClosedIntegerRelation,
-                )
-            } else {
-                self.primitive(
-                    &order(left.clone(), middle, strict),
-                    PrimitiveJudgment::ClosedIntegerRelation,
-                )?;
-                self.bound(slot, false, step, 0)
-            }
+            self.literal_bound(
+                goal,
+                slot,
+                upper,
+                target,
+                self.state.endpoint(slot, upper).1,
+            )
         } else if matches!(
             goal,
             Proposition::IntegerMathEqual(..)
@@ -2236,6 +2550,11 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     .is_some()
             {
                 return Some(());
+            }
+            if let MathLe(Math::Add(..) | Math::Multiply(..), _) | MathLe(_, Math::Subtract(..)) =
+                goal
+            {
+                return self.math_interval(goal, depth);
             }
             let fixed = proof_admission::lower_integer_math_relation(goal)?;
             if proof_admission::lift_fixed_integer_relation(&fixed).as_ref() != Some(goal) {
@@ -2255,6 +2574,356 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             None
         }
     }
+    fn successor(
+        &mut self,
+        definition: &Definition,
+        result: &ScalarTerm,
+        limit: &ScalarTerm,
+        depth: u8,
+    ) -> Option<()> {
+        let Proposition::Equal(_, operation) =
+            self.state.premise(definition.source, self.resolve)?
+        else {
+            return None;
+        };
+        self.emit(
+            order(result.clone(), limit.clone(), false),
+            Rule::IntegerOrderSubstitution {
+                endpoint: 0,
+                order_mode: 0,
+            },
+        )?;
+        self.cite(definition.source)?;
+        let expanded = order(operation.clone(), limit.clone(), false);
+        let lifted = super::lift_exact_integer_order(&expanded)?;
+        self.bridge_order(expanded, &lifted)?;
+        self.emit(lifted, Rule::IntegerOrderDiscreteness)?;
+        self.query_conjunction(
+            &order(self.subject(definition.left), limit.clone(), true),
+            None,
+            depth + 1,
+        )
+    }
+    // Endpoint substitution accepts the exact mathematical reading of a
+    // fixed order. Use reflexivity on its unchanged endpoint.
+    fn bridge_order(&mut self, goal: Proposition, lifted: &Proposition) -> Option<()> {
+        let (MathLe(left, _) | Proposition::IntegerMathLessThan(left, _)) = lifted else {
+            return None;
+        };
+        self.emit(
+            goal,
+            Rule::IntegerOrderSubstitution {
+                endpoint: 0,
+                order_mode: 0,
+            },
+        )?;
+        self.primitive(
+            &Proposition::IntegerMathEqual(left.clone(), left.clone()),
+            PrimitiveJudgment::ReflexiveEquality,
+        )
+    }
+    fn endpoint_math(&self, term: &Math, upper: bool) -> Option<Math> {
+        if matches!(term, Math::IntegerLiteral(_)) {
+            return Some(term.clone());
+        }
+        let value = math_value(term)?;
+        let literal = if let Some(slot) = self.state.slot(&value) {
+            self.literal(slot, self.state.endpoint(slot, upper).0)?
+        } else {
+            let integer = value.scalar_type().as_integer()?;
+            let (kind, low, high) = super::flat::integer_storage_kind(integer)?;
+            literal(integer, if upper { high } else { low }, kind != 0)?
+        };
+        Math::embed(literal)
+    }
+    // Translate both endpoints literally, then justify each normalization
+    // independently. The kernel only translates an addend on the right.
+    fn translate(
+        &mut self,
+        goal: &Proposition,
+        relation: &Proposition,
+        addend: Math,
+        depth: u8,
+    ) -> Option<()> {
+        let MathLe(left, right) = relation else {
+            return None;
+        };
+        let lifted = super::lift_exact_integer_order(goal);
+        let MathLe(target_left, target_right) = lifted.as_ref().unwrap_or(goal) else {
+            return None;
+        };
+        let first = sum(left, &addend);
+        let last = sum(right, &addend);
+        let mut current = goal.clone();
+        for (endpoint, old, new) in [(1, &last, target_right), (0, &first, target_left)] {
+            if old != new || !matches!(current, MathLe(..)) {
+                self.emit(
+                    current,
+                    Rule::IntegerOrderSubstitution {
+                        endpoint,
+                        order_mode: 0,
+                    },
+                )?;
+                self.primitive(
+                    &super::sorted_math_equal(old.clone(), new.clone()),
+                    PrimitiveJudgment::ClosedIntegerRelation,
+                )?;
+                current = MathLe(
+                    if endpoint == 1 {
+                        target_left.clone()
+                    } else {
+                        first.clone()
+                    },
+                    last.clone(),
+                );
+            }
+        }
+        self.emit(
+            current,
+            Rule::IntegerMathOrderTranslation {
+                addend: Arc::new(addend),
+            },
+        )?;
+        self.query_conjunction(relation, None, depth + 1)
+    }
+    fn scale(
+        &mut self,
+        goal: Proposition,
+        relation: &Proposition,
+        factor: &Math,
+        depth: u8,
+    ) -> Option<()> {
+        self.emit(goal, Rule::IntegerMultiplyOrder)?;
+        self.query_conjunction(&MathLe(numeral(0), factor.clone()), None, depth + 1)?;
+        self.query_conjunction(relation, None, depth + 1)
+    }
+    fn math_interval(&mut self, goal: &Proposition, depth: u8) -> Option<()> {
+        let MathLe(left, right) = goal else {
+            return None;
+        };
+        if let Math::Subtract(base, amount) = right {
+            if *left == numeral(0) && matches!(amount.as_ref(), Math::MathValue { .. }) {
+                let mark = (self.tokens.len(), self.derived.len());
+                if self
+                    .translate(
+                        goal,
+                        &MathLe(*amount.clone(), *base.clone()),
+                        difference(&numeral(0), amount),
+                        depth,
+                    )
+                    .is_some()
+                {
+                    return Some(());
+                }
+                self.tokens.truncate(mark.0);
+                self.derived.truncate(mark.1);
+            }
+            let low = self.endpoint_math(base, false)?;
+            let high = self.endpoint_math(amount, true)?;
+            let floor = difference(&low, &high);
+            self.emit(goal.clone(), transitivity(false))?;
+            self.primitive(
+                &MathLe(left.clone(), floor.clone()),
+                PrimitiveJudgment::ClosedIntegerRelation,
+            )?;
+            let middle = difference(base, &high);
+            let first = MathLe(floor.clone(), middle.clone());
+            if **amount != high {
+                self.emit(MathLe(floor, right.clone()), transitivity(false))?;
+            }
+            self.translate(
+                &first,
+                &MathLe(low, *base.clone()),
+                difference(&numeral(0), &high),
+                depth,
+            )?;
+            if **amount != high {
+                self.translate(
+                    &MathLe(middle.clone(), right.clone()),
+                    &MathLe(*amount.clone(), high),
+                    difference(&middle, amount),
+                    depth,
+                )?;
+            }
+            return Some(());
+        }
+        let (Math::Add(base, amount) | Math::Multiply(base, amount)) = left else {
+            return None;
+        };
+        let multiply = matches!(left, Math::Multiply(..));
+        let combine = if multiply { product } else { sum };
+        let high = self.endpoint_math(base, true)?;
+        let other = self.endpoint_math(amount, true)?;
+        let low = self.endpoint_math(right, false)?;
+        let ceiling = combine(&high, &other);
+        let closed = MathLe(ceiling.clone(), low.clone());
+        if decide_primitive(
+            self.context,
+            &closed,
+            PrimitiveJudgment::ClosedIntegerRelation,
+        )
+        .is_err()
+        {
+            if multiply {
+                return None;
+            }
+            return self.offset_order(goal, base, amount, right, depth);
+        }
+        if multiply {
+            let unsigned = |term: &Math| {
+                let Math::IntegerLiteral(literal) = term else {
+                    return None;
+                };
+                if literal.negative() {
+                    return None;
+                }
+                u64::try_from(literal.magnitude()).ok()
+            };
+            unsigned(&high)?.checked_mul(unsigned(&other)?)?;
+        }
+        self.emit(goal.clone(), transitivity(false))?;
+        let middle = combine(&high, amount);
+        if **amount != other {
+            self.emit(MathLe(left.clone(), ceiling.clone()), transitivity(false))?;
+        }
+        let first = MathLe(left.clone(), middle.clone());
+        let relation = MathLe(*base.clone(), high.clone());
+        if multiply {
+            self.scale(first, &relation, amount, depth)?;
+        } else {
+            self.translate(&first, &relation, *amount.clone(), depth)?;
+        }
+        if **amount != other {
+            let second = MathLe(middle, ceiling.clone());
+            let relation = MathLe(*amount.clone(), other);
+            if multiply {
+                self.scale(second, &relation, &high, depth)?;
+            } else {
+                self.translate(&second, &relation, high, depth)?;
+            }
+        }
+        if low != *right {
+            self.emit(MathLe(ceiling, right.clone()), transitivity(false))?;
+        }
+        self.emit(
+            closed,
+            Rule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+        )?;
+        if low != *right {
+            self.query_conjunction(&MathLe(low, right.clone()), None, depth + 1)?;
+        }
+        Some(())
+    }
+    fn offset_order(
+        &mut self,
+        goal: &Proposition,
+        base: &Math,
+        amount: &Math,
+        right: &Math,
+        depth: u8,
+    ) -> Option<()> {
+        let subject = math_value(base)?;
+        let limit = math_value(right)?;
+        if *amount == numeral(1) {
+            self.emit(goal.clone(), Rule::IntegerOrderDiscreteness)?;
+            return self.query_conjunction(&order(subject, limit, true), None, depth + 1);
+        }
+        let slot = self.state.slot(&subject)?;
+        if self.state.slot_kind[slot as usize] != 0 {
+            return None;
+        }
+        let mut cursor = self.state.watch_heads[slot as usize];
+        let definition = loop {
+            let watch = self.state.watches.get(cursor as usize)?;
+            if let Dependency::Arithmetic(index) = watch.dependency {
+                let definition = &self.state.arith_defs_u64[index as usize];
+                if definition.add
+                    && definition.left == slot
+                    && definition.right == NONE
+                    && numeral(definition.literal) == *amount
+                {
+                    break definition;
+                }
+            }
+            cursor = watch.previous;
+        };
+        let result = self.subject(definition.result);
+        let Proposition::Equal(_, operation) =
+            self.state.premise(definition.source, self.resolve)?
+        else {
+            return None;
+        };
+        let expanded = order(operation.clone(), limit.clone(), false);
+        if super::lift_exact_integer_order(&expanded).as_ref() != Some(goal) {
+            return None;
+        }
+        let lifted = proof_admission::lift_fixed_integer_relation(&expanded)?;
+        let MathLe(embedded, _) = &lifted else {
+            return None;
+        };
+        self.emit(
+            goal.clone(),
+            Rule::IntegerOrderSubstitution {
+                endpoint: 0,
+                order_mode: 0,
+            },
+        )?;
+        self.primitive(
+            &super::sorted_math_equal(embedded.clone(), sum(base, amount)),
+            PrimitiveJudgment::ClosedIntegerRelation,
+        )?;
+        self.emit(lifted.clone(), Rule::ImplicationElimination)?;
+        self.emit(
+            expanded.clone(),
+            Rule::IntegerOrderSubstitution {
+                endpoint: 0,
+                order_mode: 0,
+            },
+        )?;
+        self.cite(definition.source)?;
+        self.query_conjunction(&order(result, limit, false), None, depth + 1)?;
+        self.emit(
+            Proposition::Implication {
+                premise: expanded.into(),
+                conclusion: lifted.clone().into(),
+            },
+            Rule::ImplicationIntroduction,
+        )?;
+        self.local(&lifted)
+    }
+    fn literal_bound(
+        &mut self,
+        goal: &Proposition,
+        slot: u32,
+        upper: bool,
+        target: u64,
+        step: u32,
+    ) -> Option<()> {
+        let (Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right)) = goal
+        else {
+            return None;
+        };
+        let strict = matches!(goal, Proposition::LessThan(..));
+        let bits = self.step_bits(slot, upper, step)?;
+        if bits == target && !strict {
+            return self.bound(slot, upper, step, 0);
+        }
+        let middle = self.literal(slot, bits)?;
+        self.emit(goal.clone(), transitivity(strict))?;
+        if upper {
+            self.bound(slot, true, step, 0)?;
+            self.primitive(
+                &order(middle, right.clone(), strict),
+                PrimitiveJudgment::ClosedIntegerRelation,
+            )
+        } else {
+            self.primitive(
+                &order(left.clone(), middle, strict),
+                PrimitiveJudgment::ClosedIntegerRelation,
+            )?;
+            self.bound(slot, false, step, 0)
+        }
+    }
     fn subject(&self, slot: u32) -> ScalarTerm {
         ScalarTerm::value(
             self.state.slot_value_ids[slot as usize],
@@ -2268,14 +2937,96 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             self.state.slot_kind[slot as usize] != 0,
         )
     }
+    fn mask_order(
+        &mut self,
+        source: u32,
+        result: &ScalarTerm,
+        operation: &ScalarTerm,
+        to: &ScalarTerm,
+    ) -> Option<()> {
+        self.emit(
+            order(result.clone(), to.clone(), false),
+            transitivity(false),
+        )?;
+        self.emit(
+            order(result.clone(), operation.clone(), false),
+            Rule::IntegerOrderWeakening,
+        )?;
+        self.cite(source)?;
+        self.primitive(
+            &order(operation.clone(), to.clone(), false),
+            PrimitiveJudgment::ClosedIntegerRelation,
+        )
+    }
     fn arithmetic_order(&mut self, source: u32, from: &ScalarTerm, to: &ScalarTerm) -> Option<()> {
         let Proposition::Equal(result, operation) = self.state.premise(source, self.resolve)?
         else {
             return None;
         };
+        if let ScalarTerm::IntegerBitwiseAnd { .. } = operation {
+            return self.mask_order(source, result, operation, to);
+        }
         let integer = result.scalar_type().as_integer()?;
         let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
-        if let Some((add, _, amount)) = operands(operation) {
+        if let Some((add, base, amount)) = operands(operation) {
+            if self.state.slot(amount).is_some() {
+                let other = if add && from != base { base } else { amount };
+                let strict = self.state.endpoint(self.state.slot(other)?, false).0 > 0;
+                if strict && (!add || from == base) {
+                    self.emit(
+                        order(from.clone(), to.clone(), true),
+                        if add {
+                            Rule::IntegerAddOrder
+                        } else {
+                            Rule::IntegerSubtractOrder
+                        },
+                    )?;
+                    self.cite(source)?;
+                    return self.query_conjunction(&order(zero, other.clone(), true), None, 1);
+                }
+                self.emit(
+                    order(from.clone(), to.clone(), strict),
+                    Rule::IntegerOrderSubstitution {
+                        endpoint: usize::from(add),
+                        order_mode: 0,
+                    },
+                )?;
+                self.cite(source)?;
+                let expanded = if add {
+                    order(from.clone(), operation.clone(), strict)
+                } else {
+                    order(operation.clone(), to.clone(), strict)
+                };
+                let factor = Math::embed(other.clone())?;
+                let offset = if add {
+                    Math::embed(from.clone())?
+                } else {
+                    difference(&Math::embed(base.clone())?, &factor)
+                };
+                if strict {
+                    let lifted = super::lift_exact_integer_order(&expanded)?;
+                    self.bridge_order(expanded, &lifted)?;
+                    let Proposition::IntegerMathLessThan(left, right) = &lifted else {
+                        return None;
+                    };
+                    let middle = sum(left, &numeral(1));
+                    self.emit(
+                        Proposition::IntegerMathLessThan(left.clone(), right.clone()),
+                        transitivity(true),
+                    )?;
+                    self.primitive(
+                        &Proposition::IntegerMathLessThan(left.clone(), middle.clone()),
+                        PrimitiveJudgment::ClosedIntegerRelation,
+                    )?;
+                    return self.translate(
+                        &MathLe(middle, right.clone()),
+                        &MathLe(numeral(1), factor),
+                        offset,
+                        1,
+                    );
+                }
+                return self.translate(&expanded, &MathLe(numeral(0), factor), offset, 1);
+            }
             if *amount == zero {
                 self.emit(
                     order(from.clone(), to.clone(), false),
@@ -2555,6 +3306,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
     // The union forest establishes connectivity. Its labels refer to real
     // equalities between endpoints, which need not themselves be the roots.
     fn path(&mut self, first: u32, last: u32, equal: bool, strict: bool) -> Option<()> {
+        self.steps_remaining = self.steps_remaining.checked_sub(1)?;
         let mut queue = [(NONE, NONE, NONE, false); 64];
         queue[0] = (first, NONE, NONE, false);
         let mut end = 1;
@@ -2598,7 +3350,24 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             } else {
                 for index in 0..edges.left.len() {
                     if edges.left[index] == slot {
-                        visit(edges.right[index], edges.source[index], edges.strict[index]);
+                        let source = edges.source[index];
+                        let mut positive = edges.strict[index];
+                        if !positive
+                            && source & ARITHMETIC_EDGE != 0
+                            && let Some(Proposition::Equal(_, operation)) =
+                                self.state.premise(source & !ARITHMETIC_EDGE, self.resolve)
+                            && let Some((add, base, amount)) = operands(operation)
+                            && let Some(other) =
+                                self.state
+                                    .slot(if add && self.state.slot(base) != Some(slot) {
+                                        base
+                                    } else {
+                                        amount
+                                    })
+                        {
+                            positive = self.state.endpoint(other, false).0 > 0;
+                        }
+                        visit(edges.right[index], source, positive);
                     }
                 }
             }
@@ -2643,6 +3412,126 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         }
         Some(())
     }
+    // Exhaust a short interval by balanced comparison splits. The two
+    // endpoint witnesses are either original bounds or enclosing cases.
+    fn shift_cases(
+        &mut self,
+        goal: &Proposition,
+        source: u32,
+        root: u32,
+        [low, high]: [ShiftEndpoint; 2],
+        level: usize,
+        depth: u8,
+    ) -> Option<()> {
+        let input = self.subject(root);
+        let integer = self.state.slot_types[root as usize];
+        let comparison = |bits| {
+            ScalarTerm::integer_less_or_equal(integer, input.clone(), self.literal(root, bits)?)
+                .ok()
+        };
+        if low.bits < high.bits {
+            let pivot = low.bits + (high.bits - low.bits) / 2;
+            let test = comparison(pivot)?;
+            self.emit(
+                goal.clone(),
+                Rule::DisjunctionElimination { branch_count: 2 },
+            )?;
+            self.emit(
+                Proposition::Disjunction(vec![
+                    Proposition::Equal(test.clone(), ScalarTerm::Boolean(false)),
+                    Proposition::Equal(test, ScalarTerm::Boolean(true)),
+                ]),
+                Rule::StructuralCaseExhaustion,
+            )?;
+            let split = |bits| ShiftEndpoint {
+                bits,
+                step: NONE,
+                scope: Some(level),
+            };
+            self.shift_cases(
+                goal,
+                source,
+                root,
+                [split(pivot + 1), high],
+                level + 1,
+                depth,
+            )?;
+            return self.shift_cases(goal, source, root, [low, split(pivot)], level + 1, depth);
+        }
+        let Proposition::Equal(
+            _,
+            ScalarTerm::WrappingIntegerShiftRight {
+                value_type,
+                count_type,
+                count,
+                ..
+            },
+        ) = self.state.premise(source, self.resolve)?
+        else {
+            return None;
+        };
+        let Proposition::LessOrEqual(_, limit) = goal else {
+            return None;
+        };
+        let value = self.literal(root, high.bits)?;
+        let closed = ScalarTerm::WrappingIntegerShiftRight {
+            value_type: *value_type,
+            count_type: *count_type,
+            value: value.clone().into(),
+            count: count.clone(),
+        };
+        self.emit(
+            goal.clone(),
+            Rule::ValueEqualityTransport { equality_count: 2 },
+        )?;
+        self.cite(source)?;
+        self.emit(
+            Proposition::Equal(input.clone(), value.clone()),
+            Rule::IntegerOrderAntisymmetry,
+        )?;
+        for (endpoint, upper) in [(high, true), (low, false)] {
+            if let Some(scope) = endpoint.scope {
+                let pivot = if upper {
+                    endpoint.bits
+                } else {
+                    endpoint.bits.checked_sub(1)?
+                };
+                let test = ScalarTerm::integer_less_or_equal(
+                    integer,
+                    input.clone(),
+                    self.literal(root, pivot)?,
+                )
+                .ok()?;
+                if upper {
+                    self.emit(
+                        order(input.clone(), value.clone(), false),
+                        Rule::PredicateDenotation,
+                    )?;
+                } else {
+                    self.emit(
+                        order(value.clone(), input.clone(), false),
+                        Rule::IntegerOrderDiscreteness,
+                    )?;
+                    self.emit(
+                        order(self.literal(root, pivot)?, input.clone(), true),
+                        Rule::PredicateDenotation,
+                    )?;
+                }
+                self.emit(
+                    Proposition::Equal(test, ScalarTerm::Boolean(upper)),
+                    Rule::Assumption {
+                        index: usize::MAX - (level - scope - 1),
+                    },
+                )?;
+            } else {
+                self.bound(root, upper, endpoint.step, depth + 1)?;
+            }
+        }
+        self.primitive(
+            &order(closed, limit.clone(), false),
+            PrimitiveJudgment::ClosedIntegerRelation,
+        )
+    }
     fn step_bits(&self, slot: u32, upper: bool, step: u32) -> Option<u64> {
         if step != NONE {
             return Some(self.state.steps[step as usize].bits);
@@ -2652,6 +3541,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         Some(if upper { high } else { low })
     }
     fn bound(&mut self, slot: u32, upper: bool, step: u32, depth: u8) -> Option<()> {
+        self.steps_remaining = self.steps_remaining.checked_sub(1)?;
         if depth > 32 {
             return None;
         }
@@ -2752,6 +3642,51 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         };
         let (left, right) = if let Proposition::Equal(left, right) = premise {
             if left == &subject
+                && upper
+                && let Some((input, operation)) = unsigned_image(right)
+            {
+                if let Image::Mask(mask) = operation {
+                    return self.mask_order(source, &subject, right, &self.literal(slot, mask)?);
+                }
+                let root = self.state.slot(input)?;
+                if matches!(operation, Image::Shift(_)) {
+                    let low = ShiftEndpoint {
+                        bits: self.step_bits(root, false, second)?,
+                        step: second,
+                        scope: None,
+                    };
+                    let high = ShiftEndpoint {
+                        bits: self.step_bits(root, true, first)?,
+                        step: first,
+                        scope: None,
+                    };
+                    return self.shift_cases(&goal, source, root, [low, high], 0, depth);
+                }
+                let witness = Arc::new(super::IntegerAffineWitness {
+                    root: input.clone(),
+                    target: subject,
+                    definition_axioms: vec![0],
+                    literal_axioms: vec![None],
+                });
+                let form = super::check_integer_affine_witness(
+                    self.context,
+                    std::slice::from_ref(premise),
+                    &witness,
+                )
+                .ok()?;
+                let bound = order(
+                    input.clone(),
+                    self.literal(root, self.step_bits(root, true, first)?)?,
+                    false,
+                );
+                if super::map_integer_affine_bound(&form, &bound).ok()? != goal {
+                    return None;
+                }
+                self.emit(goal, Rule::IntegerAffineBound { witness })?;
+                self.tokens.last_mut()?.row = Some(self.state.origins[source as usize].row);
+                return self.bound(root, true, first, depth + 1);
+            }
+            if left == &subject
                 && let Some((add, left, right)) = operands(right)
             {
                 self.emit(
@@ -2847,18 +3782,14 @@ fn invalid() -> ProofError {
 impl TrailProofStream<'_> {
     fn read_token(&mut self) -> Result<(Option<Proposition>, Rule), ProofError> {
         let item = self.items.first().ok_or_else(invalid)?;
-        let token = self
-            .tokens
-            .get(item.start + self.position)
-            .ok_or_else(invalid)?;
+        let position = item.start + self.position;
+        let token = self.tokens.get(position).ok_or_else(invalid)?;
         let conclusion = match token.conclusion {
             Statement::Goal => self.goals.get(self.goals.len() - self.items.len()),
             Statement::Derived(index) => self.derived.get(index as usize),
             Statement::Citation => {
-                let &(axiom, index) = self
-                    .mapping
-                    .get(token.row.ok_or_else(invalid)? as usize)
-                    .ok_or_else(invalid)?;
+                token.row.ok_or_else(invalid)?;
+                let &(axiom, index) = self.mapping.get(position).ok_or_else(invalid)?;
                 if axiom {
                     self.axioms.get(index)
                 } else {
@@ -2884,8 +3815,8 @@ impl TrailProofStream<'_> {
             self.position = 0;
         }
         let mut rule = token.rule.clone();
-        if let Some(row) = token.row {
-            let &(axiom, index) = self.mapping.get(row as usize).ok_or_else(invalid)?;
+        if token.row.is_some() {
+            let &(axiom, index) = self.mapping.get(position).ok_or_else(invalid)?;
             if let Rule::IntegerExactAddDefinitionBound { definition_axiom }
             | Rule::IntegerExactSubtractDefinitionBound { definition_axiom } = &mut rule
             {
@@ -2912,8 +3843,13 @@ impl TrailProofStream<'_> {
             } else {
                 return Err(invalid());
             }
-        } else if matches!(rule, Rule::Assumption { index: usize::MAX }) {
-            let local_slot = self.local_depth.checked_sub(1).ok_or_else(invalid)?;
+        } else if let Rule::Assumption { index } = rule
+            && index > usize::MAX - 64
+        {
+            let local_slot = self
+                .local_depth
+                .checked_sub(1 + (usize::MAX - index))
+                .ok_or_else(invalid)?;
             rule = Rule::Assumption {
                 index: self.assumptions.len() + local_slot,
             };
@@ -2991,7 +3927,7 @@ fn materialize_item_proof_node(
     goal: &Proposition,
     assumptions: &[Proposition],
     axioms: &[Proposition],
-    checked_rows: &[Option<(bool, &Proposition)>],
+    local_slots: &[(bool, usize)],
 ) -> Option<ProofNode> {
     struct Frame {
         conclusion: Proposition,
@@ -3007,24 +3943,20 @@ fn materialize_item_proof_node(
 
     while cursor < tokens.len() {
         let token = &tokens[cursor];
+        let &(is_axiom, local_index) = local_slots.get(cursor)?;
         cursor += 1;
         let conclusion = match token.conclusion {
             Statement::Goal => goal.clone(),
             Statement::Derived(index) => derived.get(index as usize)?.clone(),
             Statement::Citation => {
-                let row = token.row? as usize;
-                let (_, prop) = (*checked_rows.get(row)?)?;
-                prop.clone()
+                token.row?;
+                (if is_axiom { axioms } else { assumptions })
+                    .get(local_index)?
+                    .clone()
             }
         };
         let mut rule = token.rule.clone();
-        if let Some(row) = token.row {
-            let (is_axiom, prop) = (*checked_rows.get(row as usize)?)?;
-            let local_index = if is_axiom {
-                axioms.iter().position(|candidate| candidate == prop)?
-            } else {
-                assumptions.iter().position(|candidate| candidate == prop)?
-            };
+        if token.row.is_some() {
             if let Rule::IntegerExactAddDefinitionBound { definition_axiom }
             | Rule::IntegerExactSubtractDefinitionBound { definition_axiom } = &mut rule
             {
@@ -3051,8 +3983,10 @@ fn materialize_item_proof_node(
             } else {
                 return None;
             }
-        } else if matches!(rule, Rule::Assumption { index: usize::MAX }) {
-            let local_slot = local_depth.checked_sub(1)?;
+        } else if let Rule::Assumption { index } = rule
+            && index > usize::MAX - 64
+        {
+            let local_slot = local_depth.checked_sub(1 + (usize::MAX - index))?;
             rule = Rule::Assumption {
                 index: assumptions.len() + local_slot,
             };
@@ -3344,6 +4278,27 @@ fn build_proof_node(
     })
 }
 
+// Resolve even full-hash collisions by comparing the original proposition.
+// The table epoch separates items and chunks. The low bit separates roles.
+fn premise_slot(
+    slots: &mut arena::DirectProbeTable<u64, usize>,
+    list: &mut Vec<Proposition>,
+    axiom: bool,
+    prop: &Proposition,
+) -> usize {
+    use std::hash::BuildHasher;
+    let mut key = (arena::BuildIndexHasher.hash_one(prop) << 1) | u64::from(axiom);
+    while let Some(slot) = slots.get(key) {
+        if list[slot] == *prop {
+            return slot;
+        }
+        key = key.wrapping_add(2);
+    }
+    let slot = list.len();
+    slots.insert(key, slot);
+    list.push(prop.clone());
+    slot
+}
 impl TrailBatch {
     #[cfg(test)]
     pub(crate) fn verify<'a>(
@@ -3368,9 +4323,12 @@ impl TrailBatch {
         if self.items.is_empty() {
             return results;
         }
-        let mut mapping = vec![(false, usize::MAX); row_count];
-        let mut checked_rows = vec![None; row_count];
-        let mut premises = Vec::with_capacity(self.items.len());
+        let mapping = &mut self.row_status;
+        mapping.resize(self.tokens.len(), (false, usize::MAX));
+        self.row_results
+            .resize(self.tokens.len(), (false, usize::MAX));
+        let premises = &mut self.pending;
+        premises.clear();
         let mut common = 0;
         for item in &mut self.items {
             let mut verified = Verified {
@@ -3380,9 +4338,13 @@ impl TrailBatch {
                 proof: None,
             };
             let mut valid = true;
-            for token in &self.tokens[item.start..item.end] {
+            self.slots.clear();
+            for (token, local) in self.tokens[item.start..item.end]
+                .iter()
+                .zip(&mut self.row_results[item.start..item.end])
+            {
                 if let Some(row) = token.row {
-                    let Some(checked) = checked_rows.get_mut(row as usize) else {
+                    if row as usize >= row_count {
                         valid = false;
                         break;
                     };
@@ -3390,15 +4352,13 @@ impl TrailBatch {
                         valid = false;
                         break;
                     };
-                    *checked = Some((axiom, prop));
+
                     let list = if axiom {
                         &mut verified.axioms
                     } else {
                         &mut verified.assumptions
                     };
-                    if !list.contains(prop) {
-                        list.push(prop.clone());
-                    }
+                    *local = (axiom, premise_slot(&mut self.slots, list, axiom, prop));
                 }
             }
             if !valid || verified.assumptions.len() + verified.axioms.len() > 1024 {
@@ -3448,28 +4408,32 @@ impl TrailBatch {
             remaining = rest;
             let (mut assumptions, mut axioms, mut goals) =
                 (Vec::new(), Vec::new(), Vec::with_capacity(size));
+            self.slots.clear();
             for item in chunk {
-                let index = premises[item.index]
-                    .as_ref()
-                    .expect("unconsumed item")
-                    .index;
-                goals.push(goal(index).clone());
-                for token in &self.tokens[item.start..item.end] {
-                    if let Some(row) = token.row
-                        && mapping[row as usize].1 == usize::MAX
-                    {
-                        let (axiom, prop) =
-                            checked_rows[row as usize].expect("checked immutable premise");
-                        let union = if axiom { &mut axioms } else { &mut assumptions };
-                        let slot =
-                            union
-                                .iter()
-                                .position(|prior| prior == prop)
-                                .unwrap_or_else(|| {
-                                    union.push(prop.clone());
-                                    union.len() - 1
-                                });
-                        mapping[row as usize] = (axiom, slot);
+                let entry = premises[item.index].as_ref().expect("unconsumed item");
+                goals.push(goal(entry.index).clone());
+                // Translate each distinct local premise once. Bind citations
+                // by token so two sites cannot alias the same row number.
+                self.union_slots.clear();
+                for (axiom, list, union) in [
+                    (false, &entry.assumptions, &mut assumptions),
+                    (true, &entry.axioms, &mut axioms),
+                ] {
+                    self.union_slots.extend(
+                        list.iter()
+                            .map(|prop| premise_slot(&mut self.slots, union, axiom, prop)),
+                    );
+                }
+                for (position, slot) in mapping
+                    .iter_mut()
+                    .enumerate()
+                    .take(item.end)
+                    .skip(item.start)
+                {
+                    if self.tokens[position].row.is_some() {
+                        let (axiom, local) = self.row_results[position];
+                        let offset = if axiom { entry.assumptions.len() } else { 0 };
+                        *slot = (axiom, self.union_slots[offset + local]);
                     }
                 }
             }
@@ -3489,7 +4453,7 @@ impl TrailBatch {
                 position: 0,
                 pending: 1,
                 local_depth: 0,
-                mapping: &mapping,
+                mapping,
                 assumptions: &assumptions,
                 axioms: &axioms,
                 derived: &self.derived,
@@ -3506,11 +4470,6 @@ impl TrailBatch {
             )
             .is_ok();
             for item in chunk {
-                for token in &self.tokens[item.start..item.end] {
-                    if let Some(row) = token.row {
-                        mapping[row as usize].1 = usize::MAX;
-                    }
-                }
                 let mut entry = premises[item.index].take().expect("unique item");
                 if accepted {
                     if needs_proof(entry.index) {
@@ -3520,7 +4479,7 @@ impl TrailBatch {
                             goal(entry.index),
                             &entry.assumptions,
                             &entry.axioms,
-                            &checked_rows,
+                            &self.row_results[item.start..item.end],
                         );
                         if let Some(proof_node) = materialized {
                             entry.proof = Some(proof_node);
@@ -3577,13 +4536,21 @@ mod tests {
         Proposition::Equal(flag(index), ScalarTerm::Boolean(truth))
     }
     fn check_branch(rows: &[(bool, Proposition)], goals: &[Proposition], missing: &[Proposition]) {
+        check_typed_branch(integer(), rows, goals, missing)
+    }
+    fn check_typed_branch(
+        carrier: IntegerType,
+        rows: &[(bool, Proposition)],
+        goals: &[Proposition],
+        missing: &[Proposition],
+    ) {
         let mut arena = MachinePropositions::default();
         let mut trail = DominatorTrailState::default();
         let context = PropositionContext::from_value_types((1..=7).map(|index| {
             (
                 ValueId::new(index).unwrap(),
                 if index <= 3 {
-                    ScalarType::Integer(integer())
+                    ScalarType::Integer(carrier)
                 } else {
                     ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                 },
@@ -3614,12 +4581,16 @@ mod tests {
             let hit = checked[0]
                 .as_ref()
                 .unwrap_or_else(|_| panic!("rejected {goal:?} with {rows:?}"));
-            proof_admission::check_proof_evidence(
+            proof_admission::verify_proof_evidence_borrowed(
                 &context,
                 goal,
                 &hit.assumptions,
                 &hit.axioms,
-                hit.proof.as_ref().unwrap(),
+                proof_admission::ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(1).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: hit.proof.as_ref().unwrap(),
+                },
             )
             .expect("standalone proof");
         }
@@ -3627,6 +4598,344 @@ mod tests {
         for goal in goals {
             trail.query(0, goal, &arena, &context, resolve);
             assert!(trail.batch.items.is_empty(), "leaked {goal:?}");
+        }
+    }
+    #[test]
+    fn repeated_local_rows_remain_distinct_across_batch_sites() {
+        let mut arena = MachinePropositions::default();
+        let mut trail = DominatorTrailState::default();
+        let context = context();
+        let rows = [
+            order(value(1), constant(5), false),
+            order(value(2), constant(8), false),
+        ];
+        let goals = rows
+            .each_ref()
+            .map(|row| Proposition::Conjunction(vec![row.clone(), row.clone()]));
+        trail.begin(3);
+        for round in 0..2 {
+            for (index, row) in rows.iter().enumerate() {
+                let mark = trail.push_watermark();
+                let id = arena.intern_ref(row);
+                trail.ingest(&arena, id, 0, index == round);
+                trail.query(index, &goals[index], &arena, &context, |_| row);
+                trail.pop_watermark(mark);
+            }
+            let results = trail.batch.verify_with_proof_requests(
+                &context,
+                1,
+                |index| &goals[index],
+                |index, _| Some((index == round, &rows[index])),
+                |_| true,
+            );
+            assert_eq!(results.len(), 2);
+            for result in results {
+                let hit = result.unwrap();
+                assert_eq!(hit.axioms.len(), usize::from(hit.index == round));
+                assert_eq!(hit.assumptions.len() + hit.axioms.len(), 1);
+                proof_admission::check_proof_evidence(
+                    &context,
+                    &goals[hit.index],
+                    &hit.assumptions,
+                    &hit.axioms,
+                    hit.proof.as_ref().unwrap(),
+                )
+                .unwrap();
+            }
+        }
+    }
+    #[test]
+    fn failed_disjunctions_spend_the_budget() {
+        let mut goal = Proposition::Falsehood;
+        for _level in 0..12 {
+            goal = Proposition::Disjunction(vec![goal.clone(), goal]);
+        }
+        let arena = MachinePropositions::default();
+        let state = DominatorTrailState::default();
+        let context = context();
+        let mut generator = Generator {
+            state: &state,
+            arena: &arena,
+            context: &context,
+            resolve: |_| -> &Proposition { unreachable!() },
+            tokens: &mut Vec::new(),
+            derived: &mut Vec::new(),
+            start: 0,
+            steps_remaining: SEARCH_STEPS,
+        };
+        assert!(generator.query_conjunction(&goal, None, 0).is_none());
+        assert_eq!(generator.steps_remaining, 0);
+        assert!(generator.tokens.is_empty() && generator.derived.is_empty());
+    }
+    #[test]
+    fn sibling_relaxation_preserves_pending_and_completed_parent_work() {
+        let mut trail = DominatorTrailState::default();
+        trail.begin(3);
+        let mut arena = MachinePropositions::default();
+        let rows = [
+            order(value(1), value(2), false),
+            order(value(2), constant(12), false),
+            order(value(2), constant(5), false),
+        ];
+        let ids = rows.each_ref().map(|row| arena.intern_ref(row));
+        trail.ingest(&arena, ids[0], 0, false);
+        trail.ingest(&arena, ids[1], 1, false);
+        let pending = trail.push_watermark();
+        trail.ingest(&arena, ids[2], 2, false);
+        trail.relax();
+        assert_eq!(trail.endpoint(0, true).0, 5);
+        trail.pop_watermark(pending);
+        trail.relax();
+        assert_eq!(trail.endpoint(0, true).0, 12);
+        let complete = trail.push_watermark();
+        trail.ingest(&arena, ids[2], 2, false);
+        trail.relax();
+        assert_eq!(trail.endpoint(0, true).0, 5);
+        trail.pop_watermark(complete);
+        assert_eq!(trail.relaxed_bounds, length(trail.bound_undo.len()));
+        assert_eq!(trail.relaxed_watches, length(trail.watches.len()));
+        assert_eq!(trail.endpoint(0, true).0, 12);
+        check_branch(
+            &[(false, rows[0].clone()), (false, rows[1].clone())],
+            &[order(value(1), constant(12), false)],
+            &[order(value(1), constant(5), false)],
+        );
+    }
+    #[test]
+    fn signed_intervals() {
+        let carrier = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let input =
+            |index| ScalarTerm::value(ValueId::new(index).unwrap(), ScalarType::Integer(carrier));
+        let first = Math::embed(input(1)).unwrap();
+        let second = Math::embed(input(2)).unwrap();
+        let number = |value| Math::literal(IntegerValue::Signed(value));
+        let bound = |value| ScalarTerm::integer(carrier, IntegerValue::Signed(value)).unwrap();
+        check_typed_branch(
+            carrier,
+            &[
+                (false, order(input(1), bound(12), false)),
+                (false, order(bound(-10), input(1), false)),
+                (false, order(input(2), bound(-3), false)),
+            ],
+            &[
+                MathLe(sum(&first, &second), number(9)),
+                MathLe(number(-7), difference(&first, &second)),
+            ],
+            &[
+                MathLe(sum(&first, &second), number(8)),
+                MathLe(number(-6), difference(&first, &second)),
+            ],
+        );
+    }
+    #[test]
+    fn operation_intervals() {
+        let first = Math::embed(value(1)).unwrap();
+        let second = Math::embed(value(2)).unwrap();
+        let length = Math::embed(value(3)).unwrap();
+        let rows = [
+            (false, order(value(1), constant(20), false)),
+            (false, order(value(2), constant(5), false)),
+            (false, order(constant(28), value(3), false)),
+        ];
+        check_branch(
+            &rows,
+            &[
+                MathLe(sum(&first, &second), numeral(25)),
+                MathLe(sum(&first, &numeral(4)), numeral(24)),
+                MathLe(sum(&first, &numeral(4)), length.clone()),
+                MathLe(sum(&first, &numeral(8)), length.clone()),
+                MathLe(product(&first, &second), numeral(100)),
+                MathLe(product(&first, &numeral(5)), numeral(100)),
+                MathLe(numeral(8), difference(&length, &first)),
+                MathLe(numeral(20), difference(&length, &numeral(8))),
+            ],
+            &[
+                MathLe(sum(&first, &second), numeral(24)),
+                MathLe(product(&first, &second), numeral(99)),
+                MathLe(sum(&first, &numeral(9)), length.clone()),
+                MathLe(numeral(9), difference(&length, &first)),
+            ],
+        );
+        check_branch(
+            &[(false, order(value(2), value(1), false))],
+            &[MathLe(numeral(0), difference(&first, &second))],
+            &[MathLe(numeral(1), difference(&first, &second))],
+        );
+    }
+    #[test]
+    fn arithmetic_relations() {
+        let add = |amount| {
+            Proposition::Equal(
+                value(3),
+                ScalarTerm::exact_integer_add(integer(), value(1), amount).unwrap(),
+            )
+        };
+        let subtract = Proposition::Equal(
+            value(3),
+            ScalarTerm::exact_integer_subtract(integer(), value(1), value(2)).unwrap(),
+        );
+        check_branch(
+            &[
+                (true, add(constant(1))),
+                (false, order(value(1), value(2), true)),
+            ],
+            &[order(value(3), value(2), false)],
+            &[order(value(3), value(2), true)],
+        );
+        let positive = |index| (false, order(constant(1), value(index), false));
+        check_branch(
+            &[(true, add(value(2)))],
+            &[
+                order(value(1), value(3), false),
+                order(value(2), value(3), false),
+            ],
+            &[order(value(1), value(3), true)],
+        );
+        check_branch(
+            &[(true, add(value(2))), positive(1), positive(2)],
+            &[
+                order(value(1), value(3), true),
+                order(value(2), value(3), true),
+            ],
+            &[],
+        );
+        check_branch(
+            &[(true, subtract.clone())],
+            &[order(value(3), value(1), false)],
+            &[order(value(3), value(1), true)],
+        );
+        check_branch(
+            &[(true, subtract), positive(2)],
+            &[order(value(3), value(1), true)],
+            &[],
+        );
+        for width in [4, 8] {
+            check_branch(
+                &[
+                    (true, add(constant(width))),
+                    (false, order(value(3), value(2), false)),
+                ],
+                &[MathLe(
+                    sum(&Math::embed(value(1)).unwrap(), &numeral(width)),
+                    Math::embed(value(2)).unwrap(),
+                )],
+                &[],
+            );
+        }
+    }
+    #[test]
+    fn unsigned_images() {
+        let scalar_type = integer();
+        let left = Box::new(value(1));
+        let right = Box::new(constant(4));
+        let definition = |term| (true, Proposition::Equal(value(2), term));
+        check_branch(
+            &[definition(ScalarTerm::IntegerBitwiseAnd {
+                scalar_type,
+                left: left.clone(),
+                right: right.clone(),
+            })],
+            &[
+                order(value(2), constant(4), false),
+                order(value(2), value(1), false),
+            ],
+            &[order(value(2), constant(3), false)],
+        );
+        for (operation, maximum) in [
+            (
+                ScalarTerm::ExactIntegerRemainder {
+                    scalar_type,
+                    left: left.clone(),
+                    right: right.clone(),
+                },
+                3,
+            ),
+            (
+                ScalarTerm::WrappingIntegerRemainder {
+                    scalar_type,
+                    left: left.clone(),
+                    right: right.clone(),
+                },
+                3,
+            ),
+            (
+                ScalarTerm::ExactIntegerDivide {
+                    scalar_type,
+                    left: left.clone(),
+                    right: right.clone(),
+                },
+                10,
+            ),
+            (
+                ScalarTerm::WrappingIntegerDivide {
+                    scalar_type,
+                    left: left.clone(),
+                    right: right.clone(),
+                },
+                10,
+            ),
+        ] {
+            check_branch(
+                &[
+                    definition(operation),
+                    (false, order(value(1), constant(40), false)),
+                ],
+                &[
+                    order(value(2), constant(maximum + 1), true),
+                    order(value(2), constant(maximum), false),
+                ],
+                &[order(value(2), constant(maximum), true)],
+            );
+        }
+        let shift = definition(ScalarTerm::WrappingIntegerShiftRight {
+            value_type: scalar_type,
+            count_type: scalar_type,
+            value: left,
+            count: right,
+        });
+        let upper = (false, order(value(1), constant(40), false));
+        check_branch(
+            &[shift.clone(), upper.clone()],
+            &[order(value(2), constant(2), false)],
+            &[order(value(2), constant(1), false)],
+        );
+        check_branch(
+            &[shift, upper, (false, order(constant(40), value(1), false))],
+            &[order(value(2), constant(2), false)],
+            &[order(value(2), constant(2), true)],
+        );
+    }
+    #[test]
+    fn implication_uses_original_premise() {
+        let consequence = order(value(2), constant(9), false);
+        for (fact, premise) in [
+            (observed(4, true), observed(4, true)),
+            (
+                order(value(1), constant(7), false),
+                order(value(1), constant(8), true),
+            ),
+            (
+                Proposition::Implication {
+                    premise: observed(4, false).into(),
+                    conclusion: Proposition::Falsehood.into(),
+                },
+                observed(4, true),
+            ),
+        ] {
+            let implication = Proposition::Implication {
+                premise: premise.into(),
+                conclusion: consequence.clone().into(),
+            };
+            check_branch(
+                &[(false, fact), (false, implication.clone())],
+                std::slice::from_ref(&consequence),
+                &[order(value(2), constant(8), false)],
+            );
+            check_branch(
+                &[(false, implication)],
+                &[],
+                std::slice::from_ref(&consequence),
+            );
         }
     }
     #[test]
@@ -4013,7 +5322,10 @@ mod tests {
                 trail.prop_seen_bits,
                 trail.prop_seen_origin,
                 trail.prop_seen_trail,
-                trail.active_rows,
+                trail.inc_defs,
+                trail.watch_heads,
+                trail.watches,
+                trail.dirty,
                 trail.origins,
                 trail.batch.tokens,
                 trail.batch.items,
