@@ -63,6 +63,12 @@ impl DependencyAdmissionInputs<'_> {
             return Ok(reaches);
         }
         let module = self.summary.module();
+        if let [target] = targets {
+            return Ok(self
+                .admit_single_target(module, target, retain_reaches, retain_reaches)?
+                .into_iter()
+                .collect());
+        }
         let identity = self
             .summary
             .closure()
@@ -75,52 +81,31 @@ impl DependencyAdmissionInputs<'_> {
                     .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
                 ]
             })?;
-        if targets.is_empty() {
-            let provider_reach =
-                psi_provider_selections::logical_reach::ProviderReach::with_identity_and_analyses(
-                    module,
-                    identity,
-                    self.reusable_analyses.take(),
-                );
-            let imported_calls = self.summary.dependency_calls();
-            let source_reach = psi_provider_selections::dependency_reach::SourceReach {
-                policy: self.reach_policy,
-                unsafe_services: self.unsafe_services,
-                imported_calls: &imported_calls,
-            };
-            if let Some(entry) = self.summary.entry() {
-                let _ = psi_provider_selections::dependency_reach::check_provider_reach(
-                    &provider_reach,
-                    semantic_vocabulary::TargetMachineCallable::Machine(entry),
-                    &[],
-                    None,
-                    source_reach,
-                    psi_provider_selections::dependency_reach::Findings::Admission,
-                )?;
-            }
-            self.reusable_analyses
-                .set(provider_reach.into_reusable_analyses());
-            return Ok(Vec::new());
-        }
-        let mut reaches = if retain_reaches {
-            Vec::with_capacity(targets.len())
-        } else {
-            Vec::new()
-        };
-        let last_target_index = targets.len().saturating_sub(1);
-        for (target_index, &target) in targets.iter().enumerate() {
-            let retain_analyses = retain_reaches && target_index == last_target_index;
-            if let Some(settled) = self.admit_single_target(
+        let provider_reach =
+            psi_provider_selections::logical_reach::ProviderReach::with_identity_and_analyses(
                 module,
-                Some(identity),
-                target,
-                retain_reaches,
-                retain_analyses,
-            )? {
-                reaches.push(settled);
-            }
+                identity,
+                self.reusable_analyses.take(),
+            );
+        let imported_calls = self.summary.dependency_calls();
+        let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+            policy: self.reach_policy,
+            unsafe_services: self.unsafe_services,
+            imported_calls: &imported_calls,
+        };
+        if let Some(entry) = self.summary.entry() {
+            let _ = psi_provider_selections::dependency_reach::check_provider_reach(
+                &provider_reach,
+                semantic_vocabulary::TargetMachineCallable::Machine(entry),
+                &[],
+                None,
+                source_reach,
+                psi_provider_selections::dependency_reach::Findings::Admission,
+            )?;
         }
-        Ok(reaches)
+        self.reusable_analyses
+            .set(provider_reach.into_reusable_analyses());
+        Ok(Vec::new())
     }
 
     /// Admits all `targets` concurrently over one shared pre-scanned
@@ -144,18 +129,7 @@ impl DependencyAdmissionInputs<'_> {
             return (admissions, Vec::new());
         }
         let module = self.summary.module();
-        let shared_analyses = self
-            .reusable_analyses
-            .take()
-            .and_then(|bundle| {
-                terminal_semantics::module_analyses::ModuleAnalyses::from_reusable(
-                    module,
-                    bundle,
-                    &[],
-                )
-                .ok()
-            })
-            .or_else(|| terminal_semantics::synchronous_calls::call_analyses(module).ok());
+        let reusable = self.reusable_analyses.take();
         let mut req_by_owner: Vec<(
             symbol_resolved_trees::side_table::SymbolId,
             semantic_vocabulary::BoundaryMachineId,
@@ -175,21 +149,43 @@ impl DependencyAdmissionInputs<'_> {
             program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([0; 32]),
         };
 
-        let (identity_result, target_outcomes) = worker_budget::join(
+        let (identity_result, (target_outcomes, shared_analyses)) = worker_budget::join(
             || self.summary.closure().canonical_identity(),
             || {
                 use worker_budget::prelude::*;
-                let shared_direct_cache =
-                    psi_provider_selections::SharedDirectModuleCache::new(module);
+                let (shared_direct_cache, shared_analyses) = worker_budget::join(
+                    || psi_provider_selections::SharedDirectModuleCache::new(module),
+                    || {
+                        reusable
+                            .and_then(|bundle| {
+                                terminal_semantics::module_analyses::ModuleAnalyses::from_reusable(
+                                    module,
+                                    bundle,
+                                    &[],
+                                )
+                                .ok()
+                            })
+                            .or_else(|| {
+                                terminal_semantics::synchronous_calls::call_analyses(module).ok()
+                            })
+                    },
+                );
                 let run_target = |target: &str| {
                     let numeric_support = self
                         .targets
                         .iter()
                         .find(|candidate| candidate.numeric_support.target == target)
                         .map(|candidate| &candidate.numeric_support);
+                    let provider_reach =
+                        psi_provider_selections::logical_reach::ProviderReach::with_shared(
+                            module,
+                            placeholder_identity,
+                            shared_analyses.as_ref(),
+                            shared_direct_cache.as_ref(),
+                        );
                     close_and_check_target_dependency_reach_shared(
                         module,
-                        placeholder_identity,
+                        &provider_reach,
                         target,
                         SharedTargetDependencyReachInputs {
                             exports: self.exports,
@@ -199,13 +195,11 @@ impl DependencyAdmissionInputs<'_> {
                             reach_policy: self.reach_policy,
                             unsafe_services: self.unsafe_services,
                             imported_calls: &imported_calls,
-                            shared_analyses: shared_analyses.as_ref(),
-                            shared_direct_cache: shared_direct_cache.as_ref(),
                             audit: false,
                         },
                     )
                 };
-                if targets.len() > 1 && worker_budget::current_workers() > 1 {
+                let outcomes = if targets.len() > 1 && worker_budget::current_workers() > 1 {
                     targets
                         .par_iter()
                         .map(|&target| (target, run_target(target)))
@@ -215,7 +209,8 @@ impl DependencyAdmissionInputs<'_> {
                         .iter()
                         .map(|&target| (target, run_target(target)))
                         .collect::<Vec<_>>()
-                }
+                };
+                (outcomes, shared_analyses)
             },
         );
         self.reusable_analyses.set(
@@ -291,19 +286,12 @@ impl DependencyAdmissionInputs<'_> {
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
             return Ok(None);
         }
-        self.admit_single_target(
-            self.summary.module(),
-            None,
-            target,
-            retain_reach,
-            retain_analyses,
-        )
+        self.admit_single_target(self.summary.module(), target, retain_reach, retain_analyses)
     }
 
     fn admit_single_target(
         &self,
         module: &terminal_psi::TerminalModule,
-        known_identity: Option<terminal_psi::TerminalPsiIdentity>,
         target: &str,
         retain_reach: bool,
         retain_analyses: bool,
@@ -328,38 +316,28 @@ impl DependencyAdmissionInputs<'_> {
         };
         // Selection reads the module, never its fingerprint. This temporary
         // selection is private to admission and is sealed before retention.
-        let (identity, result) = if let Some(identity) = known_identity {
-            (
-                identity,
-                close_and_check_target_dependency_reach(module, identity, target, inputs),
-            )
-        } else {
-            let (identity, reach) = worker_budget::join(
-                || summary.closure().canonical_identity(),
-                || {
-                    close_and_check_target_dependency_reach(
-                        module,
-                        terminal_psi::TerminalPsiIdentity {
-                            vocabulary_marker: module.vocabulary_marker,
-                            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes(
-                                [0; 32],
-                            ),
-                        },
-                        target,
-                        inputs,
-                    )
-                },
-            );
-            let identity = identity.map_err(|error| {
-                vec![
-                    Diagnostic::error(format!(
-                        "provider closure lost its canonical identity: {error}"
-                    ))
-                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
-                ]
-            })?;
-            (identity, reach)
-        };
+        let (identity, result) = worker_budget::join(
+            || summary.closure().canonical_identity(),
+            || {
+                close_and_check_target_dependency_reach(
+                    module,
+                    terminal_psi::TerminalPsiIdentity {
+                        vocabulary_marker: module.vocabulary_marker,
+                        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([0; 32]),
+                    },
+                    target,
+                    inputs,
+                )
+            },
+        );
+        let identity = identity.map_err(|error| {
+            vec![
+                Diagnostic::error(format!(
+                    "provider closure lost its canonical identity: {error}"
+                ))
+                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]
+        })?;
         let mut outcome = match result {
             Ok(outcome) => outcome,
             Err(diagnostics) => {
@@ -371,9 +349,7 @@ impl DependencyAdmissionInputs<'_> {
             }
         };
         if retain_reach {
-            if known_identity.is_none() {
-                outcome.closed = outcome.closed.seal_for_module(module, identity)?;
-            }
+            outcome.closed = outcome.closed.seal_for_module(module, identity)?;
             // Keep `ReusableModuleAnalyses` warm until native target lowering
             // consumes the realization target's settled reach.
             let retained_analyses = if retain_analyses {
@@ -905,6 +881,80 @@ mod grant_publication_tests {
     use source_text::{SourceSpan, Span};
     use symbol_resolved_trees::side_table::SymbolId;
     use symbols::root_grants::RootGrantSubject;
+
+    #[test]
+    fn single_target_reach_and_sealed_psi_are_worker_independent() {
+        use super::super::super::{DependencyAdmission, ProductEntry, compile_product};
+        use semantic_vocabulary::PackageKeyIdentity;
+        use semantic_vocabulary::dependency_reach::{DependencyServiceEdge, ExecutionReachPolicy};
+        use std::fmt::Write;
+        // A balanced call tree crosses the scan, graph and declaration thresholds.
+        let mut source = String::from("machine choose(first: u64, second: u64) -> u64 { first }\n");
+        for index in 1..512 {
+            let body = if index >= 256 {
+                format!("{index}u64")
+            } else {
+                format!("choose(node_{}(), node_{}())", index * 2, index * 2 + 1)
+            };
+            writeln!(source, "machine node_{index}() -> u64 {{ {body} }}").unwrap();
+        }
+        source.push_str("machine main() -> u64 { node_1() }");
+        let compile = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let target = ProductTarget::LinuxX86_64;
+                    let calling_targets = [target.canonical_name()];
+                    let targets = [crate::driver::tests::standalone_target(target)];
+                    let root = PackageKeyIdentity::from_digest([0x71; 32]).unwrap();
+                    let mut stage = crate::driver::tests::standalone_stage(&source);
+                    stage.product.subject = Some(root);
+                    stage.product.targets = &targets;
+                    stage.product.calling_targets = &calling_targets;
+                    stage.product.realization_targets = &calling_targets;
+                    stage.product.reach_policy = Arc::new(ExecutionReachPolicy {
+                        root: Some(root),
+                        edges: vec![DependencyServiceEdge {
+                            requester: Some(PackageKeyIdentity::from_digest([0x72; 32]).unwrap()),
+                            package: root,
+                            alias: "product".into(),
+                            max_reach: Default::default(),
+                        }],
+                        ..Default::default()
+                    });
+                    let product = compile_product(
+                        &stage,
+                        ProductEntry::Inspection("main"),
+                        None,
+                        &mut crate::CompileTimings::default(),
+                        None,
+                        &[],
+                        DependencyAdmission::BesidePublication {
+                            retain_reaches: true,
+                        },
+                    )
+                    .unwrap();
+                    assert!(product.summary.module().machines.len() >= 512);
+                    assert_eq!(product.settled_admissions.len(), 1);
+                    assert_eq!(product.settled_reaches.len(), 1);
+                    let reach = &product.settled_reaches[0];
+                    (
+                        product.psi.to_bytes(),
+                        product.settled_admissions,
+                        reach.identity,
+                        reach.demand_roots.clone(),
+                        reach.selected_requirements.clone(),
+                        reach.selected_covered_by_entries,
+                        reach.closed.clone(),
+                    )
+                })
+        };
+        let serial = compile(1);
+        assert!(serial.1[0].1.is_ok());
+        let parallel = compile(4);
+        assert!(serial.0 == parallel.0, "sealed Psi bytes differ");
+        assert_eq!(serial, parallel);
+    }
 
     #[test]
     fn grant_uses_the_selected_application_and_distinguishes_issuer_from_provider() {

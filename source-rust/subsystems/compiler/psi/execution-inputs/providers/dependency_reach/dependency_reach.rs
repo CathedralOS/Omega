@@ -202,10 +202,25 @@ pub(super) struct CallGraph<'source> {
 }
 
 impl<'source> CallGraph<'source> {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_capacity(0, 0)
+    }
+
+    fn with_capacity(machine_count: usize, boundary_count: usize) -> Self {
         Self {
-            finalized: CallableSlots::new(),
-            pending: CallableSlots::new(),
+            finalized: CallableSlots {
+                by_kind: [
+                    Vec::with_capacity(machine_count + 1),
+                    Vec::with_capacity(boundary_count + 1),
+                ],
+            },
+            pending: CallableSlots {
+                by_kind: [
+                    Vec::with_capacity(machine_count + 1),
+                    Vec::with_capacity(boundary_count + 1),
+                ],
+            },
         }
     }
 
@@ -220,11 +235,27 @@ impl<'source> CallGraph<'source> {
         if pending_bucket.len() > finalized_bucket.len() {
             finalized_bucket.resize_with(pending_bucket.len(), Vec::new);
         }
-        for (slot_index, pending) in pending_bucket.iter_mut().enumerate() {
+        let workers = worker_budget::current_workers();
+        if pending_bucket.len() >= 256 && workers > 1 {
+            use worker_budget::prelude::*;
+            let chunk = pending_bucket.len().div_ceil(workers * 4).max(32);
+            pending_bucket
+                .par_chunks_mut(chunk)
+                .zip(finalized_bucket.par_chunks_mut(chunk))
+                .for_each(|(pending, finalized)| Self::finalize_rows(pending, finalized));
+        } else {
+            Self::finalize_rows(pending_bucket, finalized_bucket);
+        }
+    }
+
+    fn finalize_rows(
+        pending_bucket: &mut [PendingCallEdges<'source>],
+        finalized_bucket: &mut [CallTargets<'source>],
+    ) {
+        for (pending, targets) in pending_bucket.iter_mut().zip(finalized_bucket) {
             if pending.is_empty() {
                 continue;
             }
-            let targets = &mut finalized_bucket[slot_index];
             if !targets.is_empty() {
                 for (existing_target, existing_origins) in targets.drain(..) {
                     for origin in existing_origins {
@@ -714,11 +745,7 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
         package: semantic_vocabulary::PackageKeyIdentity,
     ) -> Option<std::ops::Range<usize>> {
         let start = self.edges.partition_point(|edge| edge.package < package);
-        if self
-            .edges
-            .get(start)
-            .is_none_or(|edge| edge.package != package)
-        {
+        if self.edges.get(start)?.package != package {
             return None;
         }
         let end = start + self.edges[start..].partition_point(|edge| edge.package == package);
@@ -782,6 +809,9 @@ fn collect_scalar_requesters(
 }
 
 struct DirectBodyServices {
+    scanned: Box<[bool]>,
+    // Only modules with gaps need a translation from machine ID to scan position.
+    sparse_ids: Option<Box<[semantic_vocabulary::MachineId]>>,
     has_native_authorities: bool,
     rows: FlatIdSlices<semantic_vocabulary::MachineId, semantic_vocabulary::ServiceId>,
     authorities:
@@ -789,12 +819,25 @@ struct DirectBodyServices {
 }
 
 impl DirectBodyServices {
+    fn was_scanned(&self, machine: semantic_vocabulary::MachineId) -> bool {
+        let position = match &self.sparse_ids {
+            Some(ids) => ids.binary_search(&machine).ok(),
+            None => usize::try_from(machine.get())
+                .ok()
+                .and_then(|id| id.checked_sub(1)),
+        };
+        position
+            .and_then(|index| self.scanned.get(index))
+            .copied()
+            .unwrap_or(false)
+    }
+
     fn get(
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Result<&[semantic_vocabulary::ServiceId], &'static str> {
-        self.rows
-            .get(&machine)
+        self.was_scanned(machine)
+            .then(|| self.rows.get(&machine).unwrap_or_default())
             .ok_or("body service summary has no such machine")
     }
 
@@ -802,7 +845,8 @@ impl DirectBodyServices {
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Option<&[(&'static str, &'static [UnsafeAtom])]> {
-        self.authorities.get(&machine)
+        self.was_scanned(machine)
+            .then(|| self.authorities.get(&machine).unwrap_or_default())
     }
 }
 
@@ -918,7 +962,7 @@ fn try_direct_collect_reach_and_services<'a>(
                     lookup_implementation(implementations, implementations_sorted, id)?.machine
                 }
             };
-            let mut calls = CallGraph::new();
+            let mut calls = CallGraph::with_capacity(module.machines.len(), module.interfaces.boundary_machines.len());
             if entry != Callable::Machine(root) {
                 record_call(
                     &mut calls,
@@ -1274,7 +1318,9 @@ fn try_direct_collect_reach_and_services<'a>(
         let mut authorities = FlatIdSlices::new();
         let mut has_native_authorities = false;
         let mut machine_services = Vec::new();
+        let mut dense_ids = true;
         for (machine_index, machine) in module.machines.iter().enumerate() {
+            dense_ids &= machine.id.get() == machine_index as u64 + 1;
             if !service_scanned[machine_index] {
                 continue;
             }
@@ -1290,12 +1336,23 @@ fn try_direct_collect_reach_and_services<'a>(
                     }
                 }
             }
-            rows.insert(machine_id, machine_services.iter().copied());
+            if !machine_services.is_empty() {
+                rows.insert(machine_id, machine_services.iter().copied());
+            }
             let direct_row = cache.row_if_ready(machine_index)?;
-            has_native_authorities |= !direct_row.native_authorities.is_empty();
-            authorities.insert(machine_id, direct_row.native_authorities.iter().copied());
+            if !direct_row.native_authorities.is_empty() {
+                has_native_authorities = true;
+                authorities.insert(machine_id, direct_row.native_authorities.iter().copied());
+            }
         }
-        Some((entry_results, DirectBodyServices { rows, authorities, has_native_authorities }))
+        let sparse_ids = (!dense_ids).then(|| module.machines.iter().map(|machine| machine.id).collect());
+        Some((entry_results, DirectBodyServices {
+            scanned: service_scanned.into_boxed_slice(),
+            sparse_ids,
+            rows,
+            authorities,
+            has_native_authorities,
+        }))
     })
 }
 
@@ -1663,8 +1720,9 @@ pub fn check_provider_reach_with_overlay(
             let enabled = policy.enabled_unsafe_for(gate.map(|edge| edge.package).or(policy.root));
             for (index, metadata) in service_meta.iter().enumerate() {
                 if let Some((atom, required)) = metadata
-                    && required.is_none_or(|requirement| enabled.contains(requirement))
-                    && gate.is_none_or(|edge| edge.max_reach.admits(atom))
+                    && (required.is_none()
+                        || required.is_some_and(|requirement| enabled.contains(requirement)))
+                    && (gate.is_none() || gate.is_some_and(|edge| edge.max_reach.admits(atom)))
                 {
                     allowed[index / 64] |= 1 << (index % 64);
                 }
@@ -1748,7 +1806,10 @@ pub fn check_provider_reach_with_overlay(
                         })?
                 }
             };
-            let mut calls = CallGraph::new();
+            let mut calls = CallGraph::with_capacity(
+                module.machines.len(),
+                module.interfaces.boundary_machines.len(),
+            );
             if entry != Callable::Machine(root) {
                 record_call(
                     &mut calls,
@@ -1928,7 +1989,7 @@ pub fn check_provider_reach_with_overlay(
                     .chain(info.body.iter())
                 {
                     let index = service.get() as usize;
-                    if service_meta.get(index).is_none_or(Option::is_none) {
+                    if !matches!(service_meta.get(index), Some(Some(_))) {
                         proven = false;
                         break 'nodes;
                     }
@@ -2063,9 +2124,10 @@ pub fn check_provider_reach_with_overlay(
                         refusal = Some(failure);
                         break 'find_origin;
                     }
-                    if refusal
-                        .as_ref()
-                        .is_none_or(|prior| prior.required.is_none() && required.is_some())
+                    if refusal.is_none()
+                        || refusal
+                            .as_ref()
+                            .is_some_and(|prior| prior.required.is_none() && required.is_some())
                     {
                         refusal = Some(failure);
                     }
@@ -2153,6 +2215,33 @@ mod tests {
     use super::*;
     use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
     use terminal_psi::{ProofDeclarationId, TerminalIdentityIndex};
+
+    #[test]
+    fn sparse_services_distinguish_empty_from_unscanned_and_missing() {
+        let machine = |id| MachineId::new(id).unwrap();
+        let service = semantic_vocabulary::ServiceId::new(7).unwrap();
+        let mut rows = FlatIdSlices::new();
+        rows.insert(machine(3), [service]);
+        let services = DirectBodyServices {
+            scanned: Box::new([true, false, true]),
+            sparse_ids: None,
+            rows,
+            authorities: FlatIdSlices::new(),
+            has_native_authorities: false,
+        };
+        assert_eq!(services.get(machine(1)), Ok([].as_slice()));
+        assert_eq!(services.native_authorities(machine(1)), Some([].as_slice()));
+        assert_eq!(services.get(machine(3)), Ok([service].as_slice()));
+        assert!(services.get(machine(2)).is_err());
+        assert!(services.get(machine(4)).is_err());
+        assert!(services.native_authorities(machine(2)).is_none());
+        let sparse = DirectBodyServices {
+            sparse_ids: Some(Box::new([machine(1), machine(2), machine(5)])),
+            ..services
+        };
+        assert!(sparse.get(machine(3)).is_err());
+        assert_eq!(sparse.get(machine(5)), Ok([].as_slice()));
+    }
 
     fn header(declaration: u32, package: Option<PackageKeyIdentity>) -> ProofCallableHeader {
         ProofCallableHeader {

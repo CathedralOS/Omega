@@ -331,15 +331,18 @@ impl ClosedTerminalModule {
     ) {
         let collect_facts_and_decls = || {
             let facts = Arc::new(CompactPublicationFacts::from_module(module));
-            let mut declarations: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
-                .machines
-                .iter()
-                .filter_map(|machine| {
-                    let checked = machine.declaration.as_ref()?;
-                    let text = module.identities.text(checked.machine.identity())?;
-                    Some((machine.id, Arc::from(text)))
-                })
-                .collect();
+            let declaration = |machine: &terminal_psi::TerminalMachine| {
+                let checked = machine.declaration.as_ref()?;
+                let text = module.identities.text(checked.machine.identity())?;
+                Some((machine.id, Arc::<str>::from(text)))
+            };
+            let mut declarations: Vec<_> =
+                if module.machines.len() >= 512 && worker_budget::current_workers() > 1 {
+                    use worker_budget::prelude::*;
+                    module.machines.par_iter().filter_map(declaration).collect()
+                } else {
+                    module.machines.iter().filter_map(declaration).collect()
+                };
             if !declarations.is_sorted_by_key(|(id, _)| *id) {
                 declarations.sort_unstable_by_key(|(id, _)| *id);
             }
@@ -397,8 +400,15 @@ impl ClosedTerminalModule {
                 .module
                 .set(Arc::new(module))
                 .expect("new streamed image");
+        } else if module.machines.len() >= 512
+            && worker_budget::current_workers() > 1
+            && worker_budget::on_budget_worker()
+        {
+            // The streamed image owns all facts needed for sealing. Release the
+            // old bodies on this invocation's pool while publication continues.
+            worker_budget::spawn(move || drop_terminal_module_parallel(module));
         } else {
-            drop_terminal_module_parallel(module);
+            drop(module);
         }
         closed
     }
@@ -745,22 +755,10 @@ impl ClosedTerminalModule {
 }
 
 fn drop_terminal_module_parallel(mut module: TerminalModule) {
-    let machines = std::mem::take(&mut module.machines);
-    if machines.len() >= 512
-        && std::thread::available_parallelism().map_or(1, |workers| workers.get()) > 1
-    {
-        const DROP_BATCH_MACHINES: usize = 256;
-        let mut batches = Vec::with_capacity(machines.len().div_ceil(DROP_BATCH_MACHINES));
-        let mut drain = machines.into_iter();
-        loop {
-            let chunk: Vec<_> = drain.by_ref().take(DROP_BATCH_MACHINES).collect();
-            if chunk.is_empty() {
-                break;
-            }
-            batches.push(chunk);
-        }
-        let _ = terminal_semantics::ordered_work::map_batches(batches, drop);
-    }
+    use worker_budget::prelude::*;
+    std::mem::take(&mut module.machines)
+        .into_par_iter()
+        .for_each(drop);
     drop(module);
 }
 
