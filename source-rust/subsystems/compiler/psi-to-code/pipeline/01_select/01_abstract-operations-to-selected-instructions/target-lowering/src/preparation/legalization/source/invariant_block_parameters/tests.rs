@@ -2362,4 +2362,277 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
     );
 }
 
+#[test]
+fn eliminate_on_slab_matches_aos_elimination_for_scalar_and_structural_loops() {
+    let shape = ValueShape::borrowed_reference(8, 8);
+    let call_plan = dummy_call_plan(vec![shape, ValueShape::integer(8, 8)]);
+    let p_entry: PlaceId = id(1);
+    let p_loop: PlaceId = id(2);
+    let v_root: ValueId = id(10);
+    let v_inv: ValueId = id(11);
+    let v_iv: ValueId = id(12);
+    let v_zero: ValueId = id(13);
+    let v_one: ValueId = id(14);
+    let v_next: ValueId = id(15);
+    let v_cond: ValueId = id(16);
+    let rec_ty: StructuralTypeId = id(1);
+    let b_entry: BlockId = id(1);
+    let b_loop: BlockId = id(2);
+    let b_exit: BlockId = id(3);
+
+    let function = LegalizedScalarFunction {
+        machine: id(1),
+        attachment: None,
+        provenance: provenance(),
+        call_plan: call_plan.clone(),
+        parameters: vec![make_scalar_param(
+            v_root,
+            0,
+            call_plan.parameters[1].clone(),
+        )],
+        structural: Some(LegalizedStructuralContract {
+            structural_types: StructuralTypeCatalog::new(
+                vec![record_type_decl(rec_ty)],
+                Vec::new(),
+            ),
+            parameters: std::sync::Arc::from([entry_param(
+                p_entry,
+                0,
+                rec_ty,
+                StructuralAccess::MutableBorrow,
+                call_plan.parameters[0].clone(),
+                shape,
+            )]),
+            structural_places: std::sync::Arc::from([
+                StructuralPlaceDeclaration {
+                    id: p_entry,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                },
+                StructuralPlaceDeclaration {
+                    id: p_loop,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: b_loop,
+                        position: 0,
+                    },
+                },
+            ]),
+            result: None,
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
+        }),
+        entry_block: b_entry,
+        blocks: vec![
+            LegalizedScalarBlock {
+                id: b_entry,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: vec![LegalizedScalarInstruction {
+                    operation: id(1),
+                    result: Some(LegalizedValueDefinition {
+                        value: v_zero,
+                        scalar_type: u64_ty(),
+                        definition_site: ValueDefinitionSite::Node {
+                            block: b_entry,
+                            node: 0,
+                        },
+                    }),
+                    kind: Kind::Constant(IntegerValue::Unsigned(0)),
+                    work: Vec::new().into(),
+                    effect: effect(),
+                    ownership: Vec::new().into(),
+                }],
+                terminator: jump_term(
+                    id(1),
+                    b_loop,
+                    vec![
+                        ValueBinding {
+                            parameter: v_inv,
+                            argument: v_root,
+                            scalar_type: u64_ty().into(),
+                        },
+                        ValueBinding {
+                            parameter: v_iv,
+                            argument: v_zero,
+                            scalar_type: u64_ty().into(),
+                        },
+                    ],
+                    vec![structural_binding(
+                        p_loop,
+                        p_entry,
+                        StructuralAccess::MutableBorrow,
+                        Vec::new(),
+                    )],
+                ),
+            },
+            LegalizedScalarBlock {
+                id: b_loop,
+                parameters: vec![
+                    make_block_scalar_param(v_inv, b_loop, 0),
+                    make_block_scalar_param(v_iv, b_loop, 1),
+                ],
+                structural_parameters: vec![param_decl(
+                    p_loop,
+                    0,
+                    rec_ty,
+                    StructuralAccess::MutableBorrow,
+                )]
+                .into(),
+                instructions: vec![
+                    make_store_instr(
+                        id(2),
+                        StructuralScalarStoreDestination::Parameter(param_decl(
+                            p_loop,
+                            0,
+                            rec_ty,
+                            StructuralAccess::MutableBorrow,
+                        )),
+                        v_inv,
+                    ),
+                    make_structural_call(
+                        id(3),
+                        p_loop,
+                        rec_ty,
+                        StructuralAccess::MutableBorrow,
+                        TargetStructuralArgumentSource::BlockParameter {
+                            block: b_loop,
+                            place: p_loop,
+                        },
+                        Vec::new(),
+                    ),
+                    LegalizedScalarInstruction {
+                        operation: id(4),
+                        result: Some(LegalizedValueDefinition {
+                            value: v_one,
+                            scalar_type: u64_ty(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: b_loop,
+                                node: 2,
+                            },
+                        }),
+                        kind: Kind::Constant(IntegerValue::Unsigned(1)),
+                        work: Vec::new().into(),
+                        effect: effect(),
+                        ownership: Vec::new().into(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: id(5),
+                        result: Some(LegalizedValueDefinition {
+                            value: v_next,
+                            scalar_type: u64_ty(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: b_loop,
+                                node: 3,
+                            },
+                        }),
+                        kind: Kind::WrappingAdd {
+                            left: v_iv,
+                            right: v_one,
+                        },
+                        work: Vec::new().into(),
+                        effect: effect(),
+                        ownership: Vec::new().into(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: id(6),
+                        result: Some(LegalizedValueDefinition {
+                            value: v_cond,
+                            scalar_type: ClosedScalarType::Boolean,
+                            definition_site: ValueDefinitionSite::Node {
+                                block: b_loop,
+                                node: 4,
+                            },
+                        }),
+                        kind: Kind::Compare {
+                            predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                            operand_type: u64_ty(),
+                            right_operand_type: u64_ty(),
+                            left: v_next,
+                            right: v_inv,
+                        },
+                        work: Vec::new().into(),
+                        effect: effect(),
+                        ownership: Vec::new().into(),
+                    },
+                ],
+                terminator: cond_term(
+                    v_cond,
+                    LegalizedScalarSuccessor {
+                        edge: id(2),
+                        target: b_loop,
+                        bindings: vec![
+                            ValueBinding {
+                                parameter: v_inv,
+                                argument: v_inv,
+                                scalar_type: u64_ty().into(),
+                            },
+                            ValueBinding {
+                                parameter: v_iv,
+                                argument: v_next,
+                                scalar_type: u64_ty().into(),
+                            },
+                        ],
+                        structural_bindings: vec![structural_binding(
+                            p_loop,
+                            p_loop,
+                            StructuralAccess::MutableBorrow,
+                            Vec::new(),
+                        )],
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
+                    },
+                    LegalizedScalarSuccessor {
+                        edge: id(3),
+                        target: b_exit,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
+                    },
+                ),
+            },
+            LegalizedScalarBlock {
+                id: b_exit,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: Vec::new(),
+                terminator: return_unit(id(4)),
+            },
+        ],
+    };
+
+    // Reference AoS elimination + LegalizedSlab::take_function.
+    let mut aos = function.clone();
+    let aos_eliminated = CfgDominance::default().eliminate(&mut aos, None);
+    let aos_slab = legalized_operations::LegalizedSlab::take_function(aos);
+
+    // Direct-to-slab streaming + in-place eliminate_on_slab.
+    let mut header = function;
+    let total_ops = header
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len())
+        .sum();
+    let mut slab =
+        legalized_operations::LegalizedSlab::with_capacity(header.blocks.len(), total_ops);
+    for block in &mut header.blocks {
+        for instruction in std::mem::take(&mut block.instructions) {
+            slab.push_owned(instruction);
+        }
+        slab.finish_block();
+    }
+    let slab_eliminated = CfgDominance::default().eliminate_on_slab(&mut slab, &mut header, None);
+    let direct_slab = slab.finish(header);
+
+    assert_eq!(slab_eliminated.len(), 1);
+    assert_eq!(slab_eliminated, aos_eliminated);
+    assert!(
+        direct_slab.header().blocks[1]
+            .structural_parameters
+            .is_empty()
+    );
+    assert_eq!(direct_slab.header().blocks[1].parameters.len(), 1);
+    assert_eq!(direct_slab, aos_slab);
+}
+
 mod call_operands;

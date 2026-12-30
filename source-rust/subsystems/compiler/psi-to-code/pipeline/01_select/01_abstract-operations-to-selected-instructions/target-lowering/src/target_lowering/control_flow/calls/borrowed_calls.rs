@@ -187,7 +187,7 @@ pub(crate) fn storage_argument(
     .ok_or_else(invalid)?;
     let selected = geometry.selected;
     if selected != declaration.structural_type
-        || internal_borrow_shape(declaration.structural_type, &types.projections)
+        || internal_borrow_shape(declaration.structural_type, types.projections())
             != Some(destination.shape)
     {
         return Err(invalid());
@@ -251,7 +251,7 @@ pub(crate) fn projected_loan(
         &argument.path,
         argument.access,
         Some(expected),
-        &types.projections,
+        types.projections(),
     )?;
     (geometry.pointer_slots.is_empty() || root.access != StructuralAccess::WriteOnlyBorrow)
         .then_some(geometry)

@@ -392,6 +392,41 @@ pub(super) fn audit_unsupported_scalar_uses(
     resolved: &DenseIdMap<ValueId, ValueId>,
     rejected: &mut DenseIdSet<ValueId>,
 ) {
+    audit_kind_unsupported_scalars(&instruction.kind, resolved, rejected);
+}
+
+fn audit_foreign_call_unsupported_scalars(
+    call: &legalized_operations::LegalizedNormalizedForeignCall,
+    resolved: &DenseIdMap<ValueId, ValueId>,
+    rejected: &mut DenseIdSet<ValueId>,
+) {
+    let reject = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if resolved.contains_key(&value_id) {
+            rejected.insert(value_id);
+        }
+    };
+    for argument in call.scalar_arguments.iter() {
+        reject(argument.source.source_value(), rejected);
+    }
+    for idxs in call.structural_indices.iter() {
+        for runtime_index in idxs.iter() {
+            reject(runtime_index.operand.value, rejected);
+        }
+    }
+    for argument in call.structural_arguments.iter() {
+        for seg in argument.path.iter() {
+            if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                reject(*index, rejected);
+            }
+        }
+    }
+}
+
+fn audit_kind_unsupported_scalars(
+    kind: &Kind,
+    resolved: &DenseIdMap<ValueId, ValueId>,
+    rejected: &mut DenseIdSet<ValueId>,
+) {
     let reject = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
         if resolved.contains_key(&value_id) {
             rejected.insert(value_id);
@@ -404,20 +439,10 @@ pub(super) fn audit_unsupported_scalar_uses(
             }
         }
     };
-    match &instruction.kind {
+    match kind {
         Kind::Call(call) => audit_call_unsupported_scalars(call, resolved, rejected),
         Kind::NormalizedForeignCall(call) => {
-            for argument in call.scalar_arguments.iter() {
-                reject(argument.source.source_value(), rejected);
-            }
-            for idxs in call.structural_indices.iter() {
-                for runtime_index in idxs.iter() {
-                    reject(runtime_index.operand.value, rejected);
-                }
-            }
-            for argument in call.structural_arguments.iter() {
-                reject_path(&argument.path, rejected);
-            }
+            audit_foreign_call_unsupported_scalars(call, resolved, rejected);
         }
         Kind::RegisterAccess { event, .. } => {
             for &value_id in event.inputs() {
@@ -947,381 +972,390 @@ fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, 
 }
 
 fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<ValueId, ValueId>) {
-    let mut map_fn = |value_id: ValueId| map.get(&value_id).copied().unwrap_or(value_id);
     for instr in &mut block.instructions {
-        match &mut instr.kind {
-            Kind::EstablishActivationClaim { committed, .. }
-            | Kind::SplitActivationClaim {
-                committed_at: committed,
-                ..
-            } => remap_val(committed, map),
-            Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
-                left.remap_length(&mut map_fn);
-                right.remap_length(&mut map_fn);
-            }
-            Kind::EstablishScalarArray { elements, .. } => {
-                mutate_arc_slice(elements, |elements| {
-                    for value_id in elements {
-                        remap_val(value_id, map);
-                    }
-                });
-            }
-            Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
-                mutate_arc_slice(fields, |fields| {
-                    for field in fields {
-                        match &mut field.value {
-                            RecordFieldValue::Scalar { value, .. }
-                            | RecordFieldValue::PendingScalar { value } => remap_val(value, map),
-                            RecordFieldValue::Structural(arg) => {
-                                remap_path_indices(&mut arg.path, map);
-                            }
-                            RecordFieldValue::Uninitialized => {}
+        rewrite_kind_scalars(&mut instr.kind, map);
+    }
+    rewrite_terminator_scalars(&mut block.terminator, map);
+}
+
+fn rewrite_kind_scalars(kind: &mut Kind, map: &DenseIdMap<ValueId, ValueId>) {
+    let mut map_fn = |value_id: ValueId| map.get(&value_id).copied().unwrap_or(value_id);
+    match kind {
+        Kind::EstablishActivationClaim { committed, .. }
+        | Kind::SplitActivationClaim {
+            committed_at: committed,
+            ..
+        } => remap_val(committed, map),
+        Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
+            left.remap_length(&mut map_fn);
+            right.remap_length(&mut map_fn);
+        }
+        Kind::EstablishScalarArray { elements, .. } => {
+            mutate_arc_slice(elements, |elements| {
+                for value_id in elements {
+                    remap_val(value_id, map);
+                }
+            });
+        }
+        Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
+            mutate_arc_slice(fields, |fields| {
+                for field in fields {
+                    match &mut field.value {
+                        RecordFieldValue::Scalar { value, .. }
+                        | RecordFieldValue::PendingScalar { value } => remap_val(value, map),
+                        RecordFieldValue::Structural(arg) => {
+                            remap_path_indices(&mut arg.path, map);
                         }
-                    }
-                });
-            }
-            Kind::HostedWriteByteI32 { source, .. }
-            | Kind::AlphaConsoleWriteByte { source, .. } => remap_val(source, map),
-            Kind::AlphaConsoleReadByte { .. } => {}
-            Kind::StructuralScalarFieldStore {
-                path,
-                value,
-                indices,
-                ..
-            }
-            | Kind::WriteOnlyPrimitiveStore {
-                path,
-                value,
-                indices,
-                ..
-            } => {
-                remap_arc_path_indices(path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(&mut value.value, map);
-            }
-            Kind::EstablishPrimitiveLocal { value, .. }
-            | Kind::PrimitiveLocalStore { value, .. } => remap_val(&mut value.value, map),
-            Kind::ByteSequenceLength {
-                source, indices, ..
-            }
-            | Kind::ElementViewLength {
-                source, indices, ..
-            }
-            | Kind::StructuralByteSequenceFieldLength {
-                source, indices, ..
-            }
-            | Kind::StructuralByteViewFieldStore {
-                destination: source,
-                indices,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-            }
-            Kind::GlobalDescriptorTable { path, indices, .. }
-            | Kind::FxState { path, indices, .. }
-            | Kind::ObserveStorageLocation { path, indices, .. }
-            | Kind::PrimitiveScalarRead { path, indices, .. }
-            | Kind::StructuralCaseMembership { path, indices, .. }
-            | Kind::StoreStructuralField { path, indices, .. } => {
-                remap_arc_path_indices(path, map);
-                remap_arc_runtime_indices(indices, map);
-            }
-            Kind::StructuralLeafCopy { indices, .. } => remap_arc_runtime_indices(indices, map),
-            Kind::ByteSequencePredicate { operand, .. } => operand.remap_length(&mut map_fn),
-            Kind::ByteSequenceEqual { left, right } => {
-                left.remap_length(&mut map_fn);
-                right.remap_length(&mut map_fn);
-            }
-            Kind::ByteSequenceSubslice {
-                source,
-                indices,
-                start,
-                end,
-                length,
-                ..
-            }
-            | Kind::ElementViewSubslice {
-                source,
-                indices,
-                start,
-                end,
-                length,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(start, map);
-                remap_val(end, map);
-                remap_val(length, map);
-            }
-            Kind::ByteSequenceStore { length, .. }
-            | Kind::StructuralByteSequenceFieldStore { length, .. } => remap_val(length, map),
-            Kind::ByteSequenceWrite {
-                destination,
-                indices,
-                index,
-                value,
-                length,
-                ..
-            } => {
-                remap_path_indices(&mut destination.path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(index, map);
-                remap_val(value, map);
-                remap_val(length, map);
-            }
-            Kind::StructuralByteSequenceFieldByteStore {
-                index,
-                value,
-                length,
-                ..
-            } => {
-                remap_val(index, map);
-                remap_val(value, map);
-                remap_val(length, map);
-            }
-            Kind::ElementViewWrite {
-                path,
-                destination,
-                indices,
-                index,
-                value,
-                length,
-                ..
-            } => {
-                remap_arc_path_indices(path, map);
-                remap_path_indices(&mut destination.path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(index, map);
-                remap_val(value, map);
-                remap_val(length, map);
-            }
-            Kind::ByteSequenceRead {
-                source,
-                indices,
-                index,
-                length,
-                ..
-            }
-            | Kind::StructuralByteSequenceFieldRead {
-                source,
-                indices,
-                index,
-                length,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(index, map);
-                remap_val(length, map);
-            }
-            Kind::ElementViewRead {
-                source,
-                path,
-                indices,
-                index,
-                length,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_path_indices(path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(index, map);
-                remap_val(length, map);
-            }
-            Kind::BorrowAt {
-                address,
-                element_count,
-                ..
-            } => {
-                remap_val(address, map);
-                if let Some(count) = element_count {
-                    remap_val(count, map);
-                }
-            }
-            Kind::EstablishAccessReference {
-                source, indices, ..
-            }
-            | Kind::UpgradeMutability {
-                source, indices, ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-            }
-            Kind::ElementViewFixedArray {
-                source,
-                indices,
-                length,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-                remap_val(length, map);
-            }
-            Kind::EstablishReference {
-                source,
-                indices,
-                storage,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-                if let Some(storage) = storage {
-                    remap_val(&mut storage.byte_offset, map);
-                    if let Some((end, _)) = &mut storage.window_end {
-                        remap_val(end, map);
+                        RecordFieldValue::Uninitialized => {}
                     }
                 }
+            });
+        }
+        Kind::HostedWriteByteI32 { source, .. } | Kind::AlphaConsoleWriteByte { source, .. } => {
+            remap_val(source, map)
+        }
+        Kind::AlphaConsoleReadByte { .. } => {}
+        Kind::StructuralScalarFieldStore {
+            path,
+            value,
+            indices,
+            ..
+        }
+        | Kind::WriteOnlyPrimitiveStore {
+            path,
+            value,
+            indices,
+            ..
+        } => {
+            remap_arc_path_indices(path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(&mut value.value, map);
+        }
+        Kind::EstablishPrimitiveLocal { value, .. } | Kind::PrimitiveLocalStore { value, .. } => {
+            remap_val(&mut value.value, map)
+        }
+        Kind::ByteSequenceLength {
+            source, indices, ..
+        }
+        | Kind::ElementViewLength {
+            source, indices, ..
+        }
+        | Kind::StructuralByteSequenceFieldLength {
+            source, indices, ..
+        }
+        | Kind::StructuralByteViewFieldStore {
+            destination: source,
+            indices,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+        }
+        Kind::GlobalDescriptorTable { path, indices, .. }
+        | Kind::FxState { path, indices, .. }
+        | Kind::ObserveStorageLocation { path, indices, .. }
+        | Kind::PrimitiveScalarRead { path, indices, .. }
+        | Kind::StructuralCaseMembership { path, indices, .. }
+        | Kind::StoreStructuralField { path, indices, .. } => {
+            remap_arc_path_indices(path, map);
+            remap_arc_runtime_indices(indices, map);
+        }
+        Kind::StructuralLeafCopy { indices, .. } => remap_arc_runtime_indices(indices, map),
+        Kind::ByteSequencePredicate { operand, .. } => operand.remap_length(&mut map_fn),
+        Kind::ByteSequenceEqual { left, right } => {
+            left.remap_length(&mut map_fn);
+            right.remap_length(&mut map_fn);
+        }
+        Kind::ByteSequenceSubslice {
+            source,
+            indices,
+            start,
+            end,
+            length,
+            ..
+        }
+        | Kind::ElementViewSubslice {
+            source,
+            indices,
+            start,
+            end,
+            length,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(start, map);
+            remap_val(end, map);
+            remap_val(length, map);
+        }
+        Kind::ByteSequenceStore { length, .. }
+        | Kind::StructuralByteSequenceFieldStore { length, .. } => remap_val(length, map),
+        Kind::ByteSequenceWrite {
+            destination,
+            indices,
+            index,
+            value,
+            length,
+            ..
+        } => {
+            remap_path_indices(&mut destination.path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(index, map);
+            remap_val(value, map);
+            remap_val(length, map);
+        }
+        Kind::StructuralByteSequenceFieldByteStore {
+            index,
+            value,
+            length,
+            ..
+        } => {
+            remap_val(index, map);
+            remap_val(value, map);
+            remap_val(length, map);
+        }
+        Kind::ElementViewWrite {
+            path,
+            destination,
+            indices,
+            index,
+            value,
+            length,
+            ..
+        } => {
+            remap_arc_path_indices(path, map);
+            remap_path_indices(&mut destination.path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(index, map);
+            remap_val(value, map);
+            remap_val(length, map);
+        }
+        Kind::ByteSequenceRead {
+            source,
+            indices,
+            index,
+            length,
+            ..
+        }
+        | Kind::StructuralByteSequenceFieldRead {
+            source,
+            indices,
+            index,
+            length,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(index, map);
+            remap_val(length, map);
+        }
+        Kind::ElementViewRead {
+            source,
+            path,
+            indices,
+            index,
+            length,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_path_indices(path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(index, map);
+            remap_val(length, map);
+        }
+        Kind::BorrowAt {
+            address,
+            element_count,
+            ..
+        } => {
+            remap_val(address, map);
+            if let Some(count) = element_count {
+                remap_val(count, map);
             }
-            Kind::EstablishElementView {
-                source,
-                indices,
-                region,
-                ..
-            } => {
-                remap_path_indices(&mut source.path, map);
-                remap_arc_runtime_indices(indices, map);
-                match region {
-                    terminal_psi::ElementViewRegion::WholeCollection => {}
-                    terminal_psi::ElementViewRegion::WholeRepresentation {
-                        source_length, ..
-                    } => remap_val(source_length, map),
-                    terminal_psi::ElementViewRegion::RepresentationBytes { start, end, .. } => {
-                        remap_val(start, map);
-                        remap_val(end, map);
-                    }
+        }
+        Kind::EstablishAccessReference {
+            source, indices, ..
+        }
+        | Kind::UpgradeMutability {
+            source, indices, ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+        }
+        Kind::ElementViewFixedArray {
+            source,
+            indices,
+            length,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+            remap_val(length, map);
+        }
+        Kind::EstablishReference {
+            source,
+            indices,
+            storage,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+            if let Some(storage) = storage {
+                remap_val(&mut storage.byte_offset, map);
+                if let Some((end, _)) = &mut storage.window_end {
+                    remap_val(end, map);
                 }
             }
-            Kind::AccessorScalarAccess { transfer, .. } => {
-                if let target_vocabulary::storage::AccessorTransfer::Scalar {
-                    replacement: Some(value),
-                } = transfer
-                {
+        }
+        Kind::EstablishElementView {
+            source,
+            indices,
+            region,
+            ..
+        } => {
+            remap_path_indices(&mut source.path, map);
+            remap_arc_runtime_indices(indices, map);
+            match region {
+                terminal_psi::ElementViewRegion::WholeCollection => {}
+                terminal_psi::ElementViewRegion::WholeRepresentation { source_length, .. } => {
+                    remap_val(source_length, map)
+                }
+                terminal_psi::ElementViewRegion::RepresentationBytes { start, end, .. } => {
+                    remap_val(start, map);
+                    remap_val(end, map);
+                }
+            }
+        }
+        Kind::AccessorScalarAccess { transfer, .. } => {
+            if let target_vocabulary::storage::AccessorTransfer::Scalar {
+                replacement: Some(value),
+            } = transfer
+            {
+                remap_val(value, map);
+            }
+        }
+        Kind::ActivateTaskRegister { selector, .. }
+        | Kind::ReloadSegmentDescriptors { selector, .. } => remap_val(selector, map),
+        Kind::BooleanNot { operand }
+        | Kind::IntegerWiden { operand, .. }
+        | Kind::BitwiseNot { operand }
+        | Kind::BitOp { operand, .. }
+        | Kind::IntegerExactCast { operand, .. }
+        | Kind::ScalarRepresentationView { operand, .. }
+        | Kind::TrappingConvert { operand, .. } => remap_val(operand, map),
+        Kind::Call(call) => remap_call_scalars(std::sync::Arc::make_mut(call), map),
+        Kind::SaturatingBinary { left, right, .. }
+        | Kind::TrappingBinary { left, right, .. }
+        | Kind::ExactBinary { left, right, .. }
+        | Kind::WrappingRemainder { left, right, .. }
+        | Kind::WrappingDivide { left, right, .. }
+        | Kind::WrappingAdd { left, right }
+        | Kind::WrappingSubtract { left, right }
+        | Kind::WrappingMultiply { left, right }
+        | Kind::WrappingShiftLeft {
+            value: left,
+            count: right,
+        }
+        | Kind::WrappingShiftRight {
+            value: left,
+            count: right,
+        }
+        | Kind::ExactShiftLeft {
+            value: left,
+            count: right,
+            ..
+        }
+        | Kind::ExactShiftRight {
+            value: left,
+            count: right,
+            ..
+        }
+        | Kind::BitwiseAnd { left, right }
+        | Kind::BitwiseOr { left, right }
+        | Kind::BitwiseXor { left, right }
+        | Kind::Compare { left, right, .. }
+        | Kind::IeeeFloatCompare { left, right, .. } => {
+            remap_val(left, map);
+            remap_val(right, map);
+        }
+        Kind::IeeeFloatClassify { argument, .. } => remap_val(argument, map),
+        Kind::NearestIeeeFloatArithmetic { arguments, .. } => {
+            mutate_arc_slice(arguments, |arguments| {
+                for arg in arguments {
+                    remap_val(arg, map);
+                }
+            });
+        }
+        Kind::FloatResultPolicy { policy, .. } => policy.map_operands(&mut map_fn),
+        Kind::InstallStaticInterrupt { .. }
+        | Kind::StaticInterrupt { .. }
+        | Kind::AccessLifecycle { .. }
+        | Kind::ReleaseActivationClaim { .. }
+        | Kind::MergeActivationClaim { .. }
+        | Kind::EstablishNativeCodeLayout { .. }
+        | Kind::ProgramImageAddress { .. }
+        | Kind::MachineAddress { .. }
+        | Kind::ReadSegmentSelector { .. }
+        | Kind::ReadTaskRegister { .. }
+        | Kind::RegisterAccess { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::SelectMachine { .. }
+        | Kind::AtomicAccess { .. }
+        | Kind::PackedIntegerUnary { .. }
+        | Kind::PackedIntegerBinary { .. }
+        | Kind::PackedFloatUnary { .. }
+        | Kind::PackedFloatBinary { .. }
+        | Kind::PackedIntegerTernary { .. }
+        | Kind::PackedFloatTernary { .. }
+        | Kind::EstablishStructuralArray { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::ReleaseReference { .. }
+        | Kind::StructuralScalarFieldRead { .. }
+        | Kind::DecomposeStructuralValue { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::Constant(_)
+        | Kind::BoundarySettlement(_)
+        | Kind::NormalizedForeignCall(_) => {}
+        Kind::CoreResidentStore { address, value, .. } => {
+            remap_val(address, map);
+            match value {
+                target_operations::CoreResidentValueSource::Scalar { value, .. } => {
                     remap_val(value, map);
                 }
-            }
-            Kind::ActivateTaskRegister { selector, .. }
-            | Kind::ReloadSegmentDescriptors { selector, .. } => remap_val(selector, map),
-            Kind::BooleanNot { operand }
-            | Kind::IntegerWiden { operand, .. }
-            | Kind::BitwiseNot { operand }
-            | Kind::BitOp { operand, .. }
-            | Kind::IntegerExactCast { operand, .. }
-            | Kind::ScalarRepresentationView { operand, .. }
-            | Kind::TrappingConvert { operand, .. } => remap_val(operand, map),
-            Kind::Call(call) => remap_call_scalars(std::sync::Arc::make_mut(call), map),
-            Kind::SaturatingBinary { left, right, .. }
-            | Kind::TrappingBinary { left, right, .. }
-            | Kind::ExactBinary { left, right, .. }
-            | Kind::WrappingRemainder { left, right, .. }
-            | Kind::WrappingDivide { left, right, .. }
-            | Kind::WrappingAdd { left, right }
-            | Kind::WrappingSubtract { left, right }
-            | Kind::WrappingMultiply { left, right }
-            | Kind::WrappingShiftLeft {
-                value: left,
-                count: right,
-            }
-            | Kind::WrappingShiftRight {
-                value: left,
-                count: right,
-            }
-            | Kind::ExactShiftLeft {
-                value: left,
-                count: right,
-                ..
-            }
-            | Kind::ExactShiftRight {
-                value: left,
-                count: right,
-                ..
-            }
-            | Kind::BitwiseAnd { left, right }
-            | Kind::BitwiseOr { left, right }
-            | Kind::BitwiseXor { left, right }
-            | Kind::Compare { left, right, .. }
-            | Kind::IeeeFloatCompare { left, right, .. } => {
-                remap_val(left, map);
-                remap_val(right, map);
-            }
-            Kind::IeeeFloatClassify { argument, .. } => remap_val(argument, map),
-            Kind::NearestIeeeFloatArithmetic { arguments, .. } => {
-                mutate_arc_slice(arguments, |arguments| {
-                    for arg in arguments {
-                        remap_val(arg, map);
-                    }
-                });
-            }
-            Kind::FloatResultPolicy { policy, .. } => policy.map_operands(&mut map_fn),
-            Kind::InstallStaticInterrupt { .. }
-            | Kind::StaticInterrupt { .. }
-            | Kind::AccessLifecycle { .. }
-            | Kind::ReleaseActivationClaim { .. }
-            | Kind::MergeActivationClaim { .. }
-            | Kind::EstablishNativeCodeLayout { .. }
-            | Kind::ProgramImageAddress { .. }
-            | Kind::MachineAddress { .. }
-            | Kind::ReadSegmentSelector { .. }
-            | Kind::ReadTaskRegister { .. }
-            | Kind::RegisterAccess { .. }
-            | Kind::PortWrite { .. }
-            | Kind::AtomicFence { .. }
-            | Kind::SelectMachine { .. }
-            | Kind::AtomicAccess { .. }
-            | Kind::PackedIntegerUnary { .. }
-            | Kind::PackedIntegerBinary { .. }
-            | Kind::PackedFloatUnary { .. }
-            | Kind::PackedFloatBinary { .. }
-            | Kind::PackedIntegerTernary { .. }
-            | Kind::PackedFloatTernary { .. }
-            | Kind::EstablishStructuralArray { .. }
-            | Kind::EstablishZeroedStructural { .. }
-            | Kind::EstablishStructuralLocal { .. }
-            | Kind::ReleaseReference { .. }
-            | Kind::StructuralScalarFieldRead { .. }
-            | Kind::DecomposeStructuralValue { .. }
-            | Kind::EstablishTrivialAffineLocal { .. }
-            | Kind::EstablishByteSequenceLiteral { .. }
-            | Kind::Constant(_)
-            | Kind::BoundarySettlement(_)
-            | Kind::NormalizedForeignCall(_) => {}
-            Kind::CoreResidentStore { address, value, .. } => {
-                remap_val(address, map);
-                match value {
-                    target_operations::CoreResidentValueSource::Scalar { value, .. } => {
-                        remap_val(value, map);
-                    }
-                    target_operations::CoreResidentValueSource::ZeroBytes { byte_length } => {
-                        remap_val(byte_length, map);
-                    }
-                    target_operations::CoreResidentValueSource::CopyBytes {
-                        source_address,
-                        byte_length,
-                    } => {
-                        remap_val(source_address, map);
-                        remap_val(byte_length, map);
-                    }
-                    target_operations::CoreResidentValueSource::Structural { .. } => {}
+                target_operations::CoreResidentValueSource::ZeroBytes { byte_length } => {
+                    remap_val(byte_length, map);
                 }
-            }
-            Kind::CoreResidentLoad { address, .. } => {
-                remap_val(address, map);
-            }
-            Kind::CoreResidentProject { address_source, .. } => match address_source {
-                target_operations::CoreResidentAddressSource::ScalarAddress(address) => {
-                    remap_val(address, map);
+                target_operations::CoreResidentValueSource::CopyBytes {
+                    source_address,
+                    byte_length,
+                } => {
+                    remap_val(source_address, map);
+                    remap_val(byte_length, map);
                 }
-                target_operations::CoreResidentAddressSource::Slice { base, count } => {
-                    remap_val(base, map);
-                    remap_val(count, map);
-                }
-                target_operations::CoreResidentAddressSource::PinnedField { .. }
-                | target_operations::CoreResidentAddressSource::PlaceAddress { .. } => {}
-            },
+                target_operations::CoreResidentValueSource::Structural { .. } => {}
+            }
         }
+        Kind::CoreResidentLoad { address, .. } => {
+            remap_val(address, map);
+        }
+        Kind::CoreResidentProject { address_source, .. } => match address_source {
+            target_operations::CoreResidentAddressSource::ScalarAddress(address) => {
+                remap_val(address, map);
+            }
+            target_operations::CoreResidentAddressSource::Slice { base, count } => {
+                remap_val(base, map);
+                remap_val(count, map);
+            }
+            target_operations::CoreResidentAddressSource::PinnedField { .. }
+            | target_operations::CoreResidentAddressSource::PlaceAddress { .. } => {}
+        },
     }
+}
 
+fn rewrite_terminator_scalars(terminator: &mut Terminator, map: &DenseIdMap<ValueId, ValueId>) {
     let rewrite_succ = |succ: &mut LegalizedScalarSuccessor| {
         mutate_arc_slice(&mut succ.cleanup_calls, |calls| {
             for (_, call) in calls {
@@ -1334,7 +1368,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             remap_val(&mut binding.argument, map);
         }
     };
-    match &mut block.terminator {
+    match terminator {
         Terminator::Jump { successor, .. } => rewrite_succ(successor),
         Terminator::Conditional {
             condition,
@@ -1393,5 +1427,354 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
         Terminator::EliminateEmpty { .. }
         | Terminator::ExternalCompletion { .. }
         | Terminator::Crash { .. } => {}
+    }
+}
+
+pub(super) fn eliminate_scalar_on_slab(
+    slab: &mut legalized_operations::LegalizedSlab,
+    function: &mut LegalizedScalarFunction,
+    dominance: &CfgDominance,
+    eliminated: &mut Vec<InvariantScalarParameter>,
+) {
+    let mut case_payload_parameters = DenseIdSet::new();
+    let mut has_case_predecessor = vec![false; function.blocks.len()];
+    for (pred_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[pred_index] {
+            continue;
+        }
+        if let Terminator::StructuralCase { cases, .. } = &block.terminator {
+            for case in cases.iter() {
+                if let Some(target_idx) = function.block_index(case.target) {
+                    has_case_predecessor[target_idx] = true;
+                }
+                for payload in case.payloads.iter() {
+                    case_payload_parameters.insert(payload.parameter.value);
+                }
+            }
+        }
+    }
+
+    let mut candidates: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if block_index == dominance.entry_idx
+            || !dominance.reachable[block_index]
+            || has_case_predecessor[block_index]
+        {
+            continue;
+        }
+        for param in &block.parameters {
+            if !case_payload_parameters.contains(&param.value) {
+                candidates.insert(param.value, (block_index, param.scalar_type));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    let mut incoming: DenseIdMap<ValueId, Option<Vec<ValueId>>> = candidates
+        .keys()
+        .map(|value_id| (value_id, Some(Vec::new())))
+        .collect();
+
+    for (pred_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[pred_index] {
+            continue;
+        }
+        let mut visit_edge = |succ: &LegalizedScalarSuccessor| {
+            let Some(target_idx) = function.block_index(succ.target) else {
+                return;
+            };
+            if target_idx == dominance.entry_idx || !dominance.reachable[target_idx] {
+                return;
+            }
+            for param in &function.blocks[target_idx].parameters {
+                let Some(entry) = incoming.get_mut(&param.value) else {
+                    continue;
+                };
+                let Some(list) = entry.as_mut() else {
+                    continue;
+                };
+                let mut found: Option<ValueId> = None;
+                let mut valid = true;
+                for binding in &succ.bindings {
+                    if binding.parameter != param.value {
+                        continue;
+                    }
+                    if found.is_some() {
+                        valid = false;
+                        break;
+                    }
+                    found = Some(binding.argument);
+                }
+                if valid && let Some(arg) = found {
+                    list.push(arg);
+                } else {
+                    *entry = None;
+                }
+            }
+        };
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => visit_edge(successor),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit_edge(when_true);
+                visit_edge(when_false);
+            }
+            Terminator::StructuralCase { .. }
+            | Terminator::Return(_)
+            | Terminator::ReturnCleanup { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
+        }
+    }
+
+    let mut state: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
+    for (value, edges) in &incoming {
+        let init = match edges {
+            Some(list) if !list.is_empty() => Lattice::Top,
+            _ => Lattice::Bottom,
+        };
+        state.insert(value, init);
+    }
+
+    let candidate_values: Vec<ValueId> = candidates.keys().collect();
+    solve_flat_lattice_worklist(&candidate_values, &incoming, &mut state, |value, state| {
+        let Some(&(_, scalar_type)) = candidates.get(&value) else {
+            return Lattice::Bottom;
+        };
+        let Some(Some(sources)) = incoming.get(&value) else {
+            return Lattice::Bottom;
+        };
+        let mut accumulator = Lattice::Top;
+        for &source in sources {
+            if source == value {
+                continue;
+            }
+            let contrib = if let Some(&(_, src_ty)) = candidates.get(&source) {
+                if src_ty == scalar_type {
+                    state.get(&source).copied().unwrap_or(Lattice::Bottom)
+                } else {
+                    Lattice::Bottom
+                }
+            } else {
+                Lattice::Candidate(source)
+            };
+            accumulator = accumulator.meet(contrib);
+            if accumulator == Lattice::Bottom {
+                break;
+            }
+        }
+        accumulator
+    });
+
+    let mut pass2: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
+    for (value, &st) in &state {
+        if st == Lattice::Bottom
+            && incoming.get(&value).is_some_and(|edges| {
+                edges
+                    .as_ref()
+                    .is_some_and(|edge_list| !edge_list.is_empty())
+            })
+        {
+            pass2.insert(value, Lattice::Top);
+        }
+    }
+    let pass2_keys: Vec<ValueId> = pass2.keys().collect();
+    solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |value, pass2| {
+        let Some(&(block_index, scalar_type)) = candidates.get(&value) else {
+            return Lattice::Bottom;
+        };
+        let Some(Some(sources)) = incoming.get(&value) else {
+            return Lattice::Bottom;
+        };
+        let mut accumulator = Lattice::Top;
+        for &source in sources {
+            if source == value {
+                continue;
+            }
+            let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&source) {
+                if src_ty != scalar_type {
+                    Lattice::Bottom
+                } else if dominance.strictly_dominates(src_block_idx, block_index)
+                    && state.get(&source).copied() == Some(Lattice::Bottom)
+                {
+                    Lattice::Candidate(source)
+                } else if let Some(&p2) = pass2.get(&source) {
+                    p2
+                } else {
+                    Lattice::Bottom
+                }
+            } else {
+                Lattice::Bottom
+            };
+            accumulator = accumulator.meet(contrib);
+            if accumulator == Lattice::Bottom {
+                break;
+            }
+        }
+        accumulator
+    });
+
+    let has_any_candidate_root = candidates.keys().any(|value| {
+        matches!(
+            state.get(&value).copied().unwrap_or(Lattice::Bottom),
+            Lattice::Candidate(_)
+        ) || matches!(pass2.get(&value).copied(), Some(Lattice::Candidate(_)))
+    });
+    if !has_any_candidate_root {
+        return;
+    }
+
+    let mut value_defs: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
+    for param in &function.parameters {
+        value_defs.insert(param.value, (dominance.entry_idx, param.scalar_type));
+    }
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[block_index] {
+            continue;
+        }
+        for param in &block.parameters {
+            value_defs.insert(param.value, (block_index, param.scalar_type));
+        }
+        for op_index in slab.block_op_range(block_index) {
+            if let Some(result) = slab.op_meta(&slab.ops[op_index]).definition_site {
+                value_defs.insert(result.value, (block_index, result.scalar_type));
+            }
+        }
+    }
+
+    let mut resolved: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
+    for (value, &(block_index, scalar_type)) in &candidates {
+        let root_val = match state.get(&value).copied().unwrap_or(Lattice::Bottom) {
+            Lattice::Candidate(root) => Some(root),
+            Lattice::Bottom => match pass2.get(&value).copied() {
+                Some(Lattice::Candidate(root)) => Some(root),
+                _ => None,
+            },
+            Lattice::Top => None,
+        };
+        let Some(root_val) = root_val else {
+            continue;
+        };
+        if root_val == value {
+            continue;
+        }
+        let Some(&(root_block_idx, root_type)) = value_defs.get(&root_val) else {
+            continue;
+        };
+        if root_type != scalar_type || !dominance.strictly_dominates(root_block_idx, block_index) {
+            continue;
+        }
+        resolved.insert(value, root_val);
+    }
+    if resolved.is_empty() {
+        return;
+    }
+
+    let mut filtered_out = true;
+    while filtered_out {
+        filtered_out = false;
+        let to_drop: Vec<ValueId> = resolved
+            .iter()
+            .filter(|(_, root)| resolved.contains_key(root))
+            .map(|(value_id, _)| value_id)
+            .collect();
+        for value_id in to_drop {
+            resolved.remove(&value_id);
+            filtered_out = true;
+        }
+    }
+
+    let mut rejected = DenseIdSet::new();
+    for (use_block_index, block) in function.blocks.iter().enumerate() {
+        let check_dom = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+            if let Some(&root) = resolved.get(&value_id)
+                && let Some(&(root_block_idx, _)) = value_defs.get(&root)
+                && !dominance.dominates(root_block_idx, use_block_index)
+            {
+                rejected.insert(value_id);
+            }
+        };
+        for op_index in slab.block_op_range(use_block_index) {
+            for &value_id in slab.op_args(&slab.ops[op_index]) {
+                check_dom(value_id, &mut rejected);
+            }
+        }
+        audit_terminator_scalar_uses(
+            &block.terminator,
+            use_block_index,
+            dominance,
+            &value_defs,
+            &resolved,
+            &mut rejected,
+        );
+    }
+    for call in &slab.cold_calls {
+        audit_call_unsupported_scalars(call, &resolved, &mut rejected);
+    }
+    for call in &slab.cold_foreign_calls {
+        audit_foreign_call_unsupported_scalars(call, &resolved, &mut rejected);
+    }
+    for kind in &slab.cold_structural {
+        audit_kind_unsupported_scalars(kind, &resolved, &mut rejected);
+    }
+    for value_id in rejected.iter() {
+        resolved.remove(&value_id);
+    }
+    if resolved.is_empty() {
+        return;
+    }
+
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
+        if block_index == dominance.entry_idx || block.parameters.is_empty() {
+            continue;
+        }
+        if !block
+            .parameters
+            .iter()
+            .any(|parameter| resolved.contains_key(&parameter.value))
+        {
+            continue;
+        }
+        block
+            .parameters
+            .retain(|parameter| !resolved.contains_key(&parameter.value));
+        for (parameter_index, param) in block.parameters.iter_mut().enumerate() {
+            param.definition_site = ValueDefinitionSite::BlockParameter {
+                block: block.id,
+                position: parameter_index as u32,
+            };
+        }
+    }
+
+    eliminated.extend(
+        resolved
+            .iter()
+            .map(|(parameter, &root)| InvariantScalarParameter {
+                machine: function.machine,
+                parameter,
+                root,
+            }),
+    );
+
+    // Rewrite flat scalar operand pool and cold call/structural payloads in place.
+    for value_id in &mut slab.args {
+        remap_val(value_id, &resolved);
+    }
+    for call in &mut slab.cold_calls {
+        remap_call_scalars(std::sync::Arc::make_mut(call), &resolved);
+    }
+    for kind in &mut slab.cold_structural {
+        rewrite_kind_scalars(kind, &resolved);
+    }
+    for block in &mut function.blocks {
+        rewrite_terminator_scalars(&mut block.terminator, &resolved);
     }
 }

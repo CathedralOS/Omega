@@ -138,20 +138,20 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         machine: plan.entry,
         reason,
     })?;
-    let structural_types = StructuralTypeLookup::new(
+    let structural_types = StructuralTypeLookup::new_without_projections(
         &plan.structural_types,
         target,
         verified_input,
         borrowed_layouts.layouts(),
     )
     .map_err(LoweringError::NonDenseStructuralTypes)?;
+    let signature_resolver = structural_types.signature_worker_factory();
     let resolver = structural_types.worker_factory(target);
     let mixed_by_function = {
         let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
             plan.functions.len(),
             |range| {
-                let worker_structural =
-                    resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+                let worker_structural = signature_resolver();
                 let mut entries = Vec::with_capacity(range.len());
                 for function in &plan.functions[range] {
                     entries.push(derive_mixed_structural_scalar_function_abi(
@@ -235,10 +235,9 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
             reason: "function metadata roster differs",
         });
     }
-    let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog(
-        &unit_functions_by_machine,
-        &structural_types,
-    );
+    let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog::<
+        Workers,
+    >(&unit.functions, structural_types.layouts());
     let stored_reference_effects = verified_input
         .map(|facts| facts.reference_slots().clone())
         .unwrap_or_default();
@@ -415,7 +414,7 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     let parts = optimization_core::function_ranges::ordered::<Workers, _, _>(chunks, |chunk| {
         let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
         let mut scratch = super::control_flow::GraphScratch::default();
-        let mut projector = projection.range(&plan.structural_types);
+        let mut projector = Ok(projection.range());
         let mut originals = Vec::new();
         for ((index, source), mixed) in chunk {
             let optimized = match source {
@@ -436,7 +435,7 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
             // Lowering errors take precedence over projection errors, even
             // when the earlier projection failed in a different range.
             if let Ok(range) = &mut projector {
-                match range.push(function, retain_original) {
+                match range.push(types.projections(), function, retain_original) {
                     Ok(original) => originals.extend(original),
                     Err(error) => projector = Err(error),
                 }
@@ -617,6 +616,236 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
             .functions
             .iter()
             .all(|function| !function.graph.blocks.is_empty())
+    );
+}
+
+#[test]
+fn direct_slab_invariant_elimination_matches_borrowed_and_seals_deterministic_receipt() {
+    use crate::test_support::*;
+    use abstract_operations::{
+        AbstractFunctionResult, AbstractOperation, AbstractResult, AbstractSuccessor, ValueBinding,
+    };
+    use semantic_vocabulary::{IntegerValue, MachineId, ScalarType, WorkScheduleIdentity};
+
+    let names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let scalar_type = ScalarType::Integer(u64_type());
+    let bool_type = ScalarType::Boolean;
+    // Entry block jumps into a two-block loop carrying an invariant scalar
+    // parameter (`val(2)` always bound to entry parameter `val(1)`) and a
+    // varying induction parameter (`val(3)`).
+    let loop_function = |machine_id: u64| {
+        let mut func = function_with_body(
+            Vec::new(),
+            vec![
+                abstract_operations::AbstractBlock {
+                    block: block_id(1),
+                    parameters: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    operations: vec![
+                        AbstractOperation::IntegerConstant {
+                            observed: None,
+                            psi_operation: op(1),
+                            result: val(4),
+                            scalar_type,
+                            value: IntegerValue::Unsigned(0),
+                        },
+                        AbstractOperation::Jump {
+                            psi_edge: edge(1),
+                            target: block_id(2),
+                            bindings: vec![
+                                ValueBinding {
+                                    parameter: val(2),
+                                    argument: val(1),
+                                    scalar_type,
+                                },
+                                ValueBinding {
+                                    parameter: val(3),
+                                    argument: val(4),
+                                    scalar_type,
+                                },
+                            ],
+                            structural_bindings: Vec::new(),
+                            cleanup_actions: Vec::new(),
+                        },
+                    ],
+                },
+                abstract_operations::AbstractBlock {
+                    block: block_id(2),
+                    parameters: vec![
+                        abstract_operations::AbstractParameter {
+                            value: val(2),
+                            scalar_type,
+                        },
+                        abstract_operations::AbstractParameter {
+                            value: val(3),
+                            scalar_type,
+                        },
+                    ],
+                    structural_parameters: Vec::new(),
+                    operations: vec![
+                        AbstractOperation::IntegerLessThan {
+                            psi_operation: op(2),
+                            result: val(5),
+                            result_type: bool_type,
+                            left: val(3),
+                            right: val(2),
+                        },
+                        AbstractOperation::Conditional {
+                            condition: val(5),
+                            when_true: AbstractSuccessor {
+                                psi_edge: edge(2),
+                                target: block_id(3),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                cleanup_actions: Vec::new(),
+                            },
+                            when_false: AbstractSuccessor {
+                                psi_edge: edge(3),
+                                target: block_id(4),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                cleanup_actions: Vec::new(),
+                            },
+                        },
+                    ],
+                },
+                abstract_operations::AbstractBlock {
+                    block: block_id(3),
+                    parameters: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    operations: vec![
+                        AbstractOperation::IntegerConstant {
+                            observed: None,
+                            psi_operation: op(3),
+                            result: val(6),
+                            scalar_type,
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        AbstractOperation::IntegerArithmetic {
+                            psi_operation: op(4),
+                            result: val(7),
+                            scalar_type: u64_type(),
+                            arithmetic: abstract_operations::IntegerArithmetic::new(
+                                abstract_operations::IntegerOverflowPolicy::Wrapping,
+                                abstract_operations::IntegerArithmeticOperator::Add,
+                                None,
+                            )
+                            .unwrap(),
+                            left: val(3),
+                            right: val(6),
+                        },
+                        AbstractOperation::Jump {
+                            psi_edge: edge(4),
+                            target: block_id(2),
+                            bindings: vec![
+                                ValueBinding {
+                                    parameter: val(2),
+                                    argument: val(2),
+                                    scalar_type,
+                                },
+                                ValueBinding {
+                                    parameter: val(3),
+                                    argument: val(7),
+                                    scalar_type,
+                                },
+                            ],
+                            structural_bindings: Vec::new(),
+                            cleanup_actions: Vec::new(),
+                        },
+                    ],
+                },
+                abstract_operations::AbstractBlock {
+                    block: block_id(4),
+                    parameters: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    operations: vec![AbstractOperation::Return {
+                        psi_edge: edge(5),
+                        result: val(8),
+                        value: val(2),
+                        scalar_type,
+                        cleanup_actions: Vec::new(),
+                    }],
+                },
+            ],
+        );
+        func.machine = MachineId::new(machine_id).unwrap();
+        func.parameters = vec![abstract_operations::AbstractParameter {
+            value: val(1),
+            scalar_type,
+        }]
+        .into();
+        func.result = AbstractFunctionResult::Scalar(AbstractResult {
+            value: val(8),
+            scalar_type,
+        });
+        func
+    };
+    let mut plan = plan(names, Vec::new(), loop_function(1));
+    plan.functions.push(loop_function(2));
+    let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &plan,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+    let module = terminal_psi::TerminalModule::for_entry(plan.entry);
+    let interrupts = provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi);
+    let helpers =
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+            plan.psi,
+            &module,
+            &interrupts,
+        );
+    let roots = crate::preparation::NativeCallableBindings::default();
+    let run = |borrowed: bool| {
+        let input = if borrowed {
+            Cow::Borrowed(&unit)
+        } else {
+            Cow::Owned(unit.clone())
+        };
+        let callable_projection = CallableProjection::new::<
+            legalized_operations::function_ranges::SingleRange,
+        >(&input, &roots, None, &[])
+        .unwrap();
+        lower_and_prepare::<legalized_operations::function_ranges::SingleRange>(
+            &plan,
+            input,
+            HOST(),
+            TargetLoweringOptions::default(),
+            ProjectionInputs {
+                origins: crate::preparation::BoundaryOriginFacts {
+                    installation: None,
+                    target_context: None,
+                    module: &module,
+                },
+                installed_interrupts: &interrupts,
+                helpers: &helpers,
+                types: crate::test_support::fixture_types(),
+                eliminate_invariants: true,
+            },
+            callable_projection,
+            optimization_core::OptimizationSelections::default().identity(),
+            crate::test_support::standalone_budget(),
+        )
+        .unwrap()
+        .1
+    };
+    let borrowed_aos = run(true);
+    let direct_slab = run(false);
+    // Both paths must eliminate the invariant loop scalar parameter and produce
+    // bit-identical legalized slabs and sealed execution plans.
+    assert_eq!(borrowed_aos.plan().invariant_scalar_parameters.len(), 2);
+    assert_eq!(direct_slab, borrowed_aos);
+    assert_eq!(
+        direct_slab
+            .plan()
+            .execution
+            .as_ref()
+            .map(|facts| facts.identity_bytes()),
+        borrowed_aos
+            .plan()
+            .execution
+            .as_ref()
+            .map(|facts| facts.identity_bytes()),
     );
 }
 

@@ -467,7 +467,7 @@ pub(super) struct InlineSearchContext<'a> {
     pub(super) slice_borrows: &'a DenseIdMap<BoundaryMachineId, StructuralAccess>,
     pub(super) structural_types: &'a [StructuralTypeDeclaration],
     pub(super) type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
-    pub(super) layouts: &'a StructuralLayoutResolver<'a>,
+    pub(super) layouts: &'a StructuralLayouts<'a>,
     pub(super) mode: InlineMode,
     pub(super) pgo_profile: &'a optimization_core::PgoProfile,
 }
@@ -1532,7 +1532,7 @@ impl BorrowCopies {
         &self,
         facts: &mut CalleeInlineFacts,
         callee: &AbstractFunction,
-        layouts: &StructuralLayoutResolver<'_>,
+        layouts: &StructuralLayouts<'_>,
         caller_local_bytes: u64,
     ) -> Option<()> {
         if self.slots.is_empty() {
@@ -1568,7 +1568,7 @@ pub(super) fn plan_borrow_copies(
     structural_arguments: &[StructuralArgument],
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
-    layouts: &StructuralLayoutResolver<'_>,
+    layouts: &StructuralLayouts<'_>,
 ) -> Option<BorrowCopies> {
     let mut copies = BorrowCopies::default();
     let mut sources = Vec::new();

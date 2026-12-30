@@ -21,17 +21,13 @@ pub fn settle_native_callback_placements(
     if module.interfaces.callback_applications.is_empty() {
         return Ok(Vec::new());
     }
-    let operations = CallbackTerminalOperations::new(
+    let operations = CallbackTerminalOperations::from_module(
         module
             .interfaces
             .callback_applications
             .iter()
             .map(|application| (application.registrar_machine, application.registrar)),
-        module.machines.iter().flat_map(|machine| {
-            machine
-                .operations()
-                .map(move |operation| (machine.id, operation))
-        }),
+        module,
     );
     let mut placements = Vec::new();
     for application in &module.interfaces.callback_applications {

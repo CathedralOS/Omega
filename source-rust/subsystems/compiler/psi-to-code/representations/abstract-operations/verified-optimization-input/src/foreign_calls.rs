@@ -26,12 +26,26 @@ impl super::VerifiedPsiOptimizationInput {
         coverage: Option<&boundary_applications::TerminalBoundaryApplicationCoverage>,
     ) -> Result<(), &'static str> {
         let module = self.context.module();
-        let scope = self
-            .native_execution_scope
-            .as_ref()
-            .map(|scope| scope.reach().emitted_reach().as_ref());
-        validate_boundary_application_coverage(module, self.plan.psi, coverage, scope)?;
-        validate_ieee_float_fma_occurrences(module, scope)?;
+        let native_scope = self.native_execution_scope.as_deref();
+        let scope = native_scope.map(|scope| scope.reach().emitted_reach().as_ref());
+        let precomputed_demands = native_scope
+            .map(|scope| scope.reach().boundary_application_demands())
+            .filter(|demands| demands.terminal_psi() == self.plan.psi)
+            .map(|demands| demands.rows());
+        let (coverage_outcome, fma_and_plans_outcome) = Workers::join(
+            || {
+                validate_boundary_application_coverage(
+                    module,
+                    self.plan.psi,
+                    coverage,
+                    scope,
+                    precomputed_demands,
+                )
+            },
+            || validate_ieee_float_fma_occurrences_in::<Workers>(module, scope),
+        );
+        coverage_outcome?;
+        fma_and_plans_outcome?;
         let plans =
             target_vocabulary::provider_plans::NativeSelectedProviderPlan::project_selection(
                 selection,
@@ -116,6 +130,11 @@ impl super::VerifiedPsiOptimizationInput {
                 let mut local_writes = Vec::new();
                 let mut local_matched_demands = Vec::new();
                 for machine in &module.machines[range] {
+                    if let Some(reach) = scope
+                        && !reach.contains_machine(machine.id)
+                    {
+                        continue;
+                    }
                     let mut ordinal = 0usize;
                     for block in &machine.blocks {
                         for operation in &block.operations {
@@ -415,14 +434,19 @@ fn validate_boundary_application_coverage(
     terminal: terminal_psi::TerminalPsiIdentity,
     coverage: Option<&TerminalBoundaryApplicationCoverage>,
     execution_scope: Option<&target_vocabulary::publication::ExecutionReach>,
+    precomputed_demands: Option<&[terminal_psi::TerminalBoundaryApplicationDemand]>,
 ) -> Result<(), &'static str> {
     // A native execution scope limits which calls need selected rows.
     // Without one, check the full module instead of treating it as empty.
-    let expected = execution_scope
-        .map(|scope| module.boundary_application_demands_for_machines(scope.machines()))
-        .transpose()?;
-    let demands = expected
-        .as_deref()
+    let expected = if precomputed_demands.is_some() {
+        None
+    } else {
+        execution_scope
+            .map(|scope| module.boundary_application_demands_for_machines(scope.machines()))
+            .transpose()?
+    };
+    let demands = precomputed_demands
+        .or(expected.as_deref())
         .unwrap_or(&module.interfaces.boundary_application_demands);
     let Some(coverage) = coverage else {
         if !demands.is_empty() {
@@ -439,28 +463,54 @@ fn validate_boundary_application_coverage(
     Ok(())
 }
 
-fn validate_ieee_float_fma_occurrences(
+fn validate_ieee_float_fma_occurrences_in<
+    Workers: optimization_unit::function_ranges::FunctionRanges,
+>(
     module: &TerminalModule,
     execution_scope: Option<&target_vocabulary::publication::ExecutionReach>,
 ) -> Result<(), &'static str> {
-    if module
-        .machines
-        .iter()
-        .filter(|machine| execution_scope.is_none_or(|scope| scope.contains_machine(machine.id)))
-        .any(|machine| {
-            machine.operations().any(|operation| {
-                matches!(
-                    operation.kind,
-                    terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                )
+    let check_range = |machines: &[terminal_psi::TerminalMachine]| {
+        machines
+            .iter()
+            .filter(|machine| {
+                execution_scope.is_none_or(|scope| scope.contains_machine(machine.id))
             })
-        })
-    {
+            .any(|machine| {
+                machine.operations().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    )
+                })
+            })
+    };
+    let has_fma = if Workers::workers() <= 1 || module.machines.len() < 64 {
+        check_range(&module.machines)
+    } else {
+        optimization_unit::function_ranges::map_ranges::<Workers, _>(
+            module.machines.len(),
+            |range| check_range(&module.machines[range]),
+        )
+        .into_iter()
+        .any(|found| found)
+    };
+    if has_fma {
         return Err(
             "native target lowering does not support nearest IEEE floating-point fused multiply-add",
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn validate_ieee_float_fma_occurrences(
+    module: &TerminalModule,
+    execution_scope: Option<&target_vocabulary::publication::ExecutionReach>,
+) -> Result<(), &'static str> {
+    validate_ieee_float_fma_occurrences_in::<optimization_unit::function_ranges::SingleRange>(
+        module,
+        execution_scope,
+    )
 }
 
 #[cfg(test)]

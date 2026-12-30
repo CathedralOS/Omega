@@ -19,7 +19,7 @@ use abstract_operations::{
     InlinedValueOrigin, StructuralCopyPath, StructuralWindowRoot, ValueBinding,
     compute_function_place_facts,
 };
-use calling_conventions::terminal_layout::StructuralLayoutResolver;
+use calling_conventions::terminal_layout::StructuralLayouts;
 use language_core::sealed_intrinsics::CoreResidentOperation;
 use optimization_core::{Optimization, OptimizationSelections};
 use optimization_unit::PsiOptimizationUnit;
@@ -106,7 +106,7 @@ impl CalleeInlineFacts {
     fn local_frame_bytes(
         &mut self,
         callee: &AbstractFunction,
-        layouts: &StructuralLayoutResolver<'_>,
+        layouts: &StructuralLayouts<'_>,
     ) -> u64 {
         *self
             .local_frame_bytes
@@ -125,11 +125,7 @@ impl CalleeInlineFacts {
             .get_or_insert_with(|| function_has_cfg_loop(callee))
     }
 
-    fn local_bytes(
-        &mut self,
-        callee: &AbstractFunction,
-        layouts: &StructuralLayoutResolver<'_>,
-    ) -> u64 {
+    fn local_bytes(&mut self, callee: &AbstractFunction, layouts: &StructuralLayouts<'_>) -> u64 {
         *self
             .local_bytes
             .get_or_insert_with(|| callee_non_vector_local_bytes(callee, layouts))
@@ -139,7 +135,7 @@ impl CalleeInlineFacts {
     fn within_budget(
         &mut self,
         callee: &AbstractFunction,
-        layouts: &StructuralLayoutResolver<'_>,
+        layouts: &StructuralLayouts<'_>,
         call_sites: usize,
         mode: InlineMode,
         caller_ops: usize,
@@ -160,7 +156,7 @@ impl CalleeInlineFacts {
     fn within_budget_at_hotness(
         &mut self,
         callee: &AbstractFunction,
-        layouts: &StructuralLayoutResolver<'_>,
+        layouts: &StructuralLayouts<'_>,
         call_sites: usize,
         mode: InlineMode,
         site_hotness: CallSiteHotness,
@@ -365,9 +361,10 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         InlineMode::Off
     };
     // Register classification can leave aggregate sizes unset. Resolve storage
-    // from the plan once, including authored layouts, padding and array strides.
+    // from the plan once, including authored layouts, padding and array strides,
+    // and share the immutable table across all worker threads.
     let layouts = (mode != InlineMode::Off && plan.functions.len() >= 2).then(|| {
-        StructuralLayoutResolver::with_storage_inputs(
+        StructuralLayouts::with_storage_inputs(
             plan.structural_types.iter(),
             plan.structural_types.storage_inputs(),
         )
@@ -450,7 +447,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     let inline_one_caller = |caller_idx: usize,
                              caller: &mut AbstractFunction,
                              completed: &[std::sync::OnceLock<CompletedInline>],
-                             layouts: &StructuralLayoutResolver<'_>,
+                             layouts: &StructuralLayouts<'_>,
                              lowering_facts: &AdmittedLoweringFacts|
      -> (Option<CalleeInlineFacts>, bool) {
         let caller_machine = caller.machine;
@@ -609,7 +606,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
 
     let finish_one_function = |index: usize,
                                mut function: AbstractFunction,
-                               resolver: &StructuralLayoutResolver<'_>,
+                               resolver: &StructuralLayouts<'_>,
                                facts_ref: &AdmittedLoweringFacts|
      -> CompletedInline {
         let (updated, became_verbatim) =
@@ -744,22 +741,11 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         });
         let queue_ready = Condvar::new();
 
-        let mut worker_layouts = Vec::with_capacity(worker_count);
-        worker_layouts.push(layouts);
-        for _ in 1..worker_count {
-            worker_layouts.push(
-                StructuralLayoutResolver::with_storage_inputs(
-                    structural_types.iter(),
-                    plan.structural_types.storage_inputs(),
-                )
-                .expect("the same structural declarations were validated before inlining"),
-            );
-        }
         let heavy_workers = (worker_count / 2).clamp(1, 8);
         let facts_ref: &AdmittedLoweringFacts = lowering_facts;
-        let jobs: Vec<(usize, StructuralLayoutResolver<'_>)> =
-            worker_layouts.into_iter().enumerate().collect();
-        Workers::map(jobs, |(worker_id, resolver)| {
+        let resolver = &layouts;
+        let jobs: Vec<usize> = (0..worker_count).collect();
+        Workers::map(jobs, |worker_id| {
             let prefer_critical = worker_id < heavy_workers;
             let mut local_batch: Vec<(usize, AbstractFunction)> = Vec::with_capacity(LEAF_BATCH);
             let mut finished_with_dependents: Vec<usize> = Vec::with_capacity(1);
@@ -842,7 +828,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                     }
                 }
                 while let Some((index, function)) = local_batch.pop() {
-                    let done = finish_one_function(index, function, &resolver, facts_ref);
+                    let done = finish_one_function(index, function, resolver, facts_ref);
                     let _ = completed[index].set(done);
                     done_count += 1;
                     if !dependents.row(index as u32).is_empty() {
@@ -1363,7 +1349,7 @@ fn tarjan_sccs(node_count: usize, edges: &arena::CsrTable<usize>) -> (Vec<Vec<us
 
 fn callee_non_vector_local_bytes(
     function: &AbstractFunction,
-    layouts: &StructuralLayoutResolver<'_>,
+    layouts: &StructuralLayouts<'_>,
 ) -> u64 {
     let mut total = 0u64;
     for block in &function.blocks {
@@ -1403,10 +1389,7 @@ fn function_op_count(function: &AbstractFunction) -> usize {
         .sum()
 }
 
-fn callee_local_frame_bytes(
-    function: &AbstractFunction,
-    layouts: &StructuralLayoutResolver<'_>,
-) -> u64 {
+fn callee_local_frame_bytes(function: &AbstractFunction, layouts: &StructuralLayouts<'_>) -> u64 {
     let mut total: u64 = 0;
     for type_id in callee_local_types(function) {
         let Ok(shape) = layouts.shape(type_id) else {

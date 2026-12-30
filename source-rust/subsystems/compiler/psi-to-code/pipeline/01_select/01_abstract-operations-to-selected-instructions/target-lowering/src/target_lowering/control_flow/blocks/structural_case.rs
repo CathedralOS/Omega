@@ -208,7 +208,7 @@ fn case_projection(
     let formal = function
         .structural_parameter(source)
         .or_else(|| function.block_structural_parameter(source));
-    let projection = descriptor_source_geometry_at(identity, formal, path, &types.projections)
+    let projection = descriptor_source_geometry_at(identity, formal, path, types.projections())
         .filter(|projection| projection.readable)
         .ok_or_else(invalid)?;
     let pointer_slots = projection

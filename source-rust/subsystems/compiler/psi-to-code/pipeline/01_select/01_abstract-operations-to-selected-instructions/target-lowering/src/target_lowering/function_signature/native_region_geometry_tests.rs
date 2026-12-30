@@ -520,14 +520,14 @@ fn slice_element_addresses_use_the_formals_borrowed_backing() {
             let path = &[selector];
             let indices = storage_address_indices(id(2), Some(&parameter), path, &types).unwrap();
             let address =
-                storage_address_geometry_at(id(2), Some(&parameter), path, &types.projections)
+                storage_address_geometry_at(id(2), Some(&parameter), path, types.projections())
                     .unwrap();
             assert_eq!(indices, expected);
             assert_eq!(address.elements, indices);
             assert!(address.uses_borrowed_backing);
             assert_eq!(address.byte_offset, offset);
             assert_eq!(address.region_element_end, Some(offset + 4));
-            let view = storage_address_geometry_at(id(3), None, path, &types.projections).unwrap();
+            let view = storage_address_geometry_at(id(3), None, path, types.projections()).unwrap();
             assert_eq!(view.region_element_end, address.region_element_end);
             assert_eq!(view.byte_offset, address.byte_offset);
             assert_eq!(view.elements, address.elements);
@@ -544,7 +544,7 @@ fn slice_element_addresses_use_the_formals_borrowed_backing() {
         )) if owner == id(2)
     ));
     assert!(
-        storage_address_geometry_at(id(2), Some(&parameter), path, &types.projections).is_none()
+        storage_address_geometry_at(id(2), Some(&parameter), path, types.projections()).is_none()
     );
 }
 

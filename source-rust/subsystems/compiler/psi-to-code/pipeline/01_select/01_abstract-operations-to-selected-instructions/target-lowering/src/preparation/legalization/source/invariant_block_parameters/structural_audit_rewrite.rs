@@ -14,7 +14,7 @@ use semantic_vocabulary::{BlockId, PlaceId};
 use target_vocabulary::TargetStructuralArgumentSource;
 use terminal_psi::{RecordFieldValue, StructuralAccess, StructuralParameterDeclaration};
 
-fn audit_call_places(
+pub(super) fn audit_call_places(
     call: &LegalizedScalarCall,
     use_block_index: usize,
     dominance: &CfgDominance,
@@ -89,8 +89,38 @@ fn audit_call_places(
     }
 }
 
+pub(super) fn audit_foreign_call_places(
+    call: &legalized_operations::LegalizedNormalizedForeignCall,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    rejected: &mut DenseIdSet<PlaceId>,
+) {
+    for arg in call.structural_arguments.iter() {
+        if resolved.contains_key(&arg.place) {
+            rejected.insert(arg.place);
+        }
+    }
+}
+
 pub(super) fn audit_instruction_places(
     instruction: &LegalizedScalarInstruction,
+    use_block_index: usize,
+    dominance: &CfgDominance,
+    candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    rejected: &mut DenseIdSet<PlaceId>,
+) {
+    audit_kind_places(
+        &instruction.kind,
+        use_block_index,
+        dominance,
+        candidates,
+        resolved,
+        rejected,
+    );
+}
+
+pub(super) fn audit_kind_places(
+    kind: &Kind,
     use_block_index: usize,
     dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
@@ -114,7 +144,7 @@ pub(super) fn audit_instruction_places(
         }
     };
 
-    match &instruction.kind {
+    match kind {
         Kind::Call(call) => {
             audit_call_places(
                 call,
@@ -637,7 +667,7 @@ pub(super) fn rewrite_store_destination(
     }
 }
 
-fn rewrite_call_places(
+pub(super) fn rewrite_call_places(
     call: &mut LegalizedScalarCall,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
 ) {
@@ -663,7 +693,15 @@ pub(super) fn rewrite_instruction_places(
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
     renumbered_positions: &DenseIdMap<PlaceId, u32>,
 ) {
-    match &mut instr.kind {
+    rewrite_kind_places(&mut instr.kind, resolved, renumbered_positions);
+}
+
+pub(super) fn rewrite_kind_places(
+    kind: &mut Kind,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    renumbered_positions: &DenseIdMap<PlaceId, u32>,
+) {
+    match kind {
         Kind::Call(call) => rewrite_call_places(std::sync::Arc::make_mut(call), resolved),
         Kind::ByteSequenceRead { source, .. }
         | Kind::ByteSequenceLength { source, .. }

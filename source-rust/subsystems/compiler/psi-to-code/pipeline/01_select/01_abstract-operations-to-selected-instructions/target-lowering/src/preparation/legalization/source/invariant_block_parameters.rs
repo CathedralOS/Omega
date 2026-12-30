@@ -43,8 +43,8 @@ mod scalar;
 mod structural;
 mod structural_audit_rewrite;
 
-use scalar::eliminate_scalar;
-use structural::eliminate_structural;
+use scalar::{eliminate_scalar, eliminate_scalar_on_slab};
+use structural::{eliminate_structural, eliminate_structural_on_slab};
 
 use crate::graph_scratch::Slab;
 
@@ -60,6 +60,22 @@ impl CfgDominance {
         declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
     ) -> Vec<InvariantScalarParameter> {
         let eliminated = self.eliminate_inner(function, declarations);
+        self.trim_scratch();
+        eliminated
+    }
+
+    pub(super) fn eliminate_on_slab(
+        &mut self,
+        slab: &mut legalized_operations::LegalizedSlab,
+        header: &mut LegalizedScalarFunction,
+        declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
+    ) -> Vec<InvariantScalarParameter> {
+        let eliminated = self.eliminate_inner_on_slab(slab, header, declarations);
+        self.trim_scratch();
+        eliminated
+    }
+
+    fn trim_scratch(&mut self) {
         let bytes = self.reachable.capacity() * size_of::<bool>()
             + self.tin.capacity() * size_of::<u32>()
             + self.tout.capacity() * size_of::<u32>()
@@ -69,6 +85,42 @@ impl CfgDominance {
             + self.stack.bytes();
         if bytes > crate::graph_scratch::SCRATCH_BYTES {
             *self = Self::default();
+        }
+    }
+
+    fn eliminate_inner_on_slab(
+        &mut self,
+        slab: &mut legalized_operations::LegalizedSlab,
+        header: &mut LegalizedScalarFunction,
+        declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
+    ) -> Vec<InvariantScalarParameter> {
+        if header.blocks.len() <= 1 {
+            return Vec::new();
+        }
+        let mut has_non_entry_structural = false;
+        let mut has_non_entry_scalar = false;
+        for block in &header.blocks {
+            if block.id == header.entry_block {
+                continue;
+            }
+            has_non_entry_structural |= !block.structural_parameters.is_empty();
+            has_non_entry_scalar |= !block.parameters.is_empty();
+            if has_non_entry_structural && has_non_entry_scalar {
+                break;
+            }
+        }
+        if !has_non_entry_structural && !has_non_entry_scalar {
+            return Vec::new();
+        }
+        let Some(()) = self.rebuild(header) else {
+            return Vec::new();
+        };
+        if has_non_entry_structural {
+            eliminate_structural_on_slab(slab, header, self, declarations);
+        }
+        let mut eliminated = Vec::new();
+        if has_non_entry_scalar {
+            eliminate_scalar_on_slab(slab, header, self, &mut eliminated);
         }
         eliminated
     }

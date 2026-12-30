@@ -47,7 +47,7 @@ pub use model::{
     IntegerOperandMismatchKind, LoweringError, NativeCallbackArgumentErrorKind,
     SelectedBoundaryCallErrorKind,
 };
-pub(crate) use optimized::lower_native_body;
+pub(crate) use optimized::lower_native_body_admitted;
 pub use optimized::{OptimizedTargetLoweringRequest, require_lowering_context};
 
 #[path = "boundaries/boundary_settlements.rs"]
@@ -118,7 +118,7 @@ pub(crate) mod optimized {
         pub installation: Option<AdmittedProviderInstallation>, // Present when the plan installs provider gates/interrupts.
     }
 
-    pub(crate) fn lower_native_body<
+    pub(crate) fn lower_native_body_admitted<
         Workers: legalized_operations::function_ranges::FunctionRanges,
     >(
         optimized: OptimizedAbstractProgram,
@@ -132,8 +132,16 @@ pub(crate) mod optimized {
             settlements,
             installation,
         } = request;
-        let target_rules =
-            require_lowering_context_in::<Workers>(&optimized, &lowering_facts, target)?;
+        // `admit_abstract_body` just built `optimized.unit()` directly from
+        // `lowering_facts.module()` and inlining rejects `InvokeOwned` callees,
+        // so skip the redundant whole-module digest & cleanup re-hash here
+        // while keeping full context checks on `replay::require_lowering_context`.
+        let target_rules = require_lowering_context_checked::<Workers>(
+            &optimized,
+            &lowering_facts,
+            target,
+            false,
+        )?;
         let bindings =
             super::provider_evidence::bind_provider_executions(optimized.plan(), settlements)
                 .map_err(|error| error.with_boundary_context(optimized.plan()))?;
@@ -311,6 +319,17 @@ pub(crate) mod optimized {
         lowering_facts: &AdmittedLoweringFacts,
         target: NativeTarget,
     ) -> Result<optimization_core::OptimizationPhaseSelections, LoweringError> {
+        require_lowering_context_checked::<Workers>(optimized, lowering_facts, target, true)
+    }
+
+    fn require_lowering_context_checked<
+        Workers: legalized_operations::function_ranges::FunctionRanges,
+    >(
+        optimized: &OptimizedAbstractProgram,
+        lowering_facts: &AdmittedLoweringFacts,
+        target: NativeTarget,
+        validate_runtime_evidence: bool,
+    ) -> Result<optimization_core::OptimizationPhaseSelections, LoweringError> {
         use optimization_core::Optimization;
         let phase = OptimizationExecutionPhase::TargetOperations;
         let rules = optimized.selections().project_phase(phase);
@@ -346,12 +365,14 @@ pub(crate) mod optimized {
         lowering_facts
             .require_lowering_context(plan, target)
             .map_err(LoweringError::ForeignLoweringFacts)?;
-        optimization_unit::validate_runtime_evidence_context_in::<Workers>(
-            optimized.unit(),
-            plan.psi,
-            lowering_facts.module(),
-        )
-        .map_err(LoweringError::ForeignLoweringFacts)?;
+        if validate_runtime_evidence {
+            optimization_unit::validate_runtime_evidence_context_in::<Workers>(
+                optimized.unit(),
+                plan.psi,
+                lowering_facts.module(),
+            )
+            .map_err(LoweringError::ForeignLoweringFacts)?;
+        }
         if lowering_facts.native_callbacks().psi() != plan.psi {
             return Err(LoweringError::ForeignNativeCallbackCohort);
         }

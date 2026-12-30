@@ -129,7 +129,7 @@ mod tests {
             },
         );
         let lookup = StructuralTypeLookup::new(&catalog, HOST(), None, &[]).unwrap();
-        let shape = |id| lookup.projections.shape(ty(id)).unwrap();
+        let shape = |id| lookup.projections().shape(ty(id)).unwrap();
         assert_eq!(shape(4), shape(5));
         assert_ne!(shape(4), shape(6));
         let field = OpenedReferenceField::new(&lookup, ty(4), ty(5)).unwrap();

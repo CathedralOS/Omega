@@ -24,7 +24,7 @@ use terminal_psi::{
 use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 
 pub(crate) struct StructuralTypeLookup<'a> {
-    layouts: StructuralLayouts<'a>,
+    layouts: Arc<StructuralLayouts<'a>>,
     leaf_types: Arc<[&'a StructuralTypeDeclaration]>, // Filtered subset of primitive scalar, atomic cell and byte-sequence declarations shared across worker threads.
     reference_bearing_types: Arc<DenseIdSet<StructuralTypeId>>, // Precomputed transitive closure shared across worker threads.
     home_layouts: Arc<DenseIdMap<StructuralTypeId, TargetStructuralHomeLayout>>, // Precomputed value home layouts indexed by structural type.
@@ -34,7 +34,7 @@ pub(crate) struct StructuralTypeLookup<'a> {
             Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>,
         >,
     >, // Worker-local prepared direct-call signatures.
-    pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
+    projections: Option<legalized_operations::native_geometry::NativeGeometry<'a>>, // Present on lowering workers; omitted on ABI-signature workers while preserving covariance in `'a`.
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     borrowed_layouts_sorted: bool, // True when `borrowed_layouts` is sorted by `structural_type`, enabling binary search.
     catalog: &'a StructuralTypeCatalog,
@@ -164,14 +164,36 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for LayoutsDeclarations<
 }
 
 impl<'a> StructuralTypeLookup<'a> {
+    #[cfg(test)]
     pub(crate) fn new(
         source: &'a StructuralTypeCatalog,
         target: NativeTarget,
         verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
         borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     ) -> Result<Self, NonDenseIdentities> {
-        let layouts =
-            StructuralLayouts::with_storage_inputs(source.iter(), source.storage_inputs())?;
+        Self::build(source, target, verified, borrowed_layouts, true)
+    }
+
+    pub(crate) fn new_without_projections(
+        source: &'a StructuralTypeCatalog,
+        target: NativeTarget,
+        verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
+        borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
+    ) -> Result<Self, NonDenseIdentities> {
+        Self::build(source, target, verified, borrowed_layouts, false)
+    }
+
+    fn build(
+        source: &'a StructuralTypeCatalog,
+        target: NativeTarget,
+        verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
+        borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
+        with_projections: bool,
+    ) -> Result<Self, NonDenseIdentities> {
+        let layouts = Arc::new(StructuralLayouts::with_storage_inputs(
+            source.iter(),
+            source.storage_inputs(),
+        )?);
         let leaf_types: Arc<[&'a StructuralTypeDeclaration]> = layouts
             .values()
             .copied()
@@ -189,18 +211,24 @@ impl<'a> StructuralTypeLookup<'a> {
             borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
         let reference_bearing_types = Arc::new(compute_reference_bearing_types(&layouts));
         let home_layouts = Arc::new(compute_home_layouts(&layouts));
+        let projections = if with_projections {
+            Some(
+                legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                    source,
+                    source.storage_inputs(),
+                    target,
+                )?,
+            )
+        } else {
+            None
+        };
         Ok(Self {
             layouts,
             leaf_types,
             reference_bearing_types,
             home_layouts,
             machine_signatures: RefCell::new(DenseIdMap::new()),
-            projections:
-                legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
-                    source,
-                    source.storage_inputs(),
-                    target,
-                )?,
+            projections,
             catalog: source,
             borrowed_layouts,
             borrowed_layouts_sorted,
@@ -209,12 +237,10 @@ impl<'a> StructuralTypeLookup<'a> {
         })
     }
 
-    /// Capture immutable tables once. Each range gets private signature
-    /// caches and a resolver with its own layout scratch.
-    pub(crate) fn worker_factory(
-        &self,
-        target: NativeTarget,
-    ) -> impl Fn() -> Result<Self, NonDenseIdentities> + Sync + Send + use<'a> {
+    /// Capture immutable tables once for ABI signature workers that never
+    /// query storage-view `NativeGeometry` projections.
+    pub(crate) fn signature_worker_factory(&self) -> impl Fn() -> Self + Sync + Send + use<'a> {
+        let layouts = Arc::clone(&self.layouts);
         let source = self.catalog;
         let leaf_types = Arc::clone(&self.leaf_types);
         let reference_bearing_types = Arc::clone(&self.reference_bearing_types);
@@ -222,29 +248,71 @@ impl<'a> StructuralTypeLookup<'a> {
         let borrowed_layouts = self.borrowed_layouts;
         let borrowed_layouts_sorted = self.borrowed_layouts_sorted;
         let verified = self.verified;
+        let carriers = self.carriers;
+        move || Self {
+            layouts: Arc::clone(&layouts),
+            leaf_types: Arc::clone(&leaf_types),
+            reference_bearing_types: Arc::clone(&reference_bearing_types),
+            home_layouts: Arc::clone(&home_layouts),
+            machine_signatures: RefCell::new(DenseIdMap::new()),
+            projections: None,
+            catalog: source,
+            borrowed_layouts,
+            borrowed_layouts_sorted,
+            carriers,
+            verified,
+        }
+    }
+
+    /// Capture immutable tables once. Each lowering worker shares `layouts`
+    /// via `Arc` and builds one worker-local `NativeGeometry` reused across
+    /// both target lowering and legalization.
+    pub(crate) fn worker_factory(
+        &self,
+        target: NativeTarget,
+    ) -> impl Fn() -> Result<Self, NonDenseIdentities> + Sync + Send + use<'a> {
+        let layouts = Arc::clone(&self.layouts);
+        let source = self.catalog;
+        let leaf_types = Arc::clone(&self.leaf_types);
+        let reference_bearing_types = Arc::clone(&self.reference_bearing_types);
+        let home_layouts = Arc::clone(&self.home_layouts);
+        let borrowed_layouts = self.borrowed_layouts;
+        let borrowed_layouts_sorted = self.borrowed_layouts_sorted;
+        let verified = self.verified;
+        let carriers = self.carriers;
         move || {
             Ok(Self {
-                layouts: StructuralLayouts::with_storage_inputs(
-                    source.iter(),
-                    source.storage_inputs(),
-                )?,
+                layouts: Arc::clone(&layouts),
                 leaf_types: Arc::clone(&leaf_types),
                 reference_bearing_types: Arc::clone(&reference_bearing_types),
                 home_layouts: Arc::clone(&home_layouts),
                 machine_signatures: RefCell::new(DenseIdMap::new()),
-                projections:
+                projections: Some(
                     legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
                         source,
                         source.storage_inputs(),
                         target,
                     )?,
+                ),
                 catalog: source,
                 borrowed_layouts,
                 borrowed_layouts_sorted,
-                carriers: runtime_abi::target_carrier_layout(target),
+                carriers,
                 verified,
             })
         }
+    }
+
+    #[inline]
+    pub(crate) fn layouts(&self) -> &StructuralLayouts<'a> {
+        &self.layouts
+    }
+
+    #[inline]
+    pub(crate) fn projections(&self) -> &legalized_operations::native_geometry::NativeGeometry<'a> {
+        self.projections
+            .as_ref()
+            .expect("lowering lookup must carry initialized NativeGeometry projections")
     }
 
     #[inline]

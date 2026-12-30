@@ -737,8 +737,8 @@ pub(crate) fn bind_published_application<Publisher>(
     let package_permissions = origins.inputs().package_permissions.clone();
     let original_artifact = Arc::clone(authorization.shared_artifact());
     let carried_analyses = demand.take_shared_analyses();
-    let (result, reusable_analyses) = {
-        let shared_analyses_slot = std::sync::OnceLock::new();
+    let (mut execution, reusable_after_select) = {
+        let original_analyses_slot = std::sync::OnceLock::new();
         if let Some(carried) = carried_analyses {
             let rebound = terminal_semantics::ModuleAnalyses::from_reusable(
                 original_artifact.semantic_module(),
@@ -746,14 +746,14 @@ pub(crate) fn bind_published_application<Publisher>(
                 &[],
             )
             .map_err(|error| Arc::from(error.to_string()));
-            let _ = shared_analyses_slot.set(rebound);
+            let _ = original_analyses_slot.set(rebound);
         }
-        let result = {
+        let execution = {
             let shared_analyses = CallAnalysesAccess::deferred(
                 original_artifact.semantic_module(),
-                &shared_analyses_slot,
+                &original_analyses_slot,
             );
-            let mut execution = match select_published_providers_with_analyses(
+            match select_published_providers_with_analyses(
                 authorization,
                 demand,
                 components,
@@ -765,15 +765,43 @@ pub(crate) fn bind_published_application<Publisher>(
                     return Err(crate::TargetPreparationError::IncompleteSupply(row));
                 }
                 Err(error) => return Err(error),
-            };
-            let artifact = Arc::clone(execution.published_authorization().shared_artifact());
-            execution
-                .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
-                .map_err(refuse)?;
-            let result: Result<
-                (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
-                crate::TargetPreparationError,
-            > = prepare_published_application(PublishedApplicationInputs {
+            }
+        };
+        let reusable = original_analyses_slot
+            .into_inner()
+            .and_then(Result::ok)
+            .map(terminal_semantics::ModuleAnalyses::into_reusable);
+        (execution, reusable)
+    };
+    let artifact = Arc::clone(execution.published_authorization().shared_artifact());
+    execution
+        .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
+        .map_err(refuse)?;
+    let effective_artifact = Arc::clone(
+        execution
+            .effective_artifact(&original_artifact)
+            .map_err(refuse)?,
+    );
+    let (result, reusable_analyses) = {
+        let effective_analyses_slot = std::sync::OnceLock::new();
+        if let Some(carried) = reusable_after_select
+            && let Ok(rebound) = terminal_semantics::ModuleAnalyses::from_reusable(
+                effective_artifact.semantic_module(),
+                carried,
+                &[],
+            )
+        {
+            let _ = effective_analyses_slot.set(Ok(rebound));
+        }
+        let result: Result<
+            (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
+            crate::TargetPreparationError,
+        > = {
+            let shared_analyses = CallAnalysesAccess::deferred(
+                effective_artifact.semantic_module(),
+                &effective_analyses_slot,
+            );
+            prepare_published_application(PublishedApplicationInputs {
                 execution: &execution,
                 package_permissions: package_permissions.as_ref(),
                 application: settings.application,
@@ -784,10 +812,9 @@ pub(crate) fn bind_published_application<Publisher>(
                 shared_analyses: Some(&shared_analyses),
                 cohort_extra_roots,
             })
-            .map_err(Into::into);
-            result
+            .map_err(Into::into)
         };
-        let reusable_analyses = shared_analyses_slot
+        let reusable_analyses = effective_analyses_slot
             .into_inner()
             .and_then(Result::ok)
             .map(terminal_semantics::ModuleAnalyses::into_reusable);
@@ -795,7 +822,7 @@ pub(crate) fn bind_published_application<Publisher>(
     };
     if let Some(reusable) = reusable_analyses {
         if let Ok((terminal, _)) = &result
-            && Arc::ptr_eq(terminal.shared_artifact(), &original_artifact)
+            && Arc::ptr_eq(terminal.shared_artifact(), &effective_artifact)
         {
             terminal.store_shared_analyses(reusable);
         } else {

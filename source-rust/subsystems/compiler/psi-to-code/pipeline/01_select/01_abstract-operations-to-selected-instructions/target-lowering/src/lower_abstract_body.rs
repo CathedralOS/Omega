@@ -122,7 +122,7 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
             retain_original,
         )
         .map_err(NativeBodyPlanningError::AbstractInput)?;
-    target_lowering::lower_native_body::<Workers>(
+    target_lowering::lower_native_body_admitted::<Workers>(
         optimized,
         lowering_facts,
         request,

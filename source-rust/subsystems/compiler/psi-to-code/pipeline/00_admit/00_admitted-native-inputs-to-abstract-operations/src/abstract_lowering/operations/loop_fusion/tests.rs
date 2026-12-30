@@ -1642,7 +1642,11 @@ fn positive_twin_tail_chained_loop_machines_fuse_and_forward_ssa() {
     let mut functions = build_tail_chained_machines(false);
     let entry = MachineId::new(1).unwrap();
 
-    let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+    let fused = fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+        &mut functions,
+        entry,
+        &[],
+    );
     assert_eq!(fused, 1);
 
     // L1's exit block no longer calls L2.
@@ -1711,7 +1715,11 @@ fn dynamic_selection_exposes_every_loop_producer() {
 
     let original = functions.clone();
     assert_eq!(
-        fuse_tail_chained_loop_machines(&mut functions, entry, &[]),
+        fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+            &mut functions,
+            entry,
+            &[],
+        ),
         0
     );
     assert_eq!(functions, original);
@@ -1731,7 +1739,11 @@ fn tail_chain_checks_every_caller_even_outside_the_entry_closure() {
     let original = functions.clone();
     let entry = functions[0].machine;
     assert_eq!(
-        fuse_tail_chained_loop_machines(&mut functions, entry, &[]),
+        fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+            &mut functions,
+            entry,
+            &[],
+        ),
         0
     );
     assert_eq!(functions, original);
@@ -1743,7 +1755,11 @@ fn negative_twin_tail_chained_shifted_stencil_refuses_fusion() {
     let original = functions.clone();
     let entry = MachineId::new(1).unwrap();
 
-    let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+    let fused = fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+        &mut functions,
+        entry,
+        &[],
+    );
     assert_eq!(fused, 0, "shifted stencil tmp[j + 1] must NOT fuse");
     assert_eq!(functions, original);
 }
@@ -1787,7 +1803,11 @@ fn negative_tail_chain_refuses_unmapped_f2_header_value_in_body() {
     }
     assert!(rewrote_multiply);
     let original = functions.clone();
-    let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+    let fused = fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+        &mut functions,
+        entry,
+        &[],
+    );
     assert_eq!(
         fused, 0,
         "unmapped F2 entry/header scalar value used in F2 body must refuse fusion"
@@ -1837,7 +1857,11 @@ fn negative_tail_chain_refuses_passing_l1_exit_counter_as_l2_invariant() {
         }
     }
     let original = functions.clone();
-    let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+    let fused = fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+        &mut functions,
+        entry,
+        &[],
+    );
     assert_eq!(
         fused, 0,
         "passing L1 exit counter as an L2 loop-invariant argument must refuse fusion"
@@ -1851,7 +1875,11 @@ fn negative_tail_chain_refuses_exposed_provider_or_callable_producer() {
     let entry = MachineId::new(1).unwrap();
     let l1_machine = functions[1].machine;
     let original = functions.clone();
-    let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[l1_machine]);
+    let fused = fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+        &mut functions,
+        entry,
+        &[l1_machine],
+    );
     assert_eq!(
         fused, 0,
         "externally exposed producer machine must refuse tail-chain fusion"
@@ -1875,7 +1903,11 @@ fn negative_tail_chain_refuses_f2_body_using_iv2_next() {
     }
     assert!(rewrote_write);
     let original = functions.clone();
-    let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+    let fused = fuse_tail_chained_loop_machines::<optimization_core::function_ranges::SingleRange>(
+        &mut functions,
+        entry,
+        &[],
+    );
     assert_eq!(
         fused, 0,
         "F2 body op consuming skipped iv2_next must refuse fusion"

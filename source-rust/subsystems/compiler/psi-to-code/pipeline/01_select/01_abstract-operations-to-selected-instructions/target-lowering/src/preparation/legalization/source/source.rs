@@ -101,18 +101,12 @@ fn project_function_borrowed(
     target: &TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
     types: &crate::preparation::native_geometry::ModuleTypes,
-    geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
+    geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
     function: &target_operations::TargetFunction,
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
     dominance: &mut invariant_block_parameters::CfgDominance,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
-    let geometry = geometries
-        .get(
-            &function.graph.structural_types,
-            function.graph.structural_types.storage_inputs(),
-        )
-        .ok_or_else(LegalizationError::custody)?;
     let obligation_facts = crate::preparation::legalization::obligations::ObligationFacts::new(
         evidence.accepted_obligation_facts,
         target.inlined_origins_for(function.machine),
@@ -219,7 +213,7 @@ fn project_function_taking(
     target_meta: &TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
     types: &crate::preparation::native_geometry::ModuleTypes,
-    geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
+    geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
     function: &mut target_operations::TargetFunction,
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
@@ -229,30 +223,22 @@ fn project_function_taking(
     LegalizationError,
 > {
     let blocks_mut = &mut function.graph.blocks;
-    let geometry = geometries
-        .get(
-            &function.graph.structural_types,
-            function.graph.structural_types.storage_inputs(),
-        )
-        .ok_or_else(LegalizationError::custody)?;
     let obligation_facts = crate::preparation::legalization::obligations::ObligationFacts::new(
         evidence.accepted_obligation_facts,
         target_meta.inlined_origins_for(function.machine),
     );
-    // Only the invariant solver needs mutable instruction lists. Publish
-    // directly into columns if there are no non-entry parameters to rewrite.
     let rewrite_parameters = eliminate_invariant_block_parameters
         && blocks_mut.len() > 1
         && blocks_mut.iter().any(|block| {
             block.block != function.graph.entry
                 && (!block.parameters.is_empty() || !block.structural_parameters.is_empty())
         });
-    let mut columns = (!rewrite_parameters).then(|| {
-        legalized_operations::LegalizedSlab::with_capacity(
-            blocks_mut.len(),
-            blocks_mut.iter().map(|block| block.operations.len()).sum(),
-        )
-    });
+    // Always stream instructions directly into `LegalizedSlab` so multi-block
+    // functions never allocate intermediate AoS instruction vectors.
+    let mut columns = legalized_operations::LegalizedSlab::with_capacity(
+        blocks_mut.len(),
+        blocks_mut.iter().map(|block| block.operations.len()).sum(),
+    );
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(blocks_mut.len());
     for block in blocks_mut {
@@ -261,11 +247,6 @@ fn project_function_taking(
                 .boundary_origins
                 .check_block_terminator(function.machine, block)?;
         }
-        let mut instructions = Vec::with_capacity(if rewrite_parameters {
-            block.operations.len()
-        } else {
-            0
-        });
         for row in &mut block.operations {
             if let Some(checks) = validation {
                 checks
@@ -302,15 +283,9 @@ fn project_function_taking(
             if let Some(stolen) = stolen_result {
                 result_transfer::restore_result_vectors(&mut projected.kind, stolen);
             }
-            if let Some(slab) = &mut columns {
-                slab.push_owned(projected);
-            } else {
-                instructions.push(projected);
-            }
+            columns.push_owned(projected);
         }
-        if let Some(slab) = &mut columns {
-            slab.finish_block();
-        }
+        columns.finish_block();
         let parameters = block
             .parameters
             .iter()
@@ -348,7 +323,7 @@ fn project_function_taking(
             id: block.block,
             parameters,
             structural_parameters: std::sync::Arc::clone(&block.structural_parameters),
-            instructions,
+            instructions: Vec::new(),
             terminator,
         });
     }
@@ -362,15 +337,12 @@ fn project_function_taking(
         entry_block: function.graph.entry,
         blocks,
     };
-    if let Some(slab) = columns {
-        return Ok((slab.finish(legalized), Vec::new(), numeric_rows));
-    }
-    let eliminated = dominance.eliminate(&mut legalized, Some(geometry.indexed()));
-    Ok((
-        legalized_operations::LegalizedSlab::take_function(legalized),
-        eliminated,
-        numeric_rows,
-    ))
+    let eliminated = if rewrite_parameters {
+        dominance.eliminate_on_slab(&mut columns, &mut legalized, Some(geometry.indexed()))
+    } else {
+        Vec::new()
+    };
+    Ok((columns.finish(legalized), eliminated, numeric_rows))
 }
 
 /// Ordinary legalization consumes only target execution and immutable judgments.
@@ -414,11 +386,17 @@ pub(crate) fn derive_target_function_rosters_validated<
             target.functions[range]
                 .iter()
                 .map(|function| {
+                    let geometry = geometries
+                        .get(
+                            &function.graph.structural_types,
+                            function.graph.structural_types.storage_inputs(),
+                        )
+                        .ok_or_else(LegalizationError::custody)?;
                     project_function_borrowed(
                         target,
                         evidence,
                         types,
-                        &geometries,
+                        geometry,
                         function,
                         eliminate_invariant_block_parameters,
                         validation,
@@ -465,7 +443,6 @@ pub(crate) struct ProjectedRange {
 
 pub(crate) struct RangeProjector<'a> {
     projection: &'a Projection<'a>,
-    geometries: crate::preparation::native_geometry::NativeGeometries<'a>,
     dominance: invariant_block_parameters::CfgDominance,
     pub output: ProjectedRange,
 }
@@ -495,16 +472,12 @@ impl<'a> Projection<'a> {
         })
     }
 
-    pub(crate) fn range(
-        &self,
-        catalog: &'a structural_storage::structural_type_catalog::StructuralTypeCatalog,
-    ) -> Result<RangeProjector<'_>, LegalizationError> {
-        Ok(RangeProjector {
+    pub(crate) fn range(&self) -> RangeProjector<'_> {
+        RangeProjector {
             projection: self,
-            geometries: build_geometries_from(std::slice::from_ref(catalog), self.target.target)?,
             dominance: Default::default(),
             output: ProjectedRange::default(),
-        })
+        }
     }
 
     pub(crate) fn finish(
@@ -556,6 +529,7 @@ impl RangeProjector<'_> {
     /// an independent validator requested the unmodified instruction rows.
     pub(crate) fn push(
         &mut self,
+        geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
         mut function: target_operations::TargetFunction,
         retain_original: bool,
     ) -> Result<Option<target_operations::TargetFunction>, LegalizationError> {
@@ -570,7 +544,7 @@ impl RangeProjector<'_> {
                 shared.target,
                 shared.evidence,
                 shared.inputs.types,
-                &self.geometries,
+                geometry,
                 &function,
                 shared.inputs.eliminate_invariants,
                 checks,
@@ -586,7 +560,7 @@ impl RangeProjector<'_> {
                 shared.target,
                 shared.evidence,
                 shared.inputs.types,
-                &self.geometries,
+                geometry,
                 &mut function,
                 shared.inputs.eliminate_invariants,
                 checks,

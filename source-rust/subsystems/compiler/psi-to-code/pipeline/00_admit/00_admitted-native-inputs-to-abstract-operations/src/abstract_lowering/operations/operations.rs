@@ -312,23 +312,32 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             )
         })?,
     };
-    let packages = terminal_semantics::packages::check_package_sites(module).map_err(|reason| {
-        LoweringError::SemanticIdentity(terminal_codec::CodecError::MalformedStructuralFoundation(
-            reason,
-        ))
-    })?;
     let machines: Vec<_> = module
         .machines
         .iter()
         .filter(|machine| scope.is_none_or(|scope| scope.contains_machine(machine.id)))
         .collect();
-    let proved_value_ranges =
-        abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied());
+    let compute_packages = || {
+        terminal_semantics::packages::check_package_sites(module).map_err(|reason| {
+            LoweringError::SemanticIdentity(
+                terminal_codec::CodecError::MalformedStructuralFoundation(reason),
+            )
+        })
+    };
+    let compute_tables = || {
+        Workers::join(
+            || abstract_operations::PlaceTypeClassificationTable::new(&structural_types),
+            || {
+                terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                    &structural_types,
+                )
+            },
+        )
+    };
+    let (packages, (place_type_table, type_index)) =
+        Workers::join(compute_packages, compute_tables);
+    let packages = packages?;
     let inhabitation = std::sync::OnceLock::new();
-    let place_type_table =
-        abstract_operations::PlaceTypeClassificationTable::new(&structural_types);
-    let type_index =
-        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&structural_types);
     let lower = |chunk: &[&terminal_psi::TerminalMachine]| {
         // Reuse worker-local slabs and tables from offset zero across machines.
         let mut values = ValueTypeTable::default();
@@ -358,33 +367,41 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
         Ok::<_, LoweringError>(functions)
     };
     let worker_count = Workers::workers();
-    let mut functions = if worker_count <= 1 || machines.len() <= 1 {
-        lower(&machines)?
-    } else {
-        let ranges: Vec<std::ops::Range<usize>> =
-            optimization_core::function_ranges::instruction_ranges(
-                machines.iter().map(|machine| {
-                    machine
-                        .blocks
-                        .iter()
-                        .map(|block| block.operations.len())
-                        .sum::<usize>()
-                        .max(1)
-                }),
-                worker_count,
-            )
-            .into_iter()
-            .map(|(range, _)| range)
-            .collect();
-        let parts = Workers::map(ranges, |range| lower(&machines[range]));
-        let mut parts = parts.into_iter();
-        let mut combined = parts.next().expect("machine ranges include the caller")?;
-        combined.reserve_exact(machines.len() - combined.len());
-        for part in parts {
-            combined.extend(part?);
+    let lower_all = || -> Result<Vec<abstract_operations::AbstractFunction>, LoweringError> {
+        if worker_count <= 1 || machines.len() <= 1 {
+            lower(&machines)
+        } else {
+            let ranges: Vec<std::ops::Range<usize>> =
+                optimization_core::function_ranges::instruction_ranges(
+                    machines.iter().map(|machine| {
+                        machine
+                            .blocks
+                            .iter()
+                            .map(|block| block.operations.len())
+                            .sum::<usize>()
+                            .max(1)
+                    }),
+                    worker_count,
+                )
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect();
+            let parts = Workers::map(ranges, |range| lower(&machines[range]));
+            let mut parts = parts.into_iter();
+            let mut combined = parts.next().expect("machine ranges include the caller")?;
+            combined.reserve_exact(machines.len() - combined.len());
+            for part in parts {
+                combined.extend(part?);
+            }
+            Ok(combined)
         }
-        combined
     };
+    // `proved_value_ranges` is only attached to the final `AbstractOperationPlan`
+    // and never read during lowering; overlap it with machine lowering.
+    let (functions, proved_value_ranges) = Workers::join(lower_all, || {
+        abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied())
+    });
+    let mut functions = functions?;
     let mut verbatim_machines: Vec<semantic_vocabulary::MachineId> = machines
         .iter()
         .filter(|machine| machine.assembly_verbatim)
@@ -413,7 +430,11 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
                 .map(|descriptor| descriptor.machine),
         );
         exposed_machines.extend_from_slice(&verbatim_machines);
-        loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry, &exposed_machines);
+        loop_fusion::fuse_tail_chained_loop_machines::<Workers>(
+            &mut functions,
+            entry,
+            &exposed_machines,
+        );
     }
     if hoist_loop_lengths {
         let verbatim_machines = &verbatim_machines;
