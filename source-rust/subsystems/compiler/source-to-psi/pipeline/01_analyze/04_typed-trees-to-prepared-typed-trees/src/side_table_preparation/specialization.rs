@@ -2408,6 +2408,14 @@ fn close_call_site(
                                                     .and_then(|ty| typed.type_pool.row(ty))
                                                     .is_some_and(|row| {
                                                         row.kind == TypeKind::ConstInteger
+                                                            || closed_implementation_argument(
+                                                                indexed,
+                                                                conf_tparams,
+                                                                applied,
+                                                                conf_tp,
+                                                                arg,
+                                                            )
+                                                            .is_some()
                                                     })
                                         }
                                         TypeParameterKind::Type => TypeId::new(arg)
@@ -3301,6 +3309,94 @@ fn close_name_application(
                     spec_id: target_spec_id,
                 },
             );
+        }
+    }
+    Some(())
+}
+
+// A const binder may carry a named implementation, not a number.
+// Preserve only an explicit, closed selection of the exact required schema.
+// In particular, a different trait with an identically named method cannot
+// supply the binder. Open expressions still need ordinary substitution.
+fn closed_implementation_argument(
+    inputs: IndexedPreparationInputs<'_>,
+    parameters: &[TypeParameter],
+    applied: &[u32],
+    binder: &TypeParameter,
+    argument: u32,
+) -> Option<()> {
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        typed,
+        resolved,
+        index,
+    } = inputs;
+    let TypeParameterKind::Const { type_reference } = binder.kind else {
+        return None;
+    };
+    let row = typed.type_pool.row(TypeId::new(argument)?)?;
+    if row.kind != TypeKind::Data {
+        return None;
+    }
+    let selected = SymbolId::new(row.data_first)?;
+    let implemented = resolved.conformance_trait(selected)?;
+    let traits = ResolvedTraits {
+        syntax,
+        dense_index,
+        resolved,
+        declarations: index,
+    };
+    if traits.bound(binder)? != implemented.raw() || !traits.accepts(binder, implemented) {
+        return None;
+    }
+    let item = index.roots_for_symbol(syntax, selected.raw()).next()?;
+    let Item::Conformance(selection) = syntax.items.item(item) else {
+        return None;
+    };
+    if !syntax
+        .items
+        .type_parameters(selection.type_parameters)
+        .is_empty()
+    {
+        return None;
+    }
+    let required = match syntax.type_references.type_reference(type_reference) {
+        TypeReferenceNode::Generic { arguments, .. } => {
+            syntax.type_references.type_reference_handles(*arguments)
+        }
+        TypeReferenceNode::Named(_) => &[],
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => return None,
+    };
+    let actual = syntax
+        .type_references
+        .type_reference_handles(selection.trait_arguments);
+    if required.len() != actual.len() {
+        return None;
+    }
+    for (&expected, &given) in required.iter().zip(actual) {
+        let expected_ty = typed.type_reference_type(dense_index.type_reference_slot(expected)?)?;
+        let given_ty = typed.type_reference_type(dense_index.type_reference_slot(given)?)?;
+        let concrete = if typed.type_pool.kind(expected_ty)? == TypeKind::GenericParam {
+            let formal = resolved.type_symbol(dense_index, expected)?;
+            let ordinal = parameters
+                .iter()
+                .position(|p| resolved.parameter_symbol(p.name.source_span()) == Some(formal))?;
+            *applied.get(ordinal)?
+        } else {
+            expected_ty.raw()
+        };
+        if concrete != given_ty.raw() {
+            return None;
         }
     }
     Some(())
