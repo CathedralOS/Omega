@@ -63,41 +63,6 @@ data ParsedTsvFields [copy] {
     rss_bytes: u64;
 }
 
-public machine f64_is_finite(
-    value: f64
-) -> bool8
-    reaches none
-{
-    |support|::f64_is_finite(value)
-}
-
-public machine f64_gt(
-    left_value: f64,
-    right_value: f64
-) -> bool8
-    reaches none
-{
-    |support|::f64_gt(left_value, right_value)
-}
-
-public machine f64_ge(
-    left_value: f64,
-    right_value: f64
-) -> bool8
-    reaches none
-{
-    |support|::f64_ge(left_value, right_value)
-}
-
-public machine parse_decimal_scaled_u64(
-    text: @[u8],
-    unit_scale: u64
-) -> |byte_buffer|::ParsedU64
-    reaches none
-{
-    |support|::parse_decimal_scaled_u64(text, unit_scale)
-}
-
 public machine metric_table_close(
     table: MetricTable
 )

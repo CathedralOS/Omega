@@ -43,11 +43,6 @@ public data EnvReadOutcome {
     case Ok(value: |byte_buffer|::ByteBuffer);
 }
 
-public data CanonicalPathOutcome {
-    case Failed;
-    case Ok(path: |byte_buffer|::ByteBuffer);
-}
-
 public data WorkspaceRootOutcome {
     case Ok(path: |byte_buffer|::ByteBuffer);
     case NotWorkspace(message: |byte_buffer|::ByteBuffer);
@@ -1237,187 +1232,6 @@ public machine read_env_var(
     }
 }
 
-public machine canonicalize_path(
-    target_path: @[u8]
-) -> CanonicalPathOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let valid_input: bool8 = |byte_observation|::no_nul(target_path) && target_path.length > 0u64;
-    transition valid_input {
-        false -> CanonicalPathOutcome::Failed,
-        true -> blocks? start_canonicalize(target_path)
-    }
-
-    machine start_canonicalize(
-        valid_path: @[u8]
-    ) -> CanonicalPathOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let initial_scratch: |dynamic_buffer|::DynamicBuffer<u8> = vec_zeroed::<u8>(4096u64);
-        blocks? try_expanding(valid_path, move initial_scratch, 4096u64)
-    }
-
-    machine try_expanding(
-        valid_path: @[u8],
-        scratch_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
-        capacity: u64
-    ) -> CanonicalPathOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move scratch_buffer;
-        let status: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(
-            valid_path as + |filesystem_host|::Path,
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch)
-        );
-        transition status {
-            |filesystem|::UnitResult::Ok -> blocks? handle_ok(valid_path, move scratch, capacity),
-            |filesystem|::UnitResult::Error { kind } -> blocks? handle_error(valid_path, move scratch, capacity, kind)
-        }
-    }
-
-    machine handle_ok(
-        valid_path: @[u8],
-        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
-        capacity: u64
-    ) -> CanonicalPathOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch);
-        let nul_index: u64 = |byte_buffer|::find_byte(bytes, 0u8);
-        let has_nul: bool8 = nul_index < bytes.length;
-        transition has_nul {
-            false -> blocks? retry_larger(valid_path, move scratch, capacity, false),
-            true -> finish_ok(move scratch, nul_index)
-        }
-    }
-
-    machine finish_ok(
-        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
-        nul_index: u64
-    ) -> CanonicalPathOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        transition nul_index > 0u64 {
-            false -> fail_with_scratch(move scratch),
-            true -> extract_ok(move scratch, nul_index)
-        }
-    }
-
-    machine extract_ok(
-        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
-        nul_index: u64
-    ) -> CanonicalPathOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch);
-        let resolved: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@bytes[0..|byte_buffer|::min_u64(nul_index, bytes.length)]);
-        vec_release::<u8>(move scratch);
-        CanonicalPathOutcome::Ok { path: move resolved }
-    }
-
-    machine fail_with_scratch(
-        scratch: |dynamic_buffer|::DynamicBuffer<u8>
-    ) -> CanonicalPathOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        vec_release::<u8>(move scratch);
-        CanonicalPathOutcome::Failed
-    }
-
-    machine handle_error(
-        valid_path: @[u8],
-        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
-        capacity: u64,
-        kind: |filesystem|::ErrorKind
-    ) -> CanonicalPathOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let should_retry: bool8 = match kind {
-            |filesystem|::ErrorKind::Other -> true,
-            |filesystem|::ErrorKind::InvalidInput -> true,
-            |filesystem|::ErrorKind::NotFound -> false,
-            |filesystem|::ErrorKind::PermissionDenied -> false,
-            |filesystem|::ErrorKind::AlreadyExists -> false,
-            |filesystem|::ErrorKind::BadDescriptor -> false,
-            |filesystem|::ErrorKind::IsADirectory -> false,
-            |filesystem|::ErrorKind::WouldBlock -> false,
-            |filesystem|::ErrorKind::Unsupported -> false,
-            |filesystem|::ErrorKind::WriteZero -> false,
-            |filesystem|::ErrorKind::BrokenPipe -> false,
-            |filesystem|::ErrorKind::Interrupted -> false
-        };
-        transition should_retry {
-            true -> blocks? retry_larger(valid_path, move scratch, capacity, true),
-            false -> fail_with_scratch(move scratch)
-        }
-    }
-
-    machine retry_larger(
-        valid_path: @[u8],
-        scratch_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
-        capacity: u64,
-        check_exists: bool8
-    ) -> CanonicalPathOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let can_grow: bool8 = capacity > 0u64 && capacity <= (U64_MAX / 2u64);
-        let exists_ok: bool8 = match can_grow && check_exists {
-            false -> can_grow,
-            true ->
-                match blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path) {
-                    |filesystem|::MetadataResult::Ok { meta as _ } -> true,
-                    |filesystem|::MetadataResult::Error { kind as _ } -> false
-                }
-        };
-        transition exists_ok {
-            false -> fail_with_scratch(move scratch_buffer),
-            true -> blocks? grow_and_retry(valid_path, move scratch_buffer, capacity)
-        }
-    }
-
-    machine grow_and_retry(
-        valid_path: @[u8],
-        scratch_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
-        capacity: u64
-    ) -> CanonicalPathOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let next_capacity: u64 = capacity *| 2u64;
-        mutable enlarged: |dynamic_buffer|::DynamicBuffer<u8> = move scratch_buffer;
-        vec_resize_zeroed::<u8>(@mutable enlarged, next_capacity);
-        blocks? try_expanding(valid_path, move enlarged, next_capacity)
-    }
-}
-
 public machine immediate_entries_count(
     entries: @ImmediateEntries
 ) -> u64
@@ -1843,10 +1657,10 @@ public machine discover_workspace_root(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let canonical: CanonicalPathOutcome = blocks? canonicalize_path(".");
+    let canonical: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(".");
     transition move canonical {
-        CanonicalPathOutcome::Failed -> WorkspaceRootOutcome::Failed,
-        CanonicalPathOutcome::Ok { path as initial_directory } -> blocks? start_walk(move initial_directory)
+        |host_io|::BufferLookup::Missing -> WorkspaceRootOutcome::Failed,
+        |host_io|::BufferLookup::Found { value as initial_directory } -> blocks? start_walk(move initial_directory)
     }
 
     machine start_walk(
@@ -2284,7 +2098,7 @@ public machine resolve_executable_path(
         directory: @[u8],
         executable_name: @[u8],
         append_exe: bool8
-    ) -> CanonicalPathOutcome
+    ) -> |host_io|::BufferLookup
         blocks?
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
@@ -2295,11 +2109,11 @@ public machine resolve_executable_path(
             false -> move joined
         };
         let is_file: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@candidate));
-        let outcome: CanonicalPathOutcome = match is_file {
-            true -> CanonicalPathOutcome::Ok { path: move candidate },
+        let outcome: |host_io|::BufferLookup = match is_file {
+            true -> |host_io|::buffer_lookup_found(move candidate),
             false -> {
                 |byte_buffer|::buffer_release(move candidate);
-                CanonicalPathOutcome::Failed
+                |host_io|::buffer_lookup_missing()
             }
         };
         move outcome
@@ -2328,8 +2142,8 @@ public machine resolve_executable_path(
             false -> {
                 let candidate_directory: @[u8] = @path_bytes[segment_start..segment_end];
                 match blocks? probe_candidate(candidate_directory, executable_name, false) {
-                    CanonicalPathOutcome::Ok { path } -> move path,
-                    CanonicalPathOutcome::Failed -> {
+                    |host_io|::BufferLookup::Found { value as path } -> move path,
+                    |host_io|::BufferLookup::Missing -> {
                         let try_exe: bool8 = is_windows && !|byte_buffer|::bytes_ends_with(executable_name, ".exe") && !|byte_buffer|::bytes_ends_with(
                             executable_name,
                             ".EXE"
@@ -2337,8 +2151,8 @@ public machine resolve_executable_path(
                         match try_exe {
                             true ->
                                 match blocks? probe_candidate(candidate_directory, executable_name, true) {
-                                    CanonicalPathOutcome::Ok { path } -> move path,
-                                    CanonicalPathOutcome::Failed ->
+                                    |host_io|::BufferLookup::Found { value as path } -> move path,
+                                    |host_io|::BufferLookup::Missing ->
                                         match segment_end < path_bytes.length {
                                             true -> blocks? scan_path_segments(executable_name, path_bytes, separator, is_windows, segment_end + 1u64),
                                             false -> |byte_buffer|::buffer_from_bytes(executable_name)

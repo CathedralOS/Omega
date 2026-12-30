@@ -174,54 +174,56 @@ machine run_qualify_cli_shared(
                                 1i32
                             },
                             false -> {
-                                let resolved_output: |arithmetic|::OptionalBuffer = blocks? resolve_cwd_output_dir(output_directory);
-                                let exit_code: i32 = match !resolved_output.valid {
-                                    true -> {
+                                let resolved_output: |shared_host_io|::BufferLookup = blocks? resolve_cwd_output_dir(output_directory);
+                                let exit_code: i32 = match move resolved_output {
+                                    |shared_host_io|::BufferLookup::Missing -> {
                                         |stderr|::ErrorConsole::write_line("qualify: unable to resolve arithmetic output directory");
                                         1i32
                                     },
-                                    false -> {
-                                        let absolute_output_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@resolved_output.value);
-                                        match blocks? |shared_host_io|::path_exists(absolute_output_directory) {
+                                    |shared_host_io|::BufferLookup::Found { value as output_buffer } -> {
+                                        let absolute_output_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@output_buffer);
+                                        let run_status: i32 = match blocks? |shared_host_io|::path_exists(absolute_output_directory) {
                                             true -> {
                                                 |stderr|::ErrorConsole::write("qualify: output directory already exists: ");
                                                 |stderr|::ErrorConsole::write_line(output_directory);
                                                 1i32
                                             },
                                             false -> {
-                                                let host_target_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::detect_host_target_buffer();
-                                                let host_code: i32 = match !host_target_result.valid {
-                                                    true -> {
+                                                let host_target_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::detect_host_target_exact();
+                                                match move host_target_result {
+                                                    |shared_host_io|::BufferLookup::Missing -> {
                                                         |stderr|::ErrorConsole::write_line("qualify: unable to detect host target");
                                                         1i32
                                                     },
-                                                    false -> {
-                                                        let library_result: |arithmetic|::OptionalBuffer = blocks? resolve_library_root_path();
-                                                        let run_code: i32 = match !library_result.valid {
-                                                            true -> {
+                                                    |shared_host_io|::BufferLookup::Found { value as host_target_buffer } -> {
+                                                        let library_result: |shared_host_io|::BufferLookup = blocks? resolve_library_root_path();
+                                                        let run_code: i32 = match move library_result {
+                                                            |shared_host_io|::BufferLookup::Missing -> {
                                                                 |stderr|::ErrorConsole::write_line("qualify: unable to locate omega library root");
                                                                 1i32
                                                             },
-                                                            false ->
-                                                                blocks? |arithmetic|::run_arithmetic_qualification(
+                                                            |shared_host_io|::BufferLookup::Found { value as library_buffer } -> {
+                                                                let code: i32 = blocks? |arithmetic|::run_arithmetic_qualification(
                                                                     omega_executable,
-                                                                    |byte_buffer|::buffer_as_bytes(@library_result.value),
+                                                                    |byte_buffer|::buffer_as_bytes(@library_buffer),
                                                                     absolute_output_directory,
                                                                     seed_value,
-                                                                    |byte_buffer|::buffer_as_bytes(@host_target_result.value)
-                                                                )
+                                                                    |byte_buffer|::buffer_as_bytes(@host_target_buffer)
+                                                                );
+                                                                |byte_buffer|::buffer_release(move library_buffer);
+                                                                code
+                                                            }
                                                         };
-                                                        |arithmetic|::optional_buffer_release(move library_result);
+                                                        |byte_buffer|::buffer_release(move host_target_buffer);
                                                         run_code
                                                     }
-                                                };
-                                                |arithmetic|::optional_buffer_release(move host_target_result);
-                                                host_code
+                                                }
                                             }
-                                        }
+                                        };
+                                        |byte_buffer|::buffer_release(move output_buffer);
+                                        run_status
                                     }
                                 };
-                                |arithmetic|::optional_buffer_release(move resolved_output);
                                 exit_code
                             }
                         }
@@ -280,95 +282,97 @@ machine run_qualify_cli_shared(
         crashes? Trap
         crashes? Abort
     {
-        let target_result: |arithmetic|::OptionalBuffer = blocks? resolve_effective_target(has_target, target_override);
-        let outcome: i32 = match !target_result.valid {
-            true -> {
+        let target_result: |shared_host_io|::BufferLookup = blocks? resolve_effective_target(has_target, target_override);
+        let outcome: i32 = match move target_result {
+            |shared_host_io|::BufferLookup::Missing -> {
                 |stderr|::ErrorConsole::write_line("qualify: unknown target host");
                 1i32
             },
-            false -> {
-                let target_host: @[u8] = |byte_buffer|::buffer_as_bytes(@target_result.value);
+            |shared_host_io|::BufferLookup::Found { value as target_buffer } -> {
+                let target_host: @[u8] = |byte_buffer|::buffer_as_bytes(@target_buffer);
                 let is_windows_target: bool8 = |byte_buffer|::bytes_equal(target_host, "windows_x86_64") || |byte_buffer|::bytes_equal(
                     target_host,
                     "windows_arm64"
                 );
-                let resolved_output: |arithmetic|::OptionalBuffer = blocks? resolve_cwd_output_dir(output_directory);
-                let dispatch_code: i32 = match !resolved_output.valid {
-                    true -> {
+                let resolved_output: |shared_host_io|::BufferLookup = blocks? resolve_cwd_output_dir(output_directory);
+                let dispatch_code: i32 = match move resolved_output {
+                    |shared_host_io|::BufferLookup::Missing -> {
                         |stderr|::ErrorConsole::write_line("qualify: unable to resolve bridge output directory");
                         1i32
                     },
-                    false -> {
-                        let absolute_output_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@resolved_output.value);
-                        match blocks? |shared_host_io|::path_exists(absolute_output_directory) {
+                    |shared_host_io|::BufferLookup::Found { value as output_buffer } -> {
+                        let absolute_output_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@output_buffer);
+                        let inner_code: i32 = match blocks? |shared_host_io|::path_exists(absolute_output_directory) {
                             true -> {
                                 |stderr|::ErrorConsole::write("qualify: output directory already exists: ");
                                 |stderr|::ErrorConsole::write_line(output_directory);
                                 1i32
                             },
                             false -> {
-                                let repository_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::discover_repository_root_buffer();
-                                let repo_code: i32 = match !repository_result.valid {
-                                    true -> {
+                                let repository_result: |shared_process|::RepoRootOutcome = blocks? |shared_process|::find_repo_root();
+                                match move repository_result {
+                                    |shared_process|::RepoRootOutcome::NotFound -> {
                                         |stderr|::ErrorConsole::write_line("qualify: failed to locate repository root");
                                         1i32
                                     },
-                                    false -> {
-                                        let repository_root: @[u8] = |byte_buffer|::buffer_as_bytes(@repository_result.value);
-                                        let omega_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::discover_omega_binary_buffer(
+                                    |shared_process|::RepoRootOutcome::Ok { root_path } -> {
+                                        let repository_root: @[u8] = |byte_buffer|::buffer_as_bytes(@root_path);
+                                        let omega_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::discover_omega_binary(
                                             repository_root,
                                             is_windows_target
                                         );
-                                        let omega_code: i32 = match !omega_result.valid {
-                                            true -> {
+                                        let omega_code: i32 = match move omega_result {
+                                            |shared_host_io|::BufferLookup::Missing -> {
                                                 |stderr|::ErrorConsole::write_line("qualify: unable to locate omega binary");
                                                 1i32
                                             },
-                                            false -> {
-                                                let library_result: |arithmetic|::OptionalBuffer = blocks? resolve_library_root_path();
-                                                let lib_code: i32 = match !library_result.valid {
-                                                    true -> {
+                                            |shared_host_io|::BufferLookup::Found { value as omega_buffer } -> {
+                                                let library_result: |shared_host_io|::BufferLookup = blocks? resolve_library_root_path();
+                                                let lib_code: i32 = match move library_result {
+                                                    |shared_host_io|::BufferLookup::Missing -> {
                                                         |stderr|::ErrorConsole::write_line("qualify: unable to locate omega library root");
                                                         1i32
                                                     },
-                                                    false ->
-                                                        match blocks? |shared_host_io|::ensure_directory(absolute_output_directory) {
+                                                    |shared_host_io|::BufferLookup::Found { value as library_buffer } -> {
+                                                        let run_code: i32 = match blocks? |shared_host_io|::ensure_directory(absolute_output_directory) {
                                                             false -> 1i32,
                                                             true ->
                                                                 blocks? |bridge|::run_bridge_suites(
                                                                     repository_root,
-                                                                    |byte_buffer|::buffer_as_bytes(@omega_result.value),
-                                                                    |byte_buffer|::buffer_as_bytes(@library_result.value),
+                                                                    |byte_buffer|::buffer_as_bytes(@omega_buffer),
+                                                                    |byte_buffer|::buffer_as_bytes(@library_buffer),
                                                                     absolute_output_directory,
                                                                     target_host
                                                                 )
-                                                        }
+                                                        };
+                                                        |byte_buffer|::buffer_release(move library_buffer);
+                                                        run_code
+                                                    }
                                                 };
-                                                |arithmetic|::optional_buffer_release(move library_result);
+                                                |byte_buffer|::buffer_release(move omega_buffer);
                                                 lib_code
                                             }
                                         };
-                                        |arithmetic|::optional_buffer_release(move omega_result);
+                                        |byte_buffer|::buffer_release(move root_path);
                                         omega_code
                                     }
-                                };
-                                |arithmetic|::optional_buffer_release(move repository_result);
-                                repo_code
+                                }
                             }
-                        }
+                        };
+                        |byte_buffer|::buffer_release(move output_buffer);
+                        inner_code
                     }
                 };
-                |arithmetic|::optional_buffer_release(move resolved_output);
+                |byte_buffer|::buffer_release(move target_buffer);
                 dispatch_code
             }
         };
-        |arithmetic|::optional_buffer_release(move target_result);
         outcome
     }
 
     machine resolve_cwd_output_dir(
         requested_output_directory: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
@@ -376,19 +380,21 @@ machine run_qualify_cli_shared(
     {
         let is_drive_abs: bool8 = is_windows_drive_absolute_path(requested_output_directory);
         let is_slash_abs: bool8 = requested_output_directory.length >= 1u64 && (requested_output_directory[0] == 47u8 || requested_output_directory[0] == 92u8);
-        let outcome: |arithmetic|::OptionalBuffer = match requested_output_directory.length == 0u64 {
-            true -> |arithmetic|::optional_buffer_missing(),
+        let outcome: |shared_host_io|::BufferLookup = match requested_output_directory.length == 0u64 {
+            true -> |shared_host_io|::buffer_lookup_missing(),
             false ->
                 match is_drive_abs || is_slash_abs {
-                    true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(requested_output_directory)),
+                    true -> |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(requested_output_directory)),
                     false -> {
-                        let cwd_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::canonicalize_path(".");
-                        let joined: |arithmetic|::OptionalBuffer = match !cwd_result.valid {
-                            true -> |arithmetic|::optional_buffer_missing(),
-                            false -> join_clean_cwd(@cwd_result.value, requested_output_directory)
-                        };
-                        |arithmetic|::optional_buffer_release(move cwd_result);
-                        move joined
+                        let cwd_result: |shared_host_io|::BufferLookup = blocks? |shared_host_io|::canonicalize_path(".");
+                        match move cwd_result {
+                            |shared_host_io|::BufferLookup::Missing -> |shared_host_io|::buffer_lookup_missing(),
+                            |shared_host_io|::BufferLookup::Found { value as cwd_buffer } -> {
+                                let joined: |shared_host_io|::BufferLookup = join_clean_cwd(@cwd_buffer, requested_output_directory);
+                                |byte_buffer|::buffer_release(move cwd_buffer);
+                                move joined
+                            }
+                        }
                     }
                 }
         };
@@ -397,7 +403,7 @@ machine run_qualify_cli_shared(
         machine join_clean_cwd(
             cwd_buffer: @|byte_buffer|::ByteBuffer,
             relative_output_directory: @[u8]
-        ) -> |arithmetic|::OptionalBuffer
+        ) -> |shared_host_io|::BufferLookup
             reaches |virtual_memory|::OsPageMemory
             crashes? Abort
         {
@@ -413,7 +419,7 @@ machine run_qualify_cli_shared(
                         false -> current_working_directory
                     }
             };
-            |arithmetic|::optional_buffer_ok(|shared_host_io|::path_join(clean_cwd, relative_output_directory))
+            |shared_host_io|::buffer_lookup_found(|shared_host_io|::path_join(clean_cwd, relative_output_directory))
         }
     }
 
@@ -630,25 +636,26 @@ machine run_qualify_cli_shared(
         crashes? Trap
         crashes? Abort
     {
-        let host_target_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::detect_host_target_buffer();
-        let outcome: i32 = match !host_target_result.valid {
-            true -> {
+        let host_target_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::detect_host_target_exact();
+        let outcome: i32 = match move host_target_result {
+            |shared_host_io|::BufferLookup::Missing -> {
                 |stderr|::ErrorConsole::write_line("qualify: unable to detect host target");
                 1i32
             },
-            false -> {
-                let host_target: @[u8] = |byte_buffer|::buffer_as_bytes(@host_target_result.value);
+            |shared_host_io|::BufferLookup::Found { value as host_target_buffer } -> {
+                let host_target: @[u8] = |byte_buffer|::buffer_as_bytes(@host_target_buffer);
                 let is_windows_host: bool8 = |byte_buffer|::bytes_equal(host_target, "windows_x86_64") || |byte_buffer|::bytes_equal(
                     host_target,
                     "windows_arm64"
                 );
-                match has_target {
+                let status: i32 = match has_target {
                     true -> blocks? run_full_qualify_for_targets(samples_argument, output_directory, target_override, host_target, is_windows_host),
                     false -> blocks? run_full_qualify_for_targets(samples_argument, output_directory, host_target, host_target, is_windows_host)
-                }
+                };
+                |byte_buffer|::buffer_release(move host_target_buffer);
+                status
             }
         };
-        |arithmetic|::optional_buffer_release(move host_target_result);
         outcome
     }
 
@@ -677,12 +684,14 @@ machine run_qualify_cli_shared(
             false -> {
                 let wasmtime_ok: bool8 = match !wasm_target {
                     true -> true,
-                    false -> {
-                        let wasmtime_result: |arithmetic|::OptionalBuffer = |arithmetic|::buffer_lookup_to_optional(blocks? |wasm|::discover_wasmtime(is_windows_host));
-                        let found: bool8 = wasmtime_result.valid;
-                        |arithmetic|::optional_buffer_release(move wasmtime_result);
-                        found
-                    }
+                    false ->
+                        match blocks? |wasm|::discover_wasmtime(is_windows_host) {
+                            |shared_host_io|::BufferLookup::Missing -> false,
+                            |shared_host_io|::BufferLookup::Found { value } -> {
+                                |byte_buffer|::buffer_release(move value);
+                                true
+                            }
+                        }
                 };
                 match !wasmtime_ok {
                     true -> {
@@ -691,24 +700,28 @@ machine run_qualify_cli_shared(
                         1i32
                     },
                     false -> {
-                        let repository_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::discover_repository_root_buffer();
-                        let exit_code: i32 = match !repository_result.valid {
-                            true -> {
+                        let repository_result: |shared_process|::RepoRootOutcome = blocks? |shared_process|::find_repo_root();
+                        match move repository_result {
+                            |shared_process|::RepoRootOutcome::NotFound -> {
                                 |stderr|::ErrorConsole::write_line("qualify: failed to locate repository root");
                                 1i32
                             },
-                            false -> {
-                                let repository_root: @[u8] = |byte_buffer|::buffer_as_bytes(@repository_result.value);
+                            |shared_process|::RepoRootOutcome::Ok { root_path } -> {
+                                let repository_root: @[u8] = |byte_buffer|::buffer_as_bytes(@root_path);
                                 let parsed_samples: OptionalTextList = blocks? parse_and_validate_samples(repository_root, samples_argument);
                                 let inner_code: i32 = match !parsed_samples.valid {
                                     true -> 1i32,
                                     false -> {
-                                        let resolved_output: |arithmetic|::OptionalBuffer = resolve_qualify_output_dir(repository_root, output_directory);
-                                        let run_code: i32 = match !resolved_output.valid {
-                                            true -> 1i32,
-                                            false -> {
-                                                let absolute_output: @[u8] = |byte_buffer|::buffer_as_bytes(@resolved_output.value);
-                                                match blocks? prevalidate_requested_samples(repository_root, @parsed_samples.list, requested_target) {
+                                        let resolved_output: |shared_host_io|::BufferLookup = resolve_qualify_output_dir(repository_root, output_directory);
+                                        match move resolved_output {
+                                            |shared_host_io|::BufferLookup::Missing -> 1i32,
+                                            |shared_host_io|::BufferLookup::Found { value as output_buffer } -> {
+                                                let absolute_output: @[u8] = |byte_buffer|::buffer_as_bytes(@output_buffer);
+                                                let run_code: i32 = match blocks? prevalidate_requested_samples(
+                                                        repository_root,
+                                                        @parsed_samples.list,
+                                                        requested_target
+                                                    ) {
                                                     false -> 1i32,
                                                     true ->
                                                         blocks? execute_validated_full_qualify(
@@ -719,19 +732,18 @@ machine run_qualify_cli_shared(
                                                             is_windows_host,
                                                             @parsed_samples.list
                                                         )
-                                                }
+                                                };
+                                                |byte_buffer|::buffer_release(move output_buffer);
+                                                run_code
                                             }
-                                        };
-                                        |arithmetic|::optional_buffer_release(move resolved_output);
-                                        run_code
+                                        }
                                     }
                                 };
                                 optional_text_list_release(move parsed_samples);
+                                |byte_buffer|::buffer_release(move root_path);
                                 inner_code
                             }
-                        };
-                        |arithmetic|::optional_buffer_release(move repository_result);
-                        exit_code
+                        }
                     }
                 }
             }
@@ -742,21 +754,21 @@ machine run_qualify_cli_shared(
     machine resolve_qualify_output_dir(
         repository_root: @[u8],
         output_directory: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
         crashes? Abort
     {
         let is_drive_abs: bool8 = is_windows_drive_absolute_path(output_directory);
         let is_slash_abs: bool8 = output_directory.length >= 1u64 && (output_directory[0] == 47u8 || output_directory[0] == 92u8);
-        let outcome: |arithmetic|::OptionalBuffer = match output_directory.length == 0u64 {
+        let outcome: |shared_host_io|::BufferLookup = match output_directory.length == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write_line("qualify: --output is required");
-                |arithmetic|::optional_buffer_missing()
+                |shared_host_io|::buffer_lookup_missing()
             },
             false ->
                 match is_drive_abs || is_slash_abs {
-                    true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(output_directory)),
-                    false -> |arithmetic|::optional_buffer_ok(|shared_host_io|::path_join(repository_root, output_directory))
+                    true -> |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(output_directory)),
+                    false -> |shared_host_io|::buffer_lookup_found(|shared_host_io|::path_join(repository_root, output_directory))
                 }
         };
         move outcome
@@ -964,15 +976,15 @@ machine run_qualify_cli_shared(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Abort
         {
-            let read_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(sample_directory, entry_name);
-            let has_exit: bool8 = match !read_result.valid {
-                true -> false,
-                false -> {
-                    let oracle: |discovery|::HeaderOracle = |discovery|::parse_header_oracle(|byte_buffer|::buffer_as_bytes(@read_result.value));
+            let read_result: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(sample_directory, entry_name);
+            let has_exit: bool8 = match move read_result {
+                |shared_host_io|::BufferLookup::Missing -> false,
+                |shared_host_io|::BufferLookup::Found { value } -> {
+                    let oracle: |discovery|::HeaderOracle = |discovery|::parse_header_oracle(|byte_buffer|::buffer_as_bytes(@value));
+                    |byte_buffer|::buffer_release(move value);
                     oracle.has_exit
                 }
             };
-            |arithmetic|::optional_buffer_release(move read_result);
             has_exit
         }
 
@@ -984,12 +996,15 @@ machine run_qualify_cli_shared(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Abort
         {
-            let read_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
-            let outcome: IncompleteRoleOutcome = match !read_result.valid {
-                true -> IncompleteRoleOutcome::Absent,
-                false -> evaluate_incomplete_expectation_json(|byte_buffer|::buffer_as_bytes(@read_result.value))
+            let read_result: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
+            let outcome: IncompleteRoleOutcome = match move read_result {
+                |shared_host_io|::BufferLookup::Missing -> IncompleteRoleOutcome::Absent,
+                |shared_host_io|::BufferLookup::Found { value } -> {
+                    let parsed: IncompleteRoleOutcome = evaluate_incomplete_expectation_json(|byte_buffer|::buffer_as_bytes(@value));
+                    |byte_buffer|::buffer_release(move value);
+                    parsed
+                }
             };
-            |arithmetic|::optional_buffer_release(move read_result);
             outcome
         }
 
@@ -1001,12 +1016,12 @@ machine run_qualify_cli_shared(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Abort
         {
-            let read_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
-            let json_ok: bool8 = match !read_result.valid {
-                true -> false,
-                false -> {
-                    let json_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@read_result.value);
-                    match !|json_codec|::json_validate(json_bytes) {
+            let read_result: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
+            let json_ok: bool8 = match move read_result {
+                |shared_host_io|::BufferLookup::Missing -> false,
+                |shared_host_io|::BufferLookup::Found { value } -> {
+                    let json_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@value);
+                    let valid: bool8 = match !|json_codec|::json_validate(json_bytes) {
                         true -> false,
                         false -> {
                             let root_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(json_bytes, 0u64);
@@ -1016,10 +1031,11 @@ machine run_qualify_cli_shared(
                                 "rejection_any_contains"
                             )
                         }
-                    }
+                    };
+                    |byte_buffer|::buffer_release(move value);
+                    valid
                 }
             };
-            |arithmetic|::optional_buffer_release(move read_result);
             let outcome: bool8 = match json_ok {
                 true -> true,
                 false -> {
@@ -1070,12 +1086,15 @@ machine run_qualify_cli_shared(
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Abort
             {
-                let file_read: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(directory_path, file_name);
-                let has_text: bool8 = match !file_read.valid {
-                    true -> false,
-                    false -> |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@file_read.value)).length > 0u64
+                let file_read: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(directory_path, file_name);
+                let has_text: bool8 = match move file_read {
+                    |shared_host_io|::BufferLookup::Missing -> false,
+                    |shared_host_io|::BufferLookup::Found { value } -> {
+                        let non_empty: bool8 = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@value)).length > 0u64;
+                        |byte_buffer|::buffer_release(move value);
+                        non_empty
+                    }
                 };
-                |arithmetic|::optional_buffer_release(move file_read);
                 has_text
             }
         }
@@ -1109,14 +1128,14 @@ machine run_qualify_cli_shared(
                         1i32
                     },
                     false -> {
-                        let library_result: |arithmetic|::OptionalBuffer = blocks? resolve_library_root_path();
-                        let exit_code: i32 = match !library_result.valid {
-                            true -> {
+                        let library_result: |shared_host_io|::BufferLookup = blocks? resolve_library_root_path();
+                        match move library_result {
+                            |shared_host_io|::BufferLookup::Missing -> {
                                 |stderr|::ErrorConsole::write_line("qualify: unable to locate omega library root");
                                 1i32
                             },
-                            false ->
-                                match blocks? |shared_host_io|::ensure_directory(output_directory) {
+                            |shared_host_io|::BufferLookup::Found { value as library_buffer } -> {
+                                let exit_code: i32 = match blocks? |shared_host_io|::ensure_directory(output_directory) {
                                     false -> {
                                         |stderr|::ErrorConsole::write_line("qualify: failed to create --output directory");
                                         1i32
@@ -1131,7 +1150,7 @@ machine run_qualify_cli_shared(
                                                 let execution_outcome: ExecutionOutcome = blocks? execute_full_qualification_run(
                                                     repository_root,
                                                     output_directory,
-                                                    |byte_buffer|::buffer_as_bytes(@library_result.value),
+                                                    |byte_buffer|::buffer_as_bytes(@library_buffer),
                                                     requested_target,
                                                     host_target,
                                                     is_windows_host,
@@ -1145,10 +1164,11 @@ machine run_qualify_cli_shared(
                                                 )
                                             }
                                         }
-                                }
-                        };
-                        |arithmetic|::optional_buffer_release(move library_result);
-                        exit_code
+                                };
+                                |byte_buffer|::buffer_release(move library_buffer);
+                                exit_code
+                            }
+                        }
                     }
                 }
         };
@@ -1609,14 +1629,6 @@ public machine parse_and_validate_samples(
     }
 }
 
-public machine host_target_name_slice(
-    target_kind: |shared_process|::HostTarget
-) -> @[u8]
-    reaches none
-{
-    |shared_process|::host_target_name(target_kind)
-}
-
 machine parse_host_target(
     target_name: @[u8]
 ) -> HostTargetParse
@@ -1653,7 +1665,7 @@ public machine parse_effective_target_name(
     reaches none
 {
     let outcome: @[u8] = match parse_host_target(target_name) {
-        HostTargetParse::Valid { target } -> host_target_name_slice(target),
+        HostTargetParse::Valid { target } -> |shared_process|::host_target_name(target),
         HostTargetParse::Invalid ->
             match {
                 |byte_buffer|::bytes_equal(target_name, "wasm32_wasi") -> "wasm32_wasi",
@@ -1796,20 +1808,20 @@ public machine validate_sample_incomplete_contract(
 public machine resolve_effective_target(
     has_target: bool8,
     target_override: @[u8]
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |arithmetic|::OptionalBuffer = match !has_target {
-        true -> blocks? |arithmetic|::detect_host_target_buffer(),
+    let outcome: |shared_host_io|::BufferLookup = match !has_target {
+        true -> blocks? |shared_process|::detect_host_target_exact(),
         false -> {
             let parsed_target: @[u8] = parse_effective_target_name(target_override);
             match parsed_target.length == 0u64 {
-                true -> |arithmetic|::optional_buffer_missing(),
-                false -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(parsed_target))
+                true -> |shared_host_io|::buffer_lookup_missing(),
+                false -> |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(parsed_target))
             }
         }
     };
@@ -1817,7 +1829,7 @@ public machine resolve_effective_target(
 }
 
 machine resolve_library_root_path(
-) -> |arithmetic|::OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
@@ -1826,10 +1838,10 @@ machine resolve_library_root_path(
 {
     let lookup: |arithmetic|::EnvironmentLookup = |arithmetic|::read_environment_variable("OMEGA_LIBRARY_ROOT");
     let |arithmetic|::EnvironmentLookup { state, value } = move lookup;
-    let outcome: |arithmetic|::OptionalBuffer = match state {
+    let outcome: |shared_host_io|::BufferLookup = match state {
         |arithmetic|::EnvironmentState::Found ->
             match !|byte_buffer|::buffer_is_empty(@value) {
-                true -> |arithmetic|::optional_buffer_ok(move value),
+                true -> |shared_host_io|::buffer_lookup_found(move value),
                 false -> {
                     |byte_buffer|::buffer_release(move value);
                     blocks? fallback_repository_library()
@@ -1841,25 +1853,28 @@ machine resolve_library_root_path(
         },
         |arithmetic|::EnvironmentState::Failed -> {
             |byte_buffer|::buffer_release(move value);
-            |arithmetic|::optional_buffer_missing()
+            |shared_host_io|::buffer_lookup_missing()
         }
     };
     move outcome
 
     machine fallback_repository_library(
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort
     {
-        let repository_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::discover_repository_root_buffer();
-        let outcome: |arithmetic|::OptionalBuffer = match !repository_result.valid {
-            true -> |arithmetic|::optional_buffer_missing(),
-            false -> |arithmetic|::optional_buffer_ok(|shared_host_io|::path_join(|byte_buffer|::buffer_as_bytes(@repository_result.value), "source/library"))
+        let repository_result: |shared_process|::RepoRootOutcome = blocks? |shared_process|::find_repo_root();
+        let outcome: |shared_host_io|::BufferLookup = match move repository_result {
+            |shared_process|::RepoRootOutcome::NotFound -> |shared_host_io|::buffer_lookup_missing(),
+            |shared_process|::RepoRootOutcome::Ok { root_path } -> {
+                let joined: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(|byte_buffer|::buffer_as_bytes(@root_path), "source/library");
+                |byte_buffer|::buffer_release(move root_path);
+                |shared_host_io|::buffer_lookup_found(move joined)
+            }
         };
-        |arithmetic|::optional_buffer_release(move repository_result);
         move outcome
     }
 }

@@ -30,11 +30,6 @@ public const ARITHMETIC_CASE_COUNT: u64 = 24u64;
 public const ARITHMETIC_STEP_COUNT: u64 = 6u64;
 const ALL_ARITHMETIC_CASES_MASK: u32 = 16777215u32;
 
-public data OptionalBuffer [linear] {
-    valid: bool8;
-    value: |byte_buffer|::ByteBuffer;
-}
-
 public data EnvironmentState [copy] {
     case Found;
     case Missing;
@@ -44,15 +39,6 @@ public data EnvironmentState [copy] {
 public data EnvironmentLookup [linear] {
     state: EnvironmentState;
     value: |byte_buffer|::ByteBuffer;
-}
-
-public data CapturedProcess [linear] {
-    spawned: bool8;
-    timed_out: bool8;
-    exited: bool8;
-    exit_code: u32;
-    stdout_bytes: |byte_buffer|::ByteBuffer;
-    stderr_bytes: |byte_buffer|::ByteBuffer;
 }
 
 public data LcgState [copy] {
@@ -90,31 +76,6 @@ data ReadLinkCallResult [copy] {
 
 // --- Shared abort-on-OOM value helpers ---
 
-public machine optional_buffer_ok(
-    value: |byte_buffer|::ByteBuffer
-) -> OptionalBuffer
-    reaches none
-{
-    OptionalBuffer { valid: true, value: move value }
-}
-
-public machine optional_buffer_missing(
-) -> OptionalBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    OptionalBuffer { valid: false, value: |byte_buffer|::buffer_create(0u64) }
-}
-
-public machine optional_buffer_release(
-    optional: OptionalBuffer
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let OptionalBuffer { valid as _, value } = move optional;
-    |byte_buffer|::buffer_release(move value);
-}
-
 public machine environment_lookup_release(
     lookup: EnvironmentLookup
 )
@@ -122,31 +83,6 @@ public machine environment_lookup_release(
 {
     let EnvironmentLookup { state as _, value } = move lookup;
     |byte_buffer|::buffer_release(move value);
-}
-
-public machine captured_process_succeeded(
-    captured: @CapturedProcess
-) -> bool8
-    reaches none
-{
-    captured.spawned && !captured.timed_out && captured.exited && captured.exit_code == 0u32
-}
-
-public machine captured_process_release(
-    captured: CapturedProcess
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let CapturedProcess {
-        spawned as _,
-        timed_out as _,
-        exited as _,
-        exit_code as _,
-        stdout_bytes,
-        stderr_bytes
-    } = move captured;
-    |byte_buffer|::buffer_release(move stdout_bytes);
-    |byte_buffer|::buffer_release(move stderr_bytes);
 }
 
 public machine arithmetic_sources_release(
@@ -185,21 +121,7 @@ machine copy_bounded_prefix(
     |byte_buffer|::buffer_from_bytes(@bytes_view[0..clamped])
 }
 
-machine copy_nul_terminated_optional(
-    bytes_view: @[u8]
-) -> OptionalBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let resolved_length: u64 = |byte_buffer|::find_byte(bytes_view, 0u8);
-    let outcome: OptionalBuffer = match resolved_length > 0u64 {
-        false -> optional_buffer_missing(),
-        true -> optional_buffer_ok(|byte_buffer|::buffer_from_bytes(@bytes_view[0..resolved_length]))
-    };
-    move outcome
-}
-
-// --- Environment, symlink, canonicalize, and relative file I/O ---
+// --- Environment, symlink, and relative file I/O ---
 
 public machine read_environment_variable(
     variable_name: @[u8]
@@ -266,72 +188,9 @@ public machine read_environment_variable(
     }
 }
 
-public machine canonicalize_path(
-    raw_path: @[u8]
-) -> OptionalBuffer
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let valid_path: bool8 = |byte_observation|::no_nul(raw_path);
-    transition valid_path {
-        false -> optional_buffer_missing(),
-        true -> blocks? try_canonical_size(raw_path, 4096u64, 1u64)
-    }
-
-    machine try_canonical_size(
-        valid_path: @[u8],
-        buffer_bytes: u64,
-        retry_budget: u64
-    ) -> OptionalBuffer
-        requires |byte_observation|::no_nul(valid_path) && retry_budget <= 1u64
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
-        mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = allocate_zeroed_bytes(buffer_bytes);
-        let call_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(
-            typed_path,
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch)
-        );
-        let outcome: OptionalBuffer = match call_outcome {
-            |filesystem|::UnitResult::Ok -> {
-                let result: OptionalBuffer = copy_nul_terminated_optional(|dynamic_buffer|::as_slice::<u8>(@scratch));
-                |dynamic_buffer|::release::<u8>(move scratch);
-                move result
-            },
-            |filesystem|::UnitResult::Error { kind } -> {
-                |dynamic_buffer|::release::<u8>(move scratch);
-                let should_retry: bool8 = match kind {
-                    |filesystem|::ErrorKind::Other -> retry_budget > 0u64,
-                    |filesystem|::ErrorKind::InvalidInput -> retry_budget > 0u64,
-                    |filesystem|::ErrorKind::NotFound -> false,
-                    |filesystem|::ErrorKind::PermissionDenied -> false,
-                    |filesystem|::ErrorKind::AlreadyExists -> false,
-                    |filesystem|::ErrorKind::BadDescriptor -> false,
-                    |filesystem|::ErrorKind::IsADirectory -> false,
-                    |filesystem|::ErrorKind::WouldBlock -> false,
-                    |filesystem|::ErrorKind::Unsupported -> false,
-                    |filesystem|::ErrorKind::WriteZero -> false,
-                    |filesystem|::ErrorKind::BrokenPipe -> false,
-                    |filesystem|::ErrorKind::Interrupted -> false
-                };
-                match should_retry {
-                    true -> blocks? try_canonical_size(valid_path, 131072u64, 0u64),
-                    false -> optional_buffer_missing()
-                }
-            }
-        };
-        move outcome
-    }
-}
-
 public machine read_symlink_target(
     link_path: @[u8]
-) -> OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
@@ -339,14 +198,14 @@ public machine read_symlink_target(
 {
     let valid_path: bool8 = |byte_observation|::no_nul(link_path);
     transition valid_path {
-        false -> optional_buffer_missing(),
+        false -> |shared_host_io|::buffer_lookup_missing(),
         true -> blocks? read_symlink_step(link_path, 4096u64)
     }
 
     machine read_symlink_step(
         valid_path: @[u8],
         capacity: u64
-    ) -> OptionalBuffer
+    ) -> |shared_host_io|::BufferLookup
         requires |byte_observation|::no_nul(valid_path) && capacity >= 1u64
         blocks?
         terminates?
@@ -355,10 +214,10 @@ public machine read_symlink_target(
     {
         mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = allocate_zeroed_bytes(capacity);
         let call_step: ReadLinkCallResult = blocks? invoke_read_link(valid_path, |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch), capacity);
-        let outcome: OptionalBuffer = match call_step {
+        let outcome: |shared_host_io|::BufferLookup = match call_step {
             ReadLinkCallResult::Error -> {
                 |dynamic_buffer|::release::<u8>(move scratch);
-                optional_buffer_missing()
+                |shared_host_io|::buffer_lookup_missing()
             },
             ReadLinkCallResult::Ok { count, bound } ->
                 match count >= bound {
@@ -366,14 +225,14 @@ public machine read_symlink_target(
                         |dynamic_buffer|::release::<u8>(move scratch);
                         let next_capacity: u64 = bound +| 4096u64;
                         match next_capacity <= bound {
-                            true -> optional_buffer_missing(),
+                            true -> |shared_host_io|::buffer_lookup_missing(),
                             false -> blocks? read_symlink_step(valid_path, next_capacity)
                         }
                     },
                     false -> {
                         let copied: |byte_buffer|::ByteBuffer = copy_bounded_prefix(|dynamic_buffer|::as_slice::<u8>(@scratch), count);
                         |dynamic_buffer|::release::<u8>(move scratch);
-                        optional_buffer_ok(move copied)
+                        |shared_host_io|::buffer_lookup_found(move copied)
                     }
                 }
         };
@@ -557,17 +416,17 @@ public machine write_relative_file(
 public machine read_relative_file(
     base_directory: @[u8],
     relative_name: @[u8]
-) -> OptionalBuffer
+) -> |shared_host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Abort
 {
     let joined_path: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(base_directory, relative_name);
-    let outcome: OptionalBuffer = match blocks? |shared_host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@joined_path)) {
-        |shared_host_io|::FileReadOutcome::Missing -> optional_buffer_missing(),
-        |shared_host_io|::FileReadOutcome::Failed { kind as _ } -> optional_buffer_missing(),
-        |shared_host_io|::FileReadOutcome::Ok { contents } -> optional_buffer_ok(move contents)
+    let outcome: |shared_host_io|::BufferLookup = match blocks? |shared_host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@joined_path)) {
+        |shared_host_io|::FileReadOutcome::Missing -> |shared_host_io|::buffer_lookup_missing(),
+        |shared_host_io|::FileReadOutcome::Failed { kind as _ } -> |shared_host_io|::buffer_lookup_missing(),
+        |shared_host_io|::FileReadOutcome::Ok { contents } -> |shared_host_io|::buffer_lookup_found(move contents)
     };
     |byte_buffer|::buffer_release(move joined_path);
     move outcome
@@ -593,7 +452,7 @@ public machine write_labeled_bytes(
 public machine write_process_logs(
     output_directory: @[u8],
     label: @[u8],
-    captured: @CapturedProcess
+    captured: @|shared_process|::ProcessCapture
 ) -> bool8
     blocks?
     terminates?
@@ -618,114 +477,6 @@ public machine write_process_logs(
         }
     };
     json_ok
-}
-
-// --- Shared process, PATH lookup, and repository discovery helpers ---
-
-public machine buffer_lookup_to_optional(
-    lookup: |shared_host_io|::BufferLookup
-) -> OptionalBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    transition move lookup {
-        |shared_host_io|::BufferLookup::Missing -> optional_buffer_missing(),
-        |shared_host_io|::BufferLookup::Found { value } -> optional_buffer_ok(move value)
-    }
-}
-
-public machine run_captured_process(
-    executable_path: @[u8],
-    arguments: @|text_list|::TextList,
-    working_directory: @[u8],
-    environment: @|text_list|::TextList,
-    wall_timeout_ms: u64
-) -> CapturedProcess
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    let capture: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
-        executable_path,
-        arguments,
-        working_directory,
-        environment,
-        "",
-        wall_timeout_ms,
-        0u32
-    );
-    let |shared_process|::ProcessCapture {
-        spawned,
-        timed_out,
-        exited,
-        signaled as _,
-        exit_code,
-        signal_number as _,
-        error_kind as _,
-        stdout_bytes,
-        stderr_bytes
-    } = move capture;
-    CapturedProcess {
-        spawned: spawned,
-        timed_out: timed_out,
-        exited: exited,
-        exit_code: exit_code,
-        stdout_bytes: move stdout_bytes,
-        stderr_bytes: move stderr_bytes
-    }
-}
-
-public machine resolve_tool_on_path(
-    tool_name: @[u8]
-) -> OptionalBuffer
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    buffer_lookup_to_optional(blocks? |shared_process|::discover_tool_path(tool_name))
-}
-
-public machine detect_host_target_buffer(
-) -> OptionalBuffer
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    buffer_lookup_to_optional(blocks? |shared_process|::detect_host_target_exact())
-}
-
-public machine discover_repository_root_buffer(
-) -> OptionalBuffer
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    let found: |shared_process|::RepoRootOutcome = blocks? |shared_process|::find_repo_root();
-    transition move found {
-        |shared_process|::RepoRootOutcome::NotFound -> optional_buffer_missing(),
-        |shared_process|::RepoRootOutcome::Ok { root_path } -> optional_buffer_ok(move root_path)
-    }
-}
-
-public machine discover_omega_binary_buffer(
-    repository_root: @[u8],
-    is_windows: bool8
-) -> OptionalBuffer
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    buffer_lookup_to_optional(blocks? |shared_process|::discover_omega_binary(repository_root, is_windows))
 }
 
 // --- Deterministic arithmetic fixture generator and report verifier ---
@@ -1418,7 +1169,15 @@ public machine run_arithmetic_qualification(
         let with_report_path: |text_list|::TextList = |text_list|::text_list_push(move with_report_flag, report_path);
         let command_args: |text_list|::TextList = |text_list|::text_list_push(move with_report_path, "build.omg");
         let command_env: |text_list|::TextList = make_lib_env(library_root);
-        let captured: CapturedProcess = blocks? run_captured_process(omega_executable, @command_args, variant_directory, @command_env, 60000u64);
+        let captured: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+            omega_executable,
+            @command_args,
+            variant_directory,
+            @command_env,
+            "",
+            60000u64,
+            0u32
+        );
         |text_list|::text_list_release(move command_args);
         |text_list|::text_list_release(move command_env);
         let passed: bool8 = match !captured.spawned {
@@ -1429,7 +1188,7 @@ public machine run_arithmetic_qualification(
             },
             false -> {
                 let wrote_logs: bool8 = blocks? write_process_logs(output_directory, label, @captured);
-                let process_ok: bool8 = captured_process_succeeded(@captured);
+                let process_ok: bool8 = |shared_process|::process_capture_succeeded(@captured);
                 match !(wrote_logs && process_ok) {
                     true -> {
                         |stderr|::ErrorConsole::write("qualify: ");
@@ -1458,7 +1217,7 @@ public machine run_arithmetic_qualification(
                 }
             }
         };
-        captured_process_release(move captured);
+        |shared_process|::process_capture_release(move captured);
         passed
 
         machine verify_report_contents(
@@ -1532,12 +1291,12 @@ public machine run_arithmetic_qualification(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let canonical_cli_result: OptionalBuffer = blocks? canonicalize_path(omega_executable);
-        let wrote: bool8 = match !canonical_cli_result.valid {
-            true -> false,
-            false -> {
-                let canonical_cli: @[u8] = |byte_buffer|::buffer_as_bytes(@canonical_cli_result.value);
-                match blocks? |shared_host_io|::read_whole_file(canonical_cli) {
+        let canonical_cli_result: |shared_host_io|::BufferLookup = blocks? |shared_host_io|::canonicalize_path(omega_executable);
+        let wrote: bool8 = match move canonical_cli_result {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value as canonical_cli_buffer } -> {
+                let canonical_cli: @[u8] = |byte_buffer|::buffer_as_bytes(@canonical_cli_buffer);
+                let file_written: bool8 = match blocks? |shared_host_io|::read_whole_file(canonical_cli) {
                     |shared_host_io|::FileReadOutcome::Missing -> false,
                     |shared_host_io|::FileReadOutcome::Failed { kind as _ } -> false,
                     |shared_host_io|::FileReadOutcome::Ok { contents } -> {
@@ -1555,18 +1314,19 @@ public machine run_arithmetic_qualification(
                         );
                         |byte_buffer|::buffer_release(move sha256_buffer);
                         let completed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move with_sha, "}\n");
-                        let file_written: bool8 = blocks? write_relative_file(
+                        let wrote_file: bool8 = blocks? write_relative_file(
                             output_directory,
                             "arithmetic-request.json",
                             |byte_buffer|::buffer_as_bytes(@completed)
                         );
                         |byte_buffer|::buffer_release(move completed);
-                        file_written
+                        wrote_file
                     }
-                }
+                };
+                |byte_buffer|::buffer_release(move canonical_cli_buffer);
+                file_written
             }
         };
-        optional_buffer_release(move canonical_cli_result);
         wrote
     }
 }

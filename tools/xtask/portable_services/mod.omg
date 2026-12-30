@@ -1655,39 +1655,3 @@ public machine run_cli_from_list(
         outcome
     }
 }
-
-public machine run_cli(
-    arguments: @[@[u8]]
-) -> i32
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    mutable entries: |text_list|::TextList = |text_list|::text_list_create();
-    push_slices(arguments, 0u64, @mutable entries);
-    let exit_code: i32 = blocks? run_cli_from_list(@entries, 0u64);
-    |text_list|::text_list_release(move entries);
-    exit_code
-
-    machine push_slices(
-        source: @[@[u8]],
-        position: u64,
-        destination: @mutable |text_list|::TextList
-    )
-        requires position <= source.length
-        terminates by source.length - position
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        match position >= source.length {
-            true -> {},
-            false -> |text_list|::text_list_append(destination, source[position])
-        };
-        transition position >= source.length {
-            true -> {},
-            false -> push_slices(source, position + 1u64, destination)
-        }
-    }
-}

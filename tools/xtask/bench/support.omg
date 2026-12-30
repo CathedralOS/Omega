@@ -2026,78 +2026,19 @@ public machine canonicalize_path_exact(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let outcome: PathFindOutcome = match target_path.length == 0u64 || !|byte_observation|::no_nul(target_path) {
+    let outcome: PathFindOutcome = match target_path.length == 0u64 {
         true -> PathFindOutcome::Missing,
-        false -> blocks? try_canonicalize_size(target_path, 4096u64, 1u64)
-    };
-    outcome
-
-    machine try_canonicalize_size(
-        valid_path: @[u8],
-        buffer_capacity: u64,
-        retry_budget: u64
-    ) -> PathFindOutcome
-        requires |byte_observation|::no_nul(valid_path), retry_budget <= 1u64
-        blocks?
-        terminates by retry_budget
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
-        mutable output_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(buffer_capacity);
-        let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable output_buffer.storage, buffer_capacity);
-        let outcome: PathFindOutcome = match !resized {
-            true -> {
-                |byte_buffer|::buffer_release(move output_buffer);
-                crash Abort;
-            },
-            false -> {
-                let status: |filesystem|::UnitResult = blocks? call_canonicalize(typed_path, @mutable output_buffer);
-                match status {
-                    |filesystem|::UnitResult::Ok -> {
-                        let raw_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@output_buffer);
-                        let nul_index: u64 = |byte_buffer|::find_byte(raw_slice, 0u8);
-                        let plain_path: |byte_buffer|::ByteBuffer = strip_verbatim_prefix(@raw_slice[0..nul_index]);
-                        |byte_buffer|::buffer_release(move output_buffer);
-                        PathFindOutcome::Found { path: move plain_path }
-                    },
-                    |filesystem|::UnitResult::Error { kind } -> {
-                        |byte_buffer|::buffer_release(move output_buffer);
-                        let should_retry: bool8 = match kind {
-                            |filesystem|::ErrorKind::Other -> retry_budget > 0u64,
-                            |filesystem|::ErrorKind::InvalidInput -> retry_budget > 0u64,
-                            |filesystem|::ErrorKind::NotFound -> false,
-                            |filesystem|::ErrorKind::PermissionDenied -> false,
-                            |filesystem|::ErrorKind::AlreadyExists -> false,
-                            |filesystem|::ErrorKind::BadDescriptor -> false,
-                            |filesystem|::ErrorKind::IsADirectory -> false,
-                            |filesystem|::ErrorKind::WouldBlock -> false,
-                            |filesystem|::ErrorKind::Unsupported -> false,
-                            |filesystem|::ErrorKind::WriteZero -> false,
-                            |filesystem|::ErrorKind::BrokenPipe -> false,
-                            |filesystem|::ErrorKind::Interrupted -> false
-                        };
-                        match should_retry {
-                            true -> blocks? try_canonicalize_size(valid_path, 131072u64, retry_budget - 1u64),
-                            false -> PathFindOutcome::Missing
-                        }
-                    }
+        false ->
+            match blocks? |host_io|::canonicalize_path(target_path) {
+                |host_io|::BufferLookup::Missing -> PathFindOutcome::Missing,
+                |host_io|::BufferLookup::Found { value as raw_canonical } -> {
+                    let plain_path: |byte_buffer|::ByteBuffer = strip_verbatim_prefix(|byte_buffer|::buffer_as_bytes(@raw_canonical));
+                    |byte_buffer|::buffer_release(move raw_canonical);
+                    PathFindOutcome::Found { path: move plain_path }
                 }
             }
-        };
-        outcome
-    }
-
-    machine call_canonicalize(
-        typed_path: @[u8] in |filesystem_host|::Path,
-        output_buffer: @mutable |byte_buffer|::ByteBuffer
-    ) -> |filesystem|::UnitResult
-        blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery
-    {
-        let target_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable output_buffer.storage);
-        blocks? |filesystem|::Filesystem::canonicalize(typed_path, target_slice)
-    }
+    };
+    outcome
 }
 
 public machine is_absolute_path(

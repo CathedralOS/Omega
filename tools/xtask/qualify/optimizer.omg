@@ -13,6 +13,7 @@ use {xtask_samples}/foreign_fixture.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg as shared_process;
 use {xtask_shared}/text_list.omg;
 
 // Optimizer qualification runner (`tools/xtask/src/qualification/optimizer.rs`)
@@ -167,12 +168,15 @@ public machine run_rust_optimizer_suites(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let file_read: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(repository_root, relative_path);
-        let parsed: |dag_reports|::RosterOutcome = match !file_read.valid {
-            true -> |dag_reports|::RosterOutcome { valid: false, entries: |text_list|::text_list_create() },
-            false -> |dag_reports|::build_roster_from_lines(|byte_buffer|::buffer_as_bytes(@file_read.value))
+        let file_read: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(repository_root, relative_path);
+        let parsed: |dag_reports|::RosterOutcome = match move file_read {
+            |shared_host_io|::BufferLookup::Missing -> |dag_reports|::RosterOutcome { valid: false, entries: |text_list|::text_list_create() },
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let roster: |dag_reports|::RosterOutcome = |dag_reports|::build_roster_from_lines(|byte_buffer|::buffer_as_bytes(@value));
+                |byte_buffer|::buffer_release(move value);
+                move roster
+            }
         };
-        |arithmetic|::optional_buffer_release(move file_read);
         move parsed
     }
 
@@ -260,48 +264,56 @@ public machine run_rust_optimizer_suites(
         crashes? Abort
     {
         let label: @[u8] = suite_label(suite_index);
-        let mbx_path_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::resolve_tool_on_path("mbx");
+        let mbx_path_result: |shared_host_io|::BufferLookup = blocks? |shared_process|::discover_tool_path("mbx");
         let environment_outcome: |producer_pin|::EnvironmentListOutcome = build_suite_env(suite_index);
-        let outcome: bool8 = match !(mbx_path_result.valid && environment_outcome.valid) {
-            true -> false,
-            false -> {
-                let command_arguments: |text_list|::TextList = build_suite_mbx_args(suite_index);
-                let captured: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
-                    |byte_buffer|::buffer_as_bytes(@mbx_path_result.value),
-                    @command_arguments,
-                    repository_root,
-                    @environment_outcome.entries,
-                    1800000u64
-                );
-                |text_list|::text_list_release(move command_arguments);
-                let suite_ok: bool8 = match !captured.spawned {
-                    true -> {
-                        |stderr|::ErrorConsole::write("qualify: failed spawning mbx for ");
-                        |stderr|::ErrorConsole::write_line(label);
-                        false
-                    },
+        let outcome: bool8 = match move mbx_path_result {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value as mbx_path } -> {
+                let suite_ok: bool8 = match !environment_outcome.valid {
+                    true -> false,
                     false -> {
-                        let wrote_logs: bool8 = blocks? |arithmetic|::write_process_logs(output_directory, label, @captured);
-                        let process_ok: bool8 = |arithmetic|::captured_process_succeeded(@captured);
-                        let checked_ok: bool8 = blocks? check_and_record_suite(
-                            output_directory,
-                            label,
-                            suite_index,
-                            process_ok,
-                            |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes),
-                            |byte_buffer|::buffer_as_bytes(@captured.stderr_bytes),
-                            psi_roster,
-                            selector_roster,
-                            optimizer_roster
+                        let command_arguments: |text_list|::TextList = build_suite_mbx_args(suite_index);
+                        let captured: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+                            |byte_buffer|::buffer_as_bytes(@mbx_path),
+                            @command_arguments,
+                            repository_root,
+                            @environment_outcome.entries,
+                            "",
+                            1800000u64,
+                            0u32
                         );
-                        wrote_logs && checked_ok
+                        |text_list|::text_list_release(move command_arguments);
+                        let run_ok: bool8 = match !captured.spawned {
+                            true -> {
+                                |stderr|::ErrorConsole::write("qualify: failed spawning mbx for ");
+                                |stderr|::ErrorConsole::write_line(label);
+                                false
+                            },
+                            false -> {
+                                let wrote_logs: bool8 = blocks? |arithmetic|::write_process_logs(output_directory, label, @captured);
+                                let process_ok: bool8 = |shared_process|::process_capture_succeeded(@captured);
+                                let checked_ok: bool8 = blocks? check_and_record_suite(
+                                    output_directory,
+                                    label,
+                                    suite_index,
+                                    process_ok,
+                                    |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes),
+                                    |byte_buffer|::buffer_as_bytes(@captured.stderr_bytes),
+                                    psi_roster,
+                                    selector_roster,
+                                    optimizer_roster
+                                );
+                                wrote_logs && checked_ok
+                            }
+                        };
+                        |shared_process|::process_capture_release(move captured);
+                        run_ok
                     }
                 };
-                |arithmetic|::captured_process_release(move captured);
+                |byte_buffer|::buffer_release(move mbx_path);
                 suite_ok
             }
         };
-        |arithmetic|::optional_buffer_release(move mbx_path_result);
         |producer_pin|::environment_list_outcome_release(move environment_outcome);
         outcome
     }
@@ -746,7 +758,7 @@ public machine verify_selected_samples_with_producer(
                         sample_batch_failed("producer integrity check failed during sample verification")
                     },
                     false -> {
-                        let sample_result: |arithmetic|::OptionalBuffer = blocks? run_verified_sample_full(
+                        let sample_value: |byte_buffer|::ByteBuffer = blocks? run_verified_sample_full(
                             repository_root,
                             output_directory,
                             library_root,
@@ -756,45 +768,35 @@ public machine verify_selected_samples_with_producer(
                             |byte_buffer|::buffer_as_bytes(@producer.cli_path),
                             sample_relative_path
                         );
-                        match !sample_result.valid {
-                            true -> {
-                                |arithmetic|::optional_buffer_release(move sample_result);
-                                |byte_buffer|::buffer_release(move rows_buffer);
-                                |byte_buffer|::buffer_release(move errors_buffer);
-                                sample_batch_failed("sample verification allocation failed")
-                            },
-                            false -> {
-                                let result_text: @[u8] = |byte_buffer|::buffer_as_bytes(@sample_result.value);
-                                let passed_state: bool8 = is_accepted_sample_outcome(result_text);
-                                let next_rows: |byte_buffer|::ByteBuffer = append_sample_observation_json(
-                                    move rows_buffer,
-                                    entry_index > 0u64,
-                                    sample_relative_path,
-                                    passed_state,
-                                    result_text
-                                );
-                                let next_errors: |byte_buffer|::ByteBuffer = match passed_state {
-                                    true -> move errors_buffer,
-                                    false -> append_failure_line(move errors_buffer, sample_relative_path, result_text)
-                                };
-                                |arithmetic|::optional_buffer_release(move sample_result);
-                                blocks? verify_sample_step(
-                                    repository_root,
-                                    output_directory,
-                                    library_root,
-                                    target_host,
-                                    host_target,
-                                    is_windows_host,
-                                    producer,
-                                    requested_samples,
-                                    entry_index + 1u64,
-                                    total_count,
-                                    all_succeeded && passed_state,
-                                    move next_rows,
-                                    move next_errors
-                                )
-                            }
-                        }
+                        let result_text: @[u8] = |byte_buffer|::buffer_as_bytes(@sample_value);
+                        let passed_state: bool8 = is_accepted_sample_outcome(result_text);
+                        let next_rows: |byte_buffer|::ByteBuffer = append_sample_observation_json(
+                            move rows_buffer,
+                            entry_index > 0u64,
+                            sample_relative_path,
+                            passed_state,
+                            result_text
+                        );
+                        let next_errors: |byte_buffer|::ByteBuffer = match passed_state {
+                            true -> move errors_buffer,
+                            false -> append_failure_line(move errors_buffer, sample_relative_path, result_text)
+                        };
+                        |byte_buffer|::buffer_release(move sample_value);
+                        blocks? verify_sample_step(
+                            repository_root,
+                            output_directory,
+                            library_root,
+                            target_host,
+                            host_target,
+                            is_windows_host,
+                            producer,
+                            requested_samples,
+                            entry_index + 1u64,
+                            total_count,
+                            all_succeeded && passed_state,
+                            move next_rows,
+                            move next_errors
+                        )
                     }
                 }
             }
@@ -863,7 +865,7 @@ public machine verify_selected_samples_with_producer(
         is_windows_host: bool8,
         cli_path: @[u8],
         sample_relative_path: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |byte_buffer|::ByteBuffer
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
@@ -878,8 +880,8 @@ public machine verify_selected_samples_with_producer(
         );
         |byte_buffer|::buffer_release(move samples_output_buffer);
         let evidence_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@evidence_dir_buffer);
-        let outcome: |arithmetic|::OptionalBuffer = match blocks? |shared_host_io|::ensure_directory(evidence_directory) {
-            false -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("failed creating sample evidence directory")),
+        let outcome: |byte_buffer|::ByteBuffer = match blocks? |shared_host_io|::ensure_directory(evidence_directory) {
+            false -> |byte_buffer|::buffer_from_bytes("failed creating sample evidence directory"),
             true ->
                 blocks? discover_and_verify_one(
                     repository_root,
@@ -908,7 +910,7 @@ public machine verify_selected_samples_with_producer(
         host_target: @[u8],
         is_windows_host: bool8,
         evidence_directory: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |byte_buffer|::ByteBuffer
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
@@ -923,15 +925,15 @@ public machine verify_selected_samples_with_producer(
             false
         );
         |text_list|::text_list_release(move empty_filters);
-        let outcome: |arithmetic|::OptionalBuffer = match move discovery_outcome {
-            |discovery|::SharedDiscoveryOutcome::Failed -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("sample discovery failed")),
+        let outcome: |byte_buffer|::ByteBuffer = match move discovery_outcome {
+            |discovery|::SharedDiscoveryOutcome::Failed -> |byte_buffer|::buffer_from_bytes("sample discovery failed"),
             |discovery|::SharedDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
                 |byte_buffer|::buffer_release(move unmatched_paths);
-                |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("sample discovery failed"))
+                |byte_buffer|::buffer_from_bytes("sample discovery failed")
             },
             |discovery|::SharedDiscoveryOutcome::Ready { inventory } -> {
-                let sample_result: |arithmetic|::OptionalBuffer = match inventory.sample_count != 1u64 {
-                    true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("expected exactly one sample at requested path")),
+                let sample_result: |byte_buffer|::ByteBuffer = match inventory.sample_count != 1u64 {
+                    true -> |byte_buffer|::buffer_from_bytes("expected exactly one sample at requested path"),
                     false ->
                         blocks? run_discovered_sample(
                             repository_root,
@@ -966,7 +968,7 @@ public machine verify_selected_samples_with_producer(
         host_target: @[u8],
         is_windows_host: bool8,
         evidence_directory: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |byte_buffer|::ByteBuffer
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
@@ -992,8 +994,8 @@ public machine verify_selected_samples_with_producer(
             fixture_needed_on_target
         );
         let QualifyFixtureOutcome { valid as fixture_ok, fixture as ready_fixture } = move fixture_prep;
-        let outcome: |arithmetic|::OptionalBuffer = match !fixture_ok {
-            true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("failed preparing host fixture")),
+        let outcome: |byte_buffer|::ByteBuffer = match !fixture_ok {
+            true -> |byte_buffer|::buffer_from_bytes("failed preparing host fixture"),
             false ->
                 blocks? invoke_verify_single_sample(
                     repository_root,
@@ -1029,7 +1031,7 @@ public machine verify_selected_samples_with_producer(
         fixture: @|foreign_fixture|::PreparedFixture,
         target_host: @[u8],
         evidence_directory: @[u8]
-    ) -> |arithmetic|::OptionalBuffer
+    ) -> |byte_buffer|::ByteBuffer
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
@@ -1055,12 +1057,12 @@ public machine verify_selected_samples_with_producer(
             |application|::GateMode::Full,
             evidence_directory
         );
-        let outcome: |arithmetic|::OptionalBuffer = match move sample_outcome {
-            |application|::SharedSampleOutcome::Ready { state } -> |arithmetic|::optional_buffer_ok(move state),
+        let outcome: |byte_buffer|::ByteBuffer = match move sample_outcome {
+            |application|::SharedSampleOutcome::Ready { state } -> move state,
             |application|::SharedSampleOutcome::Failed { message } -> {
                 let prefixed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2("error: ", |byte_buffer|::buffer_as_bytes(@message));
                 |byte_buffer|::buffer_release(move message);
-                |arithmetic|::optional_buffer_ok(move prefixed)
+                move prefixed
             }
         };
         move outcome
@@ -1074,12 +1076,12 @@ public machine verify_selected_samples_with_producer(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let read_result: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
-        let has_fixture: bool8 = match !read_result.valid {
-            true -> false,
-            false -> {
-                let json_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@read_result.value);
-                match !|json_codec|::json_validate(json_bytes) {
+        let read_result: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
+        let has_fixture: bool8 = match move read_result {
+            |shared_host_io|::BufferLookup::Missing -> false,
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let json_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@value);
+                let found: bool8 = match !|json_codec|::json_validate(json_bytes) {
                     true -> false,
                     false -> {
                         let root_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(json_bytes, 0u64);
@@ -1094,10 +1096,11 @@ public machine verify_selected_samples_with_producer(
                             |json_codec|::JsonValueKind::Object -> true
                         }
                     }
-                }
+                };
+                |byte_buffer|::buffer_release(move value);
+                found
             }
         };
-        |arithmetic|::optional_buffer_release(move read_result);
         has_fixture
     }
 
@@ -1150,12 +1153,12 @@ public machine verify_selected_samples_with_producer(
         crashes? Trap
         crashes? Abort
     {
-        let manifest_read: |arithmetic|::OptionalBuffer = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
-        let outcome: QualifyFixtureOutcome = match !manifest_read.valid {
-            true -> qualify_fixture_failed(),
-            false -> {
-                let manifest_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@manifest_read.value);
-                match !|json_codec|::json_validate(manifest_bytes) {
+        let manifest_read: |shared_host_io|::BufferLookup = blocks? |arithmetic|::read_relative_file(sample_directory, "sample.json");
+        let outcome: QualifyFixtureOutcome = match move manifest_read {
+            |shared_host_io|::BufferLookup::Missing -> qualify_fixture_failed(),
+            |shared_host_io|::BufferLookup::Found { value } -> {
+                let manifest_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@value);
+                let built_outcome: QualifyFixtureOutcome = match !|json_codec|::json_validate(manifest_bytes) {
                     true -> qualify_fixture_failed(),
                     false -> {
                         let kinds: |text_list|::TextList = collect_fixture_kind_strings(manifest_bytes);
@@ -1171,10 +1174,11 @@ public machine verify_selected_samples_with_producer(
                         |text_list|::text_list_release(move kinds);
                         move built
                     }
-                }
+                };
+                |byte_buffer|::buffer_release(move value);
+                move built_outcome
             }
         };
-        |arithmetic|::optional_buffer_release(move manifest_read);
         move outcome
     }
 
@@ -1769,20 +1773,22 @@ public machine verify_selected_samples_with_producer(
             repository_root,
             |foreign_fixture|::fixture_family_path_slice(|foreign_fixture|::HostFixtureKind::ZeroLeafArrayStorage)
         );
-        let compiler_result: |arithmetic|::OptionalBuffer = |arithmetic|::buffer_lookup_to_optional(blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host));
-        let compiled: |producer_pin|::PreparedLibraryResult = match !compiler_result.valid {
-            true -> |producer_pin|::prepared_library_failed(),
-            false ->
-                adopt_foreign_library_outcome(blocks? |foreign_fixture|::compile_c_fixture(
-                    |byte_buffer|::buffer_as_bytes(@compiler_result.value),
+        let compiler_result: |shared_host_io|::BufferLookup = blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host);
+        let compiled: |producer_pin|::PreparedLibraryResult = match move compiler_result {
+            |shared_host_io|::BufferLookup::Missing -> |producer_pin|::prepared_library_failed(),
+            |shared_host_io|::BufferLookup::Found { value as compiler_path } -> {
+                let result: |producer_pin|::PreparedLibraryResult = adopt_foreign_library_outcome(blocks? |foreign_fixture|::compile_c_fixture(
+                    |byte_buffer|::buffer_as_bytes(@compiler_path),
                     |byte_buffer|::buffer_as_bytes(@family_directory),
                     fixture_base,
                     "omega_zeroleaf_fixture",
                     is_windows_host,
                     is_macos
-                ))
+                ));
+                |byte_buffer|::buffer_release(move compiler_path);
+                move result
+            }
         };
-        |arithmetic|::optional_buffer_release(move compiler_result);
         |byte_buffer|::buffer_release(move family_directory);
         move compiled
     }
@@ -1803,31 +1809,24 @@ public machine verify_selected_samples_with_producer(
         crashes? Trap
         crashes? Abort
     {
-        let tool_result: |arithmetic|::OptionalBuffer = match cached_prep_tool.length > 0u64 {
-            true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(cached_prep_tool)),
-            false ->
-                |arithmetic|::buffer_lookup_to_optional(blocks? |foreign_fixture|::build_spec_fixture_prepare(
-                    repository_root,
-                    cli_path,
-                    library_root,
-                    fixture_base,
-                    is_windows_host
-                ))
+        let tool_result: |shared_host_io|::BufferLookup = match cached_prep_tool.length > 0u64 {
+            true -> |shared_host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(cached_prep_tool)),
+            false -> blocks? |foreign_fixture|::build_spec_fixture_prepare(repository_root, cli_path, library_root, fixture_base, is_windows_host)
         };
-        let outcome: |producer_pin|::PreparedLibraryResult = match !tool_result.valid {
-            true -> |producer_pin|::prepared_library_failed(),
-            false -> {
+        let outcome: |producer_pin|::PreparedLibraryResult = match move tool_result {
+            |shared_host_io|::BufferLookup::Missing -> |producer_pin|::prepared_library_failed(),
+            |shared_host_io|::BufferLookup::Found { value as tool_path } -> {
                 let family_directory: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(
                     repository_root,
                     |foreign_fixture|::fixture_family_path_slice(kind)
                 );
-                let compiler_result: |arithmetic|::OptionalBuffer = |arithmetic|::buffer_lookup_to_optional(blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host));
-                let built: |producer_pin|::PreparedLibraryResult = match !compiler_result.valid {
-                    true -> |producer_pin|::prepared_library_failed(),
-                    false ->
-                        adopt_foreign_library_outcome(blocks? |foreign_fixture|::run_prepare_fixture(
-                            |byte_buffer|::buffer_as_bytes(@tool_result.value),
-                            |byte_buffer|::buffer_as_bytes(@compiler_result.value),
+                let compiler_result: |shared_host_io|::BufferLookup = blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host);
+                let built: |producer_pin|::PreparedLibraryResult = match move compiler_result {
+                    |shared_host_io|::BufferLookup::Missing -> |producer_pin|::prepared_library_failed(),
+                    |shared_host_io|::BufferLookup::Found { value as compiler_path } -> {
+                        let prepared: |producer_pin|::PreparedLibraryResult = adopt_foreign_library_outcome(blocks? |foreign_fixture|::run_prepare_fixture(
+                            |byte_buffer|::buffer_as_bytes(@tool_path),
+                            |byte_buffer|::buffer_as_bytes(@compiler_path),
                             |byte_buffer|::buffer_as_bytes(@family_directory),
                             fixture_base,
                             |foreign_fixture|::prepare_spec_stem_slice(kind),
@@ -1836,14 +1835,16 @@ public machine verify_selected_samples_with_producer(
                             |foreign_fixture|::prepare_spec_controls(kind),
                             |foreign_fixture|::prepare_spec_darwin_stat(kind),
                             is_windows_host
-                        ))
+                        ));
+                        |byte_buffer|::buffer_release(move compiler_path);
+                        move prepared
+                    }
                 };
-                |arithmetic|::optional_buffer_release(move compiler_result);
                 |byte_buffer|::buffer_release(move family_directory);
+                |byte_buffer|::buffer_release(move tool_path);
                 move built
             }
         };
-        |arithmetic|::optional_buffer_release(move tool_result);
         move outcome
     }
 

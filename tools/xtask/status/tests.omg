@@ -202,7 +202,7 @@ public machine test_status_options_parser()
     valid_arguments = |text_list|::text_list_push(move valid_arguments, "release");
     valid_arguments = |text_list|::text_list_push(move valid_arguments, "--allow-dirty");
 
-    let parsed_valid: |status|::StatusParseOutcome = |status|::parse_status_pack_options(@valid_arguments);
+    let parsed_valid: |status|::StatusParseOutcome = |status|::parse_status_pack_options_from(@valid_arguments, 0u64);
     |text_list|::text_list_release(move valid_arguments);
     let valid_ok: bool8 = match move parsed_valid {
         |status|::StatusParseOutcome::Ready { options } -> {
@@ -220,7 +220,7 @@ public machine test_status_options_parser()
     };
 
     let help_arguments: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "--help");
-    let parsed_help: |status|::StatusParseOutcome = |status|::parse_status_pack_options(@help_arguments);
+    let parsed_help: |status|::StatusParseOutcome = |status|::parse_status_pack_options_from(@help_arguments, 0u64);
     |text_list|::text_list_release(move help_arguments);
     let help_ok: bool8 = match move parsed_help {
         |status|::StatusParseOutcome::Help -> true,
