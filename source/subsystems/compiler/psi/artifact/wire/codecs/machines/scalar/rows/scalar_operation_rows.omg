@@ -32,6 +32,130 @@ use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/scalar/rows/scalar_extended_ops.omg as extended_ops;
 
+machine is_core_resident_borrow_slice(
+    external: |scalar|::ExternalCall,
+    view_mutable: bool8
+) -> bool8 {
+    transition external {
+        |scalar|::ExternalCall::CoreResident { operation } ->
+            (operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE && !view_mutable) || (operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE_MUT
+                && view_mutable),
+        |scalar|::ExternalCall::None -> false,
+        |scalar|::ExternalCall::Import { .. } -> false,
+        |scalar|::ExternalCall::AlphaReadByte -> false,
+        |scalar|::ExternalCall::AlphaWriteByte -> false,
+        |scalar|::ExternalCall::NumericFloat { .. } -> false,
+        |scalar|::ExternalCall::FloatBuiltin { .. } -> false,
+        |scalar|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
+        |scalar|::ExternalCall::CoreEach { .. } -> false
+    }
+}
+
+// `core::memory::resident::borrow_slice` / `borrow_slice_mut` (and their `_in`
+// address-space-witness twins) are compiler-owned `CORE_RESIDENT` boundary
+// calls taking 5 scalar arguments `(runtime_base, runtime_count, base, stride,
+// count)` and 1 or 2 borrowed structural arguments `(residents[, active])`.
+// Keep non-`CORE_RESIDENT` boundary calls returning `byte_view` fail-closed.
+machine bind_core_resident_slice_call(
+    locals: @mutable |local_records|::Locals,
+    layout: @|scalar|::FieldLayout,
+    records: @mutable |inputs|::Table,
+    rows: @mutable [|inputs|::Input],
+    boundary: u64,
+    callee: u64,
+    external: |scalar|::ExternalCall,
+    scalar_argument_count: u64,
+    argument_span: |inputs|::Span,
+    home: |local_records|::Place,
+    place: u64,
+    entry: bool8
+) -> bool8 {
+    let record_argument_count: u16 = argument_span.count;
+    let first_index: u64 = argument_span.first as u64;
+    let has_active_witness: bool8 = record_argument_count == 2u16;
+    let active_index: u64 = first_index +| 1u64;
+    let outcome: bool8 = match {
+        boundary == 0u64 || callee != 0u64 || !is_core_resident_borrow_slice(external, home.view_mutable) -> false,
+        home.count != 2u64 || scalar_argument_count != 5u64 || (record_argument_count != 1u16 && record_argument_count != 2u16) -> false,
+        first_index >= records.count || first_index >= rows.length -> false,
+        has_active_witness && (active_index >= records.count || active_index >= rows.length) -> false,
+        _ -> {
+            let resident_place: u64 = rows[first_index].place;
+            let resident_is_storage: bool8 = resident_place != 0u64 && resident_place <= locals.slots.length && !locals.slots[resident_place - 1u64].byte_view;
+            let active_root: u64 = match has_active_witness {
+                false -> 0u64,
+                true -> {
+                    let active_input: |inputs|::Input = rows[active_index];
+                    let active_place: u64 = active_input.place;
+                    let active_projected: bool8 = active_input.projection.position != 0u64;
+                    let active_first: u64 = active_input.projection.position -| 1u64;
+                    let active_width: u64 = match active_projected {
+                        true -> |inputs|::projected_width(active_input),
+                        false -> 0u64
+                    };
+                    let active_bounds_ok: bool8 = !active_projected || (active_place != 0u64 && active_place <= locals.slots.length && active_input.projection.owner_width == locals.slots[active_place - 1u64].count
+                        && active_input.storage != 0u64 && active_width != 0u64 && active_first < active_input.projection.owner_width && active_width <= active_input.projection.owner_width - active_first);
+                    let active_no_conflict: bool8 = match active_projected {
+                        true -> !|local_records|::open_view_conflicts_borrow_range(locals, active_place, active_first, active_width, false),
+                        false -> !|local_records|::open_view_conflicts_borrow(locals, active_place, false)
+                    };
+                    let active_valid: bool8 = active_place != 0u64 && active_place != place && active_place <= locals.count && active_place <= locals.slots.length
+                        && locals.slots[active_place - 1u64].live && !locals.slots[active_place - 1u64].byte_view && !locals.slots[active_place - 1u64].view_mutable
+                        && active_input.access == |tags|::ACCESS_SHARED_BORROW && !active_input.reference && active_input.via == 0u64 && active_input.element.index == 0u64
+                        && active_input.element.fixed_extent == 0u64 && active_bounds_ok && active_no_conflict;
+                    match active_valid {
+                        true -> |local_records|::view_root(locals, active_place),
+                        false -> 0u64
+                    }
+                }
+            };
+            let resident_span: |inputs|::Span = |inputs|::Span { first: argument_span.first, count: 1u16, .. };
+            match !resident_is_storage || (has_active_witness && active_root == 0u64) || !|byte_views|::bind_call(
+                    locals,
+                    layout,
+                    records,
+                    rows,
+                    resident_span,
+                    place,
+                    entry
+                ) {
+                true -> false,
+                false -> {
+                    match has_active_witness && place > 0u64 && place <= locals.slots.length {
+                        true -> {
+                            locals.slots[place - 1u64].joined_origins = |sets|::set(locals.slots[place - 1u64].joined_origins, active_root, true);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_byte_view_call(
+    locals: @mutable |local_records|::Locals,
+    layout: @|scalar|::FieldLayout,
+    records: @mutable |inputs|::Table,
+    rows: @mutable [|inputs|::Input],
+    boundary: u64,
+    callee: u64,
+    external: |scalar|::ExternalCall,
+    scalar_argument_count: u64,
+    argument_span: |inputs|::Span,
+    home: |local_records|::Place,
+    place: u64,
+    entry: bool8
+) -> bool8 {
+    transition {
+        boundary == 0u64 && callee == 0u64 -> false,
+        boundary == 0u64 -> |byte_views|::bind_call(locals, layout, records, rows, argument_span, place, entry),
+        _ -> bind_core_resident_slice_call(locals, layout, records, rows, boundary, callee, external, scalar_argument_count, argument_span, home, place, entry)
+    }
+}
+
 machine unit_operation(
     kind: u8
 ) -> bool8 {
@@ -715,8 +839,20 @@ machine read_non_leaf_operands(
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
                     let record: |inputs|::RecordResult = |field_layout|::record_result(layout, place, place, home);
-                    match ((locals.open_reference != 0 || |local_records|::has_open_views(locals)) && record.reference) || (home.byte_view && (site.boundary != 0
-                            || operation.callee == 0 || !|byte_views|::bind_call(locals, layout, records, record_rows, operation.record_arguments, place, entry))) {
+                    match ((locals.open_reference != 0 || |local_records|::has_open_views(locals)) && record.reference) || (home.byte_view && !bind_byte_view_call(
+                            locals,
+                            layout,
+                            records,
+                            record_rows,
+                            site.boundary,
+                            operation.callee,
+                            operation.external,
+                            operation.argument_count,
+                            operation.record_arguments,
+                            home,
+                            place,
+                            entry
+                        )) {
                         true -> false,
                         false -> {
                             locals.ordered = locals.ordered || !entry;
