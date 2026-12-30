@@ -529,6 +529,7 @@ machine retain_fixture(
     let outcome: bool8 = match {
         !|binding|::unsigned(selector) || (selector.lo != |streams|::STDIN && selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
         !|request_text|::equals(semantic, interpreter, |storage|::tmp_place_at(interpreter, 1).binding, "") -> false,
+        !|request_text|::readable(semantic, interpreter, payload) -> false,
         payload.len == 0u64 ->
             match selector.lo == |streams|::STDIN {
                 true -> |streams|::set_stdin(output, registration, ""),

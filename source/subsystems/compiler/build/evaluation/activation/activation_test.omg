@@ -765,9 +765,10 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
 {
-    // Rust-emitted packed records Policy { other: bool; index_expansion_terms: u64; }
-    // and Receiver { unrelated: u64; proof: Policy; }.
-    let source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\xc3\0\0\0\x01\0\x01\x01\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    // Rust-emitted packed records Policy { index_expansion_terms: u64; }
+    // and Receiver { unrelated: u64; proof: Policy; }. Keep the declaration
+    // IDs and descriptors and the field names used by these rows.
+    let source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
     mutable names: [|prefix|::IdentitySlot; 200];
@@ -791,35 +792,63 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     match |proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) {
         |proof_policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } ->
             expect(argument_index == 0u32 && parent_identity == 8u32 && field_id == 4u64 && leaf_identity == 5u32 && value == 64u64),
-        |proof_policy|::ProofPolicyOverride::Absent -> {
-            crash Trap;
-        },
         |proof_policy|::ProofPolicyOverride::Invalid -> {
             crash Trap;
         }
     };
-    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 2u64) in |proof_policy|::ProofPolicyOverride::Absent);
-    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[1..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
-    expect(|proof_policy|::default_proof_policy_override(source, @identities[..8], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 2) in |proof_policy|::ProofPolicyOverride::Invalid);
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[1..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..8], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // A Boolean with the expected spelling cannot accept a u64 override.
-    let other_slot: |prefix|::IdentitySlot = identities[4u64];
-    let terms_slot: |prefix|::IdentitySlot = identities[5u64];
-    identities[4u64] = terms_slot;
-    identities[5u64] = other_slot;
-    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
+    let bool_source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x01\0\0\0\x03\0\0\0\0\0\0\0\x05\0\0\0\xc3\0\0\0\x01\0\x01\x01\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    mutable bool_rows: [|catalog|::StructuralRow; 2];
+    let bool_read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        bool_source,
+        40,
+        @mutable bool_rows[..],
+        @mutable scratch[..],
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    expect(bool_read.status == |codec|::CODEC_OK && bool_read.type_count == 2 && bool_read.next == bool_source.length);
+    expect(|proof_policy|::default_proof_policy_override(bool_source, @identities[..], @bool_rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+
+    // Unknown or duplicate subfields inside Policy fail closed.
+    let extra_source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\xc3\0\0\0\x01\0\x01\x01\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    mutable extra_rows: [|catalog|::StructuralRow; 2];
+    let extra_read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        extra_source,
+        40,
+        @mutable extra_rows[..],
+        @mutable scratch[..],
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    expect(extra_read.status == |codec|::CODEC_OK && extra_read.type_count == 2 && extra_read.next == extra_source.length);
+    expect(|proof_policy|::default_proof_policy_override(extra_source, @identities[..], @extra_rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+
+    let other: |prefix|::IdentitySlot = identities[4];
+    let terms: |prefix|::IdentitySlot = identities[5];
+    identities[4] = terms;
+    expect(|proof_policy|::default_proof_policy_override(extra_source, @identities[..], @extra_rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+
+    // Duplicate `proof` field on receiver fails closed.
+    identities[4] = other;
+    let unrelated: |prefix|::IdentitySlot = identities[7];
+    identities[7] = identities[8];
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // A same-named leaf on the receiver cannot fill in the missing child.
-    identities[4u64] = other_slot;
-    identities[5u64] = identities[7u64];
-    identities[7u64] = terms_slot;
-    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
+    identities[7] = terms;
+    identities[5] = unrelated;
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // The proof field itself must name a structural record.
-    identities[7u64] = identities[8u64];
-    identities[8u64] = identities[5u64];
-    identities[5u64] = terms_slot;
-    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
+    identities[7] = identities[8];
+    identities[8] = unrelated;
+    identities[5] = terms;
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 }
 
 public machine test_collect_accepted_build_bodies_filters_visibility_instantiation_and_scope()
@@ -879,7 +908,7 @@ public machine test_wired_all_activation_entrypoints()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
 {
-    // 1. arguments + proof_policy (empty semantic tables return Absent cleanly)
+    // 1. Empty semantic tables have no arguments and cannot supply the required proof policy.
     let empty_bytes: [u8; 0] = [];
     let empty_identities: [|prefix|::IdentitySlot; 0] = [];
     let empty_records: [|catalog|::StructuralRow; 0] = [];
@@ -895,7 +924,7 @@ public machine test_wired_all_activation_entrypoints()
         @mutable empty_values[..],
         @mutable empty_backing[..]
     ) in |arguments|::InitialValues::Absent);
-    expect(|activation|::act_default_proof_policy_override(@empty_bytes[..], @empty_identities[..], @empty_records[..], 1u64) in |proof_policy|::ProofPolicyOverride::Absent);
+    expect(|activation|::act_default_proof_policy_override(@empty_bytes[..], @empty_identities[..], @empty_records[..], 1u64) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // 2. lifecycle_and_coordinator
     let transition_result: |lifecycle_and_coordinator|::ActivationStepTransition = |activation|::act_advance_activation_state(

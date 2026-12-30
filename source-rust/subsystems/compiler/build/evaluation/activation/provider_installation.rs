@@ -21,7 +21,7 @@ use terminal_psi::TargetMachineCallable;
 /// [`source_compiler::publication::AcceptedTerminalSummary`] Build invocation.
 /// When a pre-resolved [`source_compiler::ResolvedBuildProviderBacking`] is
 /// available for an authored backing, it is requested from `provide` and
-/// verified identically to the legacy path; unresolved backings fail closed.
+/// verified before installation. Unresolved backings are rejected.
 pub(super) fn check_backings_for_summary(
     produced: &source_compiler::publication::ProducedTerminalProgram,
     resolved_backings: &[source_compiler::ResolvedBuildProviderBacking],

@@ -20,10 +20,18 @@ pub(super) fn initial_values(
     else {
         return Err("Build receiver is not a record".into());
     };
-    let field = fields
+    let mut argument_fields = fields
         .iter()
-        .find(|field| program.module().identities.text(field.identity) == Some("arguments"))
-        .ok_or("Build receiver has no arguments field")?;
+        .filter(|field| program.module().identities.text(field.identity) == Some("arguments"));
+    let Some(field) = argument_fields.next() else {
+        return Err("Build receiver has no arguments field".into());
+    };
+    if argument_fields.next().is_some() {
+        return Err("Build receiver has ambiguous `arguments` fields".into());
+    }
+    if field.relevance.is_erased() {
+        return Err("Build receiver cannot carry an erased `arguments` field".into());
+    }
     let mut values = Vec::with_capacity(arguments.len());
     for (index, argument) in arguments.iter().enumerate() {
         if argument.contains('\0') {

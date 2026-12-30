@@ -1,18 +1,74 @@
-// Retain Build.optimizations while the returned interpreter root is live.
-// The planner owns slot decoding, defaults and validation of report requests.
+// Retain Build.optimizations while the returned interpreter root is live
+// and decode directly into canonical `EvaluatedOptimizations`.
 use activation/record_fields.omg as record;
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {backend_target}/target_profile.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
 use {compiler_foundation}/optimization-selections/catalog.omg as rules;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {wire}/record_views.omg as views;
 
 data Selection [copy] {
-    case Absent;
     case Invalid;
     case Declared(report: |storage|::PathKey, selected: |storage|::PathKey);
+}
+
+machine identity_span(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity: u32
+) -> |views|::FieldSpan {
+    let index: u64 = identity as u64;
+    let outcome: |views|::FieldSpan = match index > 0u64 && index < identities.length {
+        false -> |views|::FieldSpan { .. },
+        true -> {
+            let slot: |prefix|::IdentitySlot = identities[index];
+            match slot.start < slot.end && slot.end <= semantic.length {
+                true -> |views|::FieldSpan { offset: slot.start, length: slot.end - slot.start },
+                false -> |views|::FieldSpan { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine type_leaf_equals(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity: u32,
+    expected: @[u8]
+) -> bool8 {
+    let span: |views|::FieldSpan = identity_span(semantic, identities, identity);
+    let outcome: bool8 = match span.length == 0u64 || span.offset > semantic.length || span.length > semantic.length - span.offset {
+        true -> false,
+        false -> {
+            let full: @[u8] = @semantic[span.offset..span.offset + span.length];
+            let leaf_start: u64 = last_component(full, full.length);
+            |target_profile|::bytes_eq(@full[leaf_start..full.length], expected)
+        }
+    };
+    outcome
+
+    machine last_component(
+        name: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= name.length
+        ensures result <= end
+        terminates by end
+    {
+        transition {
+            end < 2u64 -> 0u64,
+            name[end - 1u64] == 58u8 && name[end - 2u64] == 58u8 -> end,
+            _ -> last_component(name, end - 1u64)
+        }
+    }
 }
 
 machine select(
@@ -23,30 +79,122 @@ machine select(
     receiver: u64
 ) -> Selection {
     let field: |catalog|::NamedField = |catalog|::find_field(semantic, identities, records, receiver, "optimizations");
-    let outcome: Selection = match field in |catalog|::NamedField::Absent {
-        true -> Selection::Absent,
+    let owner: |record|::Member = |record|::structural(field);
+    let owner_pos: u64 = |catalog|::structural_type_position(records, owner.type_id);
+    let outcome: Selection = match owner.identity == 0u64 || owner_pos >= records.length {
+        true -> Selection::Invalid,
         false -> {
-            let owner: |record|::Member = |record|::structural(field);
-            let report: u64 = |record|::unsigned(8, |catalog|::find_field(semantic, identities, records, owner.type_id, "human_report"));
-            let array: |record|::Array = |record|::array_member(
-                interpreter,
-                |catalog|::find_field(semantic, identities, records, owner.type_id, "selected"),
-                |rules|::OPT_COUNT
-            );
-            let selected: u64 = |record|::unsigned_array(8, semantic, records, array);
-            match {
-                owner.identity == 0 || report == 0 || selected == 0 -> Selection::Invalid,
-                _ -> {
-                    let home: |storage|::PathKey = |record|::member(|storage|::empty_path(), owner.identity);
-                    Selection::Declared {
-                        report: |record|::member(home, report),
-                        selected: |record|::member(home, selected)
+            let row: |catalog|::StructuralRow = records[owner_pos];
+            let payload_end: u64 = row.payload_end;
+            let declaration: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
+            match !|types|::is_record_storage_tag(row.header.shape.shape_tag) || !type_leaf_equals(semantic, identities, row.header.identity, "Optimizations")
+                    || declaration.fields_start == 0u64 || payload_end > semantic.length || declaration.fields_start > payload_end {
+                true -> Selection::Invalid,
+                false -> {
+                    mutable report_id: u64 = 0u64;
+                    mutable selected_id: u64 = 0u64;
+                    match walk_fields(
+                            interpreter,
+                            semantic,
+                            identities,
+                            records,
+                            @semantic[..payload_end],
+                            declaration.fields_start,
+                            declaration.field_count,
+                            @mutable report_id,
+                            @mutable selected_id
+                        ) {
+                        false -> Selection::Invalid,
+                        true -> {
+                            let home: |storage|::PathKey = |record|::member(|storage|::empty_path(), owner.identity);
+                            Selection::Declared {
+                                report: |record|::member(home, report_id),
+                                selected: |record|::member(home, selected_id)
+                            }
+                        }
                     }
                 }
             }
         }
     };
     outcome
+
+    machine walk_fields(
+        interpreter: @|storage|::InterpreterState,
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        bytes_slice: @[u8],
+        offset: u64,
+        remaining: u64,
+        report_id: @mutable u64,
+        selected_id: @mutable u64
+    ) -> bool8
+        terminates by remaining
+    {
+        mutable field_decl: |fields|::FieldDeclaration;
+        let outcome: bool8 = match {
+            remaining == 0u64 -> $report_id != 0u64 && $selected_id != 0u64,
+            |fields|::decode_field(bytes_slice, offset, @mutable field_decl) != |codec|::CODEC_OK -> false,
+            field_decl.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field_decl.header.identity == 0u32 -> false,
+            _ -> {
+                let name_span: |views|::FieldSpan = identity_span(semantic, identities, field_decl.header.identity);
+                match name_span.length == 0u64 || name_span.offset > semantic.length || name_span.length > semantic.length - name_span.offset {
+                    true -> false,
+                    false -> {
+                        let name: @[u8] = @semantic[name_span.offset..name_span.offset + name_span.length];
+                        let found_field: |catalog|::NamedField = |catalog|::NamedField::Found { value: field_decl };
+                        let next_offset: u64 = field_decl.end;
+                        match {
+                            |target_profile|::bytes_eq(name, "human_report") -> {
+                                let checked_report: u64 = |record|::unsigned(8, found_field);
+                                match $report_id != 0u64 || checked_report == 0u64 {
+                                    true -> false,
+                                    false -> {
+                                        $report_id = checked_report;
+                                        walk_fields(
+                                            interpreter,
+                                            semantic,
+                                            identities,
+                                            records,
+                                            bytes_slice,
+                                            next_offset,
+                                            remaining - 1u64,
+                                            report_id,
+                                            selected_id
+                                        )
+                                    }
+                                }
+                            },
+                            |target_profile|::bytes_eq(name, "selected") -> {
+                                let array: |record|::Array = |record|::array_member(interpreter, found_field, |rules|::OPT_COUNT);
+                                let checked_selected: u64 = |record|::unsigned_array(8, semantic, records, array);
+                                match $selected_id != 0u64 || checked_selected == 0u64 {
+                                    true -> false,
+                                    false -> {
+                                        $selected_id = checked_selected;
+                                        walk_fields(
+                                            interpreter,
+                                            semantic,
+                                            identities,
+                                            records,
+                                            bytes_slice,
+                                            next_offset,
+                                            remaining - 1u64,
+                                            report_id,
+                                            selected_id
+                                        )
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 data Byte [copy] {
@@ -58,18 +206,30 @@ machine read(
     vm: @|storage|::InterpreterState,
     root: u64,
     selection: Selection,
-    output: @mutable |optimization|::OptimizationSlots
+    output: @mutable |build_settings|::EvaluatedOptimizations
 ) -> bool8 {
+    $output = |build_settings|::default_evaluated_optimizations();
     let outcome: bool8 = match selection {
         Selection::Invalid -> false,
-        Selection::Absent -> true,
         Selection::Declared { report, selected } -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, report);
             match byte(cell, false) {
                 Byte::Invalid -> false,
-                Byte::Read { value } -> {
-                    output.human_report = value;
-                    slots(vm, root, selected, @mutable output.selected[..], 0)
+                Byte::Read { value as report_count } -> {
+                    mutable raw_slots: [u8; |rules|::OPT_COUNT];
+                    match slots(vm, root, selected, @mutable raw_slots[..], 0u64) {
+                        false -> false,
+                        true -> {
+                            let decoded: |build_settings|::OptimizationDecodeResult = |build_settings|::decode_optimization_slots(report_count, @raw_slots[..]);
+                            match decoded.status == |build_settings|::OPT_DECODE_OK {
+                                true -> {
+                                    $output = decoded.optimizations;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -82,7 +242,7 @@ machine read(
     ) -> Byte {
         let bits: u64 = cell.val.lo;
         transition {
-            !cell.found && sparse -> Byte::Read { value: |optimization|::OPT_USE_DEFAULT },
+            !cell.found && sparse -> Byte::Read { value: |build_settings|::OPT_SLOT_DEFAULT },
             !cell.found || cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED -> Byte::Invalid,
             cell.val.width_bits != 8 || cell.val.hi != 0 -> Byte::Invalid,
             bits <= 255u64 -> Byte::Read { value: bits as u8 },
@@ -96,13 +256,13 @@ machine read(
         interpreter: @|storage|::InterpreterState,
         root: u64,
         selected: |storage|::PathKey,
-        output: @mutable [u8],
+        output_slots: @mutable [u8],
         index: u64
     ) -> bool8
-        requires index <= output.length
-        terminates by output.length - index
+        requires index <= output_slots.length
+        terminates by output_slots.length - index
     {
-        let outcome: bool8 = match index == output.length {
+        let outcome: bool8 = match index == output_slots.length {
             true -> true,
             false -> {
                 let path: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, index);
@@ -110,8 +270,8 @@ machine read(
                 match byte(cell, true) {
                     Byte::Invalid -> false,
                     Byte::Read { value } -> {
-                        output[index] = value;
-                        slots(interpreter, root, selected, output, index + 1)
+                        output_slots[index] = value;
+                        slots(interpreter, root, selected, output_slots, index + 1u64)
                     }
                 }
             }

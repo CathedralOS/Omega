@@ -170,12 +170,12 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
     let selected_console = (
         "|console|::Console",
         "|console|::AlphaConsole",
-        "configure_console",
+        "configure_bootstrap",
     );
     let selected_exit = (
         "|process|::ProcessExit",
         "|process_exit|::NativeProcessExit",
-        "configure_process_exit",
+        "configure_bootstrap",
     );
     for (source, expected) in [
         (standard.as_ref(), vec![selected_console, selected_exit]),
@@ -1927,9 +1927,7 @@ fn boundary_provider_and_float_comparison_publish_via_side_table_checked_source(
             .program(target, Vec::new())
             .unwrap_or_else(|diags| panic!("{rel_path} should build program: {diags:?}"));
         let compiler::Program::SideTableCheckedSource { ref compiled, .. } = program else {
-            panic!(
-                "{rel_path} must publish live Program::SideTableCheckedSource without legacy fallback"
-            );
+            panic!("{rel_path} must publish Program::SideTableCheckedSource");
         };
         let module = compiled.psi.semantic_module();
         if expect_provider_selections {
@@ -1948,189 +1946,6 @@ fn boundary_provider_and_float_comparison_publish_via_side_table_checked_source(
             .unwrap_or_else(|diags| {
                 panic!("{rel_path} should pass Program::check_target on SideTableCheckedSource: {diags:?}")
             });
-    }
-}
-
-#[test]
-#[ignore = "25-sample live Build+Product side-table hit-rate probe"]
-fn probe_25_samples_side_table_hit_rate() {
-    let target = TargetProfile::host();
-    configure_library();
-    let root = fixture_repository::root();
-
-    let mut build_files = Vec::new();
-    let lang_root = root.join("samples/spec/language");
-    let mut stack = vec![lang_root];
-    while let Some(dir) = stack.pop() {
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            let mut paths: Vec<std::path::PathBuf> = entries
-                .flatten()
-                .map(|directory_entry| directory_entry.path())
-                .collect();
-            paths.sort();
-            for path in paths {
-                if path.is_dir() {
-                    let name = path
-                        .file_name()
-                        .and_then(|file_name| file_name.to_str())
-                        .unwrap_or("");
-                    if !name.contains("invalid")
-                        && !name.contains("negative")
-                        && !name.contains("refusal")
-                        && !name.contains("fail")
-                    {
-                        stack.push(path);
-                    }
-                } else if path.file_name().and_then(|file_name| file_name.to_str())
-                    == Some("build.omg")
-                {
-                    build_files.push(path);
-                }
-            }
-        }
-    }
-    build_files.sort();
-    let stride = (build_files.len() / 25).max(1);
-    let selected: Vec<std::path::PathBuf> =
-        build_files.into_iter().step_by(stride).take(25).collect();
-
-    let mut open_ok = 0usize;
-    let mut prod_st_hit = 0usize;
-    let mut prod_st_fallback = 0usize;
-    let mut prod_check_ok = 0usize;
-    let mut prod_publish_ok = 0usize;
-    let mut prod_program_st = 0usize;
-    let mut prod_program_legacy = 0usize;
-    let mut prod_reasons: std::collections::BTreeMap<String, usize> = Default::default();
-
-    for path in &selected {
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .display()
-            .to_string();
-        let acquired = match package_manager::operations::begin_local_project_preparation(
-            path,
-            &[target],
-            true,
-        )
-        .and_then(|project| project.acquire_root())
-        {
-            Ok(a) => a,
-            Err(err) => {
-                eprintln!("[ACQUIRE_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let prepared = match prepare_captured(path, acquired.source_capture()) {
-            Ok(opened_project) => opened_project,
-            Err(err) => {
-                eprintln!("[PREPARE_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let mut stage = match interpret(prepared, &mut ()) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("[INTERPRET_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let declaration = match acquired.declare_build(stage.returned()) {
-            Ok(build_declaration) => build_declaration,
-            Err(err) => {
-                eprintln!("[DECLARE_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let subject = declaration.identity();
-        let graph = match declaration.resolve() {
-            Ok(package_manager::resolution::source::ExecutedSourceResolution::Complete(g)) => g,
-            Ok(_) => {
-                eprintln!("[EXTERNAL_DEPS] {rel}");
-                continue;
-            }
-            Err(err) => {
-                eprintln!("[RESOLVE_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let mut sr = match stage.source_result() {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("[SOURCE_RESULT_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let inputs = match graph.join_source_result(subject, &mut sr) {
-            Ok(i) => i,
-            Err(err) => {
-                eprintln!("[JOIN_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let product = match stage.open_product(Some(&inputs)) {
-            Ok(opened_product) => opened_product,
-            Err(err) => {
-                eprintln!("[OPEN_PRODUCT_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        let pstage = match product.product_stage(&[target]) {
-            Ok(product_stage) => product_stage,
-            Err(err) => {
-                eprintln!("[PRODUCT_STAGE_ERR] {rel}: {err:?}");
-                continue;
-            }
-        };
-        open_ok += 1;
-        let source = pstage.source();
-        let mut st_timings = source_compiler::CompileTimings::default();
-        match compiler::compile_product_via_side_tables(&source, None, &mut st_timings) {
-            Ok(_) => {
-                prod_st_hit += 1;
-                eprintln!("[PROD_ST_HIT] {rel}");
-            }
-            Err(diags) => {
-                prod_st_fallback += 1;
-                let summary = diags
-                    .first()
-                    .map(|diagnostic| format!("{:?}: {}", diagnostic.stage, diagnostic.message))
-                    .unwrap_or_else(|| "empty diagnostics".to_string());
-                let key: String = summary.chars().take(120).collect();
-                *prod_reasons.entry(key.clone()).or_default() += 1;
-                eprintln!("[PROD_ST_FALLBACK] {rel}: {key}");
-            }
-        }
-        let mut check_timings = source_compiler::CompileTimings::default();
-        if pstage
-            .check_targets(&[target], None, &mut check_timings)
-            .is_ok()
-        {
-            prod_check_ok += 1;
-        }
-        if let Ok(published) = publish_product_stage(pstage) {
-            prod_publish_ok += 1;
-            match published.program(target, Vec::new()) {
-                Ok(compiler::Program::SideTableCheckedSource { .. }) => prod_program_st += 1,
-                Ok(_) => prod_program_legacy += 1,
-                Err(err) => eprintln!("[PROGRAM_ERR] {rel}: {err:?}"),
-            }
-        }
-    }
-    eprintln!(
-        "=== SUMMARY ({} selected, {} opened) ===\nPROD_ST: hit={} fallback={}\nPROD_E2E: check_ok={} publish_ok={} Program::SideTable={} Program::Legacy={}",
-        selected.len(),
-        open_ok,
-        prod_st_hit,
-        prod_st_fallback,
-        prod_check_ok,
-        prod_publish_ok,
-        prod_program_st,
-        prod_program_legacy
-    );
-    for (reason, count) in prod_reasons {
-        eprintln!("  PROD_REASON ({count}): {reason}");
     }
 }
 

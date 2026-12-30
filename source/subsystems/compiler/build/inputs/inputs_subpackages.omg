@@ -1,10 +1,9 @@
-// Parent-package facade wiring all 24 cycle-free nested subpackages of
+// Parent-package facade wiring all 23 cycle-free nested subpackages of
 // `compiler/build/inputs` (`build_inputs`) across `build_execution/`,
 // `declarations/`, `package/`, and `source/`.
 // (`build_execution/build-execution-inputs` depends on `build_inputs`.)
 
 use {compiler_build_inputs_build_observations}/restricted_requests.omg;
-use {compiler_build_inputs_build_value}/cpu_features.omg;
 use {build_inputs_completed_outputs}/completed_manifest.omg as bi_comp;
 use {build_inputs_filesystem_runtime}/descriptors_mapped_and_staging.omg as bi_fsrt;
 use {build_inputs_filesystem_scope}/delegated_and_successor.omg as bi_fssc;
@@ -32,11 +31,6 @@ public machine inputs_snapshot_capture_mode(
     dependency_activation: bool8
 ) -> u8 {
     |restricted_requests|::snapshot_capture_for_activation(dependency_activation)
-}
-
-public machine inputs_cpu_feature_profile_count(
-) -> u64 {
-    |cpu_features|::initial_cpu_feature_profile_count()
 }
 
 public machine inputs_completed_content_identity(

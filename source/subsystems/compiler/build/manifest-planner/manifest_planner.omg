@@ -12,15 +12,16 @@
 // - `inputs/trees` (`portable_paths.omg`, `staged_output_tree.omg`)
 // - `inputs/anonymous-owner` (`anonymous_owner.omg`)
 // - `inputs` (`dependency_graph.omg`)
-// - `inputs/build-value` (`configuration.omg`, `optimization.omg`)
-// - `settings` (`normalized_settings.omg`, `optimization_requests.omg`)
+// - `settings` (`normalized_settings.omg`, `optimization_requests.omg`, `settings.omg`)
 // - `planning/product` (`checked_product.omg`, `observations.omg`)
 // - `model` (`contracts.omg`)
 // - `publication` (`output.omg`)
-// - `backend_target` (`target_profile.omg`)
+// - `backend_target` (`target_profile.omg`, `elf_loader.omg`, `cpu_feature_policies.omg`)
 // - `wire` (`digest_encoder.omg`)
 
 use {backend_target}/target_profile.omg as target_prof;
+use {backend_target}/features/cpu_feature_policies.omg;
+use {backend_target}/image/elf_loader.omg;
 use {build_input_trees}/portable_paths.omg;
 use {build_input_trees}/staged_output_tree.omg as staged_tree;
 use {build_inputs}/dependency_graph.omg as dep_graph;
@@ -30,13 +31,13 @@ use {build_inputs_declarations_and_library}/build_library.omg;
 use {build_planning_product}/checked_product.omg as checked_prod;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as anon_owner;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
-use {compiler_build_inputs_build_value}/configuration.omg as build_config;
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {compiler_build_model}/contracts.omg as model_contracts;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
+use {compiler_build_settings}/settings.omg as build_settings;
 use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 use {product_publication}/output.omg as pub_output;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {build_time_evaluation}/scalars.omg as build_scalars;
@@ -92,6 +93,8 @@ public const PLAN_ERR_MISSING_MAIN: u8 = 31u8;
 public const PLAN_ERR_MULTIPLE_MAIN: u8 = 32u8;
 public const PLAN_ERR_INVALID_ROOT_SLOT: u8 = 33u8;
 public const PLAN_ERR_INVALID_ELF_INTERPRETER: u8 = 34u8;
+public const PLAN_ERR_INVALID_CPU_FEATURES: u8 = 35u8;
+public const PLAN_ERR_MISSING_SETTINGS: u8 = 36u8;
 
 public data ManifestTextSpan [copy] {
     offset: u64;
@@ -160,28 +163,18 @@ public data ParsedBuildManifest {
     entry_path: ManifestTextSpan;
     has_package_root: bool8;
     package_root: ManifestTextSpan;
-    has_subsystem: bool8;
-    subsystem_variant: ManifestTextSpan;
-    has_subsystem_unspec_value: bool8;
-    subsystem_unspec_value: i64;
-    has_identifier: bool8;
+    has_evaluated_settings: bool8;
+    evaluated_settings: |settings_norm|::EvaluatedBuildSettings;
+    optimization_report_request: u8;
     identifier: ManifestTextSpan;
-    has_x86_claim: bool8;
-    x86_claim_variant: ManifestTextSpan;
-    has_elf_interpreter_arm64: bool8;
     elf_interpreter_arm64: ManifestTextSpan;
-    has_elf_interpreter_x64: bool8;
     elf_interpreter_x64: ManifestTextSpan;
-    cpu_feature_row_count: u64;
-    has_proof_terms: bool8;
-    proof_index_expansion_terms: u64;
-    tests_disabled: bool8;
+    cpu_feature_override_count: u64;
     test_group_count: u64;
     bound_profiles_mask: u16;
     authored_binding_count: u64;
     has_invalid_bound_target: bool8;
     has_invalid_root_slot: bool8;
-    optimization_slots: |build_opt|::OptimizationSlots;
     has_malformed_statement: bool8;
     has_invalid_product_kind: bool8;
     has_invalid_dependency: bool8;
@@ -228,6 +221,7 @@ public data ValidatedBuildPlan {
     binding_count: u64;
     target_check_plan: |checked_prod|::TargetCheckPlan;
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings;
+    cpu_feature_override_count: u64;
     optimization_report_request: u8;
     root_owner_digest: [u8; 32];
     root_package_digest: |dep_graph|::PackageKeyDigest;
@@ -247,6 +241,8 @@ public data DynamicManifestBuffers [linear] {
     authored_bindings: |dynamic_buffer|::DynamicBuffer<AuthoredBinding>;
     dependencies: |dynamic_buffer|::DynamicBuffer<ManifestDependencyRow>;
     services: |dynamic_buffer|::DynamicBuffer<|reach|::ServiceByteSpan>;
+    cpu_feature_rows: |dynamic_buffer|::DynamicBuffer<|settings_norm|::CpuFeatureRow>;
+    cpu_feature_overrides: |dynamic_buffer|::DynamicBuffer<|cpu_feature_policies|::CpuFeatureOverride>;
 }
 
 public data DynamicManifestBuffersOutcome {
@@ -282,13 +278,36 @@ public machine allocate_dynamic_manifest_buffers(
                                     DynamicManifestBuffersOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as services } ->
-                                    DynamicManifestBuffersOutcome::Ok {
-                                        buffers: DynamicManifestBuffers {
-                                            text_pool: move text_pool,
-                                            authored_bindings: move authored_bindings,
-                                            dependencies: move dependencies,
-                                            services: move services
-                                        }
+                                    match |dynamic_buffer|::allocate::<|settings_norm|::CpuFeatureRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move text_pool);
+                                            |dynamic_buffer|::release::<AuthoredBinding>(move authored_bindings);
+                                            |dynamic_buffer|::release::<ManifestDependencyRow>(move dependencies);
+                                            |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+                                            DynamicManifestBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cpu_feature_rows } ->
+                                            match |dynamic_buffer|::allocate::<|cpu_feature_policies|::CpuFeatureOverride>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move text_pool);
+                                                    |dynamic_buffer|::release::<AuthoredBinding>(move authored_bindings);
+                                                    |dynamic_buffer|::release::<ManifestDependencyRow>(move dependencies);
+                                                    |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+                                                    |dynamic_buffer|::release::<|settings_norm|::CpuFeatureRow>(move cpu_feature_rows);
+                                                    DynamicManifestBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as cpu_feature_overrides } ->
+                                                    DynamicManifestBuffersOutcome::Ok {
+                                                        buffers: DynamicManifestBuffers {
+                                                            text_pool: move text_pool,
+                                                            authored_bindings: move authored_bindings,
+                                                            dependencies: move dependencies,
+                                                            services: move services,
+                                                            cpu_feature_rows: move cpu_feature_rows,
+                                                            cpu_feature_overrides: move cpu_feature_overrides
+                                                        }
+                                                    }
+                                            }
                                     }
                             }
                     }
@@ -306,6 +325,8 @@ public machine clear_dynamic_manifest_buffers(
     |dynamic_buffer|::clear::<AuthoredBinding>(@mutable buffers.authored_bindings);
     |dynamic_buffer|::clear::<ManifestDependencyRow>(@mutable buffers.dependencies);
     |dynamic_buffer|::clear::<|reach|::ServiceByteSpan>(@mutable buffers.services);
+    |dynamic_buffer|::clear::<|settings_norm|::CpuFeatureRow>(@mutable buffers.cpu_feature_rows);
+    |dynamic_buffer|::clear::<|cpu_feature_policies|::CpuFeatureOverride>(@mutable buffers.cpu_feature_overrides);
 }
 
 public machine manifest_text_slice(
@@ -364,16 +385,41 @@ public machine manifest_services_mut(
     |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable buffers.services)
 }
 
+public machine manifest_cpu_feature_rows_slice(
+    buffers: @DynamicManifestBuffers
+) -> @[|settings_norm|::CpuFeatureRow]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<|settings_norm|::CpuFeatureRow>(@buffers.cpu_feature_rows)
+}
+
+public machine manifest_cpu_feature_overrides_slice(
+    buffers: @DynamicManifestBuffers
+) -> @[|cpu_feature_policies|::CpuFeatureOverride]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<|cpu_feature_policies|::CpuFeatureOverride>(@buffers.cpu_feature_overrides)
+}
+
 public machine release_dynamic_manifest_buffers(
     buffers: DynamicManifestBuffers
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { text_pool, authored_bindings, dependencies, services } = move buffers;
+    let {
+        text_pool,
+        authored_bindings,
+        dependencies,
+        services,
+        cpu_feature_rows,
+        cpu_feature_overrides
+    } = move buffers;
     |dynamic_buffer|::release::<u8>(move text_pool);
     |dynamic_buffer|::release::<AuthoredBinding>(move authored_bindings);
     |dynamic_buffer|::release::<ManifestDependencyRow>(move dependencies);
     |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+    |dynamic_buffer|::release::<|settings_norm|::CpuFeatureRow>(move cpu_feature_rows);
+    |dynamic_buffer|::release::<|cpu_feature_policies|::CpuFeatureOverride>(move cpu_feature_overrides);
 }
 
 public data DynamicPlanBuffers [linear] {
@@ -381,6 +427,8 @@ public data DynamicPlanBuffers [linear] {
     resolved_dependencies: |dynamic_buffer|::DynamicBuffer<ResolvedDependencyPlan>;
     services: |dynamic_buffer|::DynamicBuffer<|reach|::ServiceByteSpan>;
     normalized_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    cpu_feature_rows: |dynamic_buffer|::DynamicBuffer<|settings_norm|::CpuFeatureRow>;
+    cpu_feature_overrides: |dynamic_buffer|::DynamicBuffer<|cpu_feature_policies|::CpuFeatureOverride>;
 }
 
 public data DynamicPlanBuffersOutcome {
@@ -416,13 +464,36 @@ public machine allocate_dynamic_plan_buffers(
                                     DynamicPlanBuffersOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as normalized_pool } ->
-                                    DynamicPlanBuffersOutcome::Ok {
-                                        buffers: DynamicPlanBuffers {
-                                            binding_indices: move binding_indices,
-                                            resolved_dependencies: move resolved_dependencies,
-                                            services: move services,
-                                            normalized_pool: move normalized_pool
-                                        }
+                                    match |dynamic_buffer|::allocate::<|settings_norm|::CpuFeatureRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move binding_indices);
+                                            |dynamic_buffer|::release::<ResolvedDependencyPlan>(move resolved_dependencies);
+                                            |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+                                            |dynamic_buffer|::release::<u8>(move normalized_pool);
+                                            DynamicPlanBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cpu_feature_rows } ->
+                                            match |dynamic_buffer|::allocate::<|cpu_feature_policies|::CpuFeatureOverride>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move binding_indices);
+                                                    |dynamic_buffer|::release::<ResolvedDependencyPlan>(move resolved_dependencies);
+                                                    |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+                                                    |dynamic_buffer|::release::<u8>(move normalized_pool);
+                                                    |dynamic_buffer|::release::<|settings_norm|::CpuFeatureRow>(move cpu_feature_rows);
+                                                    DynamicPlanBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as cpu_feature_overrides } ->
+                                                    DynamicPlanBuffersOutcome::Ok {
+                                                        buffers: DynamicPlanBuffers {
+                                                            binding_indices: move binding_indices,
+                                                            resolved_dependencies: move resolved_dependencies,
+                                                            services: move services,
+                                                            normalized_pool: move normalized_pool,
+                                                            cpu_feature_rows: move cpu_feature_rows,
+                                                            cpu_feature_overrides: move cpu_feature_overrides
+                                                        }
+                                                    }
+                                            }
                                     }
                             }
                     }
@@ -440,6 +511,8 @@ public machine clear_dynamic_plan_buffers(
     |dynamic_buffer|::clear::<ResolvedDependencyPlan>(@mutable buffers.resolved_dependencies);
     |dynamic_buffer|::clear::<|reach|::ServiceByteSpan>(@mutable buffers.services);
     |dynamic_buffer|::clear::<u8>(@mutable buffers.normalized_pool);
+    |dynamic_buffer|::clear::<|settings_norm|::CpuFeatureRow>(@mutable buffers.cpu_feature_rows);
+    |dynamic_buffer|::clear::<|cpu_feature_policies|::CpuFeatureOverride>(@mutable buffers.cpu_feature_overrides);
 }
 
 public machine plan_binding_indices_slice(
@@ -490,6 +563,22 @@ public machine plan_text_mut(
     |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.normalized_pool)
 }
 
+public machine plan_cpu_feature_rows_slice(
+    buffers: @DynamicPlanBuffers
+) -> @[|settings_norm|::CpuFeatureRow]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<|settings_norm|::CpuFeatureRow>(@buffers.cpu_feature_rows)
+}
+
+public machine plan_cpu_feature_overrides_slice(
+    buffers: @DynamicPlanBuffers
+) -> @[|cpu_feature_policies|::CpuFeatureOverride]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<|cpu_feature_policies|::CpuFeatureOverride>(@buffers.cpu_feature_overrides)
+}
+
 public machine release_dynamic_plan_buffers(
     buffers: DynamicPlanBuffers
 )
@@ -499,12 +588,16 @@ public machine release_dynamic_plan_buffers(
         binding_indices,
         resolved_dependencies,
         services,
-        normalized_pool
+        normalized_pool,
+        cpu_feature_rows,
+        cpu_feature_overrides
     } = move buffers;
     |dynamic_buffer|::release::<u64>(move binding_indices);
     |dynamic_buffer|::release::<ResolvedDependencyPlan>(move resolved_dependencies);
     |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
     |dynamic_buffer|::release::<u8>(move normalized_pool);
+    |dynamic_buffer|::release::<|settings_norm|::CpuFeatureRow>(move cpu_feature_rows);
+    |dynamic_buffer|::release::<|cpu_feature_policies|::CpuFeatureOverride>(move cpu_feature_overrides);
 }
 
 public data DynamicGraphScratch [linear] {
@@ -612,6 +705,8 @@ public machine plan_status_message(
         status == PLAN_ERR_MISSING_MAIN -> "default Build requires a free `machine main` in the selected file",
         status == PLAN_ERR_MULTIPLE_MAIN -> "default Build found more than one free `machine main` in the selected file",
         status == PLAN_ERR_INVALID_ELF_INTERPRETER -> "invalid `builder.elf_interpreter` path",
+        status == PLAN_ERR_INVALID_CPU_FEATURES -> "invalid or conflicting `builder.cpu_features` policy row",
+        status == PLAN_ERR_MISSING_SETTINGS -> "build manifest is missing evaluated settings",
         _ -> "build planning refused"
     }
 }
@@ -630,28 +725,18 @@ public machine manifest_init(
     manifest.entry_path = ManifestTextSpan { offset: 0u64, length: 0u64 };
     manifest.has_package_root = false;
     manifest.package_root = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    manifest.has_subsystem = false;
-    manifest.subsystem_variant = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    manifest.has_subsystem_unspec_value = false;
-    manifest.subsystem_unspec_value = 0i64;
-    manifest.has_identifier = false;
+    manifest.has_evaluated_settings = true;
+    manifest.evaluated_settings = |settings_norm|::evaluated_build_settings_default();
+    manifest.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
     manifest.identifier = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    manifest.has_x86_claim = false;
-    manifest.x86_claim_variant = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    manifest.has_elf_interpreter_arm64 = false;
     manifest.elf_interpreter_arm64 = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    manifest.has_elf_interpreter_x64 = false;
     manifest.elf_interpreter_x64 = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    manifest.cpu_feature_row_count = 0u64;
-    manifest.has_proof_terms = false;
-    manifest.proof_index_expansion_terms = 0u64;
-    manifest.tests_disabled = false;
+    manifest.cpu_feature_override_count = 0u64;
     manifest.test_group_count = 0u64;
     manifest.bound_profiles_mask = 0u16;
     manifest.authored_binding_count = 0;
     manifest.has_invalid_bound_target = false;
     manifest.has_invalid_root_slot = false;
-    manifest.optimization_slots = |build_opt|::initial_optimization_slots();
     manifest.has_malformed_statement = false;
     manifest.has_invalid_product_kind = false;
     manifest.has_invalid_dependency = false;
@@ -874,6 +959,92 @@ public machine manifest_add_service(
                     deps_mut[dependency].service_end = index + 1;
                     manifest.service_count = index + 1;
                     true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_cpu_overrides(
+    destination: @mutable [|cpu_feature_policies|::CpuFeatureOverride],
+    destination_offset: u64,
+    source: @[|cpu_feature_policies|::CpuFeatureOverride],
+    source_offset: u64,
+    count: u64,
+    index: u64
+)
+    requires destination_offset <= destination.length && count <= destination.length - destination_offset
+    requires source_offset <= source.length && count <= source.length - source_offset
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            destination[destination_offset + index] = source[source_offset + index];
+            copy_cpu_overrides(destination, destination_offset, source, source_offset, count, index + 1u64)
+        }
+    };
+}
+
+public machine manifest_add_cpu_feature_row(
+    manifest: @mutable ParsedBuildManifest,
+    buffers: @mutable DynamicManifestBuffers,
+    profile: u8,
+    overrides: @[|cpu_feature_policies|::CpuFeatureOverride]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row_index: u64 = manifest.evaluated_settings.cpu_feature_row_count;
+    let override_start: u64 = manifest.cpu_feature_override_count;
+    let override_count: u64 = overrides.length;
+    let outcome: bool8 = match row_index >= 0x7FFF_FFFF_FFFF_FFFFu64 || override_start > 0x7FFF_FFFF_FFFF_FFFFu64 || override_count > 0x7FFF_FFFF_FFFF_FFFFu64 - override_start {
+        true -> {
+            manifest.has_capacity_overflow = true;
+            false
+        },
+        false -> {
+            let next_override_count: u64 = override_start + override_count;
+            let overrides_ready: bool8 = match override_count == 0u64 {
+                true -> true,
+                false ->
+                    |dynamic_buffer|::ensure_len_zeroed_in_place::<|cpu_feature_policies|::CpuFeatureOverride>(
+                        @mutable buffers.cpu_feature_overrides,
+                        next_override_count
+                    )
+            };
+            match !overrides_ready || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|settings_norm|::CpuFeatureRow>(
+                    @mutable buffers.cpu_feature_rows,
+                    row_index + 1u64
+                ) {
+                true -> {
+                    manifest.has_capacity_overflow = true;
+                    false
+                },
+                false -> {
+                    let overrides_mut: @mutable [|cpu_feature_policies|::CpuFeatureOverride] = |dynamic_buffer|::as_mut_slice::<|cpu_feature_policies|::CpuFeatureOverride>(@mutable buffers.cpu_feature_overrides);
+                    let rows_mut: @mutable [|settings_norm|::CpuFeatureRow] = |dynamic_buffer|::as_mut_slice::<|settings_norm|::CpuFeatureRow>(@mutable buffers.cpu_feature_rows);
+                    match row_index >= rows_mut.length || (override_count > 0u64 && (override_start > overrides_mut.length || override_count > overrides_mut.length - override_start)) {
+                        true -> {
+                            manifest.has_capacity_overflow = true;
+                            false
+                        },
+                        false -> {
+                            match override_count > 0u64 {
+                                true -> copy_cpu_overrides(overrides_mut, override_start, overrides, 0u64, override_count, 0u64),
+                                false -> {}
+                            };
+                            rows_mut[row_index] = |settings_norm|::CpuFeatureRow {
+                                profile: profile,
+                                override_start: override_start,
+                                override_count: override_count
+                            };
+                            manifest.cpu_feature_override_count = next_override_count;
+                            manifest.evaluated_settings.cpu_feature_row_count = row_index + 1u64;
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -3273,156 +3444,272 @@ public machine select_stage(
     outcome
 }
 
-// Settings follow build_value/configuration.rs refusal order. Resolve the
-// complete selection before publishing any setting to the validated plan.
-data DecodedSettings [copy] {
-    case Invalid(status: u8);
-    case Ready(settings: |settings_norm|::EvaluatedBuildSettings, report_request: u8);
-}
-
-machine decode_manifest_settings(
+// Validate the complete structured settings and preserve admitted CPU feature
+// rows before publishing any setting to the validated plan.
+machine validate_and_copy_manifest_settings(
     manifest: @ParsedBuildManifest,
-    manifest_text: @[u8]
-) -> DecodedSettings
+    manifest_buffers: @DynamicManifestBuffers,
+    manifest_text: @[u8],
+    out_plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers
+) -> u8
     requires manifest.text_len <= manifest_text.length
+    reaches |virtual_memory|::OsPageMemory
 {
-    mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
-    settings.tests_disabled = manifest.tests_disabled;
-    settings.cpu_feature_row_count = manifest.cpu_feature_row_count;
-    let outcome: DecodedSettings = match {
-        !read_deployment_claim(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_X86_CLAIM },
-        !read_subsystem(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_SUBSYSTEM },
-        !read_identifier(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_IDENTIFIER },
-        !read_elf_interpreters(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_ELF_INTERPRETER },
+    let raw_settings: |settings_norm|::EvaluatedBuildSettings = manifest.evaluated_settings;
+    let outcome: u8 = match {
+        !manifest.has_evaluated_settings -> PLAN_ERR_MISSING_SETTINGS,
+        raw_settings.x86_deployment_claim > |settings_norm|::X86_CLAIM_AVX512F -> PLAN_ERR_INVALID_X86_CLAIM,
+        !|build_settings|::subsystem_is_valid(raw_settings.application_intent, raw_settings.subsystem) -> PLAN_ERR_INVALID_SUBSYSTEM,
+        !validate_identifier(manifest, manifest_text, raw_settings) -> PLAN_ERR_INVALID_IDENTIFIER,
+        !validate_elf_interpreters(manifest, manifest_text, raw_settings.elf_interpreters) -> PLAN_ERR_INVALID_ELF_INTERPRETER,
+        raw_settings.proof_index_expansion_terms == 0u64 -> PLAN_ERR_INVALID_PROOF_POLICY,
+        manifest.optimization_report_request > |settings_opt|::OPT_REPORT_EMIT_HUMAN_TEXT -> PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT,
+        (raw_settings.optimizations.mask & (~|opt_catalog|::OPT_ALL_MASK)) != 0u128 -> PLAN_ERR_INVALID_OPTIMIZATION,
         _ -> {
-            let limit: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_limit(
-                manifest.has_proof_terms,
-                manifest.proof_index_expansion_terms
-            );
-            match limit.status == |build_config|::CONFIG_OK {
-                false -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_PROOF_POLICY },
-                true -> {
-                    settings.proof_index_expansion_terms = limit.index_expansion_terms;
-                    settle_optimizations(@manifest.optimization_slots, settings)
+            let cpu_status: u8 = validate_and_copy_cpu_feature_rows(manifest, manifest_buffers, raw_settings, out_plan, plan_buffers);
+            match cpu_status != PLAN_OK {
+                true -> cpu_status,
+                false -> {
+                    out_plan.evaluated_settings = raw_settings;
+                    out_plan.optimization_report_request = manifest.optimization_report_request;
+                    PLAN_OK
                 }
             }
         }
     };
     outcome
 
-    machine read_elf_interpreters(
+    machine validate_identifier(
         manifest: @ParsedBuildManifest,
         manifest_text: @[u8],
-        settings: @mutable |settings_norm|::EvaluatedBuildSettings
-    ) -> bool8
-        requires manifest.text_len <= manifest_text.length
-    {
-        let arm_span: ManifestTextSpan = manifest.elf_interpreter_arm64;
-        let x64_span: ManifestTextSpan = manifest.elf_interpreter_x64;
-        let outcome: bool8 = match {
-            manifest.has_elf_interpreter_arm64 && (arm_span.length > manifest.text_len || arm_span.offset > manifest.text_len - arm_span.length) -> false,
-            manifest.has_elf_interpreter_x64 && (x64_span.length > manifest.text_len || x64_span.offset > manifest.text_len - x64_span.length) -> false,
-            !manifest.has_elf_interpreter_arm64 && !manifest.has_elf_interpreter_x64 -> true,
-            _ -> {
-                let arm_bytes: @[u8] = match manifest.has_elf_interpreter_arm64 {
-                    true -> @manifest_text[arm_span.offset..arm_span.offset + arm_span.length],
-                    false -> ""
-                };
-                let x64_bytes: @[u8] = match manifest.has_elf_interpreter_x64 {
-                    true -> @manifest_text[x64_span.offset..x64_span.offset + x64_span.length],
-                    false -> ""
-                };
-                let decoded: |build_config|::ElfInterpreterDecodeResult = |build_config|::decode_elf_interpreters(arm_bytes, x64_bytes);
-                settings.elf_interpreters = decoded.selections;
-                decoded.status == |build_config|::CONFIG_OK
-            }
-        };
-        outcome
-    }
-
-    machine read_deployment_claim(
-        manifest: @ParsedBuildManifest,
-        manifest_text: @[u8],
-        settings: @mutable |settings_norm|::EvaluatedBuildSettings
-    ) -> bool8
-        requires manifest.text_len <= manifest_text.length
-    {
-        let span: ManifestTextSpan = manifest.x86_claim_variant;
-        let outcome: bool8 = match {
-            !manifest.has_x86_claim -> true,
-            !span_is_valid(manifest.text_len, span) -> false,
-            _ -> {
-                let claim: |build_config|::X86ClaimDecodeResult = |build_config|::decode_x86_deployment_claim(
-                    @manifest_text[span.offset..span.offset + span.length],
-                    false
-                );
-                settings.x86_deployment_claim = claim.claim;
-                claim.status == |build_config|::CONFIG_OK
-            }
-        };
-        outcome
-    }
-
-    machine read_subsystem(
-        manifest: @ParsedBuildManifest,
-        manifest_text: @[u8],
-        settings: @mutable |settings_norm|::EvaluatedBuildSettings
-    ) -> bool8
-        requires manifest.text_len <= manifest_text.length
-    {
-        let span: ManifestTextSpan = manifest.subsystem_variant;
-        let outcome: bool8 = match {
-            !manifest.has_subsystem -> !manifest.has_subsystem_unspec_value,
-            !span_is_valid(manifest.text_len, span) -> false,
-            _ -> {
-                let subsystem: |build_config|::SubsystemDecodeResult = |build_config|::decode_subsystem(
-                    @manifest_text[span.offset..span.offset + span.length],
-                    manifest.has_subsystem_unspec_value,
-                    manifest.subsystem_unspec_value
-                );
-                settings.application_intent = subsystem.application_intent;
-                settings.subsystem = subsystem.subsystem;
-                subsystem.status == |build_config|::CONFIG_OK
-            }
-        };
-        outcome
-    }
-
-    machine read_identifier(
-        manifest: @ParsedBuildManifest,
-        manifest_text: @[u8],
-        settings: @mutable |settings_norm|::EvaluatedBuildSettings
+        settings: |settings_norm|::EvaluatedBuildSettings
     ) -> bool8
         requires manifest.text_len <= manifest_text.length
     {
         let span: ManifestTextSpan = manifest.identifier;
-        let outcome: bool8 = match {
-            !manifest.has_identifier -> true,
-            !span_is_valid(manifest.text_len, span) -> false,
+        let outcome: bool8 = match settings.has_application_identifier {
+            false -> settings.application_identifier_len == 0u64 && span.length == 0u64,
+            true ->
+                match span.length == 0u64 || span.length != settings.application_identifier_len || !span_is_valid(manifest.text_len, span) {
+                    true -> false,
+                    false -> |target_prof|::validate_application_identifier(@manifest_text[span.offset..span.offset + span.length]) == |target_prof|::APP_ID_OK
+                }
+        };
+        outcome
+    }
+
+    machine validate_one_elf(
+        manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
+        present: bool8,
+        plan: |elf_loader|::NormalizedElfInterpreterPlan,
+        span: ManifestTextSpan,
+        expected_target: u8
+    ) -> bool8
+        requires manifest.text_len <= manifest_text.length
+    {
+        let outcome: bool8 = match present {
+            false -> span.length == 0u64,
+            true ->
+                match plan.error != |elf_loader|::ELF_LOADER_OK || plan.target != expected_target || span.length == 0u64 || !span_is_valid(
+                        manifest.text_len,
+                        span
+                    ) {
+                    true -> false,
+                    false -> {
+                        let verified: |elf_loader|::NormalizedElfInterpreterPlan = |elf_loader|::normalize_elf_interpreter_plan(
+                            @manifest_text[span.offset..span.offset + span.length],
+                            expected_target
+                        );
+                        verified.error == |elf_loader|::ELF_LOADER_OK && verified.target == expected_target && verified.path_len == plan.path_len
+                            && verified.nul_offset == plan.nul_offset
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine validate_elf_interpreters(
+        manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
+        selections: |settings_norm|::ElfInterpreterSelections
+    ) -> bool8
+        requires manifest.text_len <= manifest_text.length
+    {
+        validate_one_elf(
+            manifest,
+            manifest_text,
+            selections.has_linux_arm64,
+            selections.linux_arm64,
+            manifest.elf_interpreter_arm64,
+            |target_prof|::PROFILE_LINUX_ARM64
+        ) && validate_one_elf(
+            manifest,
+            manifest_text,
+            selections.has_linux_x64,
+            selections.linux_x64,
+            manifest.elf_interpreter_x64,
+            |target_prof|::PROFILE_LINUX_X64
+        )
+    }
+
+    machine validate_and_copy_cpu_feature_rows(
+        manifest: @ParsedBuildManifest,
+        manifest_buffers: @DynamicManifestBuffers,
+        settings: |settings_norm|::EvaluatedBuildSettings,
+        out_plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let row_count: u64 = settings.cpu_feature_row_count;
+        let override_count: u64 = manifest.cpu_feature_override_count;
+        let manifest_rows: @[|settings_norm|::CpuFeatureRow] = |dynamic_buffer|::as_slice::<|settings_norm|::CpuFeatureRow>(@manifest_buffers.cpu_feature_rows);
+        let manifest_overrides: @[|cpu_feature_policies|::CpuFeatureOverride] = |dynamic_buffer|::as_slice::<|cpu_feature_policies|::CpuFeatureOverride>(@manifest_buffers.cpu_feature_overrides);
+        let outcome: u8 = match {
+            row_count == 0u64 ->
+                match override_count == 0u64 {
+                    true -> {
+                        out_plan.cpu_feature_override_count = 0u64;
+                        PLAN_OK
+                    },
+                    false -> PLAN_ERR_INVALID_CPU_FEATURES
+                },
+            row_count > 32u64 || row_count > manifest_rows.length || override_count > manifest_overrides.length -> PLAN_ERR_INVALID_CPU_FEATURES,
             _ -> {
-                let identifier: |build_config|::IdentifierDecodeResult = |build_config|::decode_application_identifier(
-                    true,
-                    @manifest_text[span.offset..span.offset + span.length]
-                );
-                settings.has_application_identifier = identifier.has_identifier;
-                settings.application_identifier_len = identifier.len;
-                identifier.status == |build_config|::CONFIG_OK
+                mutable total_overrides: u64 = 0u64;
+                let overrides_slice: @[|cpu_feature_policies|::CpuFeatureOverride] = @manifest_overrides[0u64..override_count];
+                match validate_cpu_rows_loop(
+                        manifest_rows,
+                        overrides_slice,
+                        settings.x86_deployment_claim,
+                        row_count,
+                        0u64,
+                        0u32,
+                        0u64,
+                        @mutable total_overrides
+                    ) {
+                    false -> PLAN_ERR_INVALID_CPU_FEATURES,
+                    true ->
+                        match !|dynamic_buffer|::ensure_len_zeroed_in_place::<|settings_norm|::CpuFeatureRow>(@mutable plan_buffers.cpu_feature_rows, row_count)
+                                || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|cpu_feature_policies|::CpuFeatureOverride>(
+                                @mutable plan_buffers.cpu_feature_overrides,
+                                total_overrides
+                            ) {
+                            true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                            false -> {
+                                let plan_rows_mut: @mutable [|settings_norm|::CpuFeatureRow] = |dynamic_buffer|::as_mut_slice::<|settings_norm|::CpuFeatureRow>(@mutable plan_buffers.cpu_feature_rows);
+                                let plan_overrides_mut: @mutable [|cpu_feature_policies|::CpuFeatureOverride] = |dynamic_buffer|::as_mut_slice::<|cpu_feature_policies|::CpuFeatureOverride>(@mutable plan_buffers.cpu_feature_overrides);
+                                match row_count > plan_rows_mut.length || total_overrides > plan_overrides_mut.length {
+                                    true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                    false ->
+                                        match copy_cpu_rows_to_plan(manifest_rows, overrides_slice, plan_rows_mut, plan_overrides_mut, row_count, 0u64, 0u64) {
+                                            false -> PLAN_ERR_INVALID_CPU_FEATURES,
+                                            true -> {
+                                                out_plan.cpu_feature_override_count = total_overrides;
+                                                PLAN_OK
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
             }
         };
         outcome
     }
 
-    machine settle_optimizations(
-        slots: @|build_opt|::OptimizationSlots,
-        initial: |settings_norm|::EvaluatedBuildSettings
-    ) -> DecodedSettings {
-        let outcome: DecodedSettings = match |build_opt|::decode(slots) {
-            |build_opt|::OptimizationRequest::DuplicateReport -> DecodedSettings::Invalid { status: PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT },
-            |build_opt|::OptimizationRequest::InvalidState { .. } -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_OPTIMIZATION },
-            |build_opt|::OptimizationRequest::Ready { selections, report_request } -> {
-                mutable settings: |settings_norm|::EvaluatedBuildSettings = initial;
-                settings.optimizations = selections;
-                DecodedSettings::Ready { settings: settings, report_request: report_request }
+    machine validate_cpu_rows_loop(
+        manifest_rows: @[|settings_norm|::CpuFeatureRow],
+        manifest_overrides: @[|cpu_feature_policies|::CpuFeatureOverride],
+        preset: u8,
+        row_count: u64,
+        row_index: u64,
+        seen_profiles_mask: u32,
+        total_overrides: u64,
+        out_total: @mutable u64
+    ) -> bool8
+        requires row_count <= manifest_rows.length && row_index <= row_count
+        requires total_overrides <= 0x7FFF_FFFF_FFFF_FFFFu64
+        terminates by row_count - row_index
+    {
+        let outcome: bool8 = match row_index == row_count {
+            true -> {
+                $out_total = total_overrides;
+                true
+            },
+            false -> {
+                let row: |settings_norm|::CpuFeatureRow = manifest_rows[row_index];
+                let profile_u32: u32 = row.profile as u32;
+                match !|target_prof|::profile_is_valid(row.profile) || profile_u32 >= 32u32 || |build_settings|::initial_cpu_feature_slot_count(row.profile) == 0u64 {
+                    true -> false,
+                    false -> {
+                        let profile_bit: u32 = 1u32 << profile_u32;
+                        match {
+                            (seen_profiles_mask & profile_bit) != 0u32 -> false,
+                            row.override_count == 0u64 -> false,
+                            row.override_count > manifest_overrides.length || row.override_start > manifest_overrides.length - row.override_count -> false,
+                            row.override_count > 0x7FFF_FFFF_FFFF_FFFFu64 - total_overrides -> false,
+                            |settings_norm|::cpu_feature_row_policies(row, preset, manifest_overrides).error != |cpu_feature_policies|::CPU_POLICY_ERR_NONE ->
+                                false,
+                            _ ->
+                                validate_cpu_rows_loop(
+                                    manifest_rows,
+                                    manifest_overrides,
+                                    preset,
+                                    row_count,
+                                    row_index + 1u64,
+                                    seen_profiles_mask | profile_bit,
+                                    total_overrides + row.override_count,
+                                    out_total
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_cpu_rows_to_plan(
+        manifest_rows: @[|settings_norm|::CpuFeatureRow],
+        manifest_overrides: @[|cpu_feature_policies|::CpuFeatureOverride],
+        plan_rows: @mutable [|settings_norm|::CpuFeatureRow],
+        plan_overrides: @mutable [|cpu_feature_policies|::CpuFeatureOverride],
+        row_count: u64,
+        row_index: u64,
+        write_offset: u64
+    ) -> bool8
+        requires row_count <= manifest_rows.length && row_count <= plan_rows.length
+        requires row_index <= row_count && write_offset <= plan_overrides.length
+        terminates by row_count - row_index
+    {
+        let outcome: bool8 = match row_index == row_count {
+            true -> true,
+            false -> {
+                let row: |settings_norm|::CpuFeatureRow = manifest_rows[row_index];
+                match row.override_count <= manifest_overrides.length && row.override_start <= manifest_overrides.length - row.override_count
+                        && row.override_count <= plan_overrides.length - write_offset {
+                    false -> false,
+                    true -> {
+                        copy_cpu_overrides(plan_overrides, write_offset, manifest_overrides, row.override_start, row.override_count, 0u64);
+                        plan_rows[row_index] = |settings_norm|::CpuFeatureRow {
+                            profile: row.profile,
+                            override_start: write_offset,
+                            override_count: row.override_count
+                        };
+                        copy_cpu_rows_to_plan(
+                            manifest_rows,
+                            manifest_overrides,
+                            plan_rows,
+                            plan_overrides,
+                            row_count,
+                            row_index + 1u64,
+                            write_offset + row.override_count
+                        )
+                    }
+                }
             }
         };
         outcome
@@ -3447,6 +3734,7 @@ machine clear_plan_outputs(
     plan.binding_count = 0;
     plan.target_check_plan = |checked_prod|::TargetCheckPlan { .. };
     plan.evaluated_settings = |settings_norm|::EvaluatedBuildSettings { .. };
+    plan.cpu_feature_override_count = 0u64;
     plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
     plan.root_package_digest = |dep_graph|::PackageKeyDigest { .. };
     mutable empty_digest: [u8; 32];
@@ -3464,9 +3752,11 @@ machine clear_plan_outputs(
 
 machine fail_plan(
     out_plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     status: u8
 ) {
     clear_plan_outputs(out_plan);
+    clear_dynamic_plan_buffers(plan_buffers);
     out_plan.status = status;
 }
 
@@ -3491,14 +3781,14 @@ public machine plan_build_manifest(
 
     // 1. Fail closed on parser/extractor-flagged malformed constructs or capacity overflow.
     match {
-        manifest.has_capacity_overflow -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
-        manifest.has_malformed_statement -> fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
-        manifest.has_invalid_product_kind -> fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
-        manifest.has_invalid_dependency -> fail_plan(out_plan, PLAN_ERR_INVALID_DEPENDENCY_SOURCE),
-        manifest.has_invalid_bound_target -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
-        manifest.has_invalid_root_slot -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
+        manifest.has_capacity_overflow -> fail_plan(out_plan, plan_buffers, PLAN_ERR_CAPACITY_EXCEEDED),
+        manifest.has_malformed_statement -> fail_plan(out_plan, plan_buffers, PLAN_ERR_SYNTAX_OR_MALFORMED),
+        manifest.has_invalid_product_kind -> fail_plan(out_plan, plan_buffers, PLAN_ERR_INVALID_PRODUCT_KIND),
+        manifest.has_invalid_dependency -> fail_plan(out_plan, plan_buffers, PLAN_ERR_INVALID_DEPENDENCY_SOURCE),
+        manifest.has_invalid_bound_target -> fail_plan(out_plan, plan_buffers, PLAN_ERR_INVALID_TARGET),
+        manifest.has_invalid_root_slot -> fail_plan(out_plan, plan_buffers, PLAN_ERR_INVALID_ROOT_SLOT),
         manifest.text_len > 0x7FFF_FFFF_FFFF_FFFFu64 || manifest.text_len > |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool).length ->
-            fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+            fail_plan(out_plan, plan_buffers, PLAN_ERR_CAPACITY_EXCEEDED),
         _ -> continue_stage_selection(manifest, manifest_buffers, manifest_relative_path, requested_target_name, request, out_plan, plan_buffers)
     };
 
@@ -3521,15 +3811,15 @@ public machine plan_build_manifest(
         out_plan.authored_entry = stage.authored_entry;
         out_plan.build_prelude = stage.build_prelude;
         match {
-            stage.status != PLAN_OK -> fail_plan(out_plan, stage.status),
+            stage.status != PLAN_OK -> fail_plan(out_plan, plan_buffers, stage.status),
             !stage.stage_selection.has_build_root -> {
                 match {
                     manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 || manifest.test_group_count != 0 ->
-                        fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
+                        fail_plan(out_plan, plan_buffers, PLAN_ERR_SYNTAX_OR_MALFORMED),
                     _ -> {
                         let stored_entry: TextAppendResult = append_plan_text(out_plan, plan_buffers, manifest_relative_path);
                         match stored_entry.ok {
-                            false -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+                            false -> fail_plan(out_plan, plan_buffers, PLAN_ERR_CAPACITY_EXCEEDED),
                             true -> {
                                 out_plan.product_kind = PRODUCT_KIND_APPLICATION;
                                 out_plan.declaration_kind = |build_decls|::BUILD_DECL_APPLICATION;
@@ -3540,11 +3830,11 @@ public machine plan_build_manifest(
                     }
                 }
             },
-            manifest.product_count == 0u64 -> fail_plan(out_plan, PLAN_ERR_MISSING_PRODUCT),
-            manifest.product_count > 1u64 -> fail_plan(out_plan, PLAN_ERR_DUPLICATE_PRODUCT),
-            manifest.product_kind == PRODUCT_KIND_WORKSPACE -> fail_plan(out_plan, PLAN_ERR_WORKSPACE_NO_PRODUCT),
+            manifest.product_count == 0u64 -> fail_plan(out_plan, plan_buffers, PLAN_ERR_MISSING_PRODUCT),
+            manifest.product_count > 1u64 -> fail_plan(out_plan, plan_buffers, PLAN_ERR_DUPLICATE_PRODUCT),
+            manifest.product_kind == PRODUCT_KIND_WORKSPACE -> fail_plan(out_plan, plan_buffers, PLAN_ERR_WORKSPACE_NO_PRODUCT),
             manifest.product_kind == PRODUCT_KIND_NONE || manifest.product_kind > PRODUCT_KIND_INTERPRETED_BUILD ->
-                fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
+                fail_plan(out_plan, plan_buffers, PLAN_ERR_INVALID_PRODUCT_KIND),
             _ -> continue_product_and_root(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
         };
     }
@@ -3562,7 +3852,7 @@ public machine plan_build_manifest(
     {
         let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
         match manifest.text_len > manifest_text.length {
-            true -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+            true -> fail_plan(out_plan, plan_buffers, PLAN_ERR_CAPACITY_EXCEEDED),
             false -> {
                 // 3. Validate product name / interpreted-build entry and `package_root`.
                 out_plan.product_kind = manifest.product_kind;
@@ -3616,11 +3906,11 @@ public machine plan_build_manifest(
                         }
                 };
                 match product_valid_status != PLAN_OK {
-                    true -> fail_plan(out_plan, product_valid_status),
+                    true -> fail_plan(out_plan, plan_buffers, product_valid_status),
                     false -> {
                         let package_root_status: u8 = validate_and_store_package_root(manifest, manifest_text, out_plan, plan_buffers);
                         match package_root_status != PLAN_OK {
-                            true -> fail_plan(out_plan, package_root_status),
+                            true -> fail_plan(out_plan, plan_buffers, package_root_status),
                             false -> continue_targets_and_settings(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
                         }
                     }
@@ -3682,23 +3972,20 @@ public machine plan_build_manifest(
         let bind_main: bool8 = default_slot.exists;
         let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
         match {
-            manifest.text_len > manifest_text.length -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+            manifest.text_len > manifest_text.length -> fail_plan(out_plan, plan_buffers, PLAN_ERR_CAPACITY_EXCEEDED),
             !select_product_entries(manifest, manifest_buffers, out_plan, plan_buffers, chosen_profile, bind_main) ->
-                fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
+                fail_plan(out_plan, plan_buffers, PLAN_ERR_INVALID_ROOT_SLOT),
             _ -> {
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
                 let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
                 let stage_deployments_mask: u16 = bound_mask | requested_mask;
                 let is_app_or_lib: bool8 = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
                 out_plan.target_check_plan = |checked_prod|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_mask, is_app_or_lib);
-                // 5. Commit a complete settings result before validating dependency edges.
-                match decode_manifest_settings(manifest, manifest_text) {
-                    DecodedSettings::Invalid { status } -> fail_plan(out_plan, status),
-                    DecodedSettings::Ready { settings, report_request } -> {
-                        out_plan.evaluated_settings = settings;
-                        out_plan.optimization_report_request = report_request;
-                        continue_dependencies_and_owner(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
-                    }
+                // 5. Commit a complete settings result (including CPU feature rows) before validating dependency edges.
+                let settings_status: u8 = validate_and_copy_manifest_settings(manifest, manifest_buffers, manifest_text, out_plan, plan_buffers);
+                match settings_status != PLAN_OK {
+                    true -> fail_plan(out_plan, plan_buffers, settings_status),
+                    false -> continue_dependencies_and_owner(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
                 }
             }
         };
@@ -3720,11 +4007,11 @@ public machine plan_build_manifest(
         out_plan.root_package_digest = derive_package_identity("OMEGA-ROOT-PACKAGE-V1\0", manifest_relative_path);
         let dep_status: u8 = resolve_all_manifest_dependencies(manifest, manifest_buffers, base_dir, request.base_directory_depth, out_plan, plan_buffers);
         match dep_status != PLAN_OK {
-            true -> fail_plan(out_plan, dep_status),
+            true -> fail_plan(out_plan, plan_buffers, dep_status),
             false -> {
                 let closure_status: u8 = validate_plan_closure(out_plan, plan_buffers);
                 match closure_status != PLAN_OK {
-                    true -> fail_plan(out_plan, closure_status),
+                    true -> fail_plan(out_plan, plan_buffers, closure_status),
                     false -> {
                         mutable owner_encoder: |digest_enc|::DomainDigestEncoder;
                         let entry_row: [|staged_tree|::TreeEntryRef; 1] = [|staged_tree|::TreeEntryRef { path_start: 0u64, path_len: manifest_relative_path.length, kind: |staged_tree|::ENTRY_FILE, executable: false, payload_start: 0u64, payload_len: manifest_relative_path.length }];
@@ -3734,7 +4021,7 @@ public machine plan_build_manifest(
                             @entry_row[..]
                         );
                         match owner_result.status != |anon_owner|::ANON_OWNER_OK {
-                            true -> fail_plan(out_plan, PLAN_ERR_OWNER_DERIVATION_FAILED),
+                            true -> fail_plan(out_plan, plan_buffers, PLAN_ERR_OWNER_DERIVATION_FAILED),
                             false -> {
                                 out_plan.root_owner_digest = owner_result.digest;
                                 let current_measurement: |model_contracts|::EvaluationMeasurementIdentity = |model_contracts|::measurement_current();
@@ -3750,7 +4037,7 @@ public machine plan_build_manifest(
                                 out_plan.build_time_status = scalar_status;
                                 out_plan.can_retain_psi = |pub_output|::can_retain_psi_program(completed_state);
                                 match !measurement_ok || scalar_status != |build_scalars|::SCALAR_OK {
-                                    true -> fail_plan(out_plan, PLAN_ERR_MEASUREMENT_MISMATCH),
+                                    true -> fail_plan(out_plan, plan_buffers, PLAN_ERR_MEASUREMENT_MISMATCH),
                                     false -> {
                                         out_plan.status = PLAN_OK;
                                     }

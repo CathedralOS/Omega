@@ -1,7 +1,12 @@
 use {compiler_foundation}/native_bindings.omg as descriptors;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg as rules;
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
+use {compiler_build_settings}/normalized_settings.omg;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/elf_loader.omg;
+use {backend_target}/features/x86_features.omg;
+use {backend_target}/features/cpu_feature_policies.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use host/queries/query_product.omg as named;
 use host/bindings/installed_requests.omg as installed;
@@ -113,12 +118,14 @@ machine publish_plan(
     buffer.input.structural_fields[4].name_start = directories;
     buffer.input.structural_fields[4].name_len = 11;
     buffer.input.structural_fields[4].field_type = |fields|::FieldType::Structural { type_id: 5 };
-    buffer.input.structural_fields[5] = buffer.input.structural_fields[2];
-    buffer.input.structural_fields[5].id = 1;
-    buffer.input.structural_fields[5].name_start = path;
-    buffer.input.structural_fields[5].name_len = 4;
-    buffer.input.structural_fields[5].field_type = |fields|::FieldType::Structural { type_id: 6 };
-    buffer.input.structural_field_count = 6;
+    buffer.input.structural_field_count = 5;
+    |fixtures|::settings_fields(@mutable buffer.input, 7, 7, 1);
+    buffer.input.structural_fields[13] = buffer.input.structural_fields[2];
+    buffer.input.structural_fields[13].id = 1;
+    buffer.input.structural_fields[13].name_start = path;
+    buffer.input.structural_fields[13].name_len = 4;
+    buffer.input.structural_fields[13].field_type = |fields|::FieldType::Structural { type_id: 6 };
+    buffer.input.structural_field_count = 14;
     buffer.input.structural_cases[0] = |publish|::PublishedStructuralCase { id: 2, name_start: unselected, name_len: 10, .. };
     buffer.input.structural_cases[1] = |publish|::PublishedStructuralCase { id: 4, name_start: package, name_len: 15, field_count: 1, .. };
     buffer.input.structural_cases[2] = |publish|::PublishedStructuralCase {
@@ -135,7 +142,7 @@ machine publish_plan(
         id: 14,
         name_start: directory,
         name_len: 15,
-        first_field: 5,
+        first_field: 13,
         field_count: 1
     };
     buffer.input.structural_case_count = 5;
@@ -171,7 +178,7 @@ machine publish_plan(
         descriptor_cleanup: true,
         shape_tag: |types|::TAG_RECORD_PACKED,
         first_field: 2,
-        field_count: 3,
+        field_count: 11,
         ..
     };
     let root_type: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Root");
@@ -202,6 +209,8 @@ machine publish_plan(
     buffer.input.structural_types[5].name_start = path_type;
     buffer.input.structural_types[5].name_len = 9;
     buffer.input.structural_type_count = 6;
+    |fixtures|::tests_type(@mutable buffer.input, 7);
+    |fixtures|::settings_types(@mutable buffer.input);
     check(|publish|::push_parameter_order(@mutable buffer.input, true));
     check(|publish|::push_parameter_place(@mutable buffer.input, 0, 3, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
     buffer.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
@@ -250,7 +259,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
             check(start <= artifact.length && size <= artifact.length - start && summary.identity_count <= b.identities.length);
-            check(summary.counts.structural_type_count == 6);
+            check(summary.counts.structural_type_count == b.input.structural_type_count);
             mutable empty: [|views|::FieldSpan; 1];
             b.companion.entry_id = 1;
             b.companion.fingerprint = published.fingerprint;
@@ -276,7 +285,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             );
             let root: u64 = match result {
                 |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination, tests_disabled,.. } -> {
-                    check(receiver_type == 3 && root_id > 0 && proof in |receiver|::ProofLimit::Absent);
+                    check(receiver_type == 3 && root_id > 0 && proof == 64);
                     check(!tests_disabled && destination in |product|::Destination::MissingProjectRole);
                     root_id
                 },
@@ -335,7 +344,7 @@ machine exercise(
     mutable output: [u8; 32];
     check(|product|::read(semantic, identity_slots, types, interpreter, 3, root, @mutable output[..]) in |product|::Destination::Unselected);
     check(|product|::read(semantic, identity_slots, types, interpreter, 3, 0, @mutable output[..]) in |product|::Destination::InvalidPlan);
-    check(interpreter.field_map_count == 6 && |fixtures|::vm_field_case_id(interpreter, 0) == 4 && |fixtures|::vm_field_case_id(interpreter, 1) == 8
+    check(interpreter.field_map_count == 20 && |fixtures|::vm_field_case_id(interpreter, 0) == 4 && |fixtures|::vm_field_case_id(interpreter, 1) == 8
         && |fixtures|::vm_field_id(interpreter, 2) == 7);
     let package_root: |storage|::PathKey = |storage|::path_append(
         |storage|::empty_path(),
@@ -395,6 +404,7 @@ machine exercise(
         prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
         bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
     };
+    let saved_proof_path: |storage|::PathKey = session.proof_path;
     |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
     check(|tickets|::install(@mutable session.host.roots, @mutable session_buffers.activation, binding));
     session.last_activation = 17;
@@ -496,6 +506,7 @@ machine exercise(
     session.query_length = source.length;
     session.query_variant = source.variant;
     session.host.receiver_type = 3;
+    session.proof_path = saved_proof_path;
     session.host.registrations.owner.activation_id = 17;
     interpreter.waiting.serial = 4;
     interpreter.waiting.call.serial = 4;
@@ -688,21 +699,23 @@ machine check_plan(
                     |planner|::manifest_init(@mutable manifest);
                     manifest.free_build_machine_count = 1;
                     manifest.free_main_machine_count = 1;
-                    let proof: |receiver|::ProofLimit = match successor {
-                        true -> |receiver|::ProofLimit::Absent,
-                        false -> |receiver|::ProofLimit::Terms { value: 18446744073709551615u64 }
+                    let proof: u64 = match successor {
+                        true -> 64,
+                        false -> 18446744073709551615u64
                     };
-                    mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
-                    slots.selected[(|rules|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |optimization|::OPT_DISABLE;
-                    slots.selected[(|rules|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION as u64) - 1] = |optimization|::OPT_ENABLE;
+                    mutable raw_slots: [u8; |rules|::OPT_COUNT];
+                    raw_slots[(|rules|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1u64] = |build_settings|::OPT_SLOT_DISABLE;
+                    raw_slots[(|rules|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION as u64) - 1u64] = |build_settings|::OPT_SLOT_ENABLE;
+                    let decoded_opts: |build_settings|::OptimizationDecodeResult = |build_settings|::decode_optimization_slots(0u8, @raw_slots[..]);
+                    check(decoded_opts.status == |build_settings|::OPT_DECODE_OK);
                     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
                         receiver_type: 3,
                         root_id: root,
                         destination: destination,
                         proof: proof,
-                        optimization_slots: slots,
+                        optimizations: decoded_opts.optimizations,
                         tests_disabled: !successor,
-                        settings: |returned_settings|::defaults()
+                        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
                     };
                     check(!|plan|::apply(|receiver|::Invocation::InvalidReceiver, text, @mutable manifest, @mutable manifest_buffers));
                     check(!|plan|::apply(result, "x", @mutable manifest, @mutable manifest_buffers));
@@ -788,10 +801,10 @@ machine check_named_variant(
                         receiver_type: 3,
                         root_id: root,
                         destination: destination,
-                        proof: |receiver|::ProofLimit::Absent,
-                        optimization_slots: |optimization|::initial_optimization_slots(),
+                        proof: 64,
+                        optimizations: |build_settings|::default_evaluated_optimizations(),
                         tests_disabled: false,
-                        settings: |returned_settings|::defaults()
+                        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
                     };
                     check(|plan|::apply(result, name, @mutable manifest, @mutable manifest_buffers));
                     |planner|::plan_build_manifest(
@@ -828,59 +841,86 @@ public machine test_returned_settings_round_trip_and_completeness(
     crashes? Trap
 {
     check(buffers.product_text.length > 0u64);
-    // Empty receiver (mask 0) and complete receiver (x86 + subsystem + optimizations) are accepted.
-    check(|returned_settings|::settings_record_complete(0u8));
-    let full_mask: u8 = |returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_SUBSYSTEM | |returned_settings|::MASK_OPTIMIZATIONS;
+    let full_mask: u8 = |returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_SUBSYSTEM | |returned_settings|::MASK_OPTIMIZATIONS | |returned_settings|::MASK_IDENTIFIER | |returned_settings|::MASK_ELF_INTERPRETER | |returned_settings|::MASK_CPU_FEATURES | |returned_settings|::MASK_TESTS | |returned_settings|::MASK_PROOF;
     check(|returned_settings|::settings_record_complete(full_mask));
-    // Partial settings records missing any required field are refused (settings.rs:172-183).
-    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_TESTS));
-    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_OPTIMIZATIONS));
-    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_SUBSYSTEM));
-    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_OPTIMIZATIONS));
-    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_SUBSYSTEM | |returned_settings|::MASK_OPTIMIZATIONS));
+    check(!|returned_settings|::settings_record_complete(0u8));
+    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_SUBSYSTEM | |returned_settings|::MASK_OPTIMIZATIONS));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_X86_DEPLOYMENT_FEATURES));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_SUBSYSTEM));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_OPTIMIZATIONS));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_IDENTIFIER));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_ELF_INTERPRETER));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_CPU_FEATURES));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_TESTS));
+    check(!|returned_settings|::settings_record_complete(full_mask ^ |returned_settings|::MASK_PROOF));
 
-    // Variant name round-trip helpers fail closed on unknown tags.
-    check(|views|::view_bytes_equal(|returned_settings|::x86_claim_variant_name(0u8), |views|::FieldSpan { offset: 0, length: 8 }, "Baseline"));
-    check(|views|::view_bytes_equal(|returned_settings|::x86_claim_variant_name(9u8), |views|::FieldSpan { offset: 0, length: 7 }, "Avx512F"));
-    check(|returned_settings|::x86_claim_variant_name(99u8).length == 0u64);
-    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(1u8, 3u16), |views|::FieldSpan { offset: 0, length: 7 }, "Console"));
-    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(2u8, 2u16), |views|::FieldSpan { offset: 0, length: 3 }, "Gui"));
-    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(0u8, 10u16), |views|::FieldSpan { offset: 0, length: 14 }, "EfiApplication"));
-    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(0u8, 9u16), |views|::FieldSpan { offset: 0, length: 11 }, "Unspecified"));
+    // Structured subsystem validation fails closed without string round-trips.
+    check(|build_settings|::subsystem_is_valid(|target_profile|::INTENT_CONSOLE, 3u16));
+    check(|build_settings|::subsystem_is_valid(|target_profile|::INTENT_GUI, 2u16));
+    check(|build_settings|::subsystem_is_valid(|target_profile|::INTENT_NONE, 10u16));
+    check(|build_settings|::subsystem_is_valid(|target_profile|::INTENT_NONE, 9u16));
+    check(!|build_settings|::subsystem_is_valid(|target_profile|::INTENT_CONSOLE, 2u16));
+    check(!|build_settings|::subsystem_is_valid(99u8, 3u16));
 
-    // Round-trip all 5 settings through returned_plan::apply -> plan_build_manifest.
+    // Round-trip all canonical settings including CpuFeatureOverride rows through returned_plan::apply -> plan_build_manifest.
     // Backing buffer:
     //   0..4:   "demo" (product name)
     //   4..21:  "com.omega.demoapp" (len 17)
     //   21..35: "/custom/ld.so1" (len 14)
     //   35..52: "/custom/ld-x64.so" (len 17)
     let backing: @[u8] = "democom.omega.demoapp/custom/ld.so1/custom/ld-x64.so";
-    let read_ok: |returned_settings|::Settings = |returned_settings|::Settings {
-        seen_mask: full_mask | |returned_settings|::MASK_IDENTIFIER | |returned_settings|::MASK_ELF_INTERPRETER | |returned_settings|::MASK_CPU_FEATURES,
-        has_x86_claim: true,
-        x86_claim: 1u8,
-        has_subsystem: true,
-        application_intent: 2u8,
+    let decoded_elf: |build_settings|::ElfInterpreterDecodeResult = |build_settings|::decode_elf_interpreters("/custom/ld.so1", "/custom/ld-x64.so");
+    check(decoded_elf.status == |build_settings|::CONFIG_OK);
+    mutable read_ok: |returned_settings|::Settings = |returned_settings|::Settings {
+        x86_claim: |normalized_settings|::X86_CLAIM_AVX_FMA3,
+        application_intent: |target_profile|::INTENT_GUI,
         subsystem: 2u16,
         has_identifier: true,
         identifier: |returned_settings|::TextSpan { offset: 4u64, length: 17u64 },
-        has_elf_interpreter_arm64: true,
+        elf_interpreters: decoded_elf.selections,
         elf_interpreter_arm64: |returned_settings|::TextSpan { offset: 21u64, length: 14u64 },
-        has_elf_interpreter_x64: true,
         elf_interpreter_x64: |returned_settings|::TextSpan { offset: 35u64, length: 17u64 },
-        cpu_feature_row_count: 2u64
+        cpu_feature_row_count: 1u64,
+        cpu_feature_override_count: 1u64,
+        ..
     };
+    read_ok.cpu_feature_rows[0u64] = |normalized_settings|::CpuFeatureRow {
+        profile: |target_profile|::PROFILE_LINUX_X64,
+        override_start: 0u64,
+        override_count: 1u64
+    };
+    read_ok.cpu_feature_overrides[0u64] = |cpu_feature_policies|::cpu_feature_override(
+        |cpu_feature_policies|::cpu_feature_x86(|x86_features|::X86_FEAT_AES_NI),
+        |cpu_feature_policies|::CPU_POLICY_GUARANTEED
+    );
     verify_settings_plan(backing, read_ok, |planner|::PLAN_OK);
 
     // Negative twin: relative ELF interpreter path is refused by manifest planner.
     let bad_elf_backing: @[u8] = "demorelative/ld.so";
+    mutable bad_elf_selections: |normalized_settings|::ElfInterpreterSelections = |normalized_settings|::elf_selections_empty();
+    bad_elf_selections.has_linux_x64 = true;
+    bad_elf_selections.linux_x64 = |elf_loader|::NormalizedElfInterpreterPlan {
+        error: |elf_loader|::ELF_LOADER_OK,
+        nul_offset: 0u64,
+        target: |target_profile|::PROFILE_LINUX_X64,
+        path_len: 14u64
+    };
     let read_bad_elf: |returned_settings|::Settings = |returned_settings|::Settings {
-        seen_mask: |returned_settings|::MASK_ELF_INTERPRETER,
-        has_elf_interpreter_x64: true,
+        application_intent: 1u8,
+        subsystem: 3u16,
+        elf_interpreters: bad_elf_selections,
         elf_interpreter_x64: |returned_settings|::TextSpan { offset: 4u64, length: 14u64 },
         ..
     };
     verify_settings_plan(bad_elf_backing, read_bad_elf, |planner|::PLAN_ERR_INVALID_ELF_INTERPRETER);
+
+    // Negative twin: conflicting CpuFeatureOverride row is refused by manifest planner.
+    mutable read_bad_cpu: |returned_settings|::Settings = read_ok;
+    read_bad_cpu.cpu_feature_overrides[0u64] = |cpu_feature_policies|::cpu_feature_override(
+        |cpu_feature_policies|::cpu_feature_x86(|x86_features|::X86_FEAT_AVX),
+        |cpu_feature_policies|::CPU_POLICY_DISABLED
+    );
+    verify_settings_plan(backing, read_bad_cpu, |planner|::PLAN_ERR_INVALID_CPU_FEATURES);
 
     machine verify_settings_plan(
         text: @[u8],
@@ -914,8 +954,8 @@ public machine test_returned_settings_round_trip_and_completeness(
                                 variant: |project|::PRODUCT_VARIANT_APPLICATION,
                                 length: 4u64
                             },
-                            proof: |receiver|::ProofLimit::Absent,
-                            optimization_slots: |optimization|::initial_optimization_slots(),
+                            proof: 64,
+                            optimizations: |build_settings|::default_evaluated_optimizations(),
                             tests_disabled: false,
                             settings: read_settings
                         };
@@ -939,7 +979,20 @@ public machine test_returned_settings_round_trip_and_completeness(
                                 check(validated.evaluated_settings.application_identifier_len == 17u64);
                                 check(validated.evaluated_settings.elf_interpreters.has_linux_arm64);
                                 check(validated.evaluated_settings.elf_interpreters.has_linux_x64);
-                                check(validated.evaluated_settings.cpu_feature_row_count == 2u64);
+                                check(validated.evaluated_settings.cpu_feature_row_count == 1u64);
+                                check(validated.cpu_feature_override_count == 1u64);
+                                let plan_rows: @[|normalized_settings|::CpuFeatureRow] = |planner|::plan_cpu_feature_rows_slice(@plan_buffers);
+                                let plan_overrides: @[|cpu_feature_policies|::CpuFeatureOverride] = |planner|::plan_cpu_feature_overrides_slice(@plan_buffers);
+                                check(plan_rows.length >= 1u64 && plan_overrides.length >= 1u64);
+                                let resolved_cpu: |normalized_settings|::CpuFeaturePoliciesLookupResult = |normalized_settings|::cpu_feature_policies_for(
+                                    @validated.evaluated_settings,
+                                    @plan_rows[0u64..1u64],
+                                    @plan_overrides[0u64..1u64],
+                                    |target_profile|::PROFILE_LINUX_X64
+                                );
+                                check(resolved_cpu.error == |cpu_feature_policies|::CPU_POLICY_ERR_NONE && resolved_cpu.has_policies);
+                                check(|x86_features|::x86_set_contains(resolved_cpu.policies.x86_guaranteed, |x86_features|::X86_FEAT_AVX));
+                                check(|x86_features|::x86_set_contains(resolved_cpu.policies.x86_guaranteed, |x86_features|::X86_FEAT_AES_NI));
                             },
                             false -> {}
                         };

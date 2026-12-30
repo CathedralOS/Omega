@@ -1288,22 +1288,6 @@ mod tests {
     struct NoServices;
     impl crate::PlanningServices for NoServices {}
 
-    const BUILD_PLAN_PRELUDE: &str = r#"
-public data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-public data BuildPackageRoot {
-    case Current;
-}
-public data BuildDirectories {}
-public data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-"#;
-
     const USER_BUILD_PLAN_TYPES: &str = r#"
 data BuildProduct<'storage> {
     case Unselected;
@@ -1369,7 +1353,11 @@ data BuildPlan<'storage> {
         source_text: &str,
         entry_name: &str,
     ) -> BuildStageSource {
-        build_stage_fixture(Some(BUILD_PLAN_PRELUDE), source_text, entry_name)
+        build_stage_fixture(
+            Some(&crate::build_execution::fixture_build_prelude()),
+            source_text,
+            entry_name,
+        )
     }
 
     fn standalone_build_stage(source_text: &str, entry_name: &str) -> BuildStageSource {
