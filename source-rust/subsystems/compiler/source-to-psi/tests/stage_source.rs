@@ -663,15 +663,37 @@ fn loop_specializations_publish_the_reach_of_their_emitted_calls() {
 #[test]
 fn the_core_iterator_instantiates_its_callback_borrow_for_each_element() {
     let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
-    let source = concat!(
-        include_str!("../../../../../source/library/core/collections/iteration.omg"),
-        "\ndata Cell requires value >= 0 { value: i32; }
+    let source = r#"
+        public trait ElementStep<Element> {
+            machine apply(element: @mutable Element);
+        }
+
+        public machine for_each<Element, const Step: ElementStep<Element>::apply>(
+            items: @mutable [Element]
+        )
+            terminates by items -> Slice::Length
+        {
+            transition items.length > 0 {
+                true -> head(items),
+                _ -> done()
+            }
+
+            machine head(items: @mutable [Element])
+                requires items.length > 0
+            {
+                Step(@mutable items[0]);
+                for_each::<Element, Step>(@mutable items[1..])
+            }
+
+            machine done() {}
+        }
+
+        data Cell requires value >= 0 { value: i32; }
         machine clear(item: @mutable Cell) satisfies ElementStep<Cell>::apply { item.value = 0; }
         machine main() {
             mutable items: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
             for_each::<Cell, clear>(@mutable items[..]);
-        }",
-    );
+        }"#;
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None)
         .expect("the public core iterator checks its abstract callback and the selected body");

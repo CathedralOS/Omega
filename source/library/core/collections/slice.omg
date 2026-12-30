@@ -955,3 +955,47 @@ public machine find_byte(
         }
     }
 }
+
+// Find the last index `< bytes.length` where `bytes[index] == target`, or
+// `bytes.length` if absent.
+public machine find_last_byte(
+    bytes: @[u8],
+    target: u8
+) -> u64
+    ensures result <= bytes.length
+    reaches none
+{
+    scan_backward(bytes, target, bytes.length)
+
+    machine scan_backward(
+        haystack: @[u8],
+        needle: u8,
+        remaining: u64
+    ) -> u64
+        requires remaining <= haystack.length
+        ensures result <= haystack.length
+        reaches none
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> haystack.length,
+            false -> inspect_index(haystack, needle, remaining - 1u64)
+        }
+
+        machine inspect_index(
+            haystack: @[u8],
+            needle: u8,
+            candidate_index: u64
+        ) -> u64
+            requires candidate_index < haystack.length
+            ensures result <= haystack.length
+            reaches none
+            terminates by candidate_index + 1u64
+        {
+            transition haystack[candidate_index] == needle {
+                true -> candidate_index,
+                false -> scan_backward(haystack, needle, candidate_index)
+            }
+        }
+    }
+}
