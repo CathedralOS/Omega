@@ -485,8 +485,10 @@ machine OmegaScalarCompiler::product_providers_ready(@mutable self) -> i32 {
         }
     }
     machine target(index: i32, choice: GroundProductProvider, targets: i32) {
-        // Check each selection, even when several targets share one block.
-        transition ((targets & (1 << choice.target)) != 0) && (choice.target != self.build.product_target) {
+        // Only the linear-memory seals include Alpha (bit zero). Other
+        // active targets still need a source binding for service calls.
+        transition ((targets & (1 << choice.target)) != 0) &&
+            ((choice.target != self.build.product_target) || (choice.target == 0)) {
             true -> scan(index + 1)
             _ -> unsupported(choice.implementation.start)
         }

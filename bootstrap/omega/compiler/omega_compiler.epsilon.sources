@@ -1,5 +1,5 @@
 EpsilonSourceClosureV2
-# packed 3136577 275d9ba91ab5072760b11761f155211ee028900ac6d23c59246b8a749ae0cfd1
+# packed 3138776 ea947af067335ab3c1367b88e0b0d94b9f928a259e99c6d43ea0defe4a81e19a
 member 64957 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -8,7 +8,7 @@ member 34994 parser/unit_set.epsilon
 member 737512 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 33906 scalar_compilation.epsilon
+member 33922 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 117033 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
@@ -22,7 +22,7 @@ member 10416 packages/source_set.epsilon
 member 59152 resolution/declarations.epsilon
 member 55976 resolution/services/services.epsilon
 member 96940 packages/units.epsilon
-member 24662 resolution/services/providers.epsilon
+member 24769 resolution/services/providers.epsilon
 member 32427 checking/storage/shared_slices.epsilon
 member 119367 packages/build/build.epsilon
 member 786 checking/patterns/case_requirements.epsilon
@@ -73,7 +73,7 @@ member 27251 checking/contracts/fixture_signatures.epsilon
 member 11690 packages/build/function_fields.epsilon
 member 56961 packages/lineage.epsilon
 member 5054 resolution/services/alpha_streams.epsilon
-member 3315 resolution/services/sealed_providers.epsilon
+member 5391 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
 member 84661 checking/generics/monomorphize.epsilon

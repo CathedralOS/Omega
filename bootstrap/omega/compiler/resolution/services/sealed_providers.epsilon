@@ -7,7 +7,41 @@ machine OmegaScalarCompiler::sealed_provider_targets(@mutable self, source: @[u8
     let unit: i32 = self.parser.sources.unit_at(row.name.start);
     transition (unit >= 0) && (self.parser.sources.units[unit].package == self.parser.sources.trusted_package[1]) {
         true -> catalog(unit, self.parser.sources.units[unit])
-        _ -> 0
+        _ -> system_provider(unit)
+    }
+    // Alpha lowers page operations directly in alpha/values/virtual_memory.epsilon.
+    // Keep source bindings for other Products, even for the shared backing block.
+    machine system_provider(unit: i32) {
+        transition (self.build.product_target == 0) && (unit >= 0) &&
+            (self.parser.sources.units[unit].package == self.parser.sources.trusted_package[2]) {
+            true -> backing(self.parser.sources.units[unit])
+            _ -> 0
+        }
+    }
+    machine backing(file: OmegaSourceUnit) {
+        transition (self.build_spelling(source, file.path, "virtual_memory/virtual_memory.omg") == 1) &&
+            (self.build_spelling(source, row.name, "SystemBackingAcquisition") == 1) &&
+            (self.construction.catalog_hasher.matches_catalog(source, file, "\x11\x61\xde\x05\x54\x79\x97\x3e\x5a\xae\xf1\x1d\x79\x66\xbb\xfd\x63\xc2\x37\xae\x2f\xfe\x3d\x90\xf7\x81\x7b\x6c\x61\x0a\x7f\xdb") == 1) {
+            true -> program_targets(0, 0)
+            _ -> alpha_pages(file)
+        }
+    }
+    // Build binds this one implementation to every selecting target. Include
+    // inactive Program targets without admitting the non-program profiles.
+    machine program_targets(target: i32, mask: i32) {
+        transition target < omega_build_target_count() {
+            true -> program_targets(target + 1, mask | (omega_build_program_target(target) << target))
+            _ -> mask
+        }
+    }
+    machine alpha_pages(file: OmegaSourceUnit) {
+        transition (self.build_spelling(source, file.path, "virtual_memory/platforms/alpha_bootstrap/virtual_memory.omg") == 1) &&
+            ((self.build_spelling(source, row.name, "AlphaBootstrapVirtualMemory") == 1) ||
+             (self.build_spelling(source, row.name, "AlphaBootstrapPages") == 1)) &&
+            (self.construction.catalog_hasher.matches_catalog(source, file, "\xa9\xfc\x68\x10\x80\x49\x2c\x81\xb9\x34\xe9\xdd\x87\xf1\xd7\x04\xd2\x99\x26\x4f\x26\xfb\xfb\x4c\x3b\xc6\x6a\x7d\xe4\x06\x16\xe6") == 1) {
+            true -> 1 << 0
+            _ -> 0
+        }
     }
     machine catalog(unit: i32, file: OmegaSourceUnit) {
         transition (self.span_equals(source, file.path.start, file.path.end, "wasm_primitives.omg") == 1) &&
@@ -50,7 +84,7 @@ machine OmegaScalarCompiler::sealed_provider_targets(@mutable self, source: @[u8
     }
 }
 
-// BLAKE3-256 of the reviewed core file bytes. A changed catalog needs
+// BLAKE3-256 of the reviewed file bytes. A changed catalog needs
 // review before the independent evaluator can certify its bodyless rows.
 machine OmegaBlake3::matches_catalog(@mutable self, source: @[u8], file: OmegaSourceUnit, expected: @[u8]) -> i32 {
     self.init();

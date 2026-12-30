@@ -755,14 +755,14 @@ machine OmegaScalarCompiler::record_internal(@mutable self) {
 
 // Clear per-unit full-parse failure cache at the start of a v3 audit run.
 machine OmegaScalarCompiler::clear_audit_failed_units(@mutable self) {
-    transition self.audit_mode {
-        1 -> clear(0)
-        _ -> {}
+    transition self.audit_mode == 1 {
+        true -> clear(0)
+        false -> {}
     }
     machine clear(unit: i32) {
         transition (unit < self.parser.sources.unit_count) && (unit < 16384) {
             true -> zero(unit)
-            _ -> {}
+            false -> {}
         }
     }
     machine zero(unit: i32) {
