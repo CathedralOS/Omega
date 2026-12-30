@@ -409,25 +409,42 @@ impl CanonicalTerminalArtifact {
         {
             return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
         }
-        let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
-            .map_err(|error| {
+        let encode_metadata = || {
+            record_storage::encode(metadata.as_ref(), Default::default()).map_err(|error| {
                 CanonicalTerminalArtifactError::Publication(error.to_string().into())
-            })?;
-        let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
-        encode_section_len(&mut bytes, metadata_bytes.len());
-        bytes.extend_from_slice(&metadata_bytes);
-        let metadata_bytes: std::sync::Arc<[u8]> = metadata_bytes.into();
-        // Encode and verify `PSIOEVD\0` once into compact compressed wire bytes
-        // and immediately release the unpacked `EvidenceSeals` (`~240 MiB` on
-        // xtask); `encoded_evidence()` lazily rehydrates from `wire_bytes` only
-        // when a downstream native consumer inspects seals.
+            })
+        };
         let has_evidence = evidence.is_some();
         let seals_origin = evidence.as_ref().map(|ev| ev.seals.downgrade());
-        if let Some(evidence) = evidence {
-            let encoded = crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
-                .map_err(CanonicalTerminalArtifactError::Semantic)?;
-            drop(encoded);
-        }
+        // Keep the serial path single-buffered. Parallel encoders own separate
+        // buffers and commit in wire order, with metadata errors taking precedence.
+        let (metadata_bytes, bytes) = if worker_budget::current_workers() > 1
+            && let Some(evidence) = evidence
+        {
+            let (metadata_result, evidence_result) = worker_budget::join(encode_metadata, || {
+                let mut encoded = Vec::new();
+                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut encoded)?;
+                Ok::<_, CodecError>(encoded)
+            });
+            let metadata_bytes = metadata_result?;
+            let encoded = evidence_result.map_err(CanonicalTerminalArtifactError::Semantic)?;
+            let mut bytes = Vec::with_capacity(8 + metadata_bytes.len() + encoded.len());
+            encode_section_len(&mut bytes, metadata_bytes.len());
+            bytes.extend_from_slice(&metadata_bytes);
+            bytes.extend_from_slice(&encoded);
+            (metadata_bytes, bytes)
+        } else {
+            let metadata_bytes = encode_metadata()?;
+            let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
+            encode_section_len(&mut bytes, metadata_bytes.len());
+            bytes.extend_from_slice(&metadata_bytes);
+            if let Some(evidence) = evidence {
+                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
+                    .map_err(CanonicalTerminalArtifactError::Semantic)?;
+            }
+            (metadata_bytes, bytes)
+        };
+        let metadata_bytes: std::sync::Arc<[u8]> = metadata_bytes.into();
         let wire_bytes = std::sync::OnceLock::new();
         let _ = wire_bytes.set(bytes);
         self.published_manifest = std::sync::Arc::new(std::sync::OnceLock::new());

@@ -69,36 +69,7 @@ pub(in super::super) struct SharedTargetDependencyReachInputs<'a> {
     pub reach_policy: &'a semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
     pub unsafe_services: &'a semantic_vocabulary::dependency_reach::UnsafeServices,
     pub imported_calls: &'a semantic_vocabulary::dependency_reach::DependencyCallOrigins,
-    pub shared_analyses: Option<&'a terminal_semantics::module_analyses::ModuleAnalyses<'a>>,
-    pub shared_direct_cache: Option<&'a psi_provider_selections::SharedDirectModuleCache<'a>>,
     pub audit: bool,
-}
-
-pub(in super::super) fn close_and_check_target_dependency_reach_shared<'a>(
-    module: &'a terminal_psi::TerminalModule,
-    identity: terminal_psi::TerminalPsiIdentity,
-    target: &str,
-    inputs: SharedTargetDependencyReachInputs<'a>,
-) -> Result<TargetDependencyReachOutcome, Vec<Diagnostic>> {
-    let provider_reach = psi_provider_selections::logical_reach::ProviderReach::with_shared(
-        module,
-        identity,
-        inputs.shared_analyses,
-        inputs.shared_direct_cache,
-    );
-    run_target_dependency_reach_with_provider(
-        module,
-        &provider_reach,
-        target,
-        inputs.exports,
-        inputs.side_table_explicit_providers,
-        inputs.req_by_owner,
-        inputs.numeric_support,
-        inputs.reach_policy,
-        inputs.unsafe_services,
-        inputs.imported_calls,
-        inputs.audit,
-    )
 }
 
 pub(in super::super) fn close_and_check_target_dependency_reach(
@@ -124,6 +95,13 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
             identity,
             reusable_analyses.take(),
         );
+    let cache = (module.machines.len() >= 128 && worker_budget::current_workers() > 1)
+        .then(|| psi_provider_selections::SharedDirectModuleCache::new(module))
+        .flatten();
+    let provider_reach = match &cache {
+        Some(scan) => provider_reach.with_shared_scan(scan),
+        None => provider_reach,
+    };
     let mut req_by_owner: Vec<_> = lowered_requirements
         .iter()
         .map(|row| (row.requirement.owner, row.boundary))
@@ -134,18 +112,20 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
     } else {
         summary.dependency_calls()
     };
-    let outcome = run_target_dependency_reach_with_provider(
+    let outcome = close_and_check_target_dependency_reach_shared(
         module,
         &provider_reach,
         target,
-        exports,
-        side_table_explicit_providers,
-        &req_by_owner,
-        numeric_support,
-        reach_policy,
-        unsafe_services,
-        &imported_calls,
-        audit,
+        SharedTargetDependencyReachInputs {
+            exports,
+            side_table_explicit_providers,
+            req_by_owner: &req_by_owner,
+            numeric_support,
+            reach_policy,
+            unsafe_services,
+            imported_calls: &imported_calls,
+            audit,
+        },
     );
     let recovered_analyses = provider_reach.into_reusable_analyses();
     match outcome {
@@ -160,23 +140,22 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_target_dependency_reach_with_provider(
-    module: &terminal_psi::TerminalModule,
-    provider_reach: &psi_provider_selections::logical_reach::ProviderReach<'_>,
+pub(in super::super) fn close_and_check_target_dependency_reach_shared<'a>(
+    module: &'a terminal_psi::TerminalModule,
+    provider_reach: &psi_provider_selections::logical_reach::ProviderReach<'a>,
     target: &str,
-    exports: &[LoweredExport],
-    side_table_explicit_providers: &[SideTableProviderSelection],
-    req_by_owner: &[(
-        symbol_resolved_trees::side_table::SymbolId,
-        semantic_vocabulary::BoundaryMachineId,
-    )],
-    numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-    reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
-    unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
-    imported_calls: &semantic_vocabulary::dependency_reach::DependencyCallOrigins,
-    audit: bool,
+    inputs: SharedTargetDependencyReachInputs<'a>,
 ) -> Result<TargetDependencyReachOutcome, Vec<Diagnostic>> {
+    let SharedTargetDependencyReachInputs {
+        exports,
+        side_table_explicit_providers,
+        req_by_owner,
+        numeric_support,
+        reach_policy,
+        unsafe_services,
+        imported_calls,
+        audit,
+    } = inputs;
     let entry = if !module.interfaces.program_entry_contracts.is_empty() {
         let contract = module.program_entry_contract(target).map_err(|reason| {
             vec![
@@ -210,9 +189,10 @@ fn run_target_dependency_reach_with_provider(
     let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
     let has_applied_selection = side_table_explicit_providers.iter().any(|choice| {
         choice.subject.application.is_some()
-            && choice
-                .target
-                .is_none_or(|choice_target| choice_target.canonical_name() == target)
+            && (choice.target.is_none()
+                || choice
+                    .target
+                    .is_some_and(|choice_target| choice_target.canonical_name() == target))
     });
     let matching_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = if has_applied_selection
     {
@@ -246,9 +226,10 @@ fn run_target_dependency_reach_with_provider(
         Vec::new()
     };
     for selection in side_table_explicit_providers.iter().filter(|choice| {
-        choice
-            .target
-            .is_none_or(|choice_target| choice_target.canonical_name() == target)
+        choice.target.is_none()
+            || choice
+                .target
+                .is_some_and(|choice_target| choice_target.canonical_name() == target)
     }) {
         let is_applied = selection.subject.application.is_some();
         let owner = selection.subject.symbol;
