@@ -14,6 +14,15 @@
 // - Fails closed on any unknown operation tag, missing argument, overlapping loan,
 //   unreturned loan, or unproved emptiness/disjointness/containment obligation.
 
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use knowledge_index_symbolic.omg as kis;
+
 public const ABSENT_SLOT: u64 = 18446744073709551615u64;
 public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
 
@@ -3745,4 +3754,379 @@ machine check_machine_each_custody_loop(
         }
     };
     outcome_res
+}
+
+// ---------------------------------------------------------------------------
+// Zero-copy `SymbolicPropArena` + `WaveCheckTables` symbolic adapters (W2-7B-1).
+// Extracts dominating index-relation facts directly from `SymbolicPropArena`
+// and runs `check_machine_each_custody` with growable `DynamicBuffer` scratch
+// (zero fixed stack caps, fail-closed on overlapping loans / disjoint violations).
+// ---------------------------------------------------------------------------
+
+data OptionalIndexTerm [copy] {
+    some: bool8;
+    term: IndexTerm;
+}
+
+machine symbolic_scalar_to_index_term(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> OptionalIndexTerm
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: OptionalIndexTerm = match lookup.found {
+        false -> OptionalIndexTerm { some: false, term: term_literal(0u64) },
+        true ->
+            match lookup.node.kind == |st|::SCALAR_KIND_VALUE {
+                true -> OptionalIndexTerm { some: true, term: term_value(lookup.node.a as u64, 0u64) },
+                false ->
+                    match lookup.node.kind == |st|::SCALAR_KIND_INTEGER && lookup.node.flags == 0u16 {
+                        true -> {
+                            let magnitude: u64 = ((lookup.node.aux as u64) << 32u64) | (lookup.node.b as u64);
+                            OptionalIndexTerm { some: true, term: term_literal(magnitude) }
+                        },
+                        false ->
+                            match lookup.node.kind == |st|::SCALAR_KIND_EXACT_ADD || lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_ADD {
+                                true -> {
+                                    let left_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lookup.node.a);
+                                    let right_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lookup.node.b);
+                                    match left_node.found && right_node.found && left_node.node.kind == |st|::SCALAR_KIND_VALUE && right_node.node.kind == |st|::SCALAR_KIND_INTEGER
+                                            && right_node.node.flags == 0u16 {
+                                        true -> {
+                                            let add_off: u64 = ((right_node.node.aux as u64) << 32u64) | (right_node.node.b as u64);
+                                            OptionalIndexTerm {
+                                                some: true,
+                                                term: term_value(left_node.node.a as u64, add_off)
+                                            }
+                                        },
+                                        false -> OptionalIndexTerm { some: false, term: term_literal(0u64) }
+                                    }
+                                },
+                                false -> OptionalIndexTerm { some: false, term: term_literal(0u64) }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine symbolic_math_to_index_term(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> OptionalIndexTerm
+    reaches none
+{
+    let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: OptionalIndexTerm = match lookup.found {
+        false -> OptionalIndexTerm { some: false, term: term_literal(0u64) },
+        true ->
+            match lookup.node.kind == |st|::MATH_KIND_VALUE {
+                true -> OptionalIndexTerm { some: true, term: term_value(lookup.node.b as u64, 0u64) },
+                false ->
+                    match lookup.node.kind == |st|::MATH_KIND_LITERAL && lookup.node.flags == |sa|::MATH_LIT_INLINE && lookup.node.sign_flag == 0u8 {
+                        true -> {
+                            let magnitude: u64 = ((lookup.node.b as u64) << 32u64) | (lookup.node.a as u64);
+                            OptionalIndexTerm { some: true, term: term_literal(magnitude) }
+                        },
+                        false ->
+                            match lookup.node.kind == |st|::MATH_KIND_EMBED {
+                                true -> symbolic_scalar_to_index_term(arena, lookup.node.a),
+                                false ->
+                                    match lookup.node.kind == |st|::MATH_KIND_ADD {
+                                        true -> {
+                                            let left_node: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, lookup.node.a);
+                                            let right_node: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, lookup.node.b);
+                                            match left_node.found && right_node.found && left_node.node.kind == |st|::MATH_KIND_VALUE && right_node.node.kind == |st|::MATH_KIND_LITERAL
+                                                    && right_node.node.flags == |sa|::MATH_LIT_INLINE && right_node.node.sign_flag == 0u8 {
+                                                true -> {
+                                                    let add_off: u64 = ((right_node.node.b as u64) << 32u64) | (right_node.node.a as u64);
+                                                    OptionalIndexTerm {
+                                                        some: true,
+                                                        term: term_value(left_node.node.b as u64, add_off)
+                                                    }
+                                                },
+                                                false -> OptionalIndexTerm { some: false, term: term_literal(0u64) }
+                                            }
+                                        },
+                                        false -> OptionalIndexTerm { some: false, term: term_literal(0u64) }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Extracts all dominating `Equal` / `LessThan` / `LessOrEqual` (scalar and math)
+// index-relation facts from `WaveCheckTables.knowledge` into `out_facts`.
+public machine each_custody_extract_term_facts_symbolic(
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    at_point: |lp_obl|::ProgramPoint,
+    out_facts: @mutable |dynamic_buffer|::DynamicBuffer<TermRelationFact>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<TermRelationFact>(out_facts);
+    let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
+    extract_facts_loop(tables, graph, rows, at_point, out_facts, 0u64)
+
+    machine extract_facts_loop(
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        dom_graph: @|kis|::SymbolicGraphDom,
+        knowledge_rows: @[|lp_val|::KnowledgeRow],
+        target_point: |lp_obl|::ProgramPoint,
+        dest_facts: @mutable |dynamic_buffer|::DynamicBuffer<TermRelationFact>,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= knowledge_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by knowledge_rows.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < knowledge_rows.length {
+            false -> true,
+            true -> {
+                let row: |lp_val|::KnowledgeRow = knowledge_rows[entry_index];
+                let pushed_ok: bool8 = match |kis|::graph_dominates_point(dom_graph, row.available_from, target_point) {
+                    false -> true,
+                    true -> {
+                        let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, row.proposition);
+                        match prop_lookup.found {
+                            false -> true,
+                            true -> {
+                                let node: |sa|::PropositionNode = prop_lookup.node;
+                                match node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                                    true -> {
+                                        let left_term: OptionalIndexTerm = symbolic_scalar_to_index_term(@wave_tables.body_props, node.a);
+                                        let right_term: OptionalIndexTerm = symbolic_scalar_to_index_term(@wave_tables.body_props, node.b);
+                                        let rel: u8 = match node.kind == |sa|::PROP_NODE_EQUAL {
+                                            true -> TERM_REL_EQUAL,
+                                            false ->
+                                                match node.kind == |sa|::PROP_NODE_LESS_THAN {
+                                                    true -> TERM_REL_LESS_THAN,
+                                                    false -> TERM_REL_LESS_OR_EQUAL
+                                                }
+                                        };
+                                        match left_term.some && right_term.some {
+                                            true ->
+                                                |dynamic_buffer|::push_in_place::<TermRelationFact>(
+                                                    dest_facts,
+                                                    TermRelationFact { left: left_term.term, right: right_term.term, relation: rel }
+                                                ),
+                                            false -> true
+                                        }
+                                    },
+                                    false ->
+                                        match node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                                            true -> {
+                                                let left_term: OptionalIndexTerm = symbolic_math_to_index_term(@wave_tables.body_props, node.a);
+                                                let right_term: OptionalIndexTerm = symbolic_math_to_index_term(@wave_tables.body_props, node.b);
+                                                let rel: u8 = match node.kind == |sa|::PROP_NODE_MATH_EQUAL {
+                                                    true -> TERM_REL_EQUAL,
+                                                    false ->
+                                                        match node.kind == |sa|::PROP_NODE_MATH_LESS_THAN {
+                                                            true -> TERM_REL_LESS_THAN,
+                                                            false -> TERM_REL_LESS_OR_EQUAL
+                                                        }
+                                                };
+                                                match left_term.some && right_term.some {
+                                                    true ->
+                                                        |dynamic_buffer|::push_in_place::<TermRelationFact>(
+                                                            dest_facts,
+                                                            TermRelationFact { left: left_term.term, right: right_term.term, relation: rel }
+                                                        ),
+                                                    false -> true
+                                                }
+                                            },
+                                            false -> true
+                                        }
+                                }
+                            }
+                        }
+                    }
+                };
+                match pushed_ok {
+                    false -> false,
+                    true -> extract_facts_loop(wave_tables, dom_graph, knowledge_rows, target_point, dest_facts, entry_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data EachCustodyScratch [linear] {
+    fields: |dynamic_buffer|::DynamicBuffer<FieldLink>;
+    domains: |dynamic_buffer|::DynamicBuffer<SparseDomainEntry>;
+    intervals: |dynamic_buffer|::DynamicBuffer<SparseInterval>;
+    aliases: |dynamic_buffer|::DynamicBuffer<ReferenceAliasEntry>;
+    loans: |dynamic_buffer|::DynamicBuffer<ActiveLoanEntry>;
+    scratch: |dynamic_buffer|::DynamicBuffer<SparseInterval>;
+    uses: |dynamic_buffer|::DynamicBuffer<StorageUseRow>;
+    facts: |dynamic_buffer|::DynamicBuffer<TermRelationFact>;
+}
+
+public data EachCustodyScratchCreateOutcome {
+    case Ok(custody_scratch: EachCustodyScratch);
+    case Failed;
+}
+
+public machine each_custody_scratch_create(
+    initial_slots: u64
+) -> EachCustodyScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slots: u64 = match initial_slots >= 32u64 {
+        true -> initial_slots,
+        false -> 32u64
+    };
+    let outcome: EachCustodyScratchCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<FieldLink>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EachCustodyScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fields } ->
+            match |dynamic_buffer|::allocate_zeroed::<SparseDomainEntry>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<FieldLink>(move fields);
+                    EachCustodyScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } ->
+                    match |dynamic_buffer|::allocate_zeroed::<SparseInterval>(slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+                            |dynamic_buffer|::release::<FieldLink>(move fields);
+                            EachCustodyScratchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as intervals } ->
+                            match |dynamic_buffer|::allocate_zeroed::<ReferenceAliasEntry>(slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<SparseInterval>(move intervals);
+                                    |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+                                    |dynamic_buffer|::release::<FieldLink>(move fields);
+                                    EachCustodyScratchCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as aliases } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<ActiveLoanEntry>(slots) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<ReferenceAliasEntry>(move aliases);
+                                            |dynamic_buffer|::release::<SparseInterval>(move intervals);
+                                            |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+                                            |dynamic_buffer|::release::<FieldLink>(move fields);
+                                            EachCustodyScratchCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as loans } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<SparseInterval>(slots) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                                                    |dynamic_buffer|::release::<ReferenceAliasEntry>(move aliases);
+                                                    |dynamic_buffer|::release::<SparseInterval>(move intervals);
+                                                    |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+                                                    |dynamic_buffer|::release::<FieldLink>(move fields);
+                                                    EachCustodyScratchCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<StorageUseRow>(slots) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<SparseInterval>(move scratch);
+                                                            |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                                                            |dynamic_buffer|::release::<ReferenceAliasEntry>(move aliases);
+                                                            |dynamic_buffer|::release::<SparseInterval>(move intervals);
+                                                            |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+                                                            |dynamic_buffer|::release::<FieldLink>(move fields);
+                                                            EachCustodyScratchCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as uses } ->
+                                                            match |dynamic_buffer|::allocate::<TermRelationFact>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<StorageUseRow>(move uses);
+                                                                    |dynamic_buffer|::release::<SparseInterval>(move scratch);
+                                                                    |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                                                                    |dynamic_buffer|::release::<ReferenceAliasEntry>(move aliases);
+                                                                    |dynamic_buffer|::release::<SparseInterval>(move intervals);
+                                                                    |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+                                                                    |dynamic_buffer|::release::<FieldLink>(move fields);
+                                                                    EachCustodyScratchCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as facts } ->
+                                                                    EachCustodyScratchCreateOutcome::Ok {
+                                                                        custody_scratch: EachCustodyScratch {
+                                                                            fields: move fields,
+                                                                            domains: move domains,
+                                                                            intervals: move intervals,
+                                                                            aliases: move aliases,
+                                                                            loans: move loans,
+                                                                            scratch: move scratch,
+                                                                            uses: move uses,
+                                                                            facts: move facts
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine each_custody_scratch_release(
+    custody_scratch: EachCustodyScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        fields,
+        domains,
+        intervals,
+        aliases,
+        loans,
+        scratch,
+        uses,
+        facts
+    } = move custody_scratch;
+    |dynamic_buffer|::release::<TermRelationFact>(move facts);
+    |dynamic_buffer|::release::<StorageUseRow>(move uses);
+    |dynamic_buffer|::release::<SparseInterval>(move scratch);
+    |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+    |dynamic_buffer|::release::<ReferenceAliasEntry>(move aliases);
+    |dynamic_buffer|::release::<SparseInterval>(move intervals);
+    |dynamic_buffer|::release::<SparseDomainEntry>(move domains);
+    |dynamic_buffer|::release::<FieldLink>(move fields);
+}
+
+// Runs `check_machine_each_custody` directly against dominating symbolic facts
+// from `WaveCheckTables` + `SymbolicPropArena` using growable `EachCustodyScratch`.
+public machine each_custody_check_wave_symbolic(
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    at_point: |lp_obl|::ProgramPoint,
+    steps: @[MachineCustodyStep],
+    custody_scratch: @mutable EachCustodyScratch
+) -> MachineCustodyResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let extracted: bool8 = each_custody_extract_term_facts_symbolic(tables, graph, at_point, @mutable custody_scratch.facts);
+    let outcome: MachineCustodyResult = match extracted {
+        false -> MachineCustodyResult {
+                status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
+                use_count: 0u64,
+                counts: empty_counts()
+            },
+        true ->
+            check_machine_each_custody(
+                |dynamic_buffer|::as_mut_slice::<FieldLink>(@mutable custody_scratch.fields),
+                steps,
+                |dynamic_buffer|::as_mut_slice::<SparseDomainEntry>(@mutable custody_scratch.domains),
+                |dynamic_buffer|::as_mut_slice::<SparseInterval>(@mutable custody_scratch.intervals),
+                |dynamic_buffer|::as_mut_slice::<ReferenceAliasEntry>(@mutable custody_scratch.aliases),
+                |dynamic_buffer|::as_mut_slice::<ActiveLoanEntry>(@mutable custody_scratch.loans),
+                |dynamic_buffer|::as_mut_slice::<SparseInterval>(@mutable custody_scratch.scratch),
+                |dynamic_buffer|::as_mut_slice::<StorageUseRow>(@mutable custody_scratch.uses),
+                0u64,
+                empty_counts(),
+                |dynamic_buffer|::as_slice::<TermRelationFact>(@custody_scratch.facts)
+            )
+    };
+    outcome
 }

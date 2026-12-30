@@ -1,0 +1,1724 @@
+// Positive + fail-closed negative twins for `goals_symbolic.omg`,
+// `assembly_obligations.omg` symbolic adapters, and `each_custody.omg` symbolic adapters.
+
+use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu_feat;
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_proof_prove}/prover.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use assembly_obligations.omg as asm_obl;
+use each_custody.omg as each_cust;
+use goals_symbolic.omg as g_sym;
+use knowledge_index_symbolic.omg as kis;
+use ledger.omg;
+use substitution.omg as subst;
+use verification_symbolic.omg as v_sym;
+
+public trait SymbolicGoalsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_goals(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine goals_test_value_row(
+    is_rigid: bool8
+) -> |lp_val|::ValueRow
+    reaches none
+{
+    |lp_val|::ValueRow {
+        scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+        origin: |lp_val|::ValueOrigin {
+            kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+            primary_id: 0u64,
+            secondary_id: 0u64,
+            after_op: 0u64
+        },
+        is_rigid: is_rigid,
+        rigid_param: 0u32
+    }
+}
+
+machine goals_test_knowledge_row(
+    prop_id: u32,
+    available_from: |lp_obl|::ProgramPoint
+) -> |lp_val|::KnowledgeRow
+    reaches none
+{
+    |lp_val|::KnowledgeRow {
+        proposition: prop_id,
+        available_from: available_from,
+        justification: |lp_val|::Justification {
+            kind: |lp_val|::JUST_BRANCH_CONDITION,
+            primary_id: 1u64,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        premise_start: 0u32,
+        premise_len: 0u32
+    }
+}
+
+machine goals_test_obl_row(
+    kind: u8,
+    primary_id: u64,
+    secondary_id: u64,
+    aux_tag: u8,
+    point: |lp_obl|::ProgramPoint
+) -> |lp_obl|::ObligationRow
+    reaches none
+{
+    |lp_obl|::ObligationRow {
+        kind: kind,
+        primary_id: primary_id,
+        secondary_id: secondary_id,
+        aux_tag: aux_tag,
+        aux_id: 0u64,
+        created_at: point
+    }
+}
+
+machine test_all_21_builders()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |sym_tables|::symbolic_catalog_create() {
+                |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_goals(false);
+                },
+                |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_init } ->
+                    match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                        |subst|::SubstBindingsCreateOutcome::Failed -> {
+                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                            |sym_tables|::wave_check_tables_release(move tables_init);
+                            assert_goals(false);
+                        },
+                        |subst|::SubstBindingsCreateOutcome::Ok { bindings as bind_init } ->
+                            match |g_sym|::discharge_scratch_create() {
+                                |g_sym|::DischargeScratchCreateOutcome::Failed -> {
+                                    |subst|::subst_bindings_release(move bind_init);
+                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                    assert_goals(false);
+                                },
+                                |g_sym|::DischargeScratchCreateOutcome::Ok { scratch as ds_init } -> {
+                                    mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                                    mutable catalog: |sym_tables|::SymbolicCatalog = move cat_init;
+                                    mutable bindings: |subst|::SubstBindings = move bind_init;
+                                    mutable ds: |g_sym|::DischargeScratch = move ds_init;
+
+                                    let pt0: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                        primary_id: 1u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    let v_ok: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(false));
+                                    let v_rigid: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(true));
+                                    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                        @mutable tables.body_props,
+                                        |sa|::ScalarTypeRow {
+                                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                            float_format: 0u8,
+                                            int_bits: 64u16,
+                                            callable_contract_id: 0u64
+                                        }
+                                    );
+                                    let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                        @mutable tables.body_props,
+                                        |sa|::IntTypeRow {
+                                            carrier: |scalars|::INT_CARRIER_FIXED,
+                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                            bits: 64u16
+                                        }
+                                    );
+                                    let t_ok: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_ok, u64_sty);
+                                    let t_rigid: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_rigid, u64_sty);
+                                    let lit8: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_ity, 8u64, false);
+                                    let prop_ok: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        t_ok,
+                                        lit8
+                                    );
+                                    let prop_rigid: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        t_rigid,
+                                        lit8
+                                    );
+                                    let empty_path: [|sa|::PathSegmentRow; 0] = [];
+                                    let case_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable tables.body_props, 1u64, @empty_path[..]);
+
+                                    // Intern matching clause prop into catalog.contract_props and register in SymbolicCatalog.
+                                    let cat_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                        @mutable catalog.contract_props,
+                                        |sa|::ScalarTypeRow {
+                                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                            float_format: 0u8,
+                                            int_bits: 64u16,
+                                            callable_contract_id: 0u64
+                                        }
+                                    );
+                                    let cat_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                        @mutable catalog.contract_props,
+                                        |sa|::IntTypeRow {
+                                            carrier: |scalars|::INT_CARRIER_FIXED,
+                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                            bits: 64u16
+                                        }
+                                    );
+                                    let cat_tok: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable catalog.contract_props, v_ok, cat_sty);
+                                    let cat_lit8: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable catalog.contract_props, cat_ity, 8u64, false);
+                                    let cat_prop_ok: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable catalog.contract_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        cat_tok,
+                                        cat_lit8
+                                    );
+                                    assert_goals(cat_prop_ok == prop_ok);
+                                    assert_goals(|sym_tables|::symbolic_catalog_push_machine_requires(
+                                        @mutable catalog,
+                                        |sym_tables|::ContractClauseRow {
+                                            machine_id: 10u32,
+                                            clause_index: 0u32,
+                                            prop_id: cat_prop_ok,
+                                            flags: 0u32
+                                        }
+                                    ) != 0u32);
+                                    assert_goals(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                                        @mutable catalog,
+                                        |sym_tables|::ContractClauseRow {
+                                            machine_id: 10u32,
+                                            clause_index: 0u32,
+                                            prop_id: cat_prop_ok,
+                                            flags: 0u32
+                                        }
+                                    ) != 0u32);
+                                    assert_goals(|sym_tables|::symbolic_catalog_push_domain_predicate(
+                                        @mutable catalog,
+                                        |sym_tables|::DomainPredicateRow {
+                                            domain_id: 7u32,
+                                            carrier_type_id: 1u32,
+                                            binder_place_id: 1u32,
+                                            prop_id: cat_prop_ok,
+                                            flags: 0u32
+                                        }
+                                    ) != 0u32);
+
+                                    assert_goals(|subst|::subst_bindings_add_value(@mutable bindings, v_ok, u64_sty, t_ok));
+                                    let empty_in: |g_sym|::GoalBuildInputs = |g_sym|::goal_build_inputs_empty();
+
+                                    // 0..=4 conserved obligations MUST fail closed.
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_CLAIM, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_LOAN, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_RESTORATION_WINDOW, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_DOMAIN_DEBT, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_ESTABLISHMENT_DEBT, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
+
+                                    // 5: OBL_EXECUTABLE_MEMBERSHIP positive + negative.
+                                    mutable in5: |g_sym|::GoalBuildInputs = empty_in;
+                                    in5.explicit_goal_prop_id = prop_ok;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_EXECUTABLE_MEMBERSHIP, 1u64, 0u64, 0u8, pt0),
+                                        in5,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_EXECUTABLE_MEMBERSHIP, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_NON_PROPOSITION);
+
+                                    // 6: OBL_IRREFUTABLE_CASE positive + negative.
+                                    mutable in6: |g_sym|::GoalBuildInputs = empty_in;
+                                    in6.case_subject_id = case_subj;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_IRREFUTABLE_CASE, 1u64, 2u64, 0u8, pt0),
+                                        in6,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_IRREFUTABLE_CASE, 1u64, 2u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_MISSING_SUBJECT);
+
+                                    // 7: OBL_INTEGER_WIDTH_POSITIVE positive + negative.
+                                    mutable in7: |g_sym|::GoalBuildInputs = empty_in;
+                                    in7.width_term_id = t_ok;
+                                    in7.int_type_id = u64_ity;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_INTEGER_WIDTH_POSITIVE, 1u64, 0u64, 0u8, pt0),
+                                        in7,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_INTEGER_WIDTH_POSITIVE, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_MISSING_SUBJECT);
+
+                                    // 8: OBL_RECORD_INDEX_COMPATIBILITY positive + negative.
+                                    mutable in8: |g_sym|::GoalBuildInputs = empty_in;
+                                    in8.left_term_id = t_ok;
+                                    in8.right_term_id = lit8;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY, 1u64, 0u64, 0u8, pt0),
+                                        in8,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_MISSING_SUBJECT);
+
+                                    // 9 & 10: OBL_THEOREM_REQUIREMENT & OBL_CALL_REQUIREMENT positive + missing contract negative.
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_THEOREM_REQUIREMENT, 10u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_CALL_REQUIREMENT, 10u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_CALL_REQUIREMENT, 99u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_MISSING_CONTRACT);
+
+                                    // 11: OBL_COLLECTION_REQUIREMENT positive (contract covers) + negative (contract misses).
+                                    mutable in11: |g_sym|::GoalBuildInputs = empty_in;
+                                    in11.clause_prop_id = prop_ok;
+                                    in11.contract_prop_id = prop_ok;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_COLLECTION_REQUIREMENT, 1u64, 0u64, 0u8, pt0),
+                                        in11,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    in11.contract_prop_id = |sa|::symbolic_arena_intern_atom(@mutable tables.body_props, 77u64);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_COLLECTION_REQUIREMENT, 1u64, 0u64, 0u8, pt0),
+                                        in11,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_MISSING_CONTRACT);
+
+                                    // 12: OBL_OPERATION_SAFETY positive + negative.
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_OPERATION_SAFETY, 1u64, 0u64, 0u8, pt0),
+                                        in8,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_OPERATION_SAFETY, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_MISSING_SUBJECT);
+
+                                    // 13: OBL_ASSEMBLY_INSTRUCTION_CONTRACT positive (CR3) + negative (unknown tag 250u8).
+                                    mutable in13: |g_sym|::GoalBuildInputs = empty_in;
+                                    in13.asm_primary_value_id = v_ok;
+                                    in13.scalar_type_id = u64_sty;
+                                    in13.int_type_id = u64_ity;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT, 1u64, 0u64, |lp_obl|::ASM_CR3_ROOT_ADDRESS, pt0),
+                                        in13,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT, 1u64, 0u64, 250u8, pt0),
+                                        in13,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_ASM_CONTRACT);
+
+                                    // 14..20 + unknown 21 + rigid refusal!
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_DATA_DOMAIN, 1u64, 7u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_ARRIVAL_INVARIANT, 1u64, 0u64, 0u8, pt0),
+                                        in5,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_NORMAL_GUARANTEE, 10u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_PUBLISHED_GUARANTEE, 10u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_NON_PROPOSITION);
+
+                                    mutable in18: |g_sym|::GoalBuildInputs = empty_in;
+                                    in18.crash_covered_by_contract = true;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_CRASH_COVERAGE, 1u64, 0u64, 0u8, pt0),
+                                        in18,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_CRASH_COVERAGE, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_CRASH_UNCOVERED);
+
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_WELL_FOUNDEDNESS, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_NON_PROPOSITION);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_RANK_COMPARISON, 1u64, 0u64, 0u8, pt0),
+                                        in8,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_OK);
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(21u8, 1u64, 0u64, 0u8, pt0),
+                                        empty_in,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_UNKNOWN_KIND);
+
+                                    // Rigid value in built goal MUST fail closed!
+                                    mutable in_rigid: |g_sym|::GoalBuildInputs = empty_in;
+                                    in_rigid.explicit_goal_prop_id = prop_rigid;
+                                    assert_goals(|g_sym|::build_obligation_goal_symbolic(
+                                        @mutable tables,
+                                        @catalog,
+                                        goals_test_obl_row(|lp_obl|::OBL_ARRIVAL_INVARIANT, 1u64, 0u64, 0u8, pt0),
+                                        in_rigid,
+                                        @bindings,
+                                        @mutable ds.worklist_u32,
+                                        @mutable ds.worklist_u64
+                                    ).status == |g_sym|::GOAL_BUILD_ERR_RIGID_VALUE);
+
+                                    |g_sym|::discharge_scratch_release(move ds);
+                                    |subst|::subst_bindings_release(move bindings);
+                                    |sym_tables|::symbolic_catalog_release(move catalog);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                }
+                            }
+                    }
+            }
+    };
+}
+
+machine test_contract_covers_and_oracles()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |kis|::symbolic_graph_dom_create() {
+                |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_goals(false);
+                },
+                |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_init } ->
+                    match |g_sym|::discharge_scratch_create() {
+                        |g_sym|::DischargeScratchCreateOutcome::Failed -> {
+                            |kis|::symbolic_graph_dom_release(move graph_init);
+                            |sym_tables|::wave_check_tables_release(move tables_init);
+                            assert_goals(false);
+                        },
+                        |g_sym|::DischargeScratchCreateOutcome::Ok { scratch as ds_init } -> {
+                            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                            mutable graph: |kis|::SymbolicGraphDom = move graph_init;
+                            mutable ds: |g_sym|::DischargeScratch = move ds_init;
+
+                            assert_goals(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                            assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 0u32) == 1u32);
+                            assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 2u32);
+
+                            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                @mutable tables.body_props,
+                                |sa|::ScalarTypeRow {
+                                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    float_format: 0u8,
+                                    int_bits: 64u16,
+                                    callable_contract_id: 0u64
+                                }
+                            );
+                            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                @mutable tables.body_props,
+                                |sa|::IntTypeRow {
+                                    carrier: |scalars|::INT_CARRIER_FIXED,
+                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            );
+                            let vx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, 1u32, u64_sty);
+                            let vy: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, 2u32, u64_sty);
+                            let lit42: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_ity, 42u64, false);
+
+                            let x_eq_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, vx, vy);
+                            let y_eq_x: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, vy, vx);
+                            let x_lt_42: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, vx, lit42);
+                            let x_le_42: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, vx, lit42);
+                            let c_parts: [u32; 2] = [x_eq_y, x_lt_42];
+                            let contract: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @c_parts[..]);
+                            let g_parts: [u32; 2] = [y_eq_x, x_le_42];
+                            let goal: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @g_parts[..]);
+                            let uncovered: u32 = |sa|::symbolic_arena_intern_atom(@mutable tables.body_props, 99u64);
+
+                            // contract_covers_goal_symbolic positive + negative.
+                            assert_goals(|g_sym|::contract_covers_goal_symbolic(@tables.body_props, contract, goal, @mutable ds.worklist_u32));
+                            assert_goals(!|g_sym|::contract_covers_goal_symbolic(@tables.body_props, contract, uncovered, @mutable ds.worklist_u32));
+
+                            // FlatOracleTable & StorageIndexOracle eval + caching.
+                            let pt1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_AFTER_OPERATION,
+                                primary_id: 1u64,
+                                action_ordinal: 0u32
+                            };
+                            let pt2: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_AFTER_OPERATION,
+                                primary_id: 2u64,
+                                action_ordinal: 0u32
+                            };
+                            assert_goals(|g_sym|::flat_oracle_insert(@mutable ds.flat_oracle, pt2, |sa|::PROP_NODE_LESS_THAN, vx, lit42, true));
+                            let fo_hit: |g_sym|::FlatOracleLookup = |g_sym|::flat_oracle_lookup(@ds.flat_oracle, pt2, |sa|::PROP_NODE_LESS_THAN, vx, lit42);
+                            assert_goals(fo_hit.found && fo_hit.proved);
+
+                            let x_eq_42: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, vx, lit42);
+                            assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                @mutable tables.knowledge.rows,
+                                goals_test_knowledge_row(x_eq_42, pt1)
+                            ));
+                            let idx_hit: |g_sym|::StorageIndexLookup = |g_sym|::storage_index_oracle_eval_symbolic(
+                                @mutable ds.storage_oracle,
+                                @tables,
+                                @graph,
+                                pt2,
+                                1u32
+                            );
+                            assert_goals(idx_hit.cached && idx_hit.has_constant && idx_hit.constant_value == 42u64);
+                            let idx_miss: |g_sym|::StorageIndexLookup = |g_sym|::storage_index_oracle_eval_symbolic(
+                                @mutable ds.storage_oracle,
+                                @tables,
+                                @graph,
+                                pt2,
+                                2u32
+                            );
+                            assert_goals(idx_miss.cached && !idx_miss.has_constant);
+
+                            |g_sym|::discharge_scratch_release(move ds);
+                            |kis|::symbolic_graph_dom_release(move graph);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                        }
+                    }
+            }
+    };
+}
+
+machine test_unified_discharge_and_tamper()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |sym_tables|::symbolic_catalog_create() {
+                |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_goals(false);
+                },
+                |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_init } ->
+                    match |kis|::symbolic_graph_dom_create() {
+                        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                            |sym_tables|::wave_check_tables_release(move tables_init);
+                            assert_goals(false);
+                        },
+                        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_init } ->
+                            match |prover|::prover_pool_create() {
+                                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                    assert_goals(false);
+                                },
+                                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } ->
+                                    match |v_sym|::batch_verify_scratch_create() {
+                                        |v_sym|::BatchVerifyScratchCreateOutcome::Failed -> {
+                                            |prover|::prover_pool_release(move pool_init);
+                                            |kis|::symbolic_graph_dom_release(move graph_init);
+                                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                                            |sym_tables|::wave_check_tables_release(move tables_init);
+                                            assert_goals(false);
+                                        },
+                                        |v_sym|::BatchVerifyScratchCreateOutcome::Ok { scratch as vs_init } ->
+                                            match |kis|::symbolic_knowledge_index_create() {
+                                                |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                                                    |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                    |prover|::prover_pool_release(move pool_init);
+                                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                                    assert_goals(false);
+                                                },
+                                                |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as idx_init } ->
+                                                    match |ledger|::symbolic_ledger_batch_create() {
+                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                                            |kis|::symbolic_knowledge_index_release(move idx_init);
+                                                            |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                            |prover|::prover_pool_release(move pool_init);
+                                                            |kis|::symbolic_graph_dom_release(move graph_init);
+                                                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                            |sym_tables|::wave_check_tables_release(move tables_init);
+                                                            assert_goals(false);
+                                                        },
+                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as led_init } ->
+                                                            match |g_sym|::discharge_scratch_create() {
+                                                                |g_sym|::DischargeScratchCreateOutcome::Failed -> {
+                                                                    |ledger|::symbolic_ledger_batch_release(move led_init);
+                                                                    |kis|::symbolic_knowledge_index_release(move idx_init);
+                                                                    |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                                    |prover|::prover_pool_release(move pool_init);
+                                                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                                                    assert_goals(false);
+                                                                },
+                                                                |g_sym|::DischargeScratchCreateOutcome::Ok { scratch as ds_init } -> {
+                                                                    mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                                                                    mutable catalog: |sym_tables|::SymbolicCatalog = move cat_init;
+                                                                    mutable graph: |kis|::SymbolicGraphDom = move graph_init;
+                                                                    mutable pool: |prover|::ProverScratchPool = move pool_init;
+                                                                    mutable vs: |v_sym|::BatchVerifyScratch = move vs_init;
+                                                                    mutable k_idx: |kis|::SymbolicKnowledgeIndex = move idx_init;
+                                                                    mutable led: |ledger|::SymbolicLedgerBatch = move led_init;
+                                                                    mutable ds: |g_sym|::DischargeScratch = move ds_init;
+
+                                                                    assert_goals(|kis|::symbolic_graph_dom_push_block(
+                                                                        @mutable graph,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        |kis|::SYM_NO_IDOM,
+                                                                        false
+                                                                    ) == 1u32);
+                                                                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 0u32) == 1u32);
+                                                                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 2u32);
+
+                                                                    let empty_seals: [|ledger|::SymbolicObligationSeal; 0] = [];
+                                                                    let empty_prems: [u32; 0] = [];
+                                                                    assert_goals(|ledger|::from_pass_one_in_process_seals(
+                                                                        @mutable led,
+                                                                        1u32,
+                                                                        |ledger|::RECHECK_BODY,
+                                                                        @empty_seals[..],
+                                                                        @empty_prems[..]
+                                                                    ));
+
+                                                                    let va: u32 = |sym_tables|::wave_tables_push_value(
+                                                                        @mutable tables,
+                                                                        goals_test_value_row(false)
+                                                                    );
+                                                                    let vb: u32 = |sym_tables|::wave_tables_push_value(
+                                                                        @mutable tables,
+                                                                        goals_test_value_row(false)
+                                                                    );
+                                                                    let vc: u32 = |sym_tables|::wave_tables_push_value(
+                                                                        @mutable tables,
+                                                                        goals_test_value_row(false)
+                                                                    );
+                                                                    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::ScalarTypeRow {
+                                                                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                                                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                                                            float_format: 0u8,
+                                                                            int_bits: 64u16,
+                                                                            callable_contract_id: 0u64
+                                                                        }
+                                                                    );
+                                                                    let ta: u32 = |sa|::symbolic_arena_intern_scalar_value(
+                                                                        @mutable tables.body_props,
+                                                                        va,
+                                                                        u64_sty
+                                                                    );
+                                                                    let tb_term: u32 = |sa|::symbolic_arena_intern_scalar_value(
+                                                                        @mutable tables.body_props,
+                                                                        vb,
+                                                                        u64_sty
+                                                                    );
+                                                                    let tc: u32 = |sa|::symbolic_arena_intern_scalar_value(
+                                                                        @mutable tables.body_props,
+                                                                        vc,
+                                                                        u64_sty
+                                                                    );
+                                                                    let a_lt_b: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                                        ta,
+                                                                        tb_term
+                                                                    );
+                                                                    let b_lt_c: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                                        tb_term,
+                                                                        tc
+                                                                    );
+                                                                    let a_lt_c: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                                        ta,
+                                                                        tc
+                                                                    );
+                                                                    let c_lt_a: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                                        tc,
+                                                                        ta
+                                                                    );
+
+                                                                    let pt1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                                                        primary_id: 1u64,
+                                                                        action_ordinal: 0u32
+                                                                    };
+                                                                    let pt2: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                                                        primary_id: 2u64,
+                                                                        action_ordinal: 0u32
+                                                                    };
+                                                                    assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                                                        @mutable tables.knowledge.rows,
+                                                                        goals_test_knowledge_row(a_lt_b, pt1)
+                                                                    ));
+                                                                    assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                                                        @mutable tables.knowledge.rows,
+                                                                        goals_test_knowledge_row(b_lt_c, pt1)
+                                                                    ));
+
+                                                                    let empty_p: [|sa|::PathSegmentRow; 0] = [];
+                                                                    let subj: u32 = |sa|::symbolic_arena_intern_case_subject(
+                                                                        @mutable tables.body_props,
+                                                                        5u64,
+                                                                        @empty_p[..]
+                                                                    );
+                                                                    let case_ok: u32 = |sa|::symbolic_arena_intern_case_membership(
+                                                                        @mutable tables.body_props,
+                                                                        subj,
+                                                                        1u64
+                                                                    );
+                                                                    let case_wrong: u32 = |sa|::symbolic_arena_intern_case_membership(
+                                                                        @mutable tables.body_props,
+                                                                        subj,
+                                                                        2u64
+                                                                    );
+                                                                    assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                                                        @mutable tables.knowledge.rows,
+                                                                        goals_test_knowledge_row(case_ok, pt1)
+                                                                    ));
+
+                                                                    let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                                                    assert_goals(|kis|::symbolic_knowledge_index_build(
+                                                                        @mutable k_idx,
+                                                                        @graph,
+                                                                        @tables,
+                                                                        @empty_roots[..]
+                                                                    ));
+
+                                                                    // 1. Unified obligation discharge (direct proof).
+                                                                    let t_direct: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_OBLIGATION,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 101u32,
+                                                                        evidence_identity: 101u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: a_lt_b
+                                                                    };
+                                                                    let r_direct: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
+                                                                        t_direct,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    );
+                                                                    assert_goals(r_direct.status == |g_sym|::DISCHARGE_STATUS_PROVED_DIRECT);
+
+                                                                    // 2. Repeated same target hits VerifiedGoalTable cache!
+                                                                    let r_cache: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
+                                                                        t_direct,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    );
+                                                                    assert_goals(r_cache.status == |g_sym|::DISCHARGE_STATUS_PROVED_CACHE);
+
+                                                                    // 3. Same unified core in DISCHARGE_MODE_ARRIVAL commits transitive order `a < c` to ArrivalPublicationTable!
+                                                                    let t_arrival: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_ARRIVAL,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 0u32,
+                                                                        evidence_identity: 0u32,
+                                                                        arrival_block_id: 7u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: a_lt_c
+                                                                    };
+                                                                    let r_arrival: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
+                                                                        t_arrival,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    );
+                                                                    assert_goals(|g_sym|::discharge_status_is_proved(r_arrival.status));
+                                                                    assert_goals(|g_sym|::arrival_publication_contains(@ds.arrivals, 7u32, pt2, a_lt_c));
+
+                                                                    // 4. Case positive + wrong-tag negative twin.
+                                                                    let t_case_ok: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_OBLIGATION,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 102u32,
+                                                                        evidence_identity: 102u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: case_ok
+                                                                    };
+                                                                    assert_goals(|g_sym|::discharge_goal_symbolic(
+                                                                        t_case_ok,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    ).status == |g_sym|::DISCHARGE_STATUS_PROVED_CASE);
+
+                                                                    let t_case_bad: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_OBLIGATION,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 103u32,
+                                                                        evidence_identity: 103u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: case_wrong
+                                                                    };
+                                                                    assert_goals(|g_sym|::discharge_goal_symbolic(
+                                                                        t_case_bad,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    ).status == |g_sym|::DISCHARGE_STATUS_UNPROVED);
+
+                                                                    // 5. Unproved reverse order (`c < a`) and unknown mode (`99u8`) fail closed!
+                                                                    let t_unproved: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_OBLIGATION,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 104u32,
+                                                                        evidence_identity: 104u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: c_lt_a
+                                                                    };
+                                                                    assert_goals(|g_sym|::discharge_goal_symbolic(
+                                                                        t_unproved,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    ).status == |g_sym|::DISCHARGE_STATUS_UNPROVED);
+
+                                                                    let t_bad_mode: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: 99u8,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 105u32,
+                                                                        evidence_identity: 105u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: a_lt_b
+                                                                    };
+                                                                    assert_goals(|g_sym|::discharge_goal_symbolic(
+                                                                        t_bad_mode,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    ).status == |g_sym|::DISCHARGE_STATUS_ERR_UNKNOWN_MODE);
+
+                                                                    // 6. Identity positive (reflexive) & negative twin + split_mixed_identity_conjunction_symbolic.
+                                                                    let empty_args: [u32; 0] = [];
+                                                                    let op_a: u32 = |sa|::symbolic_arena_intern_identity_operand(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::IDENTITY_OP_FORMAL,
+                                                                        1u64,
+                                                                        @empty_args[..]
+                                                                    );
+                                                                    let op_b: u32 = |sa|::symbolic_arena_intern_identity_operand(
+                                                                        @mutable tables.body_props,
+                                                                        |sa|::IDENTITY_OP_FORMAL,
+                                                                        2u64,
+                                                                        @empty_args[..]
+                                                                    );
+                                                                    let id_refl: u32 = |sa|::symbolic_arena_intern_identity(
+                                                                        @mutable tables.body_props,
+                                                                        1u64,
+                                                                        op_a,
+                                                                        op_a
+                                                                    );
+                                                                    let id_diff: u32 = |sa|::symbolic_arena_intern_identity(
+                                                                        @mutable tables.body_props,
+                                                                        1u64,
+                                                                        op_a,
+                                                                        op_b
+                                                                    );
+                                                                    let mix_parts: [u32; 2] = [id_refl, a_lt_b];
+                                                                    let mix_conj: u32 = |sa|::symbolic_arena_intern_conjunction(
+                                                                        @mutable tables.body_props,
+                                                                        @mix_parts[..]
+                                                                    );
+                                                                    assert_goals(|g_sym|::split_mixed_identity_conjunction_symbolic(
+                                                                        @tables.body_props,
+                                                                        mix_conj,
+                                                                        @mutable ds.worklist_u32,
+                                                                        @mutable ds.identity_props,
+                                                                        @mutable ds.scalar_props
+                                                                    ));
+                                                                    assert_goals(ds.identity_props.length == 1u64 && ds.scalar_props.length == 1u64);
+
+                                                                    let t_id_ok: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_OBLIGATION,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 106u32,
+                                                                        evidence_identity: 106u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: id_refl
+                                                                    };
+                                                                    assert_goals(|g_sym|::discharge_goal_symbolic(
+                                                                        t_id_ok,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    ).status == |g_sym|::DISCHARGE_STATUS_PROVED_IDENTITY);
+
+                                                                    let t_id_bad: |g_sym|::DischargeTarget = |g_sym|::DischargeTarget {
+                                                                        mode: |g_sym|::DISCHARGE_MODE_OBLIGATION,
+                                                                        machine_id: 1u32,
+                                                                        obligation_id: 107u32,
+                                                                        evidence_identity: 107u32,
+                                                                        arrival_block_id: 0u32,
+                                                                        point: pt2,
+                                                                        goal_prop_id: id_diff
+                                                                    };
+                                                                    assert_goals(|g_sym|::discharge_goal_symbolic(
+                                                                        t_id_bad,
+                                                                        @graph,
+                                                                        @mutable tables,
+                                                                        @catalog,
+                                                                        @mutable pool,
+                                                                        @mutable vs,
+                                                                        @k_idx,
+                                                                        @mutable led,
+                                                                        @mutable ds
+                                                                    ).status == |g_sym|::DISCHARGE_STATUS_UNPROVED);
+
+                                                                    // 7. Pass-2 exact seal reuse + tampered seal fail-closed refusal!
+                                                                    assert_goals(led.output_seals.length >= 1u64);
+                                                                    let first_seal: |ledger|::SymbolicObligationSeal = |dynamic_buffer|::as_slice::<|ledger|::SymbolicObligationSeal>(@led.output_seals)[0u64];
+                                                                    let reuse_seals: [|ledger|::SymbolicObligationSeal; 1] = [first_seal];
+                                                                    match |ledger|::symbolic_ledger_batch_create() {
+                                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> assert_goals(false),
+                                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as led2_init } -> {
+                                                                            mutable led2: |ledger|::SymbolicLedgerBatch = move led2_init;
+                                                                            assert_goals(|ledger|::from_pass_one_in_process_seals(
+                                                                                @mutable led2,
+                                                                                1u32,
+                                                                                |ledger|::RECHECK_BODY,
+                                                                                @reuse_seals[..],
+                                                                                |dynamic_buffer|::as_slice::<u32>(@led.output_premise_props)
+                                                                            ));
+                                                                            |g_sym|::verified_goal_table_clear(@mutable ds.verified_goals);
+                                                                            let r_reuse: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
+                                                                                t_direct,
+                                                                                @graph,
+                                                                                @mutable tables,
+                                                                                @catalog,
+                                                                                @mutable pool,
+                                                                                @mutable vs,
+                                                                                @k_idx,
+                                                                                @mutable led2,
+                                                                                @mutable ds
+                                                                            );
+                                                                            assert_goals(r_reuse.status == |g_sym|::DISCHARGE_STATUS_PROVED_SEAL_REUSE);
+
+                                                                            // Tamper seal digest byte -> MUST FAIL CLOSED immediately (`DISCHARGE_STATUS_ERR_TAMPERED_SEAL`)!
+                                                                            let seals_mut: @mutable [|ledger|::SymbolicObligationSeal] = |dynamic_buffer|::as_mut_slice::<|ledger|::SymbolicObligationSeal>(@mutable led2.prior_seals);
+                                                                            assert_goals(seals_mut.length >= 1u64);
+                                                                            seals_mut[0u64].seal_digest[0u64] = seals_mut[0u64].seal_digest[0u64] ^ 255u8;
+                                                                            |g_sym|::verified_goal_table_clear(@mutable ds.verified_goals);
+                                                                            let r_tamper: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
+                                                                                t_direct,
+                                                                                @graph,
+                                                                                @mutable tables,
+                                                                                @catalog,
+                                                                                @mutable pool,
+                                                                                @mutable vs,
+                                                                                @k_idx,
+                                                                                @mutable led2,
+                                                                                @mutable ds
+                                                                            );
+                                                                            assert_goals(r_tamper.status == |g_sym|::DISCHARGE_STATUS_ERR_TAMPERED_SEAL);
+
+                                                                            |ledger|::symbolic_ledger_batch_release(move led2);
+                                                                        }
+                                                                    };
+
+                                                                    |g_sym|::discharge_scratch_release(move ds);
+                                                                    |ledger|::symbolic_ledger_batch_release(move led);
+                                                                    |kis|::symbolic_knowledge_index_release(move k_idx);
+                                                                    |v_sym|::batch_verify_scratch_release(move vs);
+                                                                    |prover|::prover_pool_release(move pool);
+                                                                    |kis|::symbolic_graph_dom_release(move graph);
+                                                                    |sym_tables|::symbolic_catalog_release(move catalog);
+                                                                    |sym_tables|::wave_check_tables_release(move tables);
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+}
+
+machine test_batched_discharge_twins()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |sym_tables|::symbolic_catalog_create() {
+                |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_goals(false);
+                },
+                |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_init } ->
+                    match |kis|::symbolic_graph_dom_create() {
+                        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                            |sym_tables|::wave_check_tables_release(move tables_init);
+                            assert_goals(false);
+                        },
+                        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_init } ->
+                            match |prover|::prover_pool_create() {
+                                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                    assert_goals(false);
+                                },
+                                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } ->
+                                    match |v_sym|::batch_verify_scratch_create() {
+                                        |v_sym|::BatchVerifyScratchCreateOutcome::Failed -> {
+                                            |prover|::prover_pool_release(move pool_init);
+                                            |kis|::symbolic_graph_dom_release(move graph_init);
+                                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                                            |sym_tables|::wave_check_tables_release(move tables_init);
+                                            assert_goals(false);
+                                        },
+                                        |v_sym|::BatchVerifyScratchCreateOutcome::Ok { scratch as vs_init } ->
+                                            match |kis|::symbolic_knowledge_index_create() {
+                                                |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                                                    |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                    |prover|::prover_pool_release(move pool_init);
+                                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                                    assert_goals(false);
+                                                },
+                                                |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as idx_init } ->
+                                                    match |ledger|::symbolic_ledger_batch_create() {
+                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                                            |kis|::symbolic_knowledge_index_release(move idx_init);
+                                                            |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                            |prover|::prover_pool_release(move pool_init);
+                                                            |kis|::symbolic_graph_dom_release(move graph_init);
+                                                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                            |sym_tables|::wave_check_tables_release(move tables_init);
+                                                            assert_goals(false);
+                                                        },
+                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as led_init } ->
+                                                            match |g_sym|::discharge_scratch_create() {
+                                                                |g_sym|::DischargeScratchCreateOutcome::Failed -> {
+                                                                    |ledger|::symbolic_ledger_batch_release(move led_init);
+                                                                    |kis|::symbolic_knowledge_index_release(move idx_init);
+                                                                    |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                                    |prover|::prover_pool_release(move pool_init);
+                                                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                                                    assert_goals(false);
+                                                                },
+                                                                |g_sym|::DischargeScratchCreateOutcome::Ok { scratch as ds_init } ->
+                                                                    match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                                                                        |subst|::SubstBindingsCreateOutcome::Failed -> {
+                                                                            |g_sym|::discharge_scratch_release(move ds_init);
+                                                                            |ledger|::symbolic_ledger_batch_release(move led_init);
+                                                                            |kis|::symbolic_knowledge_index_release(move idx_init);
+                                                                            |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                                            |prover|::prover_pool_release(move pool_init);
+                                                                            |kis|::symbolic_graph_dom_release(move graph_init);
+                                                                            |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                                            |sym_tables|::wave_check_tables_release(move tables_init);
+                                                                            assert_goals(false);
+                                                                        },
+                                                                        |subst|::SubstBindingsCreateOutcome::Ok { bindings as bind_init } ->
+                                                                            match |dynamic_buffer|::allocate::<|g_sym|::DischargeOutcome>(0u64) {
+                                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                    |subst|::subst_bindings_release(move bind_init);
+                                                                                    |g_sym|::discharge_scratch_release(move ds_init);
+                                                                                    |ledger|::symbolic_ledger_batch_release(move led_init);
+                                                                                    |kis|::symbolic_knowledge_index_release(move idx_init);
+                                                                                    |v_sym|::batch_verify_scratch_release(move vs_init);
+                                                                                    |prover|::prover_pool_release(move pool_init);
+                                                                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                                                                    |sym_tables|::symbolic_catalog_release(move cat_init);
+                                                                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                                                                    assert_goals(false);
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
+                                                                                    mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                                                                                    mutable catalog: |sym_tables|::SymbolicCatalog = move cat_init;
+                                                                                    mutable graph: |kis|::SymbolicGraphDom = move graph_init;
+                                                                                    mutable pool: |prover|::ProverScratchPool = move pool_init;
+                                                                                    mutable vs: |v_sym|::BatchVerifyScratch = move vs_init;
+                                                                                    mutable k_idx: |kis|::SymbolicKnowledgeIndex = move idx_init;
+                                                                                    mutable led: |ledger|::SymbolicLedgerBatch = move led_init;
+                                                                                    mutable ds: |g_sym|::DischargeScratch = move ds_init;
+                                                                                    mutable bindings: |subst|::SubstBindings = move bind_init;
+                                                                                    mutable outcomes: |dynamic_buffer|::DynamicBuffer<|g_sym|::DischargeOutcome> = move out_init;
+
+                                                                                    assert_goals(|kis|::symbolic_graph_dom_push_block(
+                                                                                        @mutable graph,
+                                                                                        0u32,
+                                                                                        0u32,
+                                                                                        |kis|::SYM_NO_IDOM,
+                                                                                        false
+                                                                                    ) == 1u32);
+                                                                                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 0u32) == 1u32);
+                                                                                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 2u32);
+
+                                                                                    let empty_seals: [|ledger|::SymbolicObligationSeal; 0] = [];
+                                                                                    let empty_prems: [u32; 0] = [];
+                                                                                    assert_goals(|ledger|::from_pass_one_in_process_seals(
+                                                                                        @mutable led,
+                                                                                        1u32,
+                                                                                        |ledger|::RECHECK_BODY,
+                                                                                        @empty_seals[..],
+                                                                                        @empty_prems[..]
+                                                                                    ));
+
+                                                                                    let v1: u32 = |sym_tables|::wave_tables_push_value(
+                                                                                        @mutable tables,
+                                                                                        goals_test_value_row(false)
+                                                                                    );
+                                                                                    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                                                                        @mutable tables.body_props,
+                                                                                        |sa|::ScalarTypeRow {
+                                                                                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                                                                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                                                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                                                                            float_format: 0u8,
+                                                                                            int_bits: 64u16,
+                                                                                            callable_contract_id: 0u64
+                                                                                        }
+                                                                                    );
+                                                                                    let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                                                                        @mutable tables.body_props,
+                                                                                        |sa|::IntTypeRow {
+                                                                                            carrier: |scalars|::INT_CARRIER_FIXED,
+                                                                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                                                                            bits: 64u16
+                                                                                        }
+                                                                                    );
+                                                                                    let t1: u32 = |sa|::symbolic_arena_intern_scalar_value(
+                                                                                        @mutable tables.body_props,
+                                                                                        v1,
+                                                                                        u64_sty
+                                                                                    );
+                                                                                    let lit4: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                                        @mutable tables.body_props,
+                                                                                        u64_ity,
+                                                                                        4u64,
+                                                                                        false
+                                                                                    );
+                                                                                    let p_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                        @mutable tables.body_props,
+                                                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                                                        t1,
+                                                                                        lit4
+                                                                                    );
+                                                                                    let p_gt: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                        @mutable tables.body_props,
+                                                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                                                        lit4,
+                                                                                        t1
+                                                                                    );
+                                                                                    let pt1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                                                                        primary_id: 1u64,
+                                                                                        action_ordinal: 0u32
+                                                                                    };
+                                                                                    let pt2: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                                                                        primary_id: 2u64,
+                                                                                        action_ordinal: 0u32
+                                                                                    };
+                                                                                    assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                                                                        @mutable tables.knowledge.rows,
+                                                                                        goals_test_knowledge_row(p_lt, pt1)
+                                                                                    ));
+
+                                                                                    let req_ok: |g_sym|::BatchedObligationRequest = |g_sym|::BatchedObligationRequest {
+                                                                                        machine_id: 1u32,
+                                                                                        obligation_id: 201u32,
+                                                                                        evidence_identity: 201u32,
+                                                                                        row: goals_test_obl_row(
+                                                                                            |lp_obl|::OBL_OPERATION_SAFETY,
+                                                                                            1u64,
+                                                                                            0u64,
+                                                                                            0u8,
+                                                                                            pt2
+                                                                                        ),
+                                                                                        inputs: |g_sym|::goal_build_inputs_empty(),
+                                                                                        pre_built_goal_prop_id: p_lt
+                                                                                    };
+                                                                                    let req_bad: |g_sym|::BatchedObligationRequest = |g_sym|::BatchedObligationRequest {
+                                                                                        machine_id: 1u32,
+                                                                                        obligation_id: 202u32,
+                                                                                        evidence_identity: 202u32,
+                                                                                        row: goals_test_obl_row(
+                                                                                            |lp_obl|::OBL_OPERATION_SAFETY,
+                                                                                            2u64,
+                                                                                            0u64,
+                                                                                            0u8,
+                                                                                            pt2
+                                                                                        ),
+                                                                                        inputs: |g_sym|::goal_build_inputs_empty(),
+                                                                                        pre_built_goal_prop_id: p_gt
+                                                                                    };
+                                                                                    let good_batch: [|g_sym|::BatchedObligationRequest; 2] = [req_ok, req_ok];
+                                                                                    let good_sum: |g_sym|::BatchedDischargeSummary = |g_sym|::discharge_obligations_batched_symbolic(
+                                                                                        @good_batch[..],
+                                                                                        @graph,
+                                                                                        @mutable tables,
+                                                                                        @catalog,
+                                                                                        @mutable pool,
+                                                                                        @mutable vs,
+                                                                                        @k_idx,
+                                                                                        @mutable led,
+                                                                                        @mutable ds,
+                                                                                        @bindings,
+                                                                                        @mutable outcomes
+                                                                                    );
+                                                                                    assert_goals(good_sum.all_proved && good_sum.proved_count == 2u64
+                                                                                        && good_sum.cache_hits == 1u64);
+
+                                                                                    let bad_batch: [|g_sym|::BatchedObligationRequest; 2] = [req_ok, req_bad];
+                                                                                    let bad_sum: |g_sym|::BatchedDischargeSummary = |g_sym|::discharge_obligations_batched_symbolic(
+                                                                                        @bad_batch[..],
+                                                                                        @graph,
+                                                                                        @mutable tables,
+                                                                                        @catalog,
+                                                                                        @mutable pool,
+                                                                                        @mutable vs,
+                                                                                        @k_idx,
+                                                                                        @mutable led,
+                                                                                        @mutable ds,
+                                                                                        @bindings,
+                                                                                        @mutable outcomes
+                                                                                    );
+                                                                                    assert_goals(!bad_sum.all_proved && bad_sum.failed_index == 1u64
+                                                                                        && bad_sum.failure_status == |g_sym|::DISCHARGE_STATUS_UNPROVED);
+
+                                                                                    |dynamic_buffer|::release::<|g_sym|::DischargeOutcome>(move outcomes);
+                                                                                    |subst|::subst_bindings_release(move bindings);
+                                                                                    |g_sym|::discharge_scratch_release(move ds);
+                                                                                    |ledger|::symbolic_ledger_batch_release(move led);
+                                                                                    |kis|::symbolic_knowledge_index_release(move k_idx);
+                                                                                    |v_sym|::batch_verify_scratch_release(move vs);
+                                                                                    |prover|::prover_pool_release(move pool);
+                                                                                    |kis|::symbolic_graph_dom_release(move graph);
+                                                                                    |sym_tables|::symbolic_catalog_release(move catalog);
+                                                                                    |sym_tables|::wave_check_tables_release(move tables);
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+}
+
+machine test_asm_symbolic_cpu_guard_twins()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |kis|::symbolic_graph_dom_create() {
+                |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_goals(false);
+                },
+                |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_init } -> {
+                    mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                    mutable graph: |kis|::SymbolicGraphDom = move graph_init;
+
+                    assert_goals(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 0u32) == 1u32);
+                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 2u32);
+                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 2u32) == 3u32);
+                    assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 3u32) == 4u32);
+                    assert_goals(|kis|::symbolic_graph_dom_push_vector_write(@mutable graph, 0u32, 2u32));
+                    let cfg_offsets: [u32; 2] = [0u32, 0u32];
+                    let cfg_targets: [u32; 0] = [];
+                    assert_goals(|kis|::symbolic_graph_dom_set_cfg_succs(@mutable graph, @cfg_offsets[..], @cfg_targets[..]));
+
+                    let v1: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(false));
+                    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable tables.body_props,
+                        |sa|::ScalarTypeRow {
+                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable tables.body_props,
+                        |sa|::IntTypeRow {
+                            carrier: |scalars|::INT_CARRIER_FIXED,
+                            sign: |int_carrier|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let cr3_facts: |asm_obl|::AsmCr3FactsSymbolic = |asm_obl|::asm_cr3_read_facts_symbolic(@mutable tables.body_props, v1, u64_sty, u64_ity);
+                    assert_goals(cr3_facts.ok && cr3_facts.alignment_prop_id != |sa|::SYMBOLIC_NONE && cr3_facts.canonical_prop_id != |sa|::SYMBOLIC_NONE);
+
+                    let prim_id: u16 = |packed_intrinsics|::PACKED_ADD_F32X8;
+                    let req_feats: |asm_obl|::PackedFeatureRequirement = |asm_obl|::packed_op_required_features(prim_id);
+                    assert_goals(req_feats.valid && req_feats.x86_64_bits == |cpu_feat|::x86_feature_bit(|cpu_feat|::X86_FEATURE_AVX));
+
+                    let pt1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    };
+                    let avx_prop: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, |cpu_feat|::X86_FEATURE_AVX as u32);
+                    assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                        @mutable tables.knowledge.rows,
+                        goals_test_knowledge_row(avx_prop, pt1)
+                    ));
+
+                    let bits_before: u32 = |asm_obl|::asm_collect_proven_cpu_bits_symbolic(@tables, @graph, |cpu_feat|::CPU_ARCH_X86_64, 2u32);
+                    let bits_after: u32 = |asm_obl|::asm_collect_proven_cpu_bits_symbolic(@tables, @graph, |cpu_feat|::CPU_ARCH_X86_64, 4u32);
+                    assert_goals((bits_before & req_feats.x86_64_bits) == req_feats.x86_64_bits && bits_after == 0u32);
+
+                    let policies: |cpu_feat|::TargetCpuFeaturePolicies = |cpu_feat|::target_cpu_policies_x86_64(
+                        |cpu_feat|::x86_feature_set_baseline_x86_64(),
+                        |cpu_feat|::X86FeatureSet { bits: 0u32 }
+                    );
+                    assert_goals(|dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                        @mutable tables.auxiliary.cpu_obligations,
+                        |sym_tables|::CpuObligationRow {
+                            operation_id: 2u32,
+                            feature_id: prim_id as u32,
+                            policy_kind: 0u8
+                        }
+                    ));
+                    let cpu_ok: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_cpu_obligations_symbolic(@tables, @graph, policies, false);
+                    assert_goals(cpu_ok.ok && cpu_ok.checked_count == 1u64);
+
+                    // Negative twin: after vector-control write at pos 2, op 4 loses AVX guard -> MUST FAIL CLOSED!
+                    assert_goals(|dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                        @mutable tables.auxiliary.cpu_obligations,
+                        |sym_tables|::CpuObligationRow {
+                            operation_id: 4u32,
+                            feature_id: prim_id as u32,
+                            policy_kind: 0u8
+                        }
+                    ));
+                    let cpu_bad: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_cpu_obligations_symbolic(@tables, @graph, policies, false);
+                    assert_goals(!cpu_bad.ok && cpu_bad.failed_index == 1u64 && cpu_bad.verdict.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD);
+
+                    |kis|::symbolic_graph_dom_release(move graph);
+                    |sym_tables|::wave_check_tables_release(move tables);
+                }
+            }
+    };
+}
+
+machine test_each_custody_symbolic_twins()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |kis|::symbolic_graph_dom_create() {
+                |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_goals(false);
+                },
+                |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_init } ->
+                    match |each_cust|::each_custody_scratch_create(32u64) {
+                        |each_cust|::EachCustodyScratchCreateOutcome::Failed -> {
+                            |kis|::symbolic_graph_dom_release(move graph_init);
+                            |sym_tables|::wave_check_tables_release(move tables_init);
+                            assert_goals(false);
+                        },
+                        |each_cust|::EachCustodyScratchCreateOutcome::Ok { custody_scratch as each_init } -> {
+                            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                            mutable graph: |kis|::SymbolicGraphDom = move graph_init;
+                            mutable each_scratch: |each_cust|::EachCustodyScratch = move each_init;
+
+                            assert_goals(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                            assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 0u32) == 1u32);
+                            assert_goals(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 2u32);
+
+                            let v1: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(false));
+                            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                @mutable tables.body_props,
+                                |sa|::ScalarTypeRow {
+                                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    float_format: 0u8,
+                                    int_bits: 64u16,
+                                    callable_contract_id: 0u64
+                                }
+                            );
+                            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                @mutable tables.body_props,
+                                |sa|::IntTypeRow {
+                                    carrier: |scalars|::INT_CARRIER_FIXED,
+                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            );
+                            let t1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v1, u64_sty);
+                            let lit4: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_ity, 4u64, false);
+                            let p_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, t1, lit4);
+                            let pt1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_AFTER_OPERATION,
+                                primary_id: 1u64,
+                                action_ordinal: 0u32
+                            };
+                            let pt2: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_AFTER_OPERATION,
+                                primary_id: 2u64,
+                                action_ordinal: 0u32
+                            };
+                            assert_goals(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                @mutable tables.knowledge.rows,
+                                goals_test_knowledge_row(p_lt, pt1)
+                            ));
+
+                            let empty_steps: [|each_cust|::MachineCustodyStep; 0] = [];
+                            let each_ok: |each_cust|::MachineCustodyResult = |each_cust|::each_custody_check_wave_symbolic(
+                                @tables,
+                                @graph,
+                                pt2,
+                                @empty_steps[..],
+                                @mutable each_scratch
+                            );
+                            assert_goals(each_ok.status == |each_cust|::CUSTODY_OK);
+                            assert_goals(each_scratch.facts.length == 1u64);
+
+                            let zero_key: |each_cust|::SparseKey = |each_cust|::SparseKey { place_id: 1u64, field_depth: 0u64, tail: 0u64 };
+                            let zero_term: |each_cust|::IndexTerm = |each_cust|::term_literal(0u64);
+                            let bad_step: |each_cust|::MachineCustodyStep = |each_cust|::MachineCustodyStep {
+                                step_kind: |each_cust|::CUSTODY_STEP_CORE_EACH,
+                                operation_id: 1u64,
+                                core_op: |each_cust|::CoreEachOpInput {
+                                    operation_tag: 99u8,
+                                    operation_id: 1u64,
+                                    has_left_operand: false,
+                                    left_key: zero_key,
+                                    has_right_operand: false,
+                                    right_key: zero_key,
+                                    has_dest: false,
+                                    dest_place_id: 0u64,
+                                    has_rest_field: false,
+                                    rest_field_identity: 0u64,
+                                    has_index_arg: false,
+                                    index_is_integer: false,
+                                    index_term: zero_term,
+                                    has_start_arg: false,
+                                    start_is_integer: false,
+                                    start_term: zero_term,
+                                    has_end_arg: false,
+                                    end_is_integer: false,
+                                    end_term: zero_term,
+                                    has_mid_arg: false,
+                                    mid_term: zero_term,
+                                    has_second_end_arg: false,
+                                    second_end_term: zero_term,
+                                    loan_id: 0u64
+                                },
+                                non_sparse: |each_cust|::NonSparseStepInput {
+                                    kind: 0u8,
+                                    operation_id: 0u64,
+                                    enforce_linear_drop: false,
+                                    has_source: false,
+                                    source_key: zero_key,
+                                    has_dest: false,
+                                    dest_key: zero_key,
+                                    dest_place_id: 0u64
+                                },
+                                loan_id: 0u64,
+                                drop_key: zero_key
+                            };
+                            let bad_steps: [|each_cust|::MachineCustodyStep; 1] = [bad_step];
+                            let each_bad: |each_cust|::MachineCustodyResult = |each_cust|::each_custody_check_wave_symbolic(
+                                @tables,
+                                @graph,
+                                pt2,
+                                @bad_steps[..],
+                                @mutable each_scratch
+                            );
+                            assert_goals(each_bad.status == |each_cust|::CUSTODY_REFUSE_UNKNOWN_OP);
+
+                            |each_cust|::each_custody_scratch_release(move each_scratch);
+                            |kis|::symbolic_graph_dom_release(move graph);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                        }
+                    }
+            }
+    };
+}
