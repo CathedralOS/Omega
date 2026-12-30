@@ -1564,6 +1564,8 @@ machine plain_scalar(
 
 // Explicit constructors need every case. A default needs only the first
 // payload and a later proof for each nested declaration.
+// An `access` policy restricts who may issue or retire a value, not its layout,
+// so only a default is refused here.
 public machine plain_storage(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1600,7 +1602,7 @@ public machine plain_storage_with_program(
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = (!defaulting || (definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && !definition.properties.erased))
         && (definition.generics.lifetime_parameters.count == 0 || ((!defaulting || application != 0) && definition.generics.type_parameters.count == 0
-        && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0 && definition.quotient.carrier.arena_index == 0
+        && definition.requires_facts.count == 0)) && (!defaulting || definition.access_policy.arena_index == 0) && definition.quotient.carrier.arena_index == 0
         && definition.retired.count == 0;
     let outcome: bool8 = match {
         !plain -> false,
@@ -2867,7 +2869,7 @@ public machine lower(
                         }
                     }
                 },
-                definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.access_policy.arena_index != 0 || definition.retired.count != 0 -> {},
+                definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.retired.count != 0 -> {},
                 _ -> {
                     append_fields(tables, resolved, typed, prepared, owner, false, base, count, program);
                     retain_field_constraints(tables, resolved, typed, owner, base, 0u64, count, program)

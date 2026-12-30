@@ -24,6 +24,10 @@ public data InheritedLocals [copy] {
 // Only blocks that add a projection need a new row.
 // `ParameterState.consumed` tracks up to 64 owned parameters in one `u64` bitmask.
 const CONSUMED_MASK_BITS: u64 = 64u64;
+// Canonical cleanup action wire tags matching `structural_place_wire.omg`.
+public const TAG_CLEANUP_DISCARD_ROOT: u8 = 1u8;
+public const TAG_CLEANUP_RETIRE_HOME: u8 = 4u8;
+public const TAG_CLEANUP_INVOKE_OWNED: u8 = 6u8;
 
 public data ParameterState [copy] {
     consumed: u64;
@@ -710,16 +714,16 @@ machine place_discard_tag(
         false -> {
             let mark: PlaceUse = places[place - 1u64];
             match mark.decomposed {
-                true -> 4u8,
+                true -> TAG_CLEANUP_RETIRE_HOME,
                 false ->
                     match mark.nominal_cleanup_machine != 0u64 {
-                        true -> 3u8,
+                        true -> TAG_CLEANUP_INVOKE_OWNED,
                         false ->
                             match mark.affine_discardable {
-                                true -> 1u8,
+                                true -> TAG_CLEANUP_DISCARD_ROOT,
                                 false ->
                                     match mark.linear_retirable {
-                                        true -> 4u8,
+                                        true -> TAG_CLEANUP_RETIRE_HOME,
                                         false -> 0u8
                                     }
                             }
@@ -820,10 +824,10 @@ machine make_cleanup_action(
     structural_type: u64,
     cleanup_machine: u64
 ) -> |codec|::PublishedCleanupAction {
-    transition action_tag == 3u8 {
+    transition action_tag == TAG_CLEANUP_INVOKE_OWNED {
         true ->
             |codec|::PublishedCleanupAction {
-                tag: 3u8,
+                tag: TAG_CLEANUP_INVOKE_OWNED,
                 access: |tags|::ACCESS_OWNED,
                 place_id: place,
                 structural_type: structural_type,
@@ -843,7 +847,8 @@ machine append_ext_discard(
     structural_type: u64,
     cleanup_machine: u64
 ) -> bool8 {
-    let action_valid: bool8 = action_tag == 1u8 || action_tag == 4u8 || (action_tag == 3u8 && structural_type != 0u64 && cleanup_machine != 0u64);
+    let action_valid: bool8 = action_tag == TAG_CLEANUP_DISCARD_ROOT || action_tag == TAG_CLEANUP_RETIRE_HOME || (action_tag == TAG_CLEANUP_INVOKE_OWNED
+        && structural_type != 0u64 && cleanup_machine != 0u64);
     let outcome: bool8 = match {
         !action_valid || place == 0u64 || ext_index >= input.block_ext_count || ext_index >= input.block_exts.length -> false,
         input.cleanup_action_count > input.cleanup_actions.length -> false,
@@ -952,7 +957,8 @@ machine append_edge_discard(
     structural_type: u64,
     cleanup_machine: u64
 ) -> bool8 {
-    let action_valid: bool8 = action_tag == 1u8 || action_tag == 4u8 || (action_tag == 3u8 && structural_type != 0u64 && cleanup_machine != 0u64);
+    let action_valid: bool8 = action_tag == TAG_CLEANUP_DISCARD_ROOT || action_tag == TAG_CLEANUP_RETIRE_HOME || (action_tag == TAG_CLEANUP_INVOKE_OWNED
+        && structural_type != 0u64 && cleanup_machine != 0u64);
     let outcome: bool8 = match {
         !action_valid || block_index > 4294967295u64 || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
@@ -2038,8 +2044,8 @@ machine carry_edge(
                                 let place: u64 = p_row.place_id;
                                 let cmachine: u64 = nominal_cleanup_machine_for_type(input, p_row.structural_type);
                                 let p_tag: u8 = match cmachine != 0u64 {
-                                    true -> 3u8,
-                                    false -> 1u8
+                                    true -> TAG_CLEANUP_INVOKE_OWNED,
+                                    false -> TAG_CLEANUP_DISCARD_ROOT
                                 };
                                 let applied: bool8 = match in_prior {
                                     true -> append_edge_discard(input, first_extension, block_index, is_false, place, p_tag, p_row.structural_type, cmachine),
@@ -3304,7 +3310,12 @@ machine discard_root(
                     false
                 },
                 _ -> {
-                    input.cleanup_actions[entry_position] = make_cleanup_action(place, 3u8, id, published_structural_type_specification.cleanup_machine);
+                    input.cleanup_actions[entry_position] = make_cleanup_action(
+                        place,
+                        TAG_CLEANUP_INVOKE_OWNED,
+                        id,
+                        published_structural_type_specification.cleanup_machine
+                    );
                     input.cleanup_action_count = entry_position + 1u64;
                     true
                 }
