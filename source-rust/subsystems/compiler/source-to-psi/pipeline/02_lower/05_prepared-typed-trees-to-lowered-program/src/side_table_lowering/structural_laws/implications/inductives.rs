@@ -21,6 +21,113 @@ struct AppliedSum {
     levels: Vec<Level>,
 }
 
+fn term_mentions_var(
+    arena: &mathematical_kernel::TermArena,
+    root: TermHandle,
+    target: u32,
+) -> bool {
+    let mut stack = vec![(root, target)];
+    while let Some((handle, wanted)) = stack.pop() {
+        match arena.get(handle) {
+            Term::Dummy
+            | Term::Sort(_)
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::Empty
+            | Term::Constant { .. } => {}
+            Term::Variable(index) => {
+                if index == wanted {
+                    return true;
+                }
+            }
+            Term::Pi { domain, codomain }
+            | Term::Sigma { domain, codomain }
+            | Term::Lambda {
+                domain,
+                body: codomain,
+            } => {
+                stack.push((domain, wanted));
+                if let Some(next) = wanted.checked_add(1) {
+                    stack.push((codomain, next));
+                }
+            }
+            Term::Apply { function, argument } => {
+                stack.push((function, wanted));
+                stack.push((argument, wanted));
+            }
+            Term::Pair { first, second } => {
+                stack.push((first, wanted));
+                stack.push((second, wanted));
+            }
+            Term::Fst { pair } | Term::Snd { pair } => {
+                stack.push((pair, wanted));
+            }
+            Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            } => {
+                stack.push((motive, wanted));
+                stack.push((zero_branch, wanted));
+                stack.push((one_branch, wanted));
+                stack.push((scrutinee, wanted));
+            }
+            Term::Id { ty, left, right } => {
+                stack.push((ty, wanted));
+                stack.push((left, wanted));
+                stack.push((right, wanted));
+            }
+            Term::Refl { ty, value } => {
+                stack.push((ty, wanted));
+                stack.push((value, wanted));
+            }
+            Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            } => {
+                stack.push((motive, wanted));
+                stack.push((base, wanted));
+                stack.push((endpoint, wanted));
+                stack.push((proof, wanted));
+            }
+            Term::EmptyElim { ty, scrutinee } => {
+                stack.push((ty, wanted));
+                stack.push((scrutinee, wanted));
+            }
+            Term::Squash { ty } | Term::Box { ty } => {
+                stack.push((ty, wanted));
+            }
+            Term::SquashIntro { ty, value } | Term::BoxIntro { ty, value } => {
+                stack.push((ty, wanted));
+                stack.push((value, wanted));
+            }
+            Term::SquashElim {
+                proposition,
+                function,
+                scrutinee,
+            } => {
+                stack.push((proposition, wanted));
+                stack.push((function, wanted));
+                stack.push((scrutinee, wanted));
+            }
+            Term::BoxElim {
+                motive,
+                body,
+                scrutinee,
+            } => {
+                stack.push((motive, wanted));
+                stack.push((body, wanted));
+                stack.push((scrutinee, wanted));
+            }
+        }
+    }
+    false
+}
+
 impl<'syntax> Reader<'_, 'syntax> {
     fn generic_family(&mut self, symbol: SymbolId) -> Option<usize> {
         if let Some(existing) = self
@@ -392,63 +499,56 @@ impl<'syntax> Reader<'_, 'syntax> {
         })
     }
 
-    pub(super) fn named_match(
+    fn checked_kernel_context(
+        &mut self,
+        binders: &[Binder<'syntax>],
+    ) -> Option<mathematical_kernel::Context> {
+        let level_arity = u32::try_from(self.levels.len()).ok()?;
+        let checked_signature = mathematical_kernel::check_signature(
+            &mut self.signature.arena,
+            &self.signature.declarations,
+            &mut Default::default(),
+        )
+        .ok()?;
+        let mut context = mathematical_kernel::Context::with_level_arity(level_arity)
+            .with_signature(checked_signature);
+        for binder in binders {
+            context = context.extend(binder.ty);
+        }
+        Some(context)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_match_application(
         &mut self,
         binders: &[Binder<'syntax>],
         matched: TableMatchExpression,
-        expected: Option<TermHandle>,
+        subject_capture: arena::Handle<syntax_trees::expression::MatchSubjectCapture>,
+        subject: TermHandle,
+        subject_ty: TermHandle,
+        sum: &AppliedSum,
+        result: TermHandle,
+        result_sort: Sort,
+        strict: bool,
+        motive_result: TermHandle,
         recursive_definition: Option<SymbolId>,
-    ) -> Checked<TermHandle> {
-        let result = expected.ok_or_else(|| {
-            Unserved::Expression("mathematical match needs its result type").at_machine(self.entry)
-        })?;
+        dependent: bool,
+    ) -> Checked<(TermHandle, bool)> {
         let syntax = self.context.syntax;
         let expressions = &syntax.expressions;
-        let [subject_capture] = expressions.match_captures(matched) else {
-            return Err(
-                Unserved::Expression("mathematical match needs one inductive subject")
-                    .at_machine(self.entry),
-            );
-        };
-        let subject_expr = expressions.match_subject(*subject_capture).subject;
-        let subject = self.term(binders, subject_expr, None, None)?;
-        let kernel_context = self.kernel_context(binders).ok_or_else(|| {
-            Unserved::Expression("mathematical match context").at_machine(self.entry)
-        })?;
-        let subject_ty = mathematical_kernel::infer_type(
-            &mut self.signature.arena,
-            &kernel_context,
-            subject,
-            &mut Default::default(),
-        )
-        .map_err(|_| {
-            Unserved::Expression("mathematical match needs the type of its subject")
-                .at_machine(self.entry)
-        })?;
-        let result_sort = mathematical_kernel::infer_sort(
-            &mut self.signature.arena,
-            &kernel_context,
-            result,
-            &mut Default::default(),
-        )
-        .map_err(|_| {
-            Unserved::Expression("mathematical match needs a well-formed result type")
-                .at_machine(self.entry)
-        })?;
-        // Data recursors return Type. Box a strict result at its own level
-        // while computing the branches, then open the result for the caller.
-        let strict = matches!(result_sort, Sort::Strict(_));
-        let motive_result = if strict {
-            self.signature.arena.insert(Term::Box { ty: result })
-        } else {
-            result
-        };
-        let sum = self.applied_sum(subject_ty).ok_or_else(|| {
-            Unserved::Expression("sum needs its declared generic inductive family")
-                .at_machine(self.entry)
-        })?;
         let case_count = self.generics[sum.family].shape.cases();
+        let motive_body = if dependent {
+            shift(&mut self.signature.arena, motive_result, 1, 1)
+        } else {
+            shift(&mut self.signature.arena, motive_result, 0, 1)
+        };
+        let result_body = if dependent {
+            shift(&mut self.signature.arena, result, 1, 1)
+        } else {
+            shift(&mut self.signature.arena, result, 0, 1)
+        };
         let mut branches = vec![None; case_count];
+        let mut any_arm_mentions_scrutinee = false;
         for arm in expressions.match_arms(matched.arms) {
             let [pattern] = expressions.match_patterns(arm.patterns) else {
                 return Err(Unserved::Expression(
@@ -539,7 +639,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 )
                 .at_machine(self.entry));
             }
-            let domains = self.payload_types(&sum, subject_ty, case).ok_or_else(|| {
+            let domains = self.payload_types(sum, subject_ty, case).ok_or_else(|| {
                 Unserved::Expression("sum has no such constructor").at_machine(self.entry)
             })?;
             let saved_scope = self.scope;
@@ -582,7 +682,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 );
                 let kind = if pattern_name.is_some() {
                     BinderKind::Field {
-                        capture: *subject_capture,
+                        capture: subject_capture,
                         pattern_head,
                         field_index: u32::try_from(field_index).map_err(|_| {
                             Unserved::Expression("mathematical match field index")
@@ -629,7 +729,25 @@ impl<'syntax> Reader<'_, 'syntax> {
                         Unserved::Expression("mathematical match hypothesis shift")
                             .at_machine(self.entry)
                     })?;
-                let ih_ty = shift(&mut self.signature.arena, motive_result, 0, shift_amount);
+                let ih_ty = if dependent {
+                    let field_index_u32 = u32::try_from(field_index).map_err(|_| {
+                        Unserved::Expression("mathematical match field index")
+                            .at_machine(self.entry)
+                    })?;
+                    let field_var = self
+                        .signature
+                        .arena
+                        .insert(Term::Variable(shift_amount - 1 - field_index_u32));
+                    let shifted_motive =
+                        shift(&mut self.signature.arena, motive_body, 1, shift_amount);
+                    mathematical_kernel::substitute(
+                        &mut self.signature.arena,
+                        shifted_motive,
+                        field_var,
+                    )
+                } else {
+                    shift(&mut self.signature.arena, motive_result, 0, shift_amount)
+                };
                 under_case.push(Binder {
                     symbol: None,
                     pattern_name: None,
@@ -642,10 +760,42 @@ impl<'syntax> Reader<'_, 'syntax> {
             let added_count = u32::try_from(added.len()).map_err(|_| {
                 Unserved::Expression("mathematical match binder count").at_machine(self.entry)
             })?;
-            let arm_type = shift(&mut self.signature.arena, result, 0, added_count);
+            let arm_type = if dependent {
+                let mut ctor_args = Vec::with_capacity(sum.arguments.len() + declared_fields.len());
+                for &arg in &sum.arguments {
+                    ctor_args.push(shift(&mut self.signature.arena, arg, 0, added_count));
+                }
+                for field_index in 0..declared_fields.len() {
+                    let field_index_u32 = u32::try_from(field_index).map_err(|_| {
+                        Unserved::Expression("mathematical match field index")
+                            .at_machine(self.entry)
+                    })?;
+                    ctor_args.push(
+                        self.signature
+                            .arena
+                            .insert(Term::Variable(added_count - 1 - field_index_u32)),
+                    );
+                }
+                let ctor_head = self.signature.arena.insert(Term::Constant {
+                    declaration: sum.first + 1 + case as u32,
+                    levels: sum.levels.clone(),
+                });
+                let ctor_term = self.signature.arena.apply_arguments(ctor_head, &ctor_args);
+                let shifted_result = shift(&mut self.signature.arena, result_body, 1, added_count);
+                mathematical_kernel::substitute(
+                    &mut self.signature.arena,
+                    shifted_result,
+                    ctor_term,
+                )
+            } else {
+                shift(&mut self.signature.arena, result, 0, added_count)
+            };
             let body_result = self.term(&under_case, arm.value, Some(arm_type), None);
             self.scope = saved_scope;
             let mut body = body_result?;
+            if dependent && term_mentions_var(&self.signature.arena, body, added_count) {
+                any_arm_mentions_scrutinee = true;
+            }
             if strict {
                 body = self.signature.arena.insert(Term::BoxIntro {
                     ty: arm_type,
@@ -660,12 +810,11 @@ impl<'syntax> Reader<'_, 'syntax> {
             }
             branches[case] = Some(body);
         }
-        let motive_body = shift(&mut self.signature.arena, motive_result, 0, 1);
         let motive = self.signature.arena.insert(Term::Lambda {
             domain: subject_ty,
             body: motive_body,
         });
-        let mut arguments = sum.arguments;
+        let mut arguments = sum.arguments.clone();
         arguments.push(motive);
         for branch in branches {
             arguments.push(branch.ok_or_else(|| {
@@ -674,18 +823,194 @@ impl<'syntax> Reader<'_, 'syntax> {
             })?);
         }
         arguments.push(subject);
-        let mut eliminator_levels = sum.levels;
+        let mut eliminator_levels = sum.levels.clone();
         eliminator_levels.push(result_sort.level());
         let eliminator = self.signature.arena.insert(Term::Constant {
             declaration: sum.first + 1 + case_count as u32,
             levels: eliminator_levels,
         });
         let application = self.signature.arena.apply_arguments(eliminator, &arguments);
-        Ok(if strict {
+        let lowered = if strict {
             self.open_strict_result(result, motive_result, application)
         } else {
             application
-        })
+        };
+        Ok((lowered, any_arm_mentions_scrutinee))
+    }
+
+    pub(super) fn named_match(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        matched: TableMatchExpression,
+        expected: Option<TermHandle>,
+        recursive_definition: Option<SymbolId>,
+    ) -> Checked<TermHandle> {
+        let result = expected.ok_or_else(|| {
+            Unserved::Expression("mathematical match needs its result type").at_machine(self.entry)
+        })?;
+        let syntax = self.context.syntax;
+        let expressions = &syntax.expressions;
+        let [subject_capture] = expressions.match_captures(matched) else {
+            return Err(
+                Unserved::Expression("mathematical match needs one inductive subject")
+                    .at_machine(self.entry),
+            );
+        };
+        let subject_expr = expressions.match_subject(*subject_capture).subject;
+        let subject = self.term(binders, subject_expr, None, None)?;
+        let kernel_context = self.kernel_context(binders).ok_or_else(|| {
+            Unserved::Expression("mathematical match context").at_machine(self.entry)
+        })?;
+        let subject_ty = mathematical_kernel::infer_type(
+            &mut self.signature.arena,
+            &kernel_context,
+            subject,
+            &mut Default::default(),
+        )
+        .map_err(|_| {
+            Unserved::Expression("mathematical match needs the type of its subject")
+                .at_machine(self.entry)
+        })?;
+        let result_sort = mathematical_kernel::infer_sort(
+            &mut self.signature.arena,
+            &kernel_context,
+            result,
+            &mut Default::default(),
+        )
+        .map_err(|_| {
+            Unserved::Expression("mathematical match needs a well-formed result type")
+                .at_machine(self.entry)
+        })?;
+        // Data recursors return Type. Box a strict result at its own level
+        // while computing the branches, then open the result for the caller.
+        let strict = matches!(result_sort, Sort::Strict(_));
+        let motive_result = if strict {
+            self.signature.arena.insert(Term::Box { ty: result })
+        } else {
+            result
+        };
+        let sum = self.applied_sum(subject_ty).ok_or_else(|| {
+            Unserved::Expression("sum needs its declared generic inductive family")
+                .at_machine(self.entry)
+        })?;
+
+        let subject_var = match self.signature.arena.get(subject) {
+            Term::Variable(index) => Some(index),
+            _ => None,
+        };
+        let result_depends_on_subject = subject_var
+            .is_some_and(|index| term_mentions_var(&self.signature.arena, result, index));
+
+        if subject_var == Some(0) && result_depends_on_subject {
+            let sites_start = self.signature.argument_sources.sites.len();
+            let binders_start = self.signature.argument_sources.binders.len();
+            let (dependent_term, any_arm_mentions_scrutinee) = self.build_match_application(
+                binders,
+                matched,
+                *subject_capture,
+                subject,
+                subject_ty,
+                &sum,
+                result,
+                result_sort.clone(),
+                strict,
+                motive_result,
+                recursive_definition,
+                true,
+            )?;
+            if any_arm_mentions_scrutinee
+                && let Some(checked_context) = self.checked_kernel_context(binders)
+                && mathematical_kernel::check_type(
+                    &mut self.signature.arena,
+                    &checked_context,
+                    dependent_term,
+                    result,
+                    &mut Default::default(),
+                )
+                .is_err()
+            {
+                let saved_sites = self.signature.argument_sources.sites[sites_start..].to_vec();
+                let saved_binders =
+                    self.signature.argument_sources.binders[binders_start..].to_vec();
+                self.signature.argument_sources.sites.truncate(sites_start);
+                self.signature
+                    .argument_sources
+                    .binders
+                    .truncate(binders_start);
+                let (constant_term, _) = self.build_match_application(
+                    binders,
+                    matched,
+                    *subject_capture,
+                    subject,
+                    subject_ty,
+                    &sum,
+                    result,
+                    result_sort,
+                    strict,
+                    motive_result,
+                    recursive_definition,
+                    false,
+                )?;
+                if mathematical_kernel::check_type(
+                    &mut self.signature.arena,
+                    &checked_context,
+                    constant_term,
+                    result,
+                    &mut Default::default(),
+                )
+                .is_ok()
+                {
+                    return Ok(constant_term);
+                }
+                self.signature.argument_sources.sites.truncate(sites_start);
+                self.signature
+                    .argument_sources
+                    .binders
+                    .truncate(binders_start);
+                self.signature
+                    .argument_sources
+                    .sites
+                    .extend_from_slice(&saved_sites);
+                self.signature
+                    .argument_sources
+                    .binders
+                    .extend_from_slice(&saved_binders);
+            }
+            return Ok(dependent_term);
+        }
+
+        let (constant_term, _) = self.build_match_application(
+            binders,
+            matched,
+            *subject_capture,
+            subject,
+            subject_ty,
+            &sum,
+            result,
+            result_sort,
+            strict,
+            motive_result,
+            recursive_definition,
+            false,
+        )?;
+        if result_depends_on_subject
+            && subject_var.is_some_and(|index| index > 0)
+            && let Some(checked_context) = self.checked_kernel_context(binders)
+            && mathematical_kernel::check_type(
+                &mut self.signature.arena,
+                &checked_context,
+                constant_term,
+                result,
+                &mut Default::default(),
+            )
+            .is_err()
+        {
+            return Err(Unserved::Expression(
+                "mathematical match result depends on a non-final parameter",
+            )
+            .at_machine(self.entry));
+        }
+        Ok(constant_term)
     }
 
     pub(super) fn named_recursive_call(
