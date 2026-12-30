@@ -103,7 +103,7 @@ impl DeferredBodyState {
         sink: &mut ResolveSink<'_>,
         symbols: &mut SideTableSymbolIndex,
     ) {
-        let mut woken: Vec<(ItemHandle, bool)> = Vec::new();
+        let mut woken: Vec<BodyTask> = Vec::new();
         let mut woken_selected: Vec<SymbolId> = Vec::new();
         while !self.remaining_deferred.is_empty() {
             self.drain_sink_wakes(sink, symbols);
@@ -142,9 +142,9 @@ impl DeferredBodyState {
                         }
                     };
                 if live {
-                    let is_conformance = match entry.kind {
+                    let part = match entry.kind {
                         DeferredItemKind::FreeMachine
-                        | DeferredItemKind::AttachedMachine { .. } => false,
+                        | DeferredItemKind::AttachedMachine { .. } => BodyPart::Whole,
                         DeferredItemKind::NamedConformance {
                             selected_start,
                             selected_len,
@@ -153,10 +153,15 @@ impl DeferredBodyState {
                             let start = selected_start as usize;
                             let end = start + selected_len as usize;
                             woken_selected.extend_from_slice(&selected_pool[start..end]);
-                            true
+                            BodyPart::Members
                         }
                     };
-                    woken.push((entry.item_handle, is_conformance));
+                    let source = item_source_id(ast, ast.root_item(entry.item_handle));
+                    woken.push((
+                        entry.item_handle,
+                        symbols.ensure_source_module(source),
+                        part,
+                    ));
                 }
                 !live
             });
@@ -166,23 +171,7 @@ impl DeferredBodyState {
             for target in woken_selected.drain(..) {
                 self.mark_symbol_with_overloads(symbols, target);
             }
-            for (item_handle, is_conformance) in woken.drain(..) {
-                let source_id = item_source_id(ast, ast.root_item(item_handle));
-                let module_scope = symbols.ensure_source_module(source_id);
-                symbols.begin_body_scope();
-                if is_conformance {
-                    resolve_conformance_member_bodies(
-                        ast,
-                        sink,
-                        symbols,
-                        module_scope,
-                        item_handle,
-                    );
-                } else {
-                    resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-                }
-                symbols.reset_body_scope(&mut sink.pending_expressions);
-            }
+            resolve_body_wave(ast, sink, symbols, &woken);
         }
     }
 
@@ -298,6 +287,174 @@ pub(crate) fn resolve_all_bodies(
     deferred_body_items: &[ItemHandle],
 ) {
     let _ = resolve_all_bodies_pausable(ast, sink, symbols, deferred_body_items, None, false);
+}
+
+#[derive(Clone, Copy)]
+enum BodyPart {
+    Whole,
+    Header(usize),
+    Members,
+}
+
+type BodyTask = (ItemHandle, SymbolId, BodyPart);
+// Header lengths in root order, followed by the two contiguous symbol pools.
+type HeaderResults = (Vec<(usize, u32, u32)>, Vec<SymbolId>, Vec<SymbolId>);
+
+fn resolve_body_chunk(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    items: &[BodyTask],
+    headers: &mut HeaderResults,
+) {
+    for &(item, scope, part) in items {
+        if let Some(overlay) = &mut sink.parallel_overlay {
+            overlay.begin_body();
+        }
+        symbols.begin_body_scope();
+        match part {
+            BodyPart::Whole => resolve_item_body(ast, sink, symbols, scope, item),
+            BodyPart::Members => resolve_conformance_member_bodies(ast, sink, symbols, scope, item),
+            BodyPart::Header(entry_index) => {
+                let Item::Conformance(conformance) = ast.root_item(item) else {
+                    unreachable!("only named conformances defer their members")
+                };
+                let (lengths, members, selected) = headers;
+                let start = (members.len(), selected.len());
+                resolve_conformance_header_only(
+                    ast,
+                    sink,
+                    symbols,
+                    scope,
+                    item,
+                    conformance,
+                    members,
+                    selected,
+                );
+                lengths.push((
+                    entry_index,
+                    (members.len() - start.0) as u32,
+                    (selected.len() - start.1) as u32,
+                ));
+            }
+        }
+        symbols.reset_body_scope(&mut sink.pending_expressions);
+    }
+}
+
+fn resolve_body_wave(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    items: &[BodyTask],
+) -> HeaderResults {
+    let mut results = HeaderResults::default();
+    let workers = worker_budget::current_workers();
+    if workers <= 1 || items.len() < 16 {
+        resolve_body_chunk(ast, sink, symbols, items, &mut results);
+        return results;
+    }
+    // Indexed collection preserves root order for diagnostics and transient IDs.
+    // Keep prior waves' builtin IDs out of each worker clone.
+    let mut merged_builtins = symbols.take_transient_builtin_types();
+    let shared = symbols.share_body_declarations();
+    let transient_base = symbols.next_transient_symbol_index();
+    let track_wakes = sink.deferred_wakes.is_some();
+    let chunk_count = workers.saturating_mul(4).min(items.len());
+    let chunk_size = items.len().div_ceil(chunk_count);
+    let dense_index = sink.dense_index;
+    let base_side_table: &symbol_resolved_trees::side_table::ResolvedSideTable = &*sink.side_table;
+    let base_symbols: &SideTableSymbolIndex = &*symbols;
+
+    use worker_budget::prelude::*;
+    let chunk_results: Vec<_> = items
+        .par_chunks(chunk_size)
+        .map(|chunk_items| {
+            let mut local_symbols = base_symbols.clone();
+            local_symbols.set_transient_symbol_index(transient_base);
+            let mut local_side_table = base_side_table.fork_for_body_chunk();
+            let mut local_sink = ResolveSink {
+                dense_index,
+                side_table: &mut local_side_table,
+                member_types: None,
+                deferred_wakes: track_wakes.then(super::DeferredWakeTracker::default),
+                parallel_overlay: Some(super::BodyLocalScope::new(base_side_table)),
+                pending_expressions: Vec::new(),
+                recursion_depth: 0,
+                current_item: None,
+            };
+            let mut headers = HeaderResults::default();
+            resolve_body_chunk(
+                ast,
+                &mut local_sink,
+                &mut local_symbols,
+                chunk_items,
+                &mut headers,
+            );
+            let wakes = local_sink.deferred_wakes.take().map(|mut wakes| {
+                wakes.compact(base_symbols.declaration_count());
+                wakes
+            });
+            let writes = local_sink
+                .parallel_overlay
+                .take()
+                .expect("parallel chunk holds body overlay");
+            let writes = (writes.expr_writes, writes.type_writes, writes.local_writes);
+            drop(local_sink);
+            let emitted = local_symbols
+                .next_transient_symbol_index()
+                .saturating_sub(transient_base);
+            let builtins = local_symbols.take_transient_builtin_types();
+            (local_side_table, writes, emitted, builtins, wakes, headers)
+        })
+        .collect();
+
+    let mut transient_delta = 0usize;
+    for (
+        chunk_table,
+        (expr_writes, type_writes, local_writes),
+        emitted,
+        builtins,
+        wakes,
+        headers,
+    ) in chunk_results
+    {
+        sink.side_table.merge_body_chunk(
+            chunk_table,
+            0,
+            symbol_resolved_trees::side_table::BodyChunkWrites {
+                expr_writes: &expr_writes,
+                type_writes: &type_writes,
+                local_writes: &local_writes,
+            },
+            transient_base,
+            transient_delta,
+        );
+        if let Some(wakes) = wakes {
+            sink.deferred_wakes
+                .as_mut()
+                .expect("wave tracks wakes")
+                .merge(wakes);
+        }
+        results.0.extend(headers.0);
+        results.1.extend(headers.1);
+        results.2.extend(headers.2);
+        for builtin in builtins {
+            let slot = builtin.zero_based_index();
+            let remapped = if slot >= transient_base {
+                SymbolId::from_zero_based(slot + transient_delta)
+            } else {
+                builtin
+            };
+            merged_builtins.push(remapped);
+        }
+        transient_delta += emitted;
+    }
+    symbols.adopt_parallel_body_transients(transient_base + transient_delta, merged_builtins);
+    if shared {
+        symbols.restore_body_declarations();
+    }
+    results
 }
 
 pub(super) fn resolve_all_bodies_pausable(
@@ -483,209 +640,100 @@ pub(super) fn resolve_all_bodies_pausable(
     };
 
     let mut remaining_deferred: Vec<DeferredEntry> = Vec::with_capacity(deferred_body_items.len());
-    let mut conformance_member_pool: Vec<SymbolId> = Vec::new();
-    let mut conformance_selected_pool: Vec<SymbolId> = Vec::new();
-    let workers = worker_budget::current_workers();
-    if !track_wakes && workers > 1 && root_items.len() >= 32 && sink.member_types.is_none() {
-        let active_items: Vec<_> = root_items
-            .iter()
-            .map(|&item| {
-                (
-                    item,
-                    symbols.ensure_source_module(item_source_id(ast, ast.root_item(item))),
-                )
-            })
-            .collect();
-        let shared = symbols.share_body_declarations();
-        let transient_base = symbols.next_transient_symbol_index();
-        let base_parameter_symbols_len = 0usize;
-        let chunk_count = (workers.saturating_mul(2))
-            .clamp(2, 16)
-            .min(active_items.len());
-        let chunk_size = active_items.len().div_ceil(chunk_count);
-        let dense_index = sink.dense_index;
-        let base_side_table: &symbol_resolved_trees::side_table::ResolvedSideTable =
-            &*sink.side_table;
-        let base_symbols: &SideTableSymbolIndex = &*symbols;
-
-        use worker_budget::prelude::*;
-        type ChunkWrites = (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>);
-        let chunk_results: Vec<(
-            symbol_resolved_trees::side_table::ResolvedSideTable,
-            ChunkWrites,
-            usize,
-            Vec<SymbolId>,
-        )> = active_items
-            .par_chunks(chunk_size)
-            .map(|chunk_items| {
-                let mut local_symbols = base_symbols.clone();
-                local_symbols.take_transient_builtin_types();
-                local_symbols.set_transient_symbol_index(transient_base);
-                let mut local_side_table = base_side_table.fork_for_body_chunk();
-                let mut local_sink = ResolveSink {
-                    dense_index,
-                    side_table: &mut local_side_table,
-                    member_types: None,
-                    deferred_wakes: None,
-                    parallel_overlay: Some(super::BodyLocalScope::new(base_side_table)),
-                    pending_expressions: Vec::new(),
-                    recursion_depth: 0,
-                    current_item: None,
-                };
-                for &(item_handle, module_scope) in chunk_items {
-                    if let Some(overlay) = &mut local_sink.parallel_overlay {
-                        overlay.begin_body();
-                    }
-                    local_symbols.begin_body_scope();
-                    resolve_item_body(
-                        ast,
-                        &mut local_sink,
-                        &mut local_symbols,
-                        module_scope,
-                        item_handle,
-                    );
-                    local_symbols.reset_body_scope(&mut local_sink.pending_expressions);
-                }
-                let writes = local_sink
-                    .parallel_overlay
-                    .take()
-                    .expect("parallel chunk holds body overlay");
-                let writes = (writes.expr_writes, writes.type_writes, writes.local_writes);
-                drop(local_sink);
-                let emitted = local_symbols
-                    .next_transient_symbol_index()
-                    .saturating_sub(transient_base);
-                let builtins = local_symbols.take_transient_builtin_types();
-                (local_side_table, writes, emitted, builtins)
-            })
-            .collect();
-
-        let mut transient_delta = 0usize;
-        let mut merged_builtins = Vec::new();
-        for (chunk_table, (expr_writes, type_writes, local_writes), emitted, builtins) in
-            chunk_results
+    let mut active_items = Vec::with_capacity(root_items.len());
+    for &item_handle in root_items {
+        if !deferred_test_bits.is_empty()
+            && let Some(slot) = sink.dense_index.item_index(item_handle)
+            && deferred_test_bits[slot / 64] & (1u64 << (slot % 64)) != 0
+            && let Some(symbol) = sink.item_symbol(item_handle)
         {
-            sink.side_table.merge_body_chunk(
-                chunk_table,
-                base_parameter_symbols_len,
-                symbol_resolved_trees::side_table::BodyChunkWrites {
-                    expr_writes: &expr_writes,
-                    type_writes: &type_writes,
-                    local_writes: &local_writes,
-                },
-                transient_base,
-                transient_delta,
-            );
-            for builtin in builtins {
-                let slot = builtin.zero_based_index();
-                let remapped = if slot >= transient_base {
-                    SymbolId::from_zero_based(slot + transient_delta)
-                } else {
-                    builtin
-                };
-                merged_builtins.push(remapped);
-            }
-            transient_delta += emitted;
+            remaining_deferred.push(DeferredEntry {
+                item_handle,
+                symbol,
+                kind: DeferredItemKind::FreeMachine,
+            });
+            continue;
         }
-        symbols.adopt_parallel_body_transients(transient_base + transient_delta, merged_builtins);
-        if shared {
-            symbols.restore_body_declarations();
-        }
-    } else {
-        for &item_handle in root_items {
-            if !deferred_test_bits.is_empty()
-                && let Some(slot) = sink.dense_index.item_index(item_handle)
-                && deferred_test_bits[slot / 64] & (1u64 << (slot % 64)) != 0
-                && let Some(symbol) = sink.item_symbol(item_handle)
-            {
-                remaining_deferred.push(DeferredEntry {
-                    item_handle,
-                    symbol,
-                    kind: DeferredItemKind::FreeMachine,
-                });
-                continue;
-            }
-            if let Some(stdlib_sources) = deferred_stdlib_sources
-                && let Some(symbol) = sink.item_symbol(item_handle)
-            {
-                match ast.root_item(item_handle) {
-                    Item::Machine(machine) => {
-                        let source_id = machine.name.source_span().source_id;
-                        if stdlib_sources.get(source_id.0).copied().unwrap_or(false)
-                            && !machine.bodyless
-                            && !machine.boundary
-                            && machine.spelling.is_none()
-                            && !is_pinned_intrinsic(symbol)
-                        {
-                            let kind = if machine.attached_data.is_some() {
-                                let member_name_id = symbols.intern_identifier(ast, &machine.name);
-                                DeferredItemKind::AttachedMachine { member_name_id }
-                            } else {
-                                DeferredItemKind::FreeMachine
-                            };
-                            remaining_deferred.push(DeferredEntry {
-                                item_handle,
-                                symbol,
-                                kind,
-                            });
-                            continue;
-                        }
+        if let Some(stdlib_sources) = deferred_stdlib_sources
+            && let Some(symbol) = sink.item_symbol(item_handle)
+        {
+            match ast.root_item(item_handle) {
+                Item::Machine(machine) => {
+                    let source_id = machine.name.source_span().source_id;
+                    if stdlib_sources.get(source_id.0).copied().unwrap_or(false)
+                        && !machine.bodyless
+                        && !machine.boundary
+                        && machine.spelling.is_none()
+                        && !is_pinned_intrinsic(symbol)
+                    {
+                        let kind = if machine.attached_data.is_some() {
+                            let member_name_id = symbols.intern_identifier(ast, &machine.name);
+                            DeferredItemKind::AttachedMachine { member_name_id }
+                        } else {
+                            DeferredItemKind::FreeMachine
+                        };
+                        remaining_deferred.push(DeferredEntry {
+                            item_handle,
+                            symbol,
+                            kind,
+                        });
+                        continue;
                     }
-                    Item::Conformance(conformance) => {
-                        let source_id = conformance.trait_name.source_span().source_id;
-                        if conformance.alias.is_some()
-                            && stdlib_sources.get(source_id.0).copied().unwrap_or(false)
-                        {
-                            let module_scope = symbols.ensure_source_module(source_id);
-                            symbols.begin_body_scope();
-                            let members_start = conformance_member_pool.len() as u32;
-                            let selected_start = conformance_selected_pool.len() as u32;
-                            resolve_conformance_header_only(
-                                ast,
-                                sink,
-                                symbols,
-                                module_scope,
-                                item_handle,
-                                conformance,
-                                &mut conformance_member_pool,
-                                &mut conformance_selected_pool,
-                            );
-                            symbols.reset_body_scope(&mut sink.pending_expressions);
-                            let members_len =
-                                (conformance_member_pool.len() as u32) - members_start;
-                            let selected_len =
-                                (conformance_selected_pool.len() as u32) - selected_start;
-                            remaining_deferred.push(DeferredEntry {
-                                item_handle,
-                                symbol,
-                                kind: DeferredItemKind::NamedConformance {
-                                    members_start,
-                                    members_len,
-                                    selected_start,
-                                    selected_len,
-                                },
-                            });
-                            continue;
-                        }
-                    }
-                    Item::Capability(_)
-                    | Item::Const(_)
-                    | Item::Data(_)
-                    | Item::Domain(_)
-                    | Item::Measure(_)
-                    | Item::Package(_)
-                    | Item::Trait(_)
-                    | Item::TypeAlias(_)
-                    | Item::Use(_) => {}
                 }
+                Item::Conformance(conformance) => {
+                    let source_id = conformance.trait_name.source_span().source_id;
+                    if conformance.alias.is_some()
+                        && stdlib_sources.get(source_id.0).copied().unwrap_or(false)
+                    {
+                        let module_scope = symbols.ensure_source_module(source_id);
+                        // Keep headers interleaved with active bodies for diagnostic order.
+                        active_items.push((
+                            item_handle,
+                            module_scope,
+                            BodyPart::Header(remaining_deferred.len()),
+                        ));
+                        remaining_deferred.push(DeferredEntry {
+                            item_handle,
+                            symbol,
+                            kind: DeferredItemKind::NamedConformance {
+                                members_start: 0,
+                                members_len: 0,
+                                selected_start: 0,
+                                selected_len: 0,
+                            },
+                        });
+                        continue;
+                    }
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => {}
             }
-            let source_id = item_source_id(ast, ast.root_item(item_handle));
-            let module_scope = symbols.ensure_source_module(source_id);
-            symbols.begin_body_scope();
-            resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-            symbols.reset_body_scope(&mut sink.pending_expressions);
         }
+        let source_id = item_source_id(ast, ast.root_item(item_handle));
+        let module_scope = symbols.ensure_source_module(source_id);
+        active_items.push((item_handle, module_scope, BodyPart::Whole));
     }
+    let (lengths, conformance_member_pool, conformance_selected_pool) =
+        resolve_body_wave(ast, sink, symbols, &active_items);
+    let (mut members_start, mut selected_start) = (0, 0);
+    for (entry_index, members_len, selected_len) in lengths {
+        remaining_deferred[entry_index].kind = DeferredItemKind::NamedConformance {
+            members_start,
+            members_len,
+            selected_start,
+            selected_len,
+        };
+        members_start += members_len;
+        selected_start += selected_len;
+    }
+
     // Resolve mathematical definitions BEFORE the wake loop so stdlib machines
     // referenced inside mathematical definitions wake transitively.
     for &math_handle in ast.root_mathematical_definition_handles() {

@@ -50,6 +50,24 @@ pub(super) struct DeferredWakeTracker {
     pub(super) member_names: Vec<u32>,
 }
 
+impl DeferredWakeTracker {
+    fn compact(&mut self, declarations: usize) {
+        // Chunk-local transients cannot wake declarations.
+        self.symbols
+            .retain(|symbol| symbol.zero_based_index() < declarations);
+        self.symbols.sort_unstable_by_key(|symbol| symbol.raw());
+        self.symbols.dedup();
+        self.member_names.sort_unstable();
+        self.member_names.dedup();
+    }
+
+    // The wave drain unions these logs into the declaration and member bitsets.
+    fn merge(&mut self, chunk: Self) {
+        self.symbols.extend(chunk.symbols);
+        self.member_names.extend(chunk.member_names);
+    }
+}
+
 /// Disjoint mutable sink over [`ResolvedSideTable`] paired with a frozen [`DenseSyntaxIndex`],
 /// allowing Stage 02 passes to borrow `&SyntaxTrees` directly without cloning AST nodes.
 /// Sparse per-chunk dense-slot writes collected during parallel Pass-2 body resolution.
@@ -1894,5 +1912,176 @@ fn parallel_body_determinism_twins() {
             record_storage::encode(&single, Default::default()).unwrap(),
             record_storage::encode(&parallel, Default::default()).unwrap()
         );
+    }
+}
+
+#[test]
+fn deferred_wave_determinism_twins() {
+    use crate::source_inputs::SourceMap;
+    use source_text::{SourceId, SourceSpan, Span};
+    use std::fmt::Write;
+    use syntax_trees::SyntaxTrees;
+
+    for invalid in [false, true] {
+        let mut app =
+            "use helpers.omg as helpers; trait Checks { machine check() -> u64; }".to_owned();
+        let mut library = "trait Service { machine run() -> u64; }".to_owned();
+        // Each root wakes a registered test, then a helper, then a leaf.
+        // All roots also wake the same test across chunk boundaries.
+        for ordinal in 0..32 {
+            let active = if invalid && ordinal == 3 {
+                "missing_active"
+            } else {
+                "value"
+            };
+            let leaf = if invalid && ordinal == 19 {
+                "missing_leaf"
+            } else {
+                "value"
+            };
+            write!(app, " machine root{ordinal}(value: u64) -> u64 {{ test{ordinal}() + test0() + {active} }}
+                machine test{ordinal}() -> u64 satisfies Checks::check {{ |helpers|::helper{ordinal}() }}").unwrap();
+            write!(
+                library,
+                " public machine helper{ordinal}() -> u64 {{ leaf{ordinal}(1) }}
+                machine leaf{ordinal}(value: u64) -> u64 {{ {leaf} }}"
+            )
+            .unwrap();
+        }
+        // Resume with a full wave of pinned conformances. Both inline bodies
+        // and selections must wake their respective targets on the next wave.
+        for ordinal in 0..16 {
+            write!(
+                library,
+                " machine target{ordinal}() -> u64 {{ {ordinal} }}
+                Provider{ordinal} satisfies Service {{ "
+            )
+            .unwrap();
+            if ordinal % 2 == 0 {
+                write!(library, "Service::run = target{ordinal}; }}").unwrap();
+            } else {
+                write!(library, "machine run() -> u64 {{ target{ordinal}() }} }}").unwrap();
+            }
+        }
+        app.push_str(" machine dormant_test() -> u64 satisfies Checks::check { missing_test }");
+        library.push_str(" machine dormant_helper() -> u64 { missing_helper }");
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut files = SourceMap::default();
+                    let mut syntax = SyntaxTrees::new(SourceId(0));
+                    let mut scratch = tokens::TokenScratch::default();
+                    let mut add = |path: &str, source: &str, page| {
+                        let id = files
+                            .add_with_metadata(
+                                std::path::PathBuf::from(path),
+                                source.to_owned(),
+                                "app".into(),
+                                None,
+                                source_admission::SourceOrigin::User,
+                            )
+                            .source_id;
+                        if page > 1 {
+                            syntax.begin_page(page);
+                        }
+                        let tokens = source_lexer::lex_unit_reusing(source, &mut scratch).unwrap();
+                        source_parser::parse_into(&mut syntax, id, &tokens).unwrap();
+                        id
+                    };
+                    let author = add("app/main.omg", &app, 1);
+                    let library_id = add("app/helpers.omg", &library, 2);
+                    let groups = TestGroups {
+                        registrations: vec![TestGroupRequest {
+                            author,
+                            path: "Checks::check",
+                            applied_member: None,
+                            disabled: true,
+                        }],
+                        ..Default::default()
+                    };
+                    let mut mask = vec![false; library_id.0 + 1];
+                    mask[library_id.0] = true;
+                    let (mut program, paused) = resolve_side_table_with_deferred_stdlib(
+                        ResolutionRequest {
+                            syntax,
+                            sources: Some(files.into()),
+                            top_level_bindings: Vec::new(),
+                        },
+                        ResolutionOptions {
+                            imported_interfaces: &[],
+                            deferred_test_groups: Some(&groups),
+                            deferred_stdlib_sources: Some(&mask),
+                        },
+                    );
+                    let providers: Vec<_> = program
+                        .ast
+                        .root_item_handles()
+                        .iter()
+                        .copied()
+                        .filter(|&item| {
+                            matches!(
+                                program.ast.root_item(item),
+                                syntax_trees::item::Item::Conformance(_)
+                            )
+                        })
+                        .map(|item| program.item_symbol(item).unwrap())
+                        .collect();
+                    assert_eq!(providers.len(), 16);
+                    finish_deferred_stdlib_resolution(&mut program, paused.unwrap(), &providers);
+                    let table = &program.side_table;
+                    assert_eq!(table.registered_test_machines.len(), 33);
+                    let dormant: Vec<_> = program
+                        .ast
+                        .root_item_handles()
+                        .iter()
+                        .copied()
+                        .filter(|&item| {
+                            program
+                                .ast
+                                .root_item(item)
+                                .as_machine()
+                                .is_some_and(|machine| {
+                                    machine.name.as_str(&program.ast).starts_with("dormant_")
+                                })
+                        })
+                        .map(|item| program.item_symbol(item).unwrap())
+                        .collect();
+                    assert_eq!(dormant.len(), 2);
+                    assert_eq!(table.deferred_body_symbols, dormant);
+                    assert_eq!(table.is_ok(), !invalid, "{:?}", table.refusals());
+                    if invalid {
+                        let expected = [
+                            (author, &app, "missing_active"),
+                            (library_id, &library, "missing_leaf"),
+                        ]
+                        .map(|(id, source, name)| {
+                            let start = source.find(name).unwrap();
+                            (
+                                ResolveRefusalKind::UndeclaredIdentifier,
+                                SourceSpan::new(id, Span::new(start, start + name.len())),
+                            )
+                        });
+                        assert_eq!(
+                            table
+                                .refusals()
+                                .iter()
+                                .map(|error| (error.kind, error.span))
+                                .collect::<Vec<_>>(),
+                            expected
+                        );
+                    }
+                    program.side_table
+                })
+        };
+        let single = run(1);
+        for workers in [4, 16] {
+            let parallel = run(workers);
+            assert_eq!(single, parallel);
+            assert_eq!(
+                record_storage::encode(&single, Default::default()).unwrap(),
+                record_storage::encode(&parallel, Default::default()).unwrap()
+            );
+        }
     }
 }
