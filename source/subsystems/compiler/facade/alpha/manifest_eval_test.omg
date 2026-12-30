@@ -622,6 +622,68 @@ public machine test_bind_native_direct_callbacks_helpers_configure_and_unsafe()
     |eval|::lean_manifest_plan_release(move plan);
 }
 
+machine check_package_manifest(
+    manifest: @[u8],
+    expected: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: FixtureBuilder = fixture_create();
+    let package_build: u64 = fixture_add_file(@mutable fixture, 0u32, "build.omg", manifest);
+    let main_file: u64 = fixture_add_file(@mutable fixture, 1u32, "main.omg", "");
+    fixture_add_owner(@mutable fixture, 0u32, true, package_build);
+    fixture_add_owner(@mutable fixture, 1u32, false, 0u64);
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == expected);
+    require_true(plan.has_entry == (expected == |eval|::MANIFEST_OK));
+    require_true(!plan.has_entry || plan.entry_file_index == main_file);
+    require_true(plan.provider_count == 0u64 && plan.native_count == 0u64);
+    |eval|::lean_manifest_plan_release(move plan);
+    fixture_release(move fixture);
+}
+
+public machine test_argument_gated_test_registration()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // The argument helpers and opt-in test block from psi/verify/build.omg.
+    check_package_manifest(
+        "use {system}/virtual_memory/virtual_memory.omg;\nuse {omega}/build/dependency.omg;\nuse verify_test.omg;\nuse semantic_and_debug_test.omg;\n\nmachine bytes_eq(\n    left: @[u8],\n    right: @[u8],\n    index: u64\n) -> bool8\n    requires index <= left.length\n    terminates by left.length - index\n{\n    transition {\n        left.length != right.length -> false,\n        index == left.length -> true,\n        left[index] != right[index] -> false,\n        _ -> bytes_eq(left, right, index + 1u64)\n    }\n}\n\nmachine has_build_arg(\n    arguments: @[@[u8]],\n    wanted: @[u8],\n    index: u64\n) -> bool8\n    requires index <= arguments.length\n    terminates by arguments.length - index\n{\n    let outcome: bool8 = match index == arguments.length {\n        true -> false,\n        false ->\n            match bytes_eq(arguments[index], wanted, 0u64) {\n                true -> true,\n                false -> has_build_arg(arguments, wanted, index + 1u64)\n            }\n    };\n    outcome\n}\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    builder.product = BuildProduct::Package { name: \"psi_verify\" };\n    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];\n    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n    _ = |dependency|::add(builder, system_dep, @vm_services[..]);\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../../foundation\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../../../../foundation/wire\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../artifact/codec\" }), @vm_services[..]);\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../artifact/declaration-encoding\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../artifact/wire\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../artifact/publication\" }), @vm_services[..]);\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../identities/program\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../identities/table\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../execution\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../scalars\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../layouts/overlays\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../layouts/native-layouts\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../machines/core\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../machines/effect-contracts\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../machines/primitives\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../access/capabilities\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../access/validated-placements\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../proofs/proof_evidence\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../proofs/evidence\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../interfaces/service-contracts\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../types/qualifications\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../types/values\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/execution/control-graph\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/access/lifecycles\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/access/referent\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/supply/module-analyses\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/verifiers/ownership_and_sync_verifier\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/verifiers/callables_packages_and_content_verifier\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/storage/plain_affine\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/storage/plain_affine/liveness-transferred\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/structural/partial-affine\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/structural/owned-shape-transfers\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/storage/plain_affine/affine-schedule-and-prepared-owner\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/storage/synchronization/model\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/storage/synchronization/linear\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/references/suspension-loans\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/storage/borrows/native-borrows\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/references/returned-addresses\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/structural/shared-mutation\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/invocations/calls/caller-matching\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/access/boundary-access-permissions\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/invocations/boundary-invocations\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/invocations/boundary-results\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/supply/packages/opening\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/supply/packages/restoration\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/supply/packages/subjects-and-owned\" }));\n    _ = Build::dependency(\n        builder,\n        |dependency|::from_source(Source::Path { location: \"../semantics/structural/content_transformations/intervals-and-quotients\" })\n    );\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/structural/content_transformations/quotient-opacity\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/structural/content_transformations/forwarding-and-shape\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/proofs/bounded/kernel/vocabulary_and_bound_rules\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/proofs/mathematical/term/arena\" }));\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../semantics/proofs/mathematical/arithmetic/integer_arithmetic\" }));\n    _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();\n    _ = builder.tests.group::<|semantic_and_debug_test|::SemanticAndDebugVerifyTests::run>();\n    // End-to-end 2,050-machine and 1,030-machine directory publication exceeds\n    // the Psi interpreter's default 100M work allowance (same as\n    // `tests/compiler/program_size/build.omg`). Opt in via `--build-args large-scale`\n    // to run those native-only whole-directory tests alongside the default suite.\n    match has_build_arg(builder.arguments, \"large-scale\", 0u64) {\n        false -> {},\n        true -> {\n            let large: TestGroup = builder.tests.group::<|verify_test|::PsiVerifyLargeScaleTests::run, |verify_test|::with_verify_test_buffers>();\n            TestGroup::tag(large, \"large\");\n            TestGroup::engine(large, linux_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);\n            TestGroup::engine(large, linux_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);\n            TestGroup::engine(large, macos_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);\n            TestGroup::engine(large, macos_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);\n            TestGroup::engine(large, windows_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);\n            TestGroup::engine(large, windows_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);\n        }\n    };\n}\n",
+        |eval|::MANIFEST_OK
+    );
+    check_package_manifest(
+        "use checks.omg; machine differs(args: @[@[u8]], wanted: @[u8], index: u64) -> bool8 { args.length != index } machine build(plan: @mutable BuildPlan) { match differs(plan.arguments, \"extra\", 0u64) { true -> { _ = plan.tests.group::<|checks|::Checks::run>(); }, false -> {} }; plan.product = BuildProduct::Package { name: \"checks\" }; }",
+        |eval|::MANIFEST_OK
+    );
+}
+
+public machine test_match_rejects_product_effects_and_invalid_bang()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_package_manifest(
+        "machine flag(args: @[@[u8]], name: @[u8], index: u64) -> bool8 { args.length != index } machine build(builder: @mutable BuildPlan) { match flag(builder.arguments, \"extra\", 0u64) { false -> {}, true -> { _ = Build::dependency(builder, dep); } }; }",
+        |eval|::MANIFEST_ERR_UNSUPPORTED
+    );
+    check_package_manifest(
+        "machine build(builder: @mutable BuildPlan) { match false { true -> { builder.product = BuildProduct::Package { name: \"changed\" }; }, false -> {} }; }",
+        |eval|::MANIFEST_ERR_UNSUPPORTED
+    );
+    check_package_manifest(
+        "machine build(builder: @mutable BuildPlan) { match true { true -> {}, false -> { TestGroup::tag(group, Build::dependency(builder, dep)); } }; }",
+        |eval|::MANIFEST_ERR_UNSUPPORTED
+    );
+    check_package_manifest(
+        "machine build(builder: @mutable BuildPlan) { match true { true -> { _ = builder.tests.group::<Checks::run>(); Build::set_target(builder, linux_x86_64); }, false -> {} }; }",
+        |eval|::MANIFEST_ERR_UNSUPPORTED
+    );
+    check_package_manifest("machine build(builder: @mutable BuildPlan) { match true { true -> {}, true -> {} }; }", |eval|::MANIFEST_ERR_UNSUPPORTED);
+    check_package_manifest("machine broken() -> bool8 { 1u64 ! 2u64 } machine build(builder: @mutable BuildPlan) {}", |eval|::MANIFEST_ERR_PARSE);
+}
+
 // ---------------------------------------------------------------------------
 // 6. Negative twins: conflicts, cycles, non-root violations, parse/import errors
 // ---------------------------------------------------------------------------
@@ -784,13 +846,13 @@ public machine test_negative_twins_cycles_scope_parse_and_imports()
     require_true(eval_fixture(@non_root_bind, 1u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
     fixture_release(move non_root_bind);
 
-    // 5. Control flow (`match`) in manifest -> MANIFEST_ERR_UNSUPPORTED.
+    // 5. A conditional entry binding affects the product even with a literal subject.
     mutable control_flow: FixtureBuilder = fixture_create();
     let cf_build: u64 = fixture_add_file(
         @mutable control_flow,
         0u32,
         "build.omg",
-        "use main.omg;\nmachine build(builder: @mutable BuildPlan) {\n    match true { true -> {}, false -> {} };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+        "use main.omg;\nmachine build(builder: @mutable BuildPlan) {\n    match true { true -> { Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start); }, false -> {} };\n}\n"
     );
     _ = fixture_add_file(@mutable control_flow, 0u32, "main.omg", "");
     fixture_add_owner(@mutable control_flow, 0u32, true, cf_build);
