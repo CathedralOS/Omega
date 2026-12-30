@@ -30,8 +30,8 @@
 (data EpsilonRuntimeView
   (EpsilonRuntimeViewAt EpsilonRuntimeViewBacking EpsilonType Int Int))
 
-; Field identity is the checked owner start/end and member start/end, not a
-; spelling or an instance identifier. The type supplies the unwritten default.
+; Field routes are local to the checked record owner. The type supplies
+; the unwritten default.
 (data EpsilonRuntimeProjection
   (EpsilonRuntimeField Int EpsilonType)
   (EpsilonRuntimeIndex Int))
@@ -42,9 +42,9 @@
   (EpsilonRuntimeIndexedChildren Int EpsilonRuntimeArrayTree))
 
 (data EpsilonRuntimeFieldChildren
-  (EpsilonRuntimeFieldNode Int Int EpsilonRuntimeValue
+  (EpsilonRuntimeFieldNode EpsilonRuntimeFieldChildren EpsilonRuntimeFieldChildren
     EpsilonRuntimeFieldChildren EpsilonRuntimeFieldChildren)
-  (EpsilonRuntimeFieldLeaf Int EpsilonRuntimeValue)
+  (EpsilonRuntimeFieldLeaf EpsilonRuntimeValue)
   (NoEpsilonRuntimeFieldChildren))
 
 ; Array branches partition the leaf index range at canonical midpoints.

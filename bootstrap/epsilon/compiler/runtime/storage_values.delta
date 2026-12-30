@@ -3,10 +3,10 @@
   (NoEpsilonCompiledArguments)
   (MoreEpsilonCompiledArguments EpsilonRuntimeValue EpsilonCompiledArguments))
 
-; Both direct and computed projections use the declaration's checked spans
+; Both direct and computed projections use the declaration's route
 ; and leaf type. The base, store and output still belong to the access.
 (data EpsilonCompiledField
-  (FieldInfo Int Int Int Int EpsilonType))
+  (FieldInfo Int EpsilonType))
 
 ; At a generated continuation exactly one arm can advance. The stopped arm
 ; carries the entire terminal outcome, including its original output prefix.

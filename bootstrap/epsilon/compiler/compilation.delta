@@ -132,7 +132,7 @@
         (EpsilonDeltaStoredRuntime
           (epsilon_delta_append
             (epsilon_delta_stored_selector (epsilon_delta_context_pool context) name members)
-            (epsilon_delta_stored_fields context start end members "")))))
+            (epsilon_delta_stored_fields context members 0 (epsilon_delta_field_capacity members 0 1) "")))))
     ((EpsilonMachineDeclaration start end name inputs returnType body)
       (epsilon_delta_machine context name inputs returnType body runtime))))
 

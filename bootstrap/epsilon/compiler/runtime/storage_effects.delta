@@ -69,8 +69,8 @@
 (def fldI ((value EpsilonRuntimeValue) (field EpsilonCompiledField)
   (offset Int)) EpsilonCompiledBindingStep
   (match field
-    ((FieldInfo low high start end t)
-      (match (epsilon_runtime_project value (EpsilonRuntimeField start t))
+    ((FieldInfo route t)
+      (match (epsilon_runtime_project value (EpsilonRuntimeField route t))
         (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal 0)))
         ((SomeEpsilonRuntimeValue projected) (stepB projected offset))))))
 
@@ -150,26 +150,26 @@
   ((value EpsilonRuntimeValue) (place EpsilonRuntimeOptionalPlace)
    (field EpsilonCompiledField) (store EpsilonRuntimeStore) (output Bytes)) EpsilonEvaluatorOutcome
   (match field
-    ((FieldInfo low high start end t)
+    ((FieldInfo route t)
       (epsilon_evaluator_project_value value place
-        (EpsilonRuntimeField start t) t store output))))
+        (EpsilonRuntimeField route t) t store output))))
 
 (def at_field ((place EpsilonRuntimePlace) (field EpsilonCompiledField)) EpsilonRuntimePlace
   (match field
-    ((FieldInfo low high start end t)
-      (epsilon_runtime_project_place place (EpsilonRuntimeField start t) t))))
+    ((FieldInfo route t)
+      (epsilon_runtime_project_place place (EpsilonRuntimeField route t) t))))
 
 (def field_step ((field EpsilonCompiledField) (rest EpsilonRuntimePath)) EpsilonRuntimePath
   (match field
-    ((FieldInfo low high start end t)
-      (MoreEpsilonRuntimePath (EpsilonRuntimeField start t) rest))))
+    ((FieldInfo route t)
+      (MoreEpsilonRuntimePath (EpsilonRuntimeField route t) rest))))
 
 (def epsilon_compiled_place_path ((place EpsilonRuntimePlace) (suffix EpsilonRuntimePath)
   (leaf EpsilonCompiledField)) EpsilonRuntimePlace
   (match place
     ((EpsilonRuntimePlaceAt home prefix baseType)
       (match leaf
-        ((FieldInfo low high start end t)
+        ((FieldInfo route t)
           (EpsilonRuntimePlaceAt home
             (epsilon_runtime_concat_path prefix suffix)
             t))))))

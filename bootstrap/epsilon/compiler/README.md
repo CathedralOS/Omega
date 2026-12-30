@@ -64,9 +64,13 @@ including test files needed only while replaying supplier Builds.
 
 A stored record emits one private function per field. Its name starts with
 `fld_` and encodes the member's declaration start in base 62. It returns
-both checked spans (owner and member) and the declared type, including
-the canonical owner of a named type. Each access supplies its own base,
-storage and effects. A nested path binds its last descriptor to `e_t`
+the declared type and a path within the checked record. The emitter numbers
+fields in declaration order. Each base-four digit selects one of four
+children, starting with the least significant digit of the encoded path.
+For example, the fifth field of a five-field record follows child one,
+then child zero. Unwritten branches share a typed zero default. A write
+copies only that path. Each access supplies its own base, storage and
+effects. A nested path binds its last descriptor to `e_t`
 so the projected place and its last step share the same type.
 [Stored field tests](../../../tests/bootstrap/independent/epsilon/storage/stored_field_paths.epsilon)
 
