@@ -1,0 +1,651 @@
+// Streaming per-machine body ownership, affine moves, partial-affine vacancy,
+// claim catalogs, cleanup schedules, nominal decomposition, native borrows,
+// and returned-address escape checks.
+//
+// Strictly `reaches none`, zero fixed stack scratch caps, fail-closed on
+// undersized caller scratch or unadmitted native borrow operations.
+
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_cat;
+use {plain_affine}/liveness.omg as affine_liveness;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
+use {psi_semantics_plain_affine_regions_and_access}/access_and_erased.omg as region_access;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
+use {psi_semantics_plain_affine_claims_and_indices}/claims_state_and_bindings.omg as claims_state;
+use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
+use {psi_semantics_affine_schedule_and_prepared_owner}/prepared_owner_invocation.omg as prepared_owner;
+use {partial_affine}/partial_affine.omg as partial_core;
+use {partial_affine}/sum_and_vacancy.omg as partial_vacancy;
+use {partial_affine}/return_claims.omg as claim_catalog;
+use {partial_affine}/claim_catalogue.omg as flat_claims;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
+use {native_borrows}/native_borrows.omg;
+use {psi_semantics_returned_addresses}/returned_addresses.omg;
+use refusals.omg;
+
+public const NATIVE_BORROW_AUTH_UPGRADE_MUT: u64 = 2u64;
+public const NATIVE_BORROW_AUTH_RAW_READ: u64 = 4u64;
+public const NATIVE_BORROW_AUTH_RAW_READ_WRITE: u64 = 8u64;
+
+public data DecodedBodyOwnershipPolicy [copy] {
+    machine_id: u64;
+    native_borrow_authority_mask: u64;
+    allow_structural_decomposition: bool8;
+    require_atomic_sync_summary: bool8;
+}
+
+public data BodyScanCounts [copy] {
+    blocks_scanned: u64;
+    ops_scanned: u64;
+    borrow_at_ops: u64;
+    decompose_ops: u64;
+    atomic_ops: u64;
+}
+
+// Scans every decoded `ScalarBlock` and `ScalarOperation` of a streaming
+// machine body, enforcing explicit Build admission on `OP_BORROW_AT`,
+// authorization on `OP_DECOMPOSE_STRUCTURAL_VALUE`, and sync-summary
+// consistency on `OP_ATOMIC_ACCESS` / `OP_ATOMIC_FENCE`.
+public machine verify_decoded_scalar_body_operations(
+    policy: @DecodedBodyOwnershipPolicy,
+    body: @|scalar_body|::ScalarBodyResult,
+    body_meta: @|body_cat|::MachineBodyRow,
+    blocks: @[|scalar_body|::ScalarBlock],
+    operations: @[|scalar_body|::ScalarOperation],
+    decomposition_fields: @[|nominal_cleanup|::DecompositionFieldSpec],
+    decomposition_is_record: bool8
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let outcome: |refusals|::OwnershipSyncOutcome = match body.first_block > blocks.length || body.block_count > blocks.length - body.first_block {
+        true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_CONTROL_GRAPH, |refusals|::DETAIL_MALFORMED_WIRE_CATALOG, 1u8, policy.machine_id),
+        false ->
+            scan_blocks(policy, body_meta, blocks, operations, decomposition_fields, decomposition_is_record, body.first_block, body.block_count, 0u64, 0u64)
+    };
+    outcome
+
+    machine scan_blocks(
+        pol: @DecodedBodyOwnershipPolicy,
+        meta: @|body_cat|::MachineBodyRow,
+        all_blocks: @[|scalar_body|::ScalarBlock],
+        all_ops: @[|scalar_body|::ScalarOperation],
+        decomp_fields: @[|nominal_cleanup|::DecompositionFieldSpec],
+        decomp_is_record: bool8,
+        cursor: u64,
+        remaining_blocks: u64,
+        blocks_done: u64,
+        ops_done: u64
+    ) -> |refusals|::OwnershipSyncOutcome
+        requires cursor <= all_blocks.length && remaining_blocks <= all_blocks.length - cursor
+        terminates by remaining_blocks
+        reaches none
+    {
+        let res: |refusals|::OwnershipSyncOutcome = match remaining_blocks == 0u64 || cursor >= all_blocks.length {
+            true -> |refusals|::outcome_admitted(0u64, 1u64, blocks_done, ops_done),
+            false -> {
+                let blk: |scalar_body|::ScalarBlock = all_blocks[cursor];
+                match blk.first_op > all_ops.length || blk.op_count > all_ops.length - blk.first_op {
+                    true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_CONTROL_GRAPH, |refusals|::DETAIL_MALFORMED_WIRE_CATALOG, 2u8, pol.machine_id),
+                    false -> {
+                        let op_res: |refusals|::OwnershipSyncOutcome = scan_ops(pol, meta, all_ops, decomp_fields, decomp_is_record, blk.first_op, blk.op_count);
+                        match !op_res.admitted {
+                            true -> op_res,
+                            false ->
+                                scan_blocks(
+                                    pol,
+                                    meta,
+                                    all_blocks,
+                                    all_ops,
+                                    decomp_fields,
+                                    decomp_is_record,
+                                    cursor + 1u64,
+                                    remaining_blocks - 1u64,
+                                    blocks_done +| 1u64,
+                                    ops_done +| blk.op_count
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine scan_ops(
+        pol: @DecodedBodyOwnershipPolicy,
+        meta: @|body_cat|::MachineBodyRow,
+        all_ops: @[|scalar_body|::ScalarOperation],
+        decomp_fields: @[|nominal_cleanup|::DecompositionFieldSpec],
+        decomp_is_record: bool8,
+        cursor: u64,
+        remaining_ops: u64
+    ) -> |refusals|::OwnershipSyncOutcome
+        requires cursor <= all_ops.length && remaining_ops <= all_ops.length - cursor
+        terminates by remaining_ops
+        reaches none
+    {
+        let res: |refusals|::OwnershipSyncOutcome = match remaining_ops == 0u64 || cursor >= all_ops.length {
+            true -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64),
+            false -> {
+                let operation: |scalar_body|::ScalarOperation = all_ops[cursor];
+                let op_check: |refusals|::OwnershipSyncOutcome = match {
+                    operation.kind == |scalar_body|::OP_BORROW_AT -> {
+                        // Decode requested access from disposition (2=shared raw read, 3=mutable raw read/write; fail closed otherwise).
+                        let access_kind: u64 = match operation.disposition {
+                            2u8 -> |native_borrows|::ACCESS_SHARED,
+                            3u8 -> |native_borrows|::ACCESS_MUTABLE,
+                            _ -> 0u64
+                        };
+                        let auth_kind: u64 = |native_borrows|::required_authority_kind(|native_borrows|::OP_BORROW_AT, true, access_kind);
+                        let admitted_borrow: bool8 = match auth_kind {
+                            2u64 -> (pol.native_borrow_authority_mask & NATIVE_BORROW_AUTH_RAW_READ) != 0u64,
+                            3u64 -> (pol.native_borrow_authority_mask & NATIVE_BORROW_AUTH_RAW_READ_WRITE) != 0u64,
+                            _ -> false
+                        };
+                        match admitted_borrow {
+                            true -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 1u64),
+                            false ->
+                                |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                    |refusals|::DETAIL_NATIVE_BORROW_UNADMITTED,
+                                    |refusals|::clamp_u8(auth_kind),
+                                    pol.machine_id
+                                )
+                        }
+                    },
+                    operation.kind == |scalar_body|::OP_DECOMPOSE_STRUCTURAL_VALUE ->
+                        match !pol.allow_structural_decomposition {
+                            true ->
+                                |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                    |refusals|::DETAIL_DECOMPOSITION_UNAUTHORIZED,
+                                    1u8,
+                                    pol.machine_id
+                                ),
+                            false -> {
+                                let decomp_status: |nominal_cleanup|::CleanupStatus = |nominal_cleanup|::validate_decomposition_record_fields(
+                                    decomp_is_record,
+                                    decomp_fields
+                                );
+                                match decomp_status.code != 0u64 {
+                                    true ->
+                                        |refusals|::outcome_refused(
+                                            |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                            |refusals|::DETAIL_DECOMPOSITION_UNAUTHORIZED,
+                                            |refusals|::clamp_u8(decomp_status.code),
+                                            pol.machine_id
+                                        ),
+                                    false -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 1u64)
+                                }
+                            }
+                        },
+                    operation.kind == |scalar_body|::OP_ATOMIC_ACCESS || operation.kind == |scalar_body|::OP_ATOMIC_FENCE ->
+                        match pol.require_atomic_sync_summary && meta.sync.populated && meta.sync.atomic_rows == 0u64 {
+                            true ->
+                                |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                    |refusals|::DETAIL_ATOMIC_SUMMARY_MISMATCH,
+                                    operation.kind,
+                                    pol.machine_id
+                                ),
+                            false -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 1u64)
+                        },
+                    _ -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 1u64)
+                };
+                match !op_check.admitted {
+                    true -> op_check,
+                    false -> scan_ops(pol, meta, all_ops, decomp_fields, decomp_is_record, cursor + 1u64, remaining_ops - 1u64)
+                }
+            }
+        };
+        res
+    }
+}
+
+public data AffineFlowCheckInput [copy] {
+    machine_id: u64;
+    dom_block_count: u64;
+    def_info: |transferred_moves|::PlaceDefInfo;
+    terminator_borrows_root: bool8;
+    borrowed_block_end: u32;
+    borrowed_has_last_use: bool8;
+    borrowed_last_use_pos: u32;
+    borrowed_query_pos: u32;
+    require_borrowed_address_live: bool8;
+    transfer_consume: bool8;
+    transfer_affine: bool8;
+    transfer_access_owned: bool8;
+    transfer_root_owned: bool8;
+    transfer_lends_window: bool8;
+    transfer_path_empty: bool8;
+    transfer_region_contains_partition: bool8;
+    transfer_nominal_ancestors_partitioned: bool8;
+    successor_arity_matches: bool8;
+    successor_arg_access: u64;
+    successor_param_access: u64;
+    successor_source_access: u64;
+    successor_projection_accessible: bool8;
+    partial_query_region: |partial_core|::PathSlice;
+    partial_allow_empty: bool8;
+    claim_path_limit: u64;
+    live_claims_at_return: u64;
+    open_vacancy_windows_at_return: u64;
+    binding_complete: bool8;
+    schedule_place_count: u64;
+    schedule_affine_roots_mask: u64;
+    schedule_copyable_roots_mask: u64;
+    schedule_scheduled_roots_mask: u64;
+    transfer_spec: |affine_schedule|::TransferSpec;
+    activation_operation: u64;
+    require_valid_activation: bool8;
+}
+
+// Verifies affine move domination, borrowed address liveness, region transfers,
+// successor access cover, partial-affine vacancy, claim catalogues, linear
+// binding order & empty-return claims, cleanup schedules, and prepared-owner
+// activation transfers using caller-owned scratch slices.
+public machine verify_affine_moves_claims_and_schedule_with_scratch(
+    input: @AffineFlowCheckInput,
+    dom_matrix: @[bool8],
+    op_events: @[|transferred_moves|::OpEventRow],
+    moves: @[|transferred_moves|::MoveRow],
+    move_paths: @[u64],
+    partial_segments: @[|partial_core|::PathSeg],
+    partial_missing_paths: @[|partial_core|::PathSlice],
+    claim_path_pool: @[|partial_core|::PathSeg],
+    claim_path_spans: @mutable [|partial_core|::PathSlice],
+    return_bindings: @[|claim_catalog|::ReturnBinding],
+    catalog_seen_scratch: @mutable [u8],
+    expected_binding_paths_sorted: @[u64],
+    supplied_bindings: @[|claims_state|::BindingRow],
+    schedule_actions: @[|affine_schedule|::CleanupActionRow],
+    schedule_expected: @[|affine_schedule|::CleanupActionRow]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let outcome: |refusals|::OwnershipSyncOutcome = match catalog_seen_scratch.length < claim_path_spans.length {
+        true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 1u8, input.machine_id),
+        false -> {
+            let second_move: |transferred_moves|::SecondMoveResult = |transferred_moves|::find_second_transferred_move(
+                dom_matrix,
+                input.dom_block_count,
+                input.def_info,
+                op_events,
+                input.terminator_borrows_root,
+                moves,
+                move_paths
+            );
+            match second_move.found {
+                true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC, |refusals|::DETAIL_AFFINE_DOUBLE_MOVE, 1u8, input.machine_id),
+                false -> {
+                    let live_status: u32 = |affine_liveness|::borrowed_address_is_live(
+                        input.borrowed_block_end,
+                        input.borrowed_has_last_use,
+                        input.borrowed_last_use_pos,
+                        input.borrowed_query_pos
+                    );
+                    let live_ok: bool8 = !input.require_borrowed_address_live || live_status == 2u32;
+                    let xfer_out: |region_access|::TransferCheckOutcome = |region_access|::check_argument_transfer(
+                        input.transfer_consume,
+                        input.transfer_affine,
+                        input.transfer_access_owned,
+                        input.transfer_root_owned,
+                        input.transfer_lends_window,
+                        input.transfer_path_empty,
+                        input.transfer_region_contains_partition,
+                        input.transfer_nominal_ancestors_partitioned
+                    );
+                    let succ_status: u64 = |affine_walk|::validate_successor_access(
+                        input.successor_arity_matches,
+                        input.successor_arg_access,
+                        input.successor_param_access,
+                        input.successor_source_access,
+                        input.successor_projection_accessible
+                    );
+                    match {
+                        !live_ok || !xfer_out.ok ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_AFFINE_REGION_TRANSFER,
+                                1u8,
+                                input.machine_id
+                            ),
+                        succ_status != |affine_walk|::SUCC_OK ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_AFFINE_SUCCESSOR_ACCESS,
+                                |refusals|::clamp_u8(succ_status),
+                                input.machine_id
+                            ),
+                        _ ->
+                            check_partial_claims_and_schedule(
+                                input,
+                                partial_segments,
+                                partial_missing_paths,
+                                claim_path_pool,
+                                claim_path_spans,
+                                return_bindings,
+                                catalog_seen_scratch,
+                                expected_binding_paths_sorted,
+                                supplied_bindings,
+                                schedule_actions,
+                                schedule_expected
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine verify_partial_paths_syntax(
+        segments: @[|partial_core|::PathSeg],
+        paths: @[|partial_core|::PathSlice],
+        allow_empty: bool8,
+        index: u64
+    ) -> bool8
+        requires index <= paths.length
+        terminates by paths.length - index
+        reaches none
+    {
+        let res: bool8 = match index == paths.length {
+            true -> true,
+            false ->
+                match |partial_core|::is_partial_affine_path_syntax(segments, paths[index], allow_empty) {
+                    false -> false,
+                    true -> verify_partial_paths_syntax(segments, paths, allow_empty, index + 1u64)
+                }
+        };
+        res
+    }
+
+    machine check_partial_claims_and_schedule(
+        inp: @AffineFlowCheckInput,
+        p_segs: @[|partial_core|::PathSeg],
+        p_missing: @[|partial_core|::PathSlice],
+        c_pool: @[|partial_core|::PathSeg],
+        c_spans: @mutable [|partial_core|::PathSlice],
+        r_bindings: @[|claim_catalog|::ReturnBinding],
+        c_seen: @mutable [u8],
+        exp_bindings: @[u64],
+        sup_bindings: @[|claims_state|::BindingRow],
+        s_actions: @[|affine_schedule|::CleanupActionRow],
+        s_expected: @[|affine_schedule|::CleanupActionRow]
+    ) -> |refusals|::OwnershipSyncOutcome
+        requires c_seen.length >= c_spans.length
+        reaches none
+    {
+        let partial_syntax_ok: bool8 = verify_partial_paths_syntax(p_segs, p_missing, inp.partial_allow_empty, 0u64);
+        let partial_sorted_ok: bool8 = |partial_vacancy|::is_strictly_sorted_prefix_free(p_segs, p_missing);
+        let vacancy_ok: bool8 = |partial_vacancy|::check_region_vacancy_preflight(p_segs, p_missing, inp.partial_query_region) != |partial_vacancy|::VACANCY_REFUSED_OVERLAP;
+        let res: |refusals|::OwnershipSyncOutcome = match !partial_syntax_ok || !partial_sorted_ok || !vacancy_ok {
+            true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC, |refusals|::DETAIL_PARTIAL_AFFINE_INVALID, 1u8, inp.machine_id),
+            false -> {
+                let ret_status: u8 = |claim_catalog|::verify_return_claims(c_pool, c_spans, inp.claim_path_limit, r_bindings, c_seen);
+                let bindings_ok: bool8 = |claims_state|::validate_binding_paths_sorted(exp_bindings, sup_bindings, inp.binding_complete);
+                let empty_ret: |claims_state|::ClaimOpOutcome = |claims_state|::sparse_claims_require_empty_return(
+                    inp.live_claims_at_return,
+                    inp.open_vacancy_windows_at_return
+                );
+                match {
+                    ret_status != |flat_claims|::CAT_OK ->
+                        |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                            |refusals|::DETAIL_OWNED_CLAIM_CATALOG,
+                            ret_status,
+                            inp.machine_id
+                        ),
+                    !bindings_ok ->
+                        |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC, |refusals|::DETAIL_OWNED_CLAIM_CATALOG, 2u8, inp.machine_id),
+                    !empty_ret.ok ->
+                        |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                            |refusals|::DETAIL_OWNED_CLAIM_CATALOG,
+                            |refusals|::clamp_u8(empty_ret.code),
+                            inp.machine_id
+                        ),
+                    _ -> {
+                        let sched_status: u64 = |affine_schedule|::verify_edge_schedule(
+                            s_actions,
+                            s_actions.length,
+                            s_expected,
+                            s_expected.length,
+                            inp.schedule_place_count,
+                            inp.schedule_affine_roots_mask,
+                            inp.schedule_copyable_roots_mask,
+                            inp.schedule_scheduled_roots_mask
+                        );
+                        let transfer_status: u64 = |affine_schedule|::validate_transfer_source_memberships(inp.transfer_spec);
+                        let act_xfer: u64 = |prepared_owner|::classify_activation_transfer(inp.activation_operation);
+                        match {
+                            sched_status != |affine_schedule|::SCHED_OK ->
+                                |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                    |refusals|::DETAIL_AFFINE_CLEANUP_SCHEDULE,
+                                    |refusals|::clamp_u8(sched_status),
+                                    inp.machine_id
+                                ),
+                            transfer_status != |affine_schedule|::XFER_OK ->
+                                |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                    |refusals|::DETAIL_AFFINE_CLEANUP_SCHEDULE,
+                                    |refusals|::clamp_u8(transfer_status),
+                                    inp.machine_id
+                                ),
+                            inp.require_valid_activation && act_xfer == |prepared_owner|::XFER_NONE ->
+                                |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                    |refusals|::DETAIL_AFFINE_CLEANUP_SCHEDULE,
+                                    9u8,
+                                    inp.machine_id
+                                ),
+                            _ -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+public data NativeBorrowAndEscapeInput [copy] {
+    machine_id: u64;
+    native_op_kind: u64;
+    native_result_is_ref: bool8;
+    native_result_access: u64;
+    native_authority_mask: u64;
+    trace_root: u64;
+    require_address_trace: bool8;
+    check_returned_storage: bool8;
+    storage_root: u64;
+    storage_path_start: u64;
+    storage_path_len: u64;
+    address_call: |returned_addresses|::FlatAddressCall;
+    require_exact_returned_addresses: bool8;
+    check_returned_addresses: bool8;
+}
+
+// Verifies native borrow authority, local address tracing, returned storage
+// classification, and inter-procedural returned-address escape refusal using
+// strictly caller-owned scratch slices.
+public machine verify_native_borrows_and_returned_addresses_with_scratch(
+    input: @NativeBorrowAndEscapeInput,
+    address_defs: @[|native_borrows|::AddressDefRow],
+    address_incoming: @[u64],
+    trace_queue: @mutable [u64],
+    trace_slots: @mutable [|native_borrows|::TraceSlot],
+    trace_edges: @mutable [|native_borrows|::DepEdgeRow],
+    native_homes: @[|native_borrows|::HomeRow],
+    native_segments: @[|native_borrows|::SegmentRow],
+    returned_summary_header: @mutable |returned_addresses|::SummaryTableHeader,
+    returned_summaries: @mutable [|returned_addresses|::FlatSummaryEntry],
+    returned_slots: @mutable [u64],
+    returned_summary_storage: @mutable [|returned_addresses|::FlatStorageInput],
+    returned_summary_parameters: @mutable [u64],
+    returned_summary_paths: @mutable [u64],
+    returned_summary_cursor: @mutable |returned_addresses|::FlatArenaCursor,
+    returned_bodies: @[|returned_addresses|::FlatAddressReturnBody],
+    returned_body_formals: @[u64],
+    returned_body_results: @[u64],
+    returned_body_defs: @[|returned_addresses|::FlatAddressDefinition],
+    returned_incoming_has_value: @[bool8],
+    returned_incoming_values: @[u64],
+    returned_call_scalars: @[u64],
+    returned_call_storage: @[|returned_addresses|::FlatStorage],
+    returned_input_paths: @[u64],
+    returned_trace_stack: @mutable [u64],
+    returned_trace_visited: @mutable [bool8],
+    returned_trace_params: @mutable [u64],
+    returned_trace_sources: @mutable [|returned_addresses|::FlatStorage],
+    returned_trace_paths: @mutable [u64],
+    returned_active_scratch: @mutable [bool8],
+    returned_active_slots_scratch: @mutable [u64],
+    returned_edges_scratch: @mutable [|returned_addresses|::AddressCallEdge],
+    returned_discover_scratch: @mutable [u64],
+    returned_in_work_scratch: @mutable [bool8],
+    returned_queue_scratch: @mutable [u64],
+    returned_out_values: @mutable [u64],
+    returned_out_storage: @mutable [|returned_addresses|::FlatStorage],
+    returned_out_paths: @mutable [u64]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let auth_kind: u64 = |native_borrows|::required_authority_kind(input.native_op_kind, input.native_result_is_ref, input.native_result_access);
+    let auth_admitted: bool8 = match auth_kind {
+        0u64 -> true,
+        1u64 -> (input.native_authority_mask & NATIVE_BORROW_AUTH_UPGRADE_MUT) != 0u64,
+        2u64 -> (input.native_authority_mask & NATIVE_BORROW_AUTH_RAW_READ) != 0u64,
+        3u64 -> (input.native_authority_mask & NATIVE_BORROW_AUTH_RAW_READ_WRITE) != 0u64,
+        _ -> false
+    };
+    let outcome: |refusals|::OwnershipSyncOutcome = match !auth_admitted {
+        true ->
+            |refusals|::outcome_refused(
+                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                |refusals|::DETAIL_NATIVE_BORROW_UNADMITTED,
+                |refusals|::clamp_u8(auth_kind),
+                input.machine_id
+            ),
+        false -> {
+            let trace_check: |refusals|::OwnershipSyncOutcome = match !input.require_address_trace {
+                true -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64),
+                false ->
+                    match trace_slots.length < address_defs.length || trace_queue.length == 0u64 {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                |refusals|::DETAIL_INSUFFICIENT_SCRATCH,
+                                2u8,
+                                input.machine_id
+                            ),
+                        false -> {
+                            let traced: |native_borrows|::TraceResult = |native_borrows|::trace_local_address(
+                                address_defs,
+                                address_incoming,
+                                input.trace_root,
+                                trace_queue,
+                                trace_slots,
+                                trace_edges
+                            );
+                            let storage_bad: bool8 = match input.check_returned_storage {
+                                false -> false,
+                                true -> {
+                                    let classified: |native_borrows|::ClassifyStorageResult = |native_borrows|::classify_returned_storage(
+                                        native_homes,
+                                        native_segments,
+                                        input.storage_root,
+                                        input.storage_path_start,
+                                        input.storage_path_len
+                                    );
+                                    classified.kind == |native_borrows|::RET_LOCAL || classified.kind == |native_borrows|::RET_OPAQUE
+                                }
+                            };
+                            match traced.opaque || traced.expired || storage_bad {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                        |refusals|::DETAIL_RETURNED_ADDRESS_ESCAPE,
+                                        1u8,
+                                        input.machine_id
+                                    ),
+                                false -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64)
+                            }
+                        }
+                    }
+            };
+            match !trace_check.admitted || !input.check_returned_addresses {
+                true -> trace_check,
+                false -> {
+                    let resolved: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
+                        returned_summary_header,
+                        returned_summaries,
+                        returned_slots,
+                        returned_summary_storage,
+                        returned_summary_parameters,
+                        returned_summary_paths,
+                        returned_summary_cursor,
+                        returned_bodies,
+                        returned_body_formals,
+                        returned_body_results,
+                        returned_body_defs,
+                        returned_incoming_has_value,
+                        returned_incoming_values,
+                        returned_call_scalars,
+                        returned_call_storage,
+                        returned_input_paths,
+                        @input.address_call,
+                        returned_trace_stack,
+                        returned_trace_visited,
+                        returned_trace_params,
+                        returned_trace_sources,
+                        returned_trace_paths,
+                        returned_active_scratch,
+                        returned_active_slots_scratch,
+                        returned_edges_scratch,
+                        returned_discover_scratch,
+                        returned_in_work_scratch,
+                        returned_queue_scratch,
+                        returned_out_values,
+                        returned_out_storage,
+                        returned_out_paths
+                    );
+                    let start: u64 = resolved.storage_start;
+                    let count: u64 = resolved.storage_count;
+                    let escaped_kind: u8 = match start <= returned_out_storage.length && count <= returned_out_storage.length - start {
+                        true -> find_escaping_storage(@returned_out_storage[start..start + count], 0u64),
+                        false -> |returned_addresses|::STORAGE_OPAQUE
+                    };
+                    let escapes: bool8 = resolved.expired || resolved.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED || (input.require_exact_returned_addresses
+                        && !resolved.exact);
+                    match escapes {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_RETURNED_ADDRESS_ESCAPE,
+                                escaped_kind,
+                                input.machine_id
+                            ),
+                        false -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_escaping_storage(
+        storages: @[|returned_addresses|::FlatStorage],
+        index: u64
+    ) -> u8
+        requires index <= storages.length
+        terminates by storages.length - index
+        reaches none
+    {
+        transition {
+            index == storages.length -> |returned_addresses|::STORAGE_BORROWED,
+            storages[index].kind != |returned_addresses|::STORAGE_BORROWED -> storages[index].kind,
+            _ -> find_escaping_storage(storages, index + 1u64)
+        }
+    }
+}

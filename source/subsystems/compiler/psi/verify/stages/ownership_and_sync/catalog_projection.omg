@@ -1,0 +1,1149 @@
+// Projects decoded `PSITERM\0` v332 `StructuralRow`, `MachineEntryRow`,
+// `CallableContractRow`, and `OptionalEnvelopeRow` catalog tables into
+// caller-owned scratch slices and runs:
+// - `plain_affine/permissions` (`validate_type_permissions`)
+// - `plain_affine/fences` (`requirement_fence`, `bodyless_fence`)
+// - `owned_shape_transfers` (`check_owned_shape_with_scratch`, `check_owned_plain_referent_shape_with_scratch`)
+// - `shared_mutation` (`shared_mutation_for_type_with_scratch`, `validate_inline_carriers`)
+// - `nominal_cleanup_and_carriers` (`validate_selection`, `contract_is_safe_for_cleanup`, `validate_decomposition_record_fields`)
+//
+// Strictly `reaches none` with zero internal stack capacity caps; fails closed
+// (`STAGE_REFUSAL_RESOURCE_LIMIT`) on any undersized scratch slice.
+
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as module_cat;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {plain_affine}/fences.omg as affine_fences;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
+use {psi_semantics_shared_mutation}/shared_mutation.omg;
+use {psi_semantics_shared_mutation}/inline_carriers.omg;
+use refusals.omg;
+
+public data CatalogOwnershipPolicy [copy] {
+    allow_nonzero_fence: bool8;
+    allow_inline_shared_mutation: bool8;
+    allow_shared_byte_slots: bool8;
+    verify_owned_shapes: bool8;
+    verify_shared_mutation: bool8;
+    verify_inline_carriers: bool8;
+    verify_nominal_cleanup: bool8;
+}
+
+public machine default_catalog_ownership_policy(
+) -> CatalogOwnershipPolicy
+    reaches none
+{
+    CatalogOwnershipPolicy {
+        allow_nonzero_fence: true,
+        allow_inline_shared_mutation: true,
+        allow_shared_byte_slots: false,
+        verify_owned_shapes: true,
+        verify_shared_mutation: true,
+        verify_inline_carriers: true,
+        verify_nominal_cleanup: true
+    }
+}
+
+public machine count_catalog_fields(
+    structural_types: @[|structural_cat|::StructuralRow]
+) -> u64
+    reaches none
+{
+    sum_loop(structural_types, 0u64, 0u64)
+
+    machine sum_loop(
+        rows: @[|structural_cat|::StructuralRow],
+        index: u64,
+        accumulated: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        transition index == rows.length {
+            true -> accumulated,
+            false -> sum_loop(rows, index + 1u64, accumulated +| rows[index].field_count)
+        }
+    }
+}
+
+public machine required_scratch_for_catalog(
+    structural_types: @[|structural_cat|::StructuralRow]
+) -> |refusals|::CatalogScratchSizing
+    reaches none
+{
+    |refusals|::required_scratch_for_catalog_counts(structural_types.length, count_catalog_fields(structural_types))
+}
+
+machine map_wire_multiplicity_to_perm(
+    wire_mult: u8
+) -> u32
+    reaches none
+{
+    transition wire_mult {
+        1u8 -> |affine_permissions|::MULT_UNRESTRICTED,
+        2u8 -> |affine_permissions|::MULT_AFFINE,
+        3u8 -> |affine_permissions|::MULT_LINEAR,
+        _ -> 99u32
+    }
+}
+
+machine map_wire_access_to_shape(
+    wire_access: u8
+) -> u8
+    reaches none
+{
+    transition wire_access {
+        0u8 -> |shape_transfers|::ACCESS_OWNED,
+        1u8 -> |shape_transfers|::ACCESS_OWNED,
+        2u8 -> |shape_transfers|::ACCESS_SHARED,
+        3u8 -> |shape_transfers|::ACCESS_MUTABLE,
+        4u8 -> |shape_transfers|::ACCESS_WRITE_ONLY,
+        _ -> 255u8
+    }
+}
+
+machine map_wire_shape_to_perm(
+    shape_tag: u8,
+    target_access: u8
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM ->
+            |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
+        shape_tag == |type_wire|::TAG_FIXED_ARRAY -> |affine_permissions|::SHAPE_FIXED_ARRAY,
+        shape_tag == |type_wire|::TAG_REFERENCE && target_access == |decl_tags|::ACCESS_SHARED_BORROW -> |affine_permissions|::SHAPE_SHARED_REF,
+        shape_tag == |type_wire|::TAG_TYPE_PARAMETER -> |affine_permissions|::SHAPE_TYPE_PARAM,
+        _ -> |affine_permissions|::SHAPE_OTHER
+    };
+    outcome
+}
+
+machine map_wire_shape_to_owned_shape(
+    shape_tag: u8,
+    target_access: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        shape_tag == |type_wire|::TAG_PRIMITIVE_SCALAR || shape_tag == |type_wire|::TAG_ATOMIC_CELL -> |shape_transfers|::SHAPE_OWNED_LEAF,
+        shape_tag == |type_wire|::TAG_OPAQUE -> |shape_transfers|::SHAPE_OPAQUE,
+        shape_tag == |type_wire|::TAG_BORROWING_OPAQUE -> |shape_transfers|::SHAPE_BORROWING_OPAQUE,
+        shape_tag == |type_wire|::TAG_TYPE_PARAMETER -> |shape_transfers|::SHAPE_TYPE_PARAM,
+        shape_tag == |type_wire|::TAG_BYTE_SEQUENCE ->
+            match target_access {
+                1u8 -> |shape_transfers|::SHAPE_BYTES_OWNED,
+                2u8 -> |shape_transfers|::SHAPE_BYTES_SHARED_VIEW,
+                3u8 -> |shape_transfers|::SHAPE_BYTES_MUT_VIEW,
+                4u8 -> |shape_transfers|::SHAPE_BYTES_MUT_VIEW,
+                _ -> |shape_transfers|::SHAPE_BYTES_OWNED
+            },
+        shape_tag == |type_wire|::TAG_REFERENCE -> |shape_transfers|::SHAPE_REFERENCE,
+        shape_tag == |type_wire|::TAG_ELEMENT_VIEW -> |shape_transfers|::SHAPE_ELEMENT_VIEW,
+        shape_tag == |type_wire|::TAG_FIXED_ARRAY -> |shape_transfers|::SHAPE_FIXED_ARRAY,
+        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM ->
+            |shape_transfers|::SHAPE_RECORD_OR_SUM,
+        _ -> 255u8
+    };
+    outcome
+}
+
+machine map_wire_shape_to_shared_mut(
+    shape_tag: u8,
+    target_access: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        shape_tag == |type_wire|::TAG_OPAQUE || shape_tag == |type_wire|::TAG_BORROWING_OPAQUE -> |shared_mutation|::SM_SHAPE_OPAQUE,
+        shape_tag == |type_wire|::TAG_PRIMITIVE_SCALAR -> |shared_mutation|::SM_SHAPE_PRIMITIVE_SCALAR,
+        shape_tag == |type_wire|::TAG_ATOMIC_CELL -> |shared_mutation|::SM_SHAPE_ATOMIC_CELL,
+        shape_tag == |type_wire|::TAG_BYTE_SEQUENCE ->
+            match target_access == |decl_tags|::ACCESS_MUTABLE_BORROW || target_access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                true -> |shared_mutation|::SM_SHAPE_BYTE_SEQ_MUT_VIEW,
+                false -> |shared_mutation|::SM_SHAPE_BYTE_SEQ_SHARED
+            },
+        shape_tag == |type_wire|::TAG_REFERENCE ->
+            match target_access == |decl_tags|::ACCESS_SHARED_BORROW {
+                true -> |shared_mutation|::SM_SHAPE_REF_SHARED,
+                false -> |shared_mutation|::SM_SHAPE_REF_OTHER
+            },
+        shape_tag == |type_wire|::TAG_ELEMENT_VIEW ->
+            match target_access == |decl_tags|::ACCESS_MUTABLE_BORROW || target_access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                true -> |shared_mutation|::SM_SHAPE_ELEMENT_VIEW_WRITABLE,
+                false -> |shared_mutation|::SM_SHAPE_ELEMENT_VIEW
+            },
+        shape_tag == |type_wire|::TAG_FIXED_ARRAY -> |shared_mutation|::SM_SHAPE_FIXED_ARRAY,
+        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM ->
+            |shared_mutation|::SM_SHAPE_COMPOSITE,
+        _ -> 255u8
+    };
+    outcome
+}
+
+machine map_wire_shape_to_inline_carrier(
+    shape_tag: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        shape_tag == |type_wire|::TAG_PRIMITIVE_SCALAR -> |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+        shape_tag == |type_wire|::TAG_ATOMIC_CELL -> |inline_carriers|::IC_SHAPE_ATOMIC_CELL,
+        shape_tag == |type_wire|::TAG_BYTE_SEQUENCE -> |inline_carriers|::IC_SHAPE_BYTE_SEQ,
+        _ -> |inline_carriers|::IC_SHAPE_OTHER
+    };
+    outcome
+}
+
+data I64Endpoint [copy] {
+    ok: bool8;
+    value: i64;
+}
+
+machine integer_value_to_i64(
+    val: |integers|::IntegerValue
+) -> I64Endpoint
+    reaches none
+{
+    let outcome: I64Endpoint = match {
+        val.sign_tag == 1u8 ->
+            match {
+                val.high == 0u64 && val.low <= 9223372036854775807u64 -> I64Endpoint { ok: true, value: val.low as i64 },
+                val.high == 0xFFFF_FFFF_FFFF_FFFFu64 && val.low == 9223372036854775808u64 -> I64Endpoint { ok: true, value: -9223372036854775807i64 - 1i64 },
+                val.high == 0xFFFF_FFFF_FFFF_FFFFu64 && val.low > 9223372036854775808u64 -> {
+                    let mag: u64 = (0xFFFF_FFFF_FFFF_FFFFu64 - val.low) + 1u64;
+                    I64Endpoint { ok: true, value: 0i64 - (mag as i64) }
+                },
+                _ -> I64Endpoint { ok: false, value: 0i64 }
+            },
+        val.sign_tag == 2u8 && val.high == 0u64 && val.low <= 9223372036854775807u64 -> I64Endpoint { ok: true, value: val.low as i64 },
+        _ -> I64Endpoint { ok: false, value: 0i64 }
+    };
+    outcome
+}
+
+data FieldProjectCursor [copy] {
+    ok: bool8;
+    status: u8;
+    perm_child_used: u64;
+    shape_field_used: u64;
+    shared_field_used: u64;
+    inline_field_used: u64;
+    has_erased_field: bool8;
+}
+
+machine cursor_fail(
+    base: FieldProjectCursor,
+    status: u8
+) -> FieldProjectCursor
+    reaches none
+{
+    FieldProjectCursor {
+        ok: false,
+        status: status,
+        perm_child_used: base.perm_child_used,
+        shape_field_used: base.shape_field_used,
+        shared_field_used: base.shared_field_used,
+        inline_field_used: base.inline_field_used,
+        has_erased_field: base.has_erased_field
+    }
+}
+
+machine cursor_clear_erased(
+    base: FieldProjectCursor
+) -> FieldProjectCursor
+    reaches none
+{
+    FieldProjectCursor {
+        ok: base.ok,
+        status: base.status,
+        perm_child_used: base.perm_child_used,
+        shape_field_used: base.shape_field_used,
+        shared_field_used: base.shared_field_used,
+        inline_field_used: base.inline_field_used,
+        has_erased_field: false
+    }
+}
+
+machine find_structural_slot_by_type_id(
+    rows: @[|structural_cat|::StructuralRow],
+    target_type_id: u64,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - index
+    reaches none
+{
+    transition {
+        index == rows.length -> rows.length,
+        rows[index].header.type_id == target_type_id -> index,
+        _ -> find_structural_slot_by_type_id(rows, target_type_id, index + 1u64)
+    }
+}
+
+machine project_one_decoded_field(
+    structural_rows: @[|structural_cat|::StructuralRow],
+    decl: @|field_wire|::FieldDeclaration,
+    perm_children: @mutable [u64],
+    shape_fields: @mutable [|shape_transfers|::ShapeField],
+    shared_fields: @mutable [|shared_mutation|::SharedMutFieldRow],
+    inline_fields: @mutable [|inline_carriers|::InlineCarrierFieldRow],
+    cursor: FieldProjectCursor
+) -> FieldProjectCursor
+    reaches none
+{
+    let is_erased: bool8 = decl.header.relevance == |field_wire|::TAG_RELEVANCE_ERASED;
+    let outcome: FieldProjectCursor = match cursor.shape_field_used >= shape_fields.length || cursor.shared_field_used >= shared_fields.length
+            || cursor.inline_field_used >= inline_fields.length {
+        true -> cursor_fail(cursor, |refusals|::DETAIL_INSUFFICIENT_SCRATCH),
+        false -> {
+            mutable next_perm_used: u64 = cursor.perm_child_used;
+            mutable shape_kind: u8 = |shape_transfers|::FIELD_SCALAR;
+            mutable shape_target: u64 = 0u64;
+            mutable shared_kind: u8 = |shared_mutation|::SM_FIELD_SCALAR;
+            mutable shared_target: u32 = 0u32;
+            mutable ic_kind: u8 = |inline_carriers|::IC_FIELD_SCALAR;
+            mutable ic_payload: u64 = 0u64;
+            mutable ic_has_bounds: bool8 = false;
+            mutable ic_min: i64 = 0i64;
+            mutable ic_max: i64 = 0i64;
+            mutable field_erased: bool8 = is_erased;
+            mutable overflow_perm: bool8 = false;
+            mutable missing_target_type: bool8 = false;
+
+            match decl.field_type {
+                |field_wire|::FieldType::Scalar { value } -> {
+                    shape_kind = |shape_transfers|::FIELD_SCALAR;
+                    shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
+                    ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
+                    ic_payload = value.tag as u64;
+                },
+                |field_wire|::FieldType::Structural { type_id } -> {
+                    shape_kind = |shape_transfers|::FIELD_STRUCTURAL;
+                    shape_target = type_id;
+                    shared_kind = |shared_mutation|::SM_FIELD_STRUCTURAL;
+                    shared_target = match type_id <= 4294967295u64 {
+                        true -> type_id as u32,
+                        false -> 4294967295u32
+                    };
+                    ic_kind = |inline_carriers|::IC_FIELD_STRUCTURAL;
+                    match !is_erased {
+                        true -> {
+                            let target_slot: u64 = find_structural_slot_by_type_id(structural_rows, type_id, 0u64);
+                            match {
+                                target_slot >= structural_rows.length -> {
+                                    missing_target_type = true;
+                                },
+                                next_perm_used >= perm_children.length -> {
+                                    overflow_perm = true;
+                                },
+                                _ -> {
+                                    perm_children[next_perm_used] = target_slot + 1u64;
+                                    next_perm_used = next_perm_used + 1u64;
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                |field_wire|::FieldType::Erased { identity as _ } -> {
+                    shape_kind = |shape_transfers|::FIELD_ERASED;
+                    shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
+                    ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
+                    field_erased = true;
+                },
+                |field_wire|::FieldType::ErasedScalar { identity as _, value } -> {
+                    shape_kind = |shape_transfers|::FIELD_ERASED;
+                    shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
+                    ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
+                    ic_payload = value.tag as u64;
+                    field_erased = true;
+                },
+                |field_wire|::FieldType::IeeeFloat { format } -> {
+                    shape_kind = |shape_transfers|::FIELD_SCALAR;
+                    shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
+                    ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
+                    ic_payload = format as u64;
+                },
+                |field_wire|::FieldType::ByteSequence { carrier } -> {
+                    shape_kind = match carrier.tag {
+                        2u8 -> |shape_transfers|::FIELD_BYTES_OWNED,
+                        _ ->
+                            match carrier.access == |decl_tags|::ACCESS_MUTABLE_BORROW || carrier.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                                true -> |shape_transfers|::FIELD_BYTES_MUT_VIEW,
+                                false -> |shape_transfers|::FIELD_BYTES_SHARED_VIEW
+                            }
+                    };
+                    shared_kind = match carrier.access == |decl_tags|::ACCESS_MUTABLE_BORROW || carrier.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> |shared_mutation|::SM_FIELD_BYTE_MUT_VIEW,
+                        false -> |shared_mutation|::SM_FIELD_BYTE_SHARED
+                    };
+                    ic_kind = |inline_carriers|::IC_FIELD_BYTE_SEQ;
+                    ic_payload = carrier.capacity;
+                },
+                |field_wire|::FieldType::PredicateByteSequence { value } -> {
+                    shape_kind = match value.carrier.tag {
+                        2u8 -> |shape_transfers|::FIELD_BYTES_OWNED,
+                        _ ->
+                            match value.carrier.access == |decl_tags|::ACCESS_MUTABLE_BORROW || value.carrier.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                                true -> |shape_transfers|::FIELD_BYTES_MUT_VIEW,
+                                false -> |shape_transfers|::FIELD_BYTES_SHARED_VIEW
+                            }
+                    };
+                    shared_kind = match value.carrier.access == |decl_tags|::ACCESS_MUTABLE_BORROW || value.carrier.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> |shared_mutation|::SM_FIELD_BYTE_MUT_VIEW,
+                        false -> |shared_mutation|::SM_FIELD_BYTE_SHARED
+                    };
+                    ic_kind = |inline_carriers|::IC_FIELD_BYTE_SEQ;
+                    ic_payload = value.carrier.capacity;
+                },
+                |field_wire|::FieldType::BoundedInteger { bounds } -> {
+                    let lower_bound: I64Endpoint = integer_value_to_i64(bounds.minimum);
+                    let upper_bound: I64Endpoint = integer_value_to_i64(bounds.maximum);
+                    shape_kind = |shape_transfers|::FIELD_SCALAR;
+                    shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
+                    ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
+                    ic_has_bounds = lower_bound.ok && upper_bound.ok;
+                    ic_min = lower_bound.value;
+                    ic_max = upper_bound.value;
+                },
+                |field_wire|::FieldType::Atomic { value } -> {
+                    shape_kind = |shape_transfers|::FIELD_SCALAR;
+                    shared_kind = |shared_mutation|::SM_FIELD_ATOMIC;
+                    ic_kind = |inline_carriers|::IC_FIELD_ATOMIC;
+                    ic_payload = value.tag as u64;
+                },
+                |field_wire|::FieldType::AtomicBoundedInteger { bounds } -> {
+                    let lower_bound: I64Endpoint = integer_value_to_i64(bounds.minimum);
+                    let upper_bound: I64Endpoint = integer_value_to_i64(bounds.maximum);
+                    shape_kind = |shape_transfers|::FIELD_SCALAR;
+                    shared_kind = |shared_mutation|::SM_FIELD_ATOMIC_BOUNDED_INTEGER;
+                    ic_kind = |inline_carriers|::IC_FIELD_ATOMIC;
+                    ic_has_bounds = lower_bound.ok && upper_bound.ok;
+                    ic_min = lower_bound.value;
+                    ic_max = upper_bound.value;
+                }
+            };
+
+            match {
+                missing_target_type -> cursor_fail(cursor, |refusals|::DETAIL_MALFORMED_WIRE_CATALOG),
+                overflow_perm -> cursor_fail(cursor, |refusals|::DETAIL_INSUFFICIENT_SCRATCH),
+                _ -> {
+                    shape_fields[cursor.shape_field_used] = |shape_transfers|::ShapeField {
+                        target_type: shape_target,
+                        kind: shape_kind,
+                        is_erased_relevance: field_erased
+                    };
+                    shared_fields[cursor.shared_field_used] = |shared_mutation|::SharedMutFieldRow {
+                        is_erased: field_erased,
+                        kind: shared_kind,
+                        structural_type_id: shared_target
+                    };
+                    let field_id_u32: u32 = match decl.header.field_id <= 4294967295u64 {
+                        true -> decl.header.field_id as u32,
+                        false -> 4294967295u32
+                    };
+                    let carrier_u32: u32 = match decl.header.inline_carrier <= 4294967295u64 {
+                        true -> decl.header.inline_carrier as u32,
+                        false -> 4294967295u32
+                    };
+                    inline_fields[cursor.inline_field_used] = |inline_carriers|::InlineCarrierFieldRow {
+                        field_id: field_id_u32,
+                        has_inline_carrier: decl.header.has_inline_carrier,
+                        carrier_type_id: carrier_u32,
+                        is_erased: field_erased,
+                        kind: ic_kind,
+                        payload_tag: ic_payload,
+                        has_bounds: ic_has_bounds,
+                        bound_min: ic_min,
+                        bound_max: ic_max
+                    };
+                    FieldProjectCursor {
+                        ok: true,
+                        status: |refusals|::DETAIL_NONE,
+                        perm_child_used: next_perm_used,
+                        shape_field_used: cursor.shape_field_used + 1u64,
+                        shared_field_used: cursor.shared_field_used + 1u64,
+                        inline_field_used: cursor.inline_field_used + 1u64,
+                        has_erased_field: cursor.has_erased_field || field_erased
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine project_field_span(
+    structural_rows: @[|structural_cat|::StructuralRow],
+    semantic_bytes: @[u8],
+    payload_end: u64,
+    offset: u64,
+    remaining_fields: u64,
+    perm_children: @mutable [u64],
+    shape_fields: @mutable [|shape_transfers|::ShapeField],
+    shared_fields: @mutable [|shared_mutation|::SharedMutFieldRow],
+    inline_fields: @mutable [|inline_carriers|::InlineCarrierFieldRow],
+    cursor: FieldProjectCursor
+) -> FieldProjectCursor
+    requires payload_end <= semantic_bytes.length
+    terminates by remaining_fields
+    reaches none
+{
+    let outcome: FieldProjectCursor = match remaining_fields == 0u64 {
+        true -> cursor,
+        false ->
+            match offset >= payload_end {
+                true -> cursor_fail(cursor, |refusals|::DETAIL_MALFORMED_WIRE_FIELD),
+                false -> {
+                    mutable decoded: |field_wire|::FieldDeclaration;
+                    let dec_status: u8 = |field_wire|::decode_field(@semantic_bytes[..payload_end], offset, @mutable decoded);
+                    match dec_status != |codec|::CODEC_OK || decoded.end <= offset || decoded.end > payload_end {
+                        true -> cursor_fail(cursor, |refusals|::DETAIL_MALFORMED_WIRE_FIELD),
+                        false -> {
+                            let next_cursor: FieldProjectCursor = project_one_decoded_field(
+                                structural_rows,
+                                @decoded,
+                                perm_children,
+                                shape_fields,
+                                shared_fields,
+                                inline_fields,
+                                cursor
+                            );
+                            match !next_cursor.ok {
+                                true -> next_cursor,
+                                false ->
+                                    project_field_span(
+                                        structural_rows,
+                                        semantic_bytes,
+                                        payload_end,
+                                        decoded.end,
+                                        remaining_fields - 1u64,
+                                        perm_children,
+                                        shape_fields,
+                                        shared_fields,
+                                        inline_fields,
+                                        next_cursor
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine find_machine_entry_by_id(
+    machines: @[|module_cat|::MachineEntryRow],
+    target_id: u64,
+    index: u64
+) -> u64
+    requires index <= machines.length
+    ensures result <= machines.length
+    terminates by machines.length - index
+    reaches none
+{
+    transition {
+        index == machines.length -> machines.length,
+        machines[index].body.machine_id == target_id -> index,
+        _ -> find_machine_entry_by_id(machines, target_id, index + 1u64)
+    }
+}
+
+machine find_envelope_for_machine(
+    envelopes: @[|callables|::OptionalEnvelopeRow],
+    machine_id: u64,
+    index: u64
+) -> u64
+    requires index <= envelopes.length
+    ensures result <= envelopes.length
+    terminates by envelopes.length - index
+    reaches none
+{
+    transition {
+        index == envelopes.length -> envelopes.length,
+        envelopes[index].present && envelopes[index].owner_id == machine_id -> index,
+        _ -> find_envelope_for_machine(envelopes, machine_id, index + 1u64)
+    }
+}
+
+machine check_catalog_machines_sorted_and_fences(
+    machines: @[|module_cat|::MachineEntryRow],
+    envelopes: @[|callables|::OptionalEnvelopeRow],
+    allow_nonzero_fence: bool8,
+    index: u64
+) -> |refusals|::OwnershipSyncOutcome
+    requires index <= machines.length
+    terminates by machines.length - index
+    reaches none
+{
+    let outcome: |refusals|::OwnershipSyncOutcome = match index == machines.length {
+        true -> |refusals|::outcome_admitted(0u64, machines.length, 0u64, 0u64),
+        false -> {
+            let entry: |module_cat|::MachineEntryRow = machines[index];
+            let order_bad: bool8 = index > 0u64 && machines[index - 1u64].body.machine_id >= entry.body.machine_id;
+            match order_bad {
+                true ->
+                    |refusals|::outcome_refused(
+                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                        |refusals|::DETAIL_MALFORMED_WIRE_CATALOG,
+                        1u8,
+                        entry.body.machine_id
+                    ),
+                false -> {
+                    let env_slot: u64 = find_envelope_for_machine(envelopes, entry.body.machine_id, 0u64);
+                    let has_env: bool8 = env_slot < envelopes.length;
+                    let has_invocations: bool8 = match has_env {
+                        true -> envelopes[env_slot].envelope.invocation_count > 0u64,
+                        false -> entry.body.call_formation_count > 0u64
+                    };
+                    let has_service_reach: bool8 = match has_env {
+                        true -> envelopes[env_slot].envelope.service_reach_count > 0u64,
+                        false -> entry.body.sync.boundary_calls > 0u64
+                    };
+                    let env_suspends: bool8 = match has_env {
+                        true -> envelopes[env_slot].envelope.suspends,
+                        false -> false
+                    };
+                    let fence: u32 = |affine_fences|::requirement_fence(
+                        has_env,
+                        has_invocations,
+                        entry.body.block_count > 0u64,
+                        has_service_reach,
+                        false,
+                        has_env,
+                        env_suspends,
+                        env_suspends
+                    );
+                    match !allow_nonzero_fence && fence != |affine_fences|::FENCE_NONE {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_AFFINE_FENCE_VIOLATION,
+                                |refusals|::clamp_u32_to_u8(fence),
+                                entry.body.machine_id
+                            ),
+                        false -> check_catalog_machines_sorted_and_fences(machines, envelopes, allow_nonzero_fence, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_nominal_cleanup_for_row(
+    row: @|structural_cat|::StructuralRow,
+    machines: @[|module_cat|::MachineEntryRow],
+    envelopes: @[|callables|::OptionalEnvelopeRow]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let outcome: |refusals|::OwnershipSyncOutcome = match !row.header.has_nominal_cleanup {
+        true -> |refusals|::outcome_admitted(1u64, 0u64, 0u64, 0u64),
+        false -> {
+            let mult_u32: u32 = map_wire_multiplicity_to_perm(row.header.multiplicity);
+            match mult_u32 == 99u32 || row.header.cleanup_machine == 0u64 || row.header.cleanup_declaration == 0u32 {
+                true ->
+                    |refusals|::outcome_refused(
+                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                        |refusals|::DETAIL_NOMINAL_CLEANUP_INVALID,
+                        1u8,
+                        row.header.type_id
+                    ),
+                false -> {
+                    let slot: u64 = find_machine_entry_by_id(machines, row.header.cleanup_machine, 0u64);
+                    match slot >= machines.length {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_NOMINAL_CLEANUP_INVALID,
+                                2u8,
+                                row.header.type_id
+                            ),
+                        false -> {
+                            let env_slot: u64 = find_envelope_for_machine(envelopes, row.header.cleanup_machine, 0u64);
+                            let summary: |nominal_cleanup|::MachineContractSummary = match env_slot < envelopes.length {
+                                true ->
+                                    |nominal_cleanup|::MachineContractSummary {
+                                        may_block: envelopes[env_slot].envelope.blocks,
+                                        may_suspend: envelopes[env_slot].envelope.suspends,
+                                        has_crash_routes: false,
+                                        has_service_ceiling: envelopes[env_slot].envelope.service_reach_count > 0u64,
+                                        has_sync_entries: machines[slot].body.sync.obligations > 0u64,
+                                        terminates_unconditionally: envelopes[env_slot].envelope.terminates
+                                    },
+                                false ->
+                                    |nominal_cleanup|::MachineContractSummary {
+                                        may_block: false,
+                                        may_suspend: false,
+                                        has_crash_routes: false,
+                                        has_service_ceiling: false,
+                                        has_sync_entries: machines[slot].body.sync.obligations > 0u64,
+                                        terminates_unconditionally: true
+                                    }
+                            };
+                            let safe: bool8 = |nominal_cleanup|::contract_is_safe_for_cleanup(summary);
+                            match !safe {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                        |refusals|::DETAIL_NOMINAL_CLEANUP_INVALID,
+                                        1u8,
+                                        row.header.type_id
+                                    ),
+                                false -> |refusals|::outcome_admitted(1u64, 0u64, 0u64, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data ProjectAllOutcome [copy] {
+    outcome: |refusals|::OwnershipSyncOutcome;
+    cursor: FieldProjectCursor;
+}
+
+// Projects every `StructuralRow` + wire payload in `semantic_bytes` into
+// caller-owned scratch slices and runs permissions, nominal cleanup, owned
+// shape transfer, shared mutation, inline carrier, and machine fence checks.
+public machine verify_catalog_ownership_and_sync_with_scratch(
+    policy: @CatalogOwnershipPolicy,
+    semantic_bytes: @[u8],
+    structural_types: @[|structural_cat|::StructuralRow],
+    catalog_machines: @[|module_cat|::MachineEntryRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    perm_types: @mutable [|affine_permissions|::TypePermDesc],
+    perm_children: @mutable [u64],
+    shape_types: @mutable [|shape_transfers|::ShapeType],
+    shape_fields: @mutable [|shape_transfers|::ShapeField],
+    shape_state_scratch: @mutable [u8],
+    shape_stack_index_scratch: @mutable [u64],
+    shape_stack_current_scratch: @mutable [u64],
+    shared_types: @mutable [|shared_mutation|::SharedMutTypeRow],
+    shared_fields: @mutable [|shared_mutation|::SharedMutFieldRow],
+    shared_frames_scratch: @mutable [|shared_mutation|::MutFrame],
+    shared_marks_scratch: @mutable [u8],
+    inline_carrier_types: @mutable [|inline_carriers|::InlineCarrierTypeRow],
+    inline_carrier_fields: @mutable [|inline_carriers|::InlineCarrierFieldRow]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let needed: |refusals|::CatalogScratchSizing = required_scratch_for_catalog(structural_types);
+    let scratch_ok: bool8 = perm_types.length >= needed.perm_types_len && perm_children.length >= needed.perm_children_len && shape_types.length >= needed.shape_types_len
+        && shape_fields.length >= needed.shape_fields_len && shape_state_scratch.length >= needed.shape_visit_len && shape_stack_index_scratch.length >= needed.shape_visit_len
+        && shape_stack_current_scratch.length >= needed.shape_visit_len && shared_types.length >= needed.shared_types_len && shared_fields.length >= needed.shared_fields_len
+        && shared_frames_scratch.length >= needed.shared_frames_len && shared_marks_scratch.length >= needed.shared_marks_len && inline_carrier_types.length >= needed.inline_carrier_types_len
+        && inline_carrier_fields.length >= needed.inline_carrier_fields_len;
+
+    let type_slots_ok: bool8 = perm_types.length >= structural_types.length && shape_types.length >= structural_types.length && shared_types.length >= structural_types.length
+        && inline_carrier_types.length >= structural_types.length;
+    let outcome: |refusals|::OwnershipSyncOutcome = match !scratch_ok || !type_slots_ok {
+        true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 1u8, 0u64),
+        false -> {
+            let machine_check: |refusals|::OwnershipSyncOutcome = check_catalog_machines_sorted_and_fences(
+                catalog_machines,
+                machine_envelopes,
+                policy.allow_nonzero_fence,
+                0u64
+            );
+            match !machine_check.admitted {
+                true -> machine_check,
+                false -> {
+                    let init_cursor: FieldProjectCursor = FieldProjectCursor {
+                        ok: true,
+                        status: |refusals|::DETAIL_NONE,
+                        perm_child_used: 0u64,
+                        shape_field_used: 0u64,
+                        shared_field_used: 0u64,
+                        inline_field_used: 0u64,
+                        has_erased_field: false
+                    };
+                    let projected: ProjectAllOutcome = project_all_rows(
+                        policy,
+                        semantic_bytes,
+                        structural_types,
+                        catalog_machines,
+                        machine_envelopes,
+                        0u64,
+                        init_cursor,
+                        perm_types,
+                        perm_children,
+                        shape_types,
+                        shape_fields,
+                        shared_types,
+                        shared_fields,
+                        inline_carrier_types,
+                        inline_carrier_fields
+                    );
+                    match {
+                        !projected.outcome.admitted -> projected.outcome,
+                        projected.cursor.perm_child_used > perm_children.length || projected.cursor.shape_field_used > shape_fields.length || projected.cursor.shared_field_used > shared_fields.length || projected.cursor.inline_field_used > inline_carrier_fields.length ->
+                            |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 2u8, 0u64),
+                        _ -> {
+                            let type_count: u64 = structural_types.length;
+                            let perm_status: u32 = |affine_permissions|::validate_type_permissions(
+                                @perm_types[..type_count],
+                                type_count,
+                                @perm_children[..projected.cursor.perm_child_used]
+                            );
+                            match perm_status != |affine_permissions|::PERM_OK {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                        |refusals|::DETAIL_AFFINE_TYPE_PERMISSION,
+                                        |refusals|::clamp_u32_to_u8(perm_status),
+                                        0u64
+                                    ),
+                                false -> {
+                                    let carrier_check: |refusals|::OwnershipSyncOutcome = match policy.verify_inline_carriers {
+                                        false -> |refusals|::outcome_admitted(type_count, catalog_machines.length, 0u64, 0u64),
+                                        true -> {
+                                            let ic_res: |inline_carriers|::InlineCarrierValidation = |inline_carriers|::validate_inline_carriers(
+                                                @inline_carrier_types[..type_count],
+                                                type_count,
+                                                @inline_carrier_fields[..projected.cursor.inline_field_used],
+                                                projected.cursor.inline_field_used
+                                            );
+                                            match ic_res.status != |inline_carriers|::IC_OK {
+                                                true ->
+                                                    |refusals|::outcome_refused(
+                                                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                                        |refusals|::DETAIL_INLINE_CARRIER_INVALID,
+                                                        ic_res.status,
+                                                        ic_res.failing_field_id as u64
+                                                    ),
+                                                false -> |refusals|::outcome_admitted(type_count, catalog_machines.length, 0u64, 0u64)
+                                            }
+                                        }
+                                    };
+                                    match !carrier_check.admitted {
+                                        true -> carrier_check,
+                                        false -> {
+                                            let mut_check: |refusals|::OwnershipSyncOutcome = match policy.verify_shared_mutation {
+                                                false -> |refusals|::outcome_admitted(type_count, catalog_machines.length, 0u64, 0u64),
+                                                true ->
+                                                    verify_all_shared_mutation(
+                                                        @shared_types[..type_count],
+                                                        @shared_fields[..projected.cursor.shared_field_used],
+                                                        policy.allow_inline_shared_mutation,
+                                                        0u64,
+                                                        shared_frames_scratch,
+                                                        shared_marks_scratch
+                                                    )
+                                            };
+                                            match !mut_check.admitted {
+                                                true -> mut_check,
+                                                false ->
+                                                    match policy.verify_owned_shapes {
+                                                        false -> |refusals|::outcome_admitted(type_count, catalog_machines.length, 0u64, 0u64),
+                                                        true ->
+                                                            verify_all_owned_shapes(
+                                                                structural_types,
+                                                                @shape_types[..type_count],
+                                                                @shape_fields[..projected.cursor.shape_field_used],
+                                                                policy.allow_shared_byte_slots,
+                                                                0u64,
+                                                                shape_state_scratch,
+                                                                shape_stack_index_scratch,
+                                                                shape_stack_current_scratch,
+                                                                catalog_machines.length
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine project_all_rows(
+        policy_ref: @CatalogOwnershipPolicy,
+        bytes: @[u8],
+        rows: @[|structural_cat|::StructuralRow],
+        machines: @[|module_cat|::MachineEntryRow],
+        envelopes: @[|callables|::OptionalEnvelopeRow],
+        index: u64,
+        cursor: FieldProjectCursor,
+        out_perm_types: @mutable [|affine_permissions|::TypePermDesc],
+        out_perm_children: @mutable [u64],
+        out_shape_types: @mutable [|shape_transfers|::ShapeType],
+        out_shape_fields: @mutable [|shape_transfers|::ShapeField],
+        out_shared_types: @mutable [|shared_mutation|::SharedMutTypeRow],
+        out_shared_fields: @mutable [|shared_mutation|::SharedMutFieldRow],
+        out_ic_types: @mutable [|inline_carriers|::InlineCarrierTypeRow],
+        out_ic_fields: @mutable [|inline_carriers|::InlineCarrierFieldRow]
+    ) -> ProjectAllOutcome
+        requires index <= rows.length
+        requires out_perm_types.length >= rows.length
+            && out_shape_types.length >= rows.length
+            && out_shared_types.length >= rows.length
+            && out_ic_types.length >= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let res: ProjectAllOutcome = match index == rows.length {
+            true -> ProjectAllOutcome {
+                    outcome: |refusals|::outcome_admitted(rows.length, machines.length, 0u64, 0u64),
+                    cursor: cursor
+                },
+            false -> {
+                let row: |structural_cat|::StructuralRow = rows[index];
+                let mult_u32: u32 = map_wire_multiplicity_to_perm(row.header.multiplicity);
+                let shape_u8: u8 = map_wire_shape_to_owned_shape(row.header.shape.shape_tag, row.target_access);
+                let sm_shape_u8: u8 = map_wire_shape_to_shared_mut(row.header.shape.shape_tag, row.target_access);
+                let access_u8: u8 = map_wire_access_to_shape(row.target_access);
+                match row.header.type_id == 0u64 || mult_u32 == 99u32 || shape_u8 == 255u8 || sm_shape_u8 == 255u8 || access_u8 == 255u8 || row.payload_end > bytes.length {
+                    true ->
+                        ProjectAllOutcome {
+                            outcome: |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_MALFORMED_WIRE_CATALOG,
+                                row.header.shape.shape_tag,
+                                row.header.type_id
+                            ),
+                            cursor: cursor
+                        },
+                    false -> {
+                        let cleanup_res: |refusals|::OwnershipSyncOutcome = match policy_ref.verify_nominal_cleanup {
+                            true -> verify_nominal_cleanup_for_row(@row, machines, envelopes),
+                            false -> |refusals|::outcome_admitted(1u64, 0u64, 0u64, 0u64)
+                        };
+                        match !cleanup_res.admitted {
+                            true -> ProjectAllOutcome { outcome: cleanup_res, cursor: cursor },
+                            false -> {
+                                let perm_start: u64 = cursor.perm_child_used;
+                                let shape_start: u64 = cursor.shape_field_used;
+                                let shared_start: u64 = cursor.shared_field_used;
+                                let row_cursor_in: FieldProjectCursor = cursor_clear_erased(cursor);
+                                let row_cursor_out: FieldProjectCursor = match row.field_count == 0u64 {
+                                    true -> row_cursor_in,
+                                    false ->
+                                        match |type_wire|::is_record_storage_tag(row.header.shape.shape_tag) {
+                                            true -> {
+                                                let decl_fields: |structural_cat|::DeclarationFields = |structural_cat|::declaration_fields(bytes, row);
+                                                match decl_fields.fields_start == 0u64 || decl_fields.field_count != row.field_count {
+                                                    true -> cursor_fail(row_cursor_in, |refusals|::DETAIL_MALFORMED_WIRE_FIELD),
+                                                    false ->
+                                                        project_field_span(
+                                                            rows,
+                                                            bytes,
+                                                            row.payload_end,
+                                                            decl_fields.fields_start,
+                                                            decl_fields.field_count,
+                                                            out_perm_children,
+                                                            out_shape_fields,
+                                                            out_shared_fields,
+                                                            out_ic_fields,
+                                                            row_cursor_in
+                                                        )
+                                                }
+                                            },
+                                            false -> row_cursor_in
+                                        }
+                                };
+                                match !row_cursor_out.ok {
+                                    true -> {
+                                        let fam: u8 = match row_cursor_out.status == |refusals|::DETAIL_INSUFFICIENT_SCRATCH {
+                                            true -> |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                            false -> |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC
+                                        };
+                                        ProjectAllOutcome {
+                                            outcome: |refusals|::outcome_refused(fam, row_cursor_out.status, 0u8, row.header.type_id),
+                                            cursor: row_cursor_out
+                                        }
+                                    },
+                                    false -> {
+                                        let perm_len: u64 = row_cursor_out.perm_child_used -| perm_start;
+                                        let shape_len: u64 = row_cursor_out.shape_field_used -| shape_start;
+                                        let shared_len: u64 = row_cursor_out.shared_field_used -| shared_start;
+                                        let type_id_u32: u32 = match row.header.type_id <= 4294967295u64 {
+                                            true -> row.header.type_id as u32,
+                                            false -> 4294967295u32
+                                        };
+                                        let target_u32: u32 = match row.target_type <= 4294967295u64 {
+                                            true -> row.target_type as u32,
+                                            false -> 4294967295u32
+                                        };
+                                        let array_elem_slot: u64 = match row.header.shape.shape_tag == |type_wire|::TAG_FIXED_ARRAY {
+                                            false -> 0u64,
+                                            true -> {
+                                                let element_slot: u64 = find_structural_slot_by_type_id(rows, row.target_type, 0u64);
+                                                match element_slot < rows.length {
+                                                    true -> element_slot + 1u64,
+                                                    false -> 0u64
+                                                }
+                                            }
+                                        };
+                                        let is_copy: bool8 = mult_u32 == |affine_permissions|::MULT_UNRESTRICTED;
+                                        out_perm_types[index] = |affine_permissions|::TypePermDesc {
+                                            id: index + 1u64,
+                                            shape: map_wire_shape_to_perm(row.header.shape.shape_tag, row.target_access),
+                                            multiplicity: mult_u32,
+                                            is_copyable: is_copy,
+                                            has_nominal_cleanup: row.header.has_nominal_cleanup,
+                                            nominal_cleanup_valid: true,
+                                            owns_linear_claim: row.header.owns_linear_claim,
+                                            no_code_affine_cleanup: row.header.no_code_affine_cleanup,
+                                            descriptor_cleanup: row.header.descriptor_cleanup,
+                                            has_literal_array_len: row.header.shape.shape_tag == |type_wire|::TAG_FIXED_ARRAY,
+                                            array_element: array_elem_slot,
+                                            has_erased_field: row_cursor_out.has_erased_field,
+                                            child_start: perm_start,
+                                            child_len: perm_len
+                                        };
+                                        out_shape_types[index] = |shape_transfers|::ShapeType {
+                                            id: row.header.type_id,
+                                            child_type: row.target_type,
+                                            fields_start: shape_start,
+                                            fields_len: shape_len,
+                                            shape: shape_u8,
+                                            has_erased_lifetimes: row.header.has_erased_lifetimes,
+                                            access: access_u8
+                                        };
+                                        out_shared_types[index] = |shared_mutation|::SharedMutTypeRow {
+                                            type_id: type_id_u32,
+                                            shape: sm_shape_u8,
+                                            array_len_zero: false,
+                                            child_type_id: target_u32,
+                                            fields_start: shared_start,
+                                            fields_len: shared_len
+                                        };
+                                        out_ic_types[index] = |inline_carriers|::InlineCarrierTypeRow {
+                                            type_id: type_id_u32,
+                                            shape: map_wire_shape_to_inline_carrier(row.header.shape.shape_tag),
+                                            payload_tag: 0u64,
+                                            has_scalar_restriction: false,
+                                            restriction_min: 0i64,
+                                            restriction_max: 0i64
+                                        };
+                                        project_all_rows(
+                                            policy_ref,
+                                            bytes,
+                                            rows,
+                                            machines,
+                                            envelopes,
+                                            index + 1u64,
+                                            row_cursor_out,
+                                            out_perm_types,
+                                            out_perm_children,
+                                            out_shape_types,
+                                            out_shape_fields,
+                                            out_shared_types,
+                                            out_shared_fields,
+                                            out_ic_types,
+                                            out_ic_fields
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine verify_all_shared_mutation(
+        types: @[|shared_mutation|::SharedMutTypeRow],
+        fields: @[|shared_mutation|::SharedMutFieldRow],
+        allow_inline: bool8,
+        index: u64,
+        frames: @mutable [|shared_mutation|::MutFrame],
+        marks: @mutable [u8]
+    ) -> |refusals|::OwnershipSyncOutcome
+        requires index <= types.length
+        terminates by types.length - index
+        reaches none
+    {
+        let res: |refusals|::OwnershipSyncOutcome = match index == types.length {
+            true -> |refusals|::outcome_admitted(types.length, 0u64, 0u64, 0u64),
+            false -> {
+                let tid: u32 = types[index].type_id;
+                let mut_kind: u8 = |shared_mutation|::shared_mutation_for_type_with_scratch(types, types.length, fields, tid, frames, marks);
+                let refused_mut: bool8 = mut_kind == |shared_mutation|::MUT_UNBOUNDED || (!allow_inline && mut_kind == |shared_mutation|::MUT_INLINE);
+                match refused_mut {
+                    true ->
+                        |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                            |refusals|::DETAIL_SHARED_MUTATION_CONFLICT,
+                            mut_kind,
+                            tid as u64
+                        ),
+                    false -> verify_all_shared_mutation(types, fields, allow_inline, index + 1u64, frames, marks)
+                }
+            }
+        };
+        res
+    }
+
+    machine verify_all_owned_shapes(
+        wire_rows: @[|structural_cat|::StructuralRow],
+        types: @[|shape_transfers|::ShapeType],
+        fields: @[|shape_transfers|::ShapeField],
+        allow_shared_bytes: bool8,
+        index: u64,
+        state: @mutable [u8],
+        stack_index: @mutable [u64],
+        stack_current: @mutable [u64],
+        machine_count: u64
+    ) -> |refusals|::OwnershipSyncOutcome
+        requires index <= types.length && types.length == wire_rows.length
+        terminates by types.length - index
+        reaches none
+    {
+        let res: |refusals|::OwnershipSyncOutcome = match index == types.length {
+            true -> |refusals|::outcome_admitted(types.length, machine_count, 0u64, 0u64),
+            false -> {
+                let wire_row: |structural_cat|::StructuralRow = wire_rows[index];
+                let should_check: bool8 = wire_row.header.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE || wire_row.header.multiplicity == |decl_tags|::MULTIPLICITY_LINEAR;
+                let shape_ok: bool8 = match should_check {
+                    false -> true,
+                    true ->
+                        |shape_transfers|::check_owned_shape_with_scratch(
+                            types,
+                            fields,
+                            wire_row.header.type_id,
+                            allow_shared_bytes,
+                            state,
+                            stack_index,
+                            stack_current
+                        )
+                };
+                match !shape_ok {
+                    true ->
+                        |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                            |refusals|::DETAIL_OWNED_SHAPE_TRANSFER,
+                            1u8,
+                            wire_row.header.type_id
+                        ),
+                    false ->
+                        verify_all_owned_shapes(wire_rows, types, fields, allow_shared_bytes, index + 1u64, state, stack_index, stack_current, machine_count)
+                }
+            }
+        };
+        res
+    }
+}

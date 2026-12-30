@@ -1,0 +1,35 @@
+use {omega}/build/dependency.omg;
+use ownership_and_sync_test.omg as stage_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_verify_stage_ownership_and_sync" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/codecs/structural/type_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../artifact/wire/codecs/structural/field_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../access/capabilities" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/plain_affine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/plain_affine/liveness-transferred" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/plain_affine/regions-and-access" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/plain_affine/walk-and-frontiers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/plain_affine/claims-and-indices" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../semantics/storage/plain_affine/affine-schedule-and-prepared-owner" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/structural/partial-affine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/structural/owned-shape-transfers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/structural/nominal-cleanup-and-carriers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/structural/shared-mutation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/borrows/native-borrows" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/references/views" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/references/resident-references" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/references/returned-addresses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/references/suspension-loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/synchronization/model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/storage/synchronization/linear" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../semantics/execution/suspension-frontier" }));
+    _ = builder.tests.group::<|stage_tests|::OwnershipAndSyncStageTests::run>();
+}

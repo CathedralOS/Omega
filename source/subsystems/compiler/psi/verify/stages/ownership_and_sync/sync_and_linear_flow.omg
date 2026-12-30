@@ -1,0 +1,431 @@
+// Synchronization model (`sync_model`, `token_wait`) and linear-token CFG flow
+// (`psi_semantics_sync_linear`) verification adapters over caller-owned scratch.
+//
+// Strictly `reaches none`, zero fixed internal caps, fail-closed on undersized
+// scratch or any deadlock / lock-order cycle / token-escape / masked-wait failure.
+
+use {sync_model}/sync_model.omg;
+use {sync_model}/token_wait.omg;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
+use {psi_semantics_sync_linear}/flow.omg as sync_flow;
+use {psi_semantics_sync_linear}/flow_state.omg as sync_flow_state;
+use {psi_semantics_sync_linear}/flow_classification.omg as sync_flow_classification;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
+use refusals.omg;
+
+public data SyncModelCheckInput [copy] {
+    subject_id: u64;
+    lock_node_count: u64;
+    masked_block_count: u64;
+    check_readiness_chain: bool8;
+    readiness_entry_machine: u64;
+    readiness_parked_boundary: u64;
+}
+
+// Verifies CSR lock-order acyclicity, masked-CFG acyclicity, linear-token
+// wait-graph summary, and continuation readiness chains over caller scratch.
+public machine verify_sync_model_and_tokens_with_scratch(
+    input: @SyncModelCheckInput,
+    lock_target_offsets: @[u64],
+    lock_target_rows: @[|sync_model|::CsrLockTargetRow],
+    lock_color_scratch: @mutable [u64],
+    lock_stack_node_scratch: @mutable [u64],
+    lock_stack_cursor_scratch: @mutable [u64],
+    masked_reachable: @[bool8],
+    masked_edges: @[|sync_model|::MaskedCfgEdgeRow],
+    masked_color_scratch: @mutable [u64],
+    masked_stack_node_scratch: @mutable [u64],
+    masked_stack_edge_scratch: @mutable [u64],
+    live_tokens: @[|token_wait|::LiveToken],
+    token_sites: @[|sync_linear|::TokenSiteMeta],
+    projections: @[|token_wait|::Projection],
+    interrupt_locks: @[|token_wait|::PlacePath],
+    wait_edges_scratch: @mutable [|token_wait|::WaitEdge],
+    readiness_steps: @[|sync_linear|::ReadinessStepRow]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let lock_scratch_bad: bool8 = lock_target_rows.length > 0u64 && (input.lock_node_count >= lock_target_offsets.length || input.lock_node_count > lock_color_scratch.length
+        || input.lock_node_count > lock_stack_node_scratch.length || lock_stack_node_scratch.length != lock_stack_cursor_scratch.length);
+    let masked_scratch_bad: bool8 = masked_edges.length > 0u64 && (input.masked_block_count > masked_color_scratch.length || input.masked_block_count > masked_stack_node_scratch.length
+        || masked_stack_node_scratch.length != masked_stack_edge_scratch.length);
+    let token_len_mismatch: bool8 = live_tokens.length != token_sites.length;
+    let need_edges: u64 = live_tokens.length *| live_tokens.length;
+    let edges_short: bool8 = live_tokens.length > 0u64 && wait_edges_scratch.length < need_edges;
+
+    let outcome: |refusals|::OwnershipSyncOutcome = match {
+        lock_scratch_bad || masked_scratch_bad || edges_short ->
+            |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 1u8, input.subject_id),
+        token_len_mismatch ->
+            |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW, |refusals|::DETAIL_LINEAR_SYNC_TOKEN_INVALID, 1u8, input.subject_id),
+        _ -> {
+            let lock_res: |sync_model|::SyncFailure = match lock_target_rows.length == 0u64 {
+                true -> |sync_model|::failure_ok(),
+                false ->
+                    |sync_model|::check_lock_order_acyclic_csr(
+                        input.lock_node_count,
+                        lock_target_offsets,
+                        lock_target_rows,
+                        lock_color_scratch,
+                        lock_stack_node_scratch,
+                        lock_stack_cursor_scratch
+                    )
+            };
+            match lock_res.cause != |sync_model|::CAUSE_OK {
+                true ->
+                    |refusals|::outcome_refused(
+                        |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                        |refusals|::DETAIL_LOCK_ORDER_CYCLE,
+                        |refusals|::clamp_u8(lock_res.cause),
+                        input.subject_id
+                    ),
+                false -> {
+                    let masked_ok: bool8 = match masked_edges.length == 0u64 {
+                        true -> true,
+                        false ->
+                            |sync_model|::masked_subgraph_is_acyclic(
+                                input.masked_block_count,
+                                masked_reachable,
+                                masked_edges,
+                                masked_color_scratch,
+                                masked_stack_node_scratch,
+                                masked_stack_edge_scratch
+                            )
+                    };
+                    match !masked_ok {
+                        true ->
+                            |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW, |refusals|::DETAIL_MASKED_CFG_CYCLE, 1u8, input.subject_id),
+                        false -> {
+                            let tok_res: |sync_verdict|::PrivateWaitFailure = |sync_linear|::verify_token_summary(
+                                live_tokens,
+                                token_sites,
+                                projections,
+                                interrupt_locks,
+                                wait_edges_scratch
+                            );
+                            match tok_res.failed {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                        |refusals|::DETAIL_LINEAR_SYNC_TOKEN_INVALID,
+                                        tok_res.cause,
+                                        tok_res.machine_id
+                                    ),
+                                false ->
+                                    match !input.check_readiness_chain {
+                                        true -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64),
+                                        false -> {
+                                            let ready_res: |sync_verdict|::PrivateWaitFailure = |sync_linear|::validate_readiness_chain(
+                                                readiness_steps,
+                                                input.readiness_entry_machine,
+                                                input.readiness_parked_boundary
+                                            );
+                                            match ready_res.failed {
+                                                true ->
+                                                    |refusals|::outcome_refused(
+                                                        |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW,
+                                                        |refusals|::DETAIL_LINEAR_SYNC_READINESS_INVALID,
+                                                        ready_res.cause,
+                                                        ready_res.machine_id
+                                                    ),
+                                                false -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Runs full multi-machine CFG linear-token flow analysis (`compute_machine_offsets`
+// -> `analyze_machine_flow` -> `verify_flow_summary`) over caller-owned scratch
+// slices, returning fail-closed on undersized scratch or any synchronization violation.
+public machine verify_linear_sync_cfg_flow_with_scratch(
+    machines: @[|sync_flow_state|::FlowMachineRow],
+    places: @[|sync_flow_state|::FlowPlaceRow],
+    type_rows: @[|sync_flow_classification|::FlowTypeRow],
+    carries_table: @[bool8],
+    blocks: @[|sync_flow_state|::FlowBlockRow],
+    ops: @[|sync_flow_state|::FlowOpRow],
+    args: @[|sync_flow_state|::FlowStructuralArg],
+    edges: @[|sync_flow_state|::FlowEdgeRow],
+    cleanups: @[|sync_flow_state|::FlowCleanupRow],
+    callbacks: @[u64],
+    boundaries: @[|sync_flow_state|::FlowBoundaryRow],
+    boundary_params: @[u64],
+    pending_bodies: @[u64],
+    imported_summaries: @[|sync_flow_state|::FlowSummaryMeta],
+    scope: u8,
+    installed_handlers: @[|token_wait|::PlacePath],
+    machine_offsets: @mutable [u64],
+    summaries: @mutable [|sync_flow_state|::FlowSummaryMeta],
+    has_summary: @mutable [bool8],
+    proj_pool: @mutable [|token_wait|::Projection],
+    entry_metas: @mutable [|sync_flow_state|::FlowBlockEntryMeta],
+    entry_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    entry_origins: @mutable [|sync_flow_state|::FlowOriginEntry],
+    entry_occupancy: @mutable [|sync_flow_state|::FlowOccupancyEntry],
+    work_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    work_origins: @mutable [|sync_flow_state|::FlowOriginEntry],
+    work_fields: @mutable [|sync_flow_state|::FlowFieldEntry],
+    work_pools: @mutable [|sync_flow_state|::FlowTaskPoolEntry],
+    work_occupancy: @mutable [|sync_flow_state|::FlowOccupancyEntry],
+    temp_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    actuals_scratch: @mutable [|token_wait|::PlacePath],
+    pending_queue: @mutable [u64],
+    out_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    out_sites: @mutable [|sync_flow_state|::FlowSite],
+    verify_tokens_scratch: @mutable [|token_wait|::LiveToken],
+    verify_edges_scratch: @mutable [|token_wait|::WaitEdge]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let outcome: |refusals|::OwnershipSyncOutcome = match machines.length == 0u64 {
+        true -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64),
+        false ->
+            match machine_offsets.length < machines.length || summaries.length < machines.length || has_summary.length < machines.length {
+                true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 2u8, 0u64),
+                false -> {
+                    mutable offsets_ok: bool8 = false;
+                    let task_offset: u64 = |sync_flow|::compute_machine_offsets(machines, places, machine_offsets, @mutable offsets_ok);
+                    match !offsets_ok {
+                        true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 3u8, 0u64),
+                        false -> {
+                            clear_has_summary(has_summary, machines.length, 0u64);
+                            mutable proj_used: u64 = 0u64;
+                            mutable out_live_used: u64 = 0u64;
+                            mutable out_site_used: u64 = 0u64;
+                            run_machines(
+                                machines,
+                                places,
+                                type_rows,
+                                carries_table,
+                                blocks,
+                                ops,
+                                args,
+                                edges,
+                                cleanups,
+                                callbacks,
+                                boundaries,
+                                boundary_params,
+                                pending_bodies,
+                                imported_summaries,
+                                scope,
+                                installed_handlers,
+                                @machine_offsets[..],
+                                task_offset,
+                                summaries,
+                                has_summary,
+                                proj_pool,
+                                @mutable proj_used,
+                                entry_metas,
+                                entry_live,
+                                entry_origins,
+                                entry_occupancy,
+                                work_live,
+                                work_origins,
+                                work_fields,
+                                work_pools,
+                                work_occupancy,
+                                temp_live,
+                                actuals_scratch,
+                                pending_queue,
+                                out_live,
+                                @mutable out_live_used,
+                                out_sites,
+                                @mutable out_site_used,
+                                verify_tokens_scratch,
+                                verify_edges_scratch,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine clear_has_summary(
+        flags: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= flags.length && index <= count
+        terminates by count - index
+        reaches none
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                flags[index] = false;
+                clear_has_summary(flags, count, index + 1u64)
+            }
+        };
+    }
+
+    machine run_machines(
+        all_machines: @[|sync_flow_state|::FlowMachineRow],
+        all_places: @[|sync_flow_state|::FlowPlaceRow],
+        all_types: @[|sync_flow_classification|::FlowTypeRow],
+        all_carries: @[bool8],
+        all_blocks: @[|sync_flow_state|::FlowBlockRow],
+        all_ops: @[|sync_flow_state|::FlowOpRow],
+        all_args: @[|sync_flow_state|::FlowStructuralArg],
+        all_edges: @[|sync_flow_state|::FlowEdgeRow],
+        all_cleanups: @[|sync_flow_state|::FlowCleanupRow],
+        all_callbacks: @[u64],
+        all_boundaries: @[|sync_flow_state|::FlowBoundaryRow],
+        all_boundary_params: @[u64],
+        all_pending: @[u64],
+        all_imported: @[|sync_flow_state|::FlowSummaryMeta],
+        exec_scope: u8,
+        handlers: @[|token_wait|::PlacePath],
+        offsets: @[u64],
+        task_off: u64,
+        all_summaries: @mutable [|sync_flow_state|::FlowSummaryMeta],
+        all_has_summary: @mutable [bool8],
+        p_pool: @mutable [|token_wait|::Projection],
+        p_used: @mutable u64,
+        e_metas: @mutable [|sync_flow_state|::FlowBlockEntryMeta],
+        e_live: @mutable [|sync_flow_state|::FlowLiveToken],
+        e_origins: @mutable [|sync_flow_state|::FlowOriginEntry],
+        e_occ: @mutable [|sync_flow_state|::FlowOccupancyEntry],
+        w_live: @mutable [|sync_flow_state|::FlowLiveToken],
+        w_origins: @mutable [|sync_flow_state|::FlowOriginEntry],
+        w_fields: @mutable [|sync_flow_state|::FlowFieldEntry],
+        w_pools: @mutable [|sync_flow_state|::FlowTaskPoolEntry],
+        w_occ: @mutable [|sync_flow_state|::FlowOccupancyEntry],
+        t_live: @mutable [|sync_flow_state|::FlowLiveToken],
+        act_scratch: @mutable [|token_wait|::PlacePath],
+        pend_q: @mutable [u64],
+        live_out: @mutable [|sync_flow_state|::FlowLiveToken],
+        live_used: @mutable u64,
+        sites_out: @mutable [|sync_flow_state|::FlowSite],
+        site_used: @mutable u64,
+        v_tokens: @mutable [|token_wait|::LiveToken],
+        v_edges: @mutable [|token_wait|::WaitEdge],
+        index: u64
+    ) -> |refusals|::OwnershipSyncOutcome
+        requires index <= all_machines.length && all_machines.length <= offsets.length
+        requires all_machines.length <= all_summaries.length && all_machines.length <= all_has_summary.length
+        terminates by all_machines.length - index
+        reaches none
+    {
+        let res: |refusals|::OwnershipSyncOutcome = match index == all_machines.length {
+            true -> |refusals|::outcome_admitted(0u64, all_machines.length, all_blocks.length, all_ops.length),
+            false -> {
+                let mach: |sync_flow_state|::FlowMachineRow = all_machines[index];
+                let summary: |sync_flow_state|::FlowSummaryMeta = |sync_flow|::analyze_machine_flow(
+                    index,
+                    all_machines,
+                    all_places,
+                    all_types,
+                    all_carries,
+                    all_blocks,
+                    all_ops,
+                    all_args,
+                    all_edges,
+                    all_cleanups,
+                    all_callbacks,
+                    all_boundaries,
+                    all_boundary_params,
+                    all_pending,
+                    all_imported,
+                    @all_summaries[..],
+                    @all_has_summary[..],
+                    offsets,
+                    task_off,
+                    p_pool,
+                    p_used,
+                    e_metas,
+                    e_live,
+                    e_origins,
+                    e_occ,
+                    w_live,
+                    w_origins,
+                    w_fields,
+                    w_pools,
+                    w_occ,
+                    t_live,
+                    act_scratch,
+                    pend_q,
+                    live_out,
+                    live_used,
+                    sites_out,
+                    site_used
+                );
+                all_summaries[index] = summary;
+                all_has_summary[index] = true;
+                let verdict: |sync_verdict|::PrivateWaitFailure = |sync_flow|::verify_flow_summary(
+                    summary,
+                    @sites_out[..],
+                    @live_out[..],
+                    @p_pool[..],
+                    exec_scope,
+                    handlers,
+                    v_tokens,
+                    v_edges
+                );
+                match verdict.failed {
+                    true -> {
+                        let fam: u8 = match verdict.cause == |sync_verdict|::FAIL_CAPACITY_EXHAUSTED {
+                            true -> |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                            false -> |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW
+                        };
+                        |refusals|::outcome_refused(fam, |refusals|::DETAIL_LINEAR_SYNC_FLOW_INVALID, verdict.cause, mach.machine_id)
+                    },
+                    false ->
+                        run_machines(
+                            all_machines,
+                            all_places,
+                            all_types,
+                            all_carries,
+                            all_blocks,
+                            all_ops,
+                            all_args,
+                            all_edges,
+                            all_cleanups,
+                            all_callbacks,
+                            all_boundaries,
+                            all_boundary_params,
+                            all_pending,
+                            all_imported,
+                            exec_scope,
+                            handlers,
+                            offsets,
+                            task_off,
+                            all_summaries,
+                            all_has_summary,
+                            p_pool,
+                            p_used,
+                            e_metas,
+                            e_live,
+                            e_origins,
+                            e_occ,
+                            w_live,
+                            w_origins,
+                            w_fields,
+                            w_pools,
+                            w_occ,
+                            t_live,
+                            act_scratch,
+                            pend_q,
+                            live_out,
+                            live_used,
+                            sites_out,
+                            site_used,
+                            v_tokens,
+                            v_edges,
+                            index + 1u64
+                        )
+                }
+            }
+        };
+        res
+    }
+}
