@@ -721,6 +721,134 @@ public machine scoped_name_id(
     outcome
 }
 
+// Join an arbitrary multi-segment `TypeReferenceTable.names` path with `::`
+// and resolve or intern its symbol name. Fail closed on malformed spans.
+machine scoped_path_name_id(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    start_slot: u64,
+    count: u64,
+    declare: bool8,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+) -> u32
+    requires start_slot <= tables.type_references.names.length && count <= tables.type_references.names.length - start_slot && count > 0u64
+{
+    let members: @[|identifiers|::Identifier] = @|types|::tref_names_slice(@tables.type_references)[start_slot..(start_slot + count)];
+    let outcome: u32 = match valid_path_segments(source, @tables.type_references.generated_names, members, 0u64, resolved) {
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        true -> {
+            mutable fast_buffer: [u8; 256];
+            let joined: SmallPathJoin = join_path_small(source, @tables.type_references.generated_names, members, 0u64, @mutable fast_buffer[..], 0u64);
+            match joined.ok && joined.len <= fast_buffer.length {
+                true -> {
+                    let spelling: @[u8] = @fast_buffer[0..joined.len];
+                    match declare || (resolved.has_file_selection && joined.len > 0u64 && fast_buffer[0] == 124u8) {
+                        false -> |resolved_syntax_side_table|::lookup_name_id(@resolved.names, spelling),
+                        true -> {
+                            let interned_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, spelling);
+                            let last_span: |relocation|::SyntaxSpan = members[count - 1u64].source_span.span;
+                            match interned_id == 0u32 {
+                                true -> |resolved_syntax_side_table|::record_name_capacity(resolved, last_span.start as u64, last_span.end as u64, 0u32, 0u32),
+                                false -> {}
+                            };
+                            interned_id
+                        }
+                    }
+                },
+                false -> {
+                    mutable scratch: |identifiers|::IdentifierTextArena;
+                    |identifiers|::ident_text_arena_init(@mutable scratch);
+                    match has_owned_segment(members, 0u64) {
+                        true -> {
+                            scratch.owned_len = tables.type_references.generated_names.owned_len;
+                            scratch.owned_bytes = tables.type_references.generated_names.owned_bytes;
+                        },
+                        false -> {}
+                    };
+                    let path: |identifiers|::Identifier = |identifiers|::ident_from_path(source, @mutable scratch, members);
+                    let last_span: |relocation|::SyntaxSpan = members[count - 1u64].source_span.span;
+                    match path.kind == |identifiers|::IDENT_KIND_MISSING {
+                        true -> {
+                            |resolved_syntax_side_table|::record_capacity(
+                                resolved,
+                                |resolved_syntax_side_table|::CapacityTable::IdentifierPath,
+                                |identifiers|::IDENT_TEXT_CAP,
+                                |identifiers|::IDENT_TEXT_CAP + 1u64,
+                                last_span.start as u64,
+                                last_span.end as u64,
+                                |resolved_syntax_side_table|::SYMBOL_NONE,
+                                |resolved_syntax_side_table|::SYMBOL_NONE
+                            );
+                            |resolved_syntax_side_table|::SYMBOL_NONE
+                        },
+                        false -> identifier_name(source, @scratch, path, declare, resolved)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine valid_path_segments(
+        source: @[u8],
+        owned: @|identifiers|::IdentifierTextArena,
+        members: @[|identifiers|::Identifier],
+        index: u64,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+    ) -> bool8
+        requires index <= members.length
+        terminates by members.length - index
+    {
+        let outcome: bool8 = match index == members.length {
+            true -> true,
+            false -> {
+                let item: |identifiers|::Identifier = members[index];
+                let span: |relocation|::SyntaxSpan = item.source_span.span;
+                let base: u64 = item.owned_start as u64;
+                let valid_segment: bool8 = match {
+                    item.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> true,
+                    item.kind == |identifiers|::IDENT_KIND_OWNED && item.owned_len > 0u32 && base <= owned.owned_bytes.length && (item.owned_len as u64) <= owned.owned_bytes.length - base ->
+                        true,
+                    _ -> false
+                };
+                match valid_segment {
+                    true -> valid_path_segments(source, owned, members, index + 1u64, resolved),
+                    false -> {
+                        |resolved_syntax_side_table|::record_refusal(
+                            resolved,
+                            |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE,
+                            span.start as u64,
+                            span.end as u64,
+                            |resolved_syntax_side_table|::SYMBOL_NONE,
+                            |resolved_syntax_side_table|::SYMBOL_NONE
+                        );
+                        false
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_owned_segment(
+        members: @[|identifiers|::Identifier],
+        index: u64
+    ) -> bool8
+        requires index <= members.length
+        terminates by members.length - index
+    {
+        let outcome: bool8 = match index == members.length {
+            true -> false,
+            false ->
+                match members[index].kind == |identifiers|::IDENT_KIND_OWNED {
+                    true -> true,
+                    false -> has_owned_segment(members, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
 // Keep the target name during indexing so forward aliases do not depend on
 // which machine body or alias expansion is visited first.
 public machine simple_type_name(
@@ -1770,6 +1898,234 @@ machine attachment(
     }
 }
 
+data ScopedMatchPos [copy] {
+    matched: bool8;
+    next_pos: u64;
+}
+
+machine match_bytes_advance(
+    candidate: @[u8],
+    position: u64,
+    needle: @[u8],
+    offset: u64
+) -> ScopedMatchPos
+    requires position <= candidate.length && offset <= needle.length
+    ensures result.next_pos <= candidate.length
+    terminates by needle.length - offset
+{
+    let outcome: ScopedMatchPos = match offset == needle.length {
+        true -> ScopedMatchPos { matched: true, next_pos: position },
+        false ->
+            match position < candidate.length && candidate[position] == needle[offset] {
+                true -> match_bytes_advance(candidate, position + 1u64, needle, offset + 1u64),
+                false -> ScopedMatchPos { matched: false, next_pos: position }
+            }
+    };
+    outcome
+}
+
+machine lookup_ident_name_readonly(
+    source: @[u8],
+    owned: @|identifiers|::IdentifierTextArena,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    ident: |identifiers|::Identifier
+) -> u32 {
+    let span: |relocation|::SyntaxSpan = ident.source_span.span;
+    let base: u64 = ident.owned_start as u64;
+    let outcome: u32 = match {
+        ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+            |resolved_syntax_side_table|::lookup_name_id(@resolved.names, @source[(span.start as u64)..(span.end as u64)]),
+        ident.kind == |identifiers|::IDENT_KIND_OWNED && ident.owned_len > 0u32 && base <= owned.owned_bytes.length && (ident.owned_len as u64) <= owned.owned_bytes.length - base ->
+            |resolved_syntax_side_table|::lookup_name_id(@resolved.names, @owned.owned_bytes[base..(base + (ident.owned_len as u64))]),
+        _ -> 0u32
+    };
+    outcome
+}
+
+// Compare an interned domain symbol name (e.g. `Owner::Parent::Leaf`) against
+// `owner_id :: segments[seg_start .. seg_start + seg_count]` without allocating.
+machine matches_scoped_path_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    candidate_id: u32,
+    owner_id: u32,
+    seg_start: u64,
+    seg_count: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        candidate_id == 0u32 || candidate_id > resolved.names.count || (candidate_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 || owner_id == 0u32 || owner_id > resolved.names.count || (owner_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 ->
+            false,
+        seg_count == 0u64 || seg_start > tables.type_references.names.length || seg_count > tables.type_references.names.length - seg_start -> false,
+        _ -> {
+            let candidate_slot: u64 = (candidate_id - 1u32) as u64;
+            let owner_slot: u64 = (owner_id - 1u32) as u64;
+            let candidate_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, candidate_slot) as u64;
+            let candidate_length: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, candidate_slot) as u64;
+            let owner_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, owner_slot) as u64;
+            let owner_length: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, owner_slot) as u64;
+            match candidate_start <= resolved.names.bytes.length && candidate_length <= resolved.names.bytes.length - candidate_start && owner_start <= resolved.names.bytes.length
+                    && owner_length <= resolved.names.bytes.length - owner_start {
+                false -> false,
+                true -> {
+                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                    let candidate: @[u8] = @name_bytes[candidate_start..(candidate_start + candidate_length)];
+                    let owner_bytes: @[u8] = @name_bytes[owner_start..(owner_start + owner_length)];
+                    let head_match: ScopedMatchPos = match_bytes_advance(candidate, 0u64, owner_bytes, 0u64);
+                    match head_match.matched {
+                        false -> false,
+                        true -> match_segments(source, tables, candidate, head_match.next_pos, seg_start, 0u64, seg_count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine match_segments(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        candidate: @[u8],
+        position: u64,
+        seg_start: u64,
+        seg_index: u64,
+        seg_count: u64
+    ) -> bool8
+        requires position <= candidate.length
+            && seg_start <= tables.type_references.names.length
+            && seg_count <= tables.type_references.names.length - seg_start
+            && seg_index <= seg_count
+        terminates by seg_count - seg_index
+    {
+        let outcome: bool8 = match seg_index == seg_count {
+            true -> position == candidate.length,
+            false ->
+                match position < candidate.length && candidate[position] == 58u8 {
+                    false -> false,
+                    true -> {
+                        let colon2: u64 = position + 1u64;
+                        match colon2 < candidate.length && candidate[colon2] == 58u8 {
+                            false -> false,
+                            true -> {
+                                let segment_pos: u64 = colon2 + 1u64;
+                                let ident: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, seg_start + seg_index);
+                                let span: |relocation|::SyntaxSpan = ident.source_span.span;
+                                let base: u64 = ident.owned_start as u64;
+                                match {
+                                    ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> {
+                                        let segment_bytes: @[u8] = @source[(span.start as u64)..(span.end as u64)];
+                                        let step: ScopedMatchPos = match_bytes_advance(candidate, segment_pos, segment_bytes, 0u64);
+                                        match step.matched {
+                                            true -> match_segments(source, tables, candidate, step.next_pos, seg_start, seg_index + 1u64, seg_count),
+                                            false -> false
+                                        }
+                                    },
+                                    ident.kind == |identifiers|::IDENT_KIND_OWNED && ident.owned_len > 0u32 && base <= tables.type_references.generated_names.owned_bytes.length && (ident.owned_len as u64) <= tables.type_references.generated_names.owned_bytes.length - base -> {
+                                        let segment_bytes: @[u8] = @tables.type_references.generated_names.owned_bytes[base..(base + (ident.owned_len as u64))];
+                                        let step: ScopedMatchPos = match_bytes_advance(candidate, segment_pos, segment_bytes, 0u64);
+                                        match step.matched {
+                                            true -> match_segments(source, tables, candidate, step.next_pos, seg_start, seg_index + 1u64, seg_count),
+                                            false -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Match an attached domain in `file` for `owner` whose full symbol name equals
+// `<owner_name>::segments[seg_start..seg_start+seg_count]`, enforcing cross-package visibility.
+machine attachment_scoped(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    file: |resolved_syntax_side_table|::FileAlias,
+    leaf: u32,
+    owner: u32,
+    seg_start: u64,
+    seg_count: u64,
+    remaining: u64
+) -> u32 {
+    let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
+    let outcome: u32 = match remaining > 0u64 && remaining <= domains.length && leaf != 0u32 && owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+            && seg_count > 0u64 && seg_start <= tables.type_references.names.length && seg_count <= tables.type_references.names.length - seg_start {
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        true -> {
+            let slot: u64 = (owner - 1u32) as u64;
+            let owner_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, slot);
+            let owner_scope: u32 = carrier_scope(resolved, file.scope, slot);
+            let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
+            let publics: @[bool8] = |resolved_syntax_side_table|::symbol_is_public_slice(resolved);
+            scan_attachment_scoped(source, tables, resolved, domains, parents, publics, file, leaf, owner_name, owner_scope, seg_start, seg_count, remaining)
+        }
+    };
+    outcome
+
+    machine scan_attachment_scoped(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        domains: @[|resolved_syntax_side_table|::MembershipDomain],
+        parents: @[u32],
+        publics: @[bool8],
+        file: |resolved_syntax_side_table|::FileAlias,
+        leaf: u32,
+        owner_name: u32,
+        owner_scope: u32,
+        seg_start: u64,
+        seg_count: u64,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining > 0u64 && remaining <= domains.length {
+            false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            true -> {
+                let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1u64];
+                let domain: u64 = item.symbol as u64;
+                let dom_parent_ok: bool8 = domain > 0u64 && domain <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && domain <= parents.length
+                    && parents[domain - 1u64] == file.scope;
+                let dom_pub_ok: bool8 = file.same_instance || (domain > 0u64 && domain <= publics.length && publics[domain - 1u64]);
+                match item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == owner_scope && dom_parent_ok && dom_pub_ok
+                        && matches_scoped_path_name(
+                        source,
+                        tables,
+                        resolved,
+                        |resolved_syntax_side_table|::symbol_name_get(resolved, domain - 1u64),
+                        owner_name,
+                        seg_start,
+                        seg_count
+                    ) {
+                    true -> item.symbol,
+                    false ->
+                        scan_attachment_scoped(
+                            source,
+                            tables,
+                            resolved,
+                            domains,
+                            parents,
+                            publics,
+                            file,
+                            leaf,
+                            owner_name,
+                            owner_scope,
+                            seg_start,
+                            seg_count,
+                            remaining - 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine attached_scoped_domain(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1781,30 +2137,59 @@ public machine attached_scoped_domain(
         true -> (name.path.start.arena_index - 1u32) as u64,
         false -> tables.type_references.names.length
     };
+    let count: u64 = name.path.count as u64;
+    let target_owner: u32 = unfold_type_alias(resolved, owner);
     let outcome: u32 = match {
-        name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || name.path.count != 2u32 || owner == 0u32 || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+        name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || count < 2u64 || target_owner == 0u32 || (target_owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
-        start_slot >= tables.type_references.names.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        start_slot >= tables.type_references.names.length || count > tables.type_references.names.length - start_slot ->
+            |resolved_syntax_side_table|::SYMBOL_NONE,
         _ -> {
-            let next_slot: u64 = start_slot + 1u64;
-            match next_slot < tables.type_references.names.length {
-                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                true -> {
-                    let first_identifier: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, start_slot);
-                    let second_identifier: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, next_slot);
-                    let s0_start: u64 = first_identifier.source_span.span.start as u64;
-                    let s0_end: u64 = first_identifier.source_span.span.end as u64;
-                    let s1_start: u64 = second_identifier.source_span.span.start as u64;
-                    let s1_end: u64 = second_identifier.source_span.span.end as u64;
-                    match first_identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && second_identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED
-                            && s0_start < s0_end && s0_start <= s0_end && s0_end <= source.length && s1_start < s1_end && s1_start <= s1_end && s1_end <= source.length {
-                        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                        true -> {
-                            let s0_bytes: @[u8] = @source[s0_start..s0_end];
-                            let s1_bytes: @[u8] = @source[s1_start..s1_end];
-                            let leaf: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, s1_bytes);
-                            match leaf != 0u32 {
-                                true -> scan_scoped(resolved, owner, leaf, s0_bytes, s1_bytes, resolved.domain_count),
+            let leaf_identifier: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, start_slot + count - 1u64);
+            let leaf: u32 = lookup_ident_name_readonly(source, @tables.type_references.generated_names, resolved, leaf_identifier);
+            match leaf == 0u32 {
+                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                false -> {
+                    let local_file: |resolved_syntax_side_table|::FileAlias = |resolved_syntax_side_table|::FileAlias {
+                        scope: resolved.active_module,
+                        same_instance: true,
+                        ..
+                    };
+                    let relative: u32 = attachment_scoped(source, tables, resolved, local_file, leaf, target_owner, start_slot, count, resolved.domain_count);
+                    match relative != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> relative,
+                        false -> {
+                            // Also support explicit carrier-prefixed nested paths (`Carrier::Parent::Leaf`
+                            // or `CarrierAlias::Parent::Leaf`) when segment 0 names `target_owner`.
+                            let seg0_identifier: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, start_slot);
+                            let seg0_id: u32 = lookup_ident_name_readonly(source, @tables.type_references.generated_names, resolved, seg0_identifier);
+                            let owner_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, (target_owner - 1u32) as u64);
+                            let local_seg0: u32 = match seg0_id != 0u32 {
+                                true ->
+                                    unfold_type_alias(
+                                        resolved,
+                                        |resolved_syntax_side_table|::lookup_lexical(
+                                            resolved,
+                                            resolved.active_module,
+                                            seg0_id,
+                                            |resolved_syntax_side_table|::NS_TYPE
+                                        )
+                                    ),
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            };
+                            match seg0_id != 0u32 && (seg0_id == owner_name || local_seg0 == target_owner) {
+                                true ->
+                                    attachment_scoped(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        local_file,
+                                        leaf,
+                                        target_owner,
+                                        start_slot + 1u64,
+                                        count - 1u64,
+                                        resolved.domain_count
+                                    ),
                                 false -> |resolved_syntax_side_table|::SYMBOL_NONE
                             }
                         }
@@ -1814,165 +2199,6 @@ public machine attached_scoped_domain(
         }
     };
     outcome
-
-    machine scan_scoped(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        owner: u32,
-        leaf: u32,
-        seg0: @[u8],
-        seg1: @[u8],
-        remaining: u64
-    ) -> u32
-        requires owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
-    {
-        let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
-        let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
-        let owner_slot: u64 = (owner - 1u32) as u64;
-        let owner_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, owner_slot);
-        let owner_scope: u32 = carrier_scope(resolved, resolved.active_module, owner_slot);
-        scan_scoped_loop(resolved, domains, parents, owner_name, owner_scope, leaf, seg0, seg1, remaining)
-
-        machine scan_scoped_loop(
-            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-            domains: @[|resolved_syntax_side_table|::MembershipDomain],
-            parents: @[u32],
-            owner_name: u32,
-            owner_scope: u32,
-            leaf: u32,
-            seg0: @[u8],
-            seg1: @[u8],
-            remaining: u64
-        ) -> u32
-            terminates by remaining
-        {
-            let outcome: u32 = match remaining > 0 && remaining <= domains.length {
-                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                true -> {
-                    let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
-                    let domain: u64 = item.symbol as u64;
-                    let matches_owner: bool8 = item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == owner_scope && domain > 0
-                        && domain <= parents.length && parents[domain - 1] == resolved.active_module;
-                    match matches_owner && matches_full_name(
-                            resolved,
-                            |resolved_syntax_side_table|::symbol_name_get(resolved, domain - 1),
-                            owner_name,
-                            seg0,
-                            seg1
-                        ) {
-                        true -> item.symbol,
-                        false -> scan_scoped_loop(resolved, domains, parents, owner_name, owner_scope, leaf, seg0, seg1, remaining - 1)
-                    }
-                }
-            };
-            outcome
-        }
-    }
-
-    machine matches_full_name(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        candidate_id: u32,
-        owner_id: u32,
-        seg0: @[u8],
-        seg1: @[u8]
-    ) -> bool8 {
-        let outcome: bool8 = match candidate_id == 0u32 || candidate_id > resolved.names.count || (candidate_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64
-                || owner_id == 0u32 || owner_id > resolved.names.count || (owner_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 {
-            true -> false,
-            false -> {
-                let c_slot: u64 = (candidate_id - 1u32) as u64;
-                let o_slot: u64 = (owner_id - 1u32) as u64;
-                let c_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, c_slot) as u64;
-                let c_len: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, c_slot) as u64;
-                let o_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, o_slot) as u64;
-                let o_len: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, o_slot) as u64;
-                match c_start <= resolved.names.bytes.length && c_len <= resolved.names.bytes.length - c_start && o_start <= resolved.names.bytes.length
-                        && o_len <= resolved.names.bytes.length - o_start {
-                    false -> false,
-                    true -> {
-                        let c_end: u64 = c_start + c_len;
-                        let o_end: u64 = o_start + o_len;
-                        let bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
-                        let candidate: @[u8] = @bytes[c_start..c_end];
-                        let own: @[u8] = @bytes[o_start..o_end];
-                        match_scoped_bytes(candidate, own, seg0, seg1, 0u64, 0u8, 0u64)
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine match_scoped_bytes(
-        cand: @[u8],
-        own: @[u8],
-        seg0: @[u8],
-        seg1: @[u8],
-        position: u64,
-        phase: u8,
-        index: u64
-    ) -> bool8
-        requires position <= cand.length
-        terminates by cand.length - position
-    {
-        let outcome: bool8 = match phase {
-            0u8 -> {
-                match index < own.length {
-                    true -> {
-                        match position < cand.length && cand[position] == own[index] {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 0u8, index + 1u64),
-                            false -> false
-                        }
-                    },
-                    false -> {
-                        match position < cand.length && cand[position] == 58u8 {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 1u8, 0u64),
-                            false -> false
-                        }
-                    }
-                }
-            },
-            1u8 -> {
-                match position < cand.length && cand[position] == 58u8 {
-                    true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 2u8, 0u64),
-                    false -> false
-                }
-            },
-            2u8 -> {
-                match index < seg0.length {
-                    true -> {
-                        match position < cand.length && cand[position] == seg0[index] {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 2u8, index + 1u64),
-                            false -> false
-                        }
-                    },
-                    false -> {
-                        match position < cand.length && cand[position] == 58u8 {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 3u8, 0u64),
-                            false -> false
-                        }
-                    }
-                }
-            },
-            3u8 -> {
-                match position < cand.length && cand[position] == 58u8 {
-                    true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 4u8, 0u64),
-                    false -> false
-                }
-            },
-            _ -> {
-                match index < seg1.length {
-                    true -> {
-                        match position < cand.length && cand[position] == seg1[index] {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 4u8, index + 1u64),
-                            false -> false
-                        }
-                    },
-                    false -> position == cand.length
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // A synchronous invocation ceiling may name a private boundary trait
@@ -2255,7 +2481,7 @@ public machine domain_constraint(
         true -> {
             let slot: u64 = (target_owner - 1u32) as u64;
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
-            match kind == |resolved_syntax_side_table|::KIND_DATA || (count == 2 && kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) {
+            match kind == |resolved_syntax_side_table|::KIND_DATA || (count >= 2 && kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) {
                 true -> |resolved_syntax_side_table|::symbol_name_get(resolved, slot),
                 false -> 0u32
             }
@@ -2280,7 +2506,7 @@ public machine domain_constraint(
         },
         !resolved.has_file_selection || name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING || carrier == 0u32 ->
             resolve_static_name(source, tables, name, scope, |resolved_syntax_side_table|::NS_DOMAIN, resolved),
-        path_index == 0 || path_index > tables.type_references.names.length || count == 0 || count > 2 || last >= tables.type_references.used || last >= tables.type_references.names.length -> {
+        path_index == 0 || path_index > tables.type_references.names.length || count == 0 || count > tables.type_references.names.length - (path_index - 1u64) || last >= tables.type_references.used || last >= tables.type_references.names.length -> {
             |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |resolved_syntax_side_table|::SYMBOL_NONE
         },
@@ -2289,7 +2515,7 @@ public machine domain_constraint(
             let file: |resolved_syntax_side_table|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id as u64, alias, 0);
             let site: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, last);
             let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, site, false, resolved);
-            let carrier_matches: bool8 = match count == 2u64 {
+            let carrier_matches: bool8 = match count >= 2u64 {
                 false -> true,
                 true -> {
                     let seg0_name: u32 = identifier_name(
@@ -2317,7 +2543,8 @@ public machine domain_constraint(
             let selected: u32 = match {
                 file.scope == 0 || alias == 0 || leaf == 0 -> |resolved_syntax_side_table|::SYMBOL_NONE,
                 !carrier_matches -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                _ -> attachment(resolved, file, leaf, target_owner, resolved.domain_count)
+                count == 1u64 -> attachment(resolved, file, leaf, target_owner, resolved.domain_count),
+                _ -> attachment_scoped(source, tables, resolved, file, leaf, target_owner, path_index, count - 1u64, resolved.domain_count)
             };
             let result: u32 = match selected == 0 && count == 1 {
                 // A known carrier must match exactly, except for a generic domain.
@@ -2354,7 +2581,7 @@ public machine imported_domain(
     let path_index: u64 = name.path.start.arena_index as u64;
     let count: u64 = name.path.count as u64;
     let outcome: u32 = match {
-        !resolved.has_file_selection || name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING || (count != 1 && count != 2) || path_index == 0 || path_index > tables.type_references.names.length ->
+        !resolved.has_file_selection || name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING || count == 0 || path_index == 0 || path_index > tables.type_references.names.length || count > tables.type_references.names.length - (path_index - 1u64) ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
         _ -> {
             let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
@@ -2380,7 +2607,6 @@ public machine imported_domain(
                         false -> visible_symbol(resolved, file, leaf, |resolved_syntax_side_table|::NS_DOMAIN)
                     }
                 },
-                path_index >= tables.type_references.names.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
                 _ -> {
                     let carrier_name: u32 = identifier_name(
                         source,
@@ -2409,17 +2635,18 @@ public machine imported_domain(
                             }
                         }
                     };
+                    let last_slot: u64 = (path_index - 1u64) + (count - 1u64);
                     let leaf: u32 = identifier_name(
                         source,
                         @tables.type_references.generated_names,
-                        |types|::tref_names_get(@tables.type_references, path_index),
+                        |types|::tref_names_get(@tables.type_references, last_slot),
                         false,
                         resolved
                     );
                     let carrier: u32 = unfold_type_alias(resolved, raw_carrier);
                     match carrier == |resolved_syntax_side_table|::SYMBOL_NONE || leaf == 0 {
                         true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                        false -> attachment(resolved, file, leaf, carrier, resolved.domain_count)
+                        false -> attachment_scoped(source, tables, resolved, file, leaf, carrier, path_index, count - 1u64, resolved.domain_count)
                     }
                 }
             }
@@ -2612,11 +2839,7 @@ public machine resolve_static_name(
                             };
                             let name_id: u32 = match scoped {
                                 false -> identifier_name(source, @tables.type_references.generated_names, head, true, resolved),
-                                true ->
-                                    match count {
-                                        2u64 -> scoped_name_id(source, head, site, false, resolved),
-                                        _ -> 0u32
-                                    }
+                                true -> scoped_path_name_id(source, tables, start_slot, count, false, resolved)
                             };
                             match !|resolved_syntax_side_table|::is_ok(resolved) || (!scoped && name_id == 0u32) {
                                 true -> |resolved_syntax_side_table|::SYMBOL_NONE,

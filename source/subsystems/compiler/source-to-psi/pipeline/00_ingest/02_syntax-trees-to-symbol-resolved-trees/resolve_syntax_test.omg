@@ -5819,3 +5819,607 @@ public machine test_static_argument_symbol_type_alias_twins()
 
     release_resolve_tables(move tables, move resolved);
 }
+
+public machine test_applied_requirement_lifetime_only_and_member_lifetimes_twins()
+    satisfies NestedGenericStateResolveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // "Reader decode encode Mixed i32 'buffer 'frame"
+    //  0..6   7..13  14..20 21..26 27..30 31..38 39..45
+    let source: @[u8] = "Reader decode encode Mixed i32 'buffer 'frame";
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_resolved_raw();
+    |resolver|::init_side_table(@mutable resolved);
+    |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 64u64);
+
+    let reader_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Reader");
+    let decode_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "decode");
+    let encode_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "encode");
+    let mixed_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Mixed");
+
+    let reader_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        |resolver|::ROOT_SYMBOL,
+        reader_name,
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let decode_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        reader_sym,
+        decode_name,
+        true,
+        1u32,
+        7u64,
+        13u64
+    );
+    let encode_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        reader_sym,
+        encode_name,
+        true,
+        2u32,
+        14u64,
+        20u64
+    );
+    let mixed_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        |resolver|::ROOT_SYMBOL,
+        mixed_name,
+        true,
+        3u32,
+        21u64,
+        26u64
+    );
+    let mixed_decode_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        mixed_sym,
+        decode_name,
+        true,
+        4u32,
+        7u64,
+        13u64
+    );
+    require_ok(reader_sym != 0u32 && decode_sym != 0u32 && encode_sym != 0u32 && mixed_sym != 0u32 && mixed_decode_sym != 0u32);
+
+    // Reader<'buffer> (1 lifetime, 0 types); decode<'frame> (1 lifetime, 0 types); encode (0 lifetimes, 0 types).
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (reader_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (decode_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (encode_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 0u32, plain_types: true, .. }
+    );
+    // Mixed<'buffer, T> (1 lifetime, 1 type).
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (mixed_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (mixed_sym -| 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (mixed_decode_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+
+    // Type names: [0]=Reader, [1]=Mixed, [2]=i32
+    |types|::tref_names_set(@mutable tables.type_references, 0u64, make_ident(0u64, 6u64));
+    |types|::tref_names_set(@mutable tables.type_references, 1u64, make_ident(21u64, 26u64));
+    |types|::tref_names_set(@mutable tables.type_references, 2u64, make_ident(27u64, 30u64));
+    tables.type_references.used = 3u64;
+    // Type lifetimes: [0]='buffer, [1]='frame
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 0u64, make_ident(31u64, 38u64));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 1u64, make_ident(39u64, 45u64));
+    tables.type_references.lifetime_count = 2u64;
+    // Expr lifetimes: [0]='frame, [1]='buffer
+    |exprs|::expr_lifetimes_set(@mutable tables.expressions, 0u64, make_ident(39u64, 45u64));
+    |exprs|::expr_lifetimes_set(@mutable tables.expressions, 1u64, make_ident(31u64, 38u64));
+    tables.expressions.lifetime_count = 2u32;
+
+    // TypeRef 0: Named(i32)
+    set_named_tref(@mutable tables.type_references, 0u64, 2u64, 1u64);
+    |types|::tref_arguments_set(@mutable tables.type_references, 0u64, make_handle(0u64));
+    tables.type_references.argument_count = 1u64;
+
+    // TypeRef 1: Generic(Reader, lifetimes=['buffer], arguments=empty)
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        1u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: make_span(0u64, 1u64), .. },
+            lifetime_arguments: make_span(0u64, 1u64),
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    // TypeRef 2: Generic(Mixed, lifetimes=['buffer], arguments=[i32])
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: make_span(1u64, 1u64), .. },
+            lifetime_arguments: make_span(0u64, 1u64),
+            arguments: make_span(0u64, 1u64)
+        }
+    );
+    // TypeRef 3: Generic(Reader, lifetimes=stale gen 99, arguments=empty) [Negative INVALID_HANDLE]
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: make_span(0u64, 1u64), .. },
+            lifetime_arguments: |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 1u32, generation: 99u32 },
+                count: 1u32
+            },
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    // TypeRef 4: Generic(Reader, lifetimes=['buffer, 'frame] (arity 2 != 1), arguments=empty) [Negative ARITY]
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: make_span(0u64, 1u64), .. },
+            lifetime_arguments: make_span(0u64, 2u64),
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    // TypeRef 5: Generic(Reader, lifetimes=empty, arguments=empty) [Negative EMPTY APPLICATION]
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        5u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: make_span(0u64, 1u64), .. },
+            lifetime_arguments: |relocation|::PageHandleSpan { .. },
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    tables.type_references.count = 6u64;
+
+    // Expression nodes 0..4: TypeExpression receivers pointing to TypeRefs 1..5
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::TypeExpression { type_reference: make_handle(1u64) });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::TypeExpression { type_reference: make_handle(2u64) });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::TypeExpression { type_reference: make_handle(3u64) });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::TypeExpression { type_reference: make_handle(4u64) });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::TypeExpression { type_reference: make_handle(5u64) });
+    tables.expressions.count = 12u64;
+
+    mutable stack: |work_primitives|::WorkStack = create_test_work_stack();
+
+    // Positive 1: `Reader::<'buffer>::decode(...)` with elided member lifetime `'frame`.
+    let call_elided: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(0u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_elided, 5u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(|resolver|::is_ok(@resolved) && |resolved_syntax_side_table|::expr_syms_get(@resolved, 5u64) == decode_sym);
+    require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 0u64) == reader_sym);
+    require_ok(|resolved_syntax_side_table|::type_syms_get(@resolved, 1u64) == reader_sym && stack.len == 0u64);
+
+    // Positive 2: `Reader::<'buffer>::decode::<'frame>(...)` with explicit member lifetime.
+    let call_explicit_lt: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(0u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        lifetime_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_explicit_lt, 6u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(|resolver|::is_ok(@resolved) && |resolved_syntax_side_table|::expr_syms_get(@resolved, 6u64) == decode_sym);
+
+    // Positive 3: `Mixed::<'buffer, i32>::decode(...)` resolves member and enqueues type argument `i32`.
+    let call_mixed: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(1u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_mixed, 7u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(|resolver|::is_ok(@resolved) && |resolved_syntax_side_table|::expr_syms_get(@resolved, 7u64) == mixed_decode_sym && stack.len == 1u64);
+
+    // Negative 1: stale generation on receiver lifetime_arguments refuses REFUSAL_INVALID_HANDLE.
+    let call_bad_lt_gen: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(2u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_bad_lt_gen, 8u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    // Negative 2: stale generation on call.lifetime_arguments refuses REFUSAL_INVALID_HANDLE.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_bad_call_lt: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(0u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        lifetime_arguments: |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 1u32, generation: 99u32 },
+            count: 1u32
+        },
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_bad_call_lt, 9u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    // Negative 3: owner lifetime arity mismatch (2 != 1) refuses REFUSAL_INVALID_CONSTRUCTOR_APPLICATION.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_bad_owner_lt_arity: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(3u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(
+        source,
+        @tables,
+        call_bad_owner_lt_arity,
+        10u64,
+        1u32,
+        |resolver|::ROOT_SYMBOL,
+        @mutable stack,
+        @mutable resolved
+    ));
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+    // Negative 4: empty application (0 lifetimes, 0 types) refuses REFUSAL_INVALID_CONSTRUCTOR_APPLICATION.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_empty_app: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(4u64),
+        target: make_ident(7u64, 13u64),
+        target_is_static: true,
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_empty_app, 11u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+    // Negative 5: explicit call lifetime on 0-lifetime member (`Reader::<'buffer>::encode::<'frame>`) refuses REFUSAL_INVALID_CONSTRUCTOR_APPLICATION.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_bad_member_lt: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        receiver: make_handle(0u64),
+        target: make_ident(14u64, 20u64),
+        target_is_static: true,
+        lifetime_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    require_ok(|calls|::resolve_requirement_call(source, @tables, call_bad_member_lt, 11u64, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved));
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+    |work_primitives|::work_stack_release(move stack);
+    release_resolve_tables(move tables, move resolved);
+}
+
+public machine test_nested_domain_constraint_and_imported_domain_twins()
+    satisfies NestedGenericStateResolveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // "renamed InternetAddress Classified Ready Wrong Secret AddrAlias Other LocalAddr Stage u64 Outer Inner"
+    //  0..7    8..23           24..34     35..40 41..46 47..53 54..63   64..69 70..79    80..85 86..89 90..95 96..101
+    let source: @[u8] = "renamed InternetAddress Classified Ready Wrong Secret AddrAlias Other LocalAddr Stage u64 Outer Inner";
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_resolved_raw();
+    |resolver|::init_side_table(@mutable resolved);
+    |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 64u64);
+    resolved.has_file_selection = true;
+
+    let root: u32 = |resolver|::ROOT_SYMBOL;
+    let renamed_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "renamed");
+    let prod_mod_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "producer_mod");
+    let addr_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "InternetAddress");
+    let addr_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "AddrAlias");
+    let other_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Other");
+    let classified_leaf: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Classified");
+    let ready_leaf: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Ready");
+    let secret_leaf: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Secret");
+    let full_classified: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "InternetAddress::Classified");
+    let full_ready: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "InternetAddress::Classified::Ready");
+    let full_secret: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "InternetAddress::Classified::Secret");
+    let local_addr_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "LocalAddr");
+    let full_local_ready: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "LocalAddr::Stage::Ready");
+    let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(@resolved, root, u64_name, |resolver|::NS_TYPE);
+    let inner_leaf: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Inner");
+    let full_u64_inner: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "u64::Outer::Inner");
+
+    let prod_mod: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        root,
+        prod_mod_name,
+        true,
+        0u32,
+        0u64,
+        7u64
+    );
+    let addr_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        prod_mod,
+        addr_name,
+        true,
+        1u32,
+        8u64,
+        23u64
+    );
+    let addr_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        prod_mod,
+        addr_alias_name,
+        true,
+        2u32,
+        54u64,
+        63u64
+    );
+    |resolved_syntax_side_table|::mark_cold(@mutable resolved, |resolved_syntax_side_table|::COLD_ALIAS_TARGETS, (addr_alias_sym -| 1u32) as u64);
+    |resolved_syntax_side_table|::alias_targets_set(
+        @mutable resolved,
+        (addr_alias_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::AliasTarget {
+            named_symbol: addr_sym,
+            name: addr_name,
+            module_scope: prod_mod,
+            same_instance: true,
+            ..
+        }
+    );
+    let other_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        prod_mod,
+        other_name,
+        true,
+        3u32,
+        64u64,
+        69u64
+    );
+    let classified_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        prod_mod,
+        full_classified,
+        true,
+        4u32,
+        24u64,
+        34u64
+    );
+    let ready_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        prod_mod,
+        full_ready,
+        true,
+        5u32,
+        35u64,
+        40u64
+    );
+    let secret_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        prod_mod,
+        full_secret,
+        false,
+        6u32,
+        47u64,
+        53u64
+    );
+    let u64_inner_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        prod_mod,
+        full_u64_inner,
+        true,
+        7u32,
+        96u64,
+        101u64
+    );
+    let local_addr_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        root,
+        local_addr_name,
+        true,
+        8u32,
+        70u64,
+        79u64
+    );
+    let local_ready_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        root,
+        full_local_ready,
+        true,
+        9u32,
+        35u64,
+        40u64
+    );
+    require_ok(prod_mod != 0u32 && addr_sym != 0u32 && addr_alias_sym != 0u32 && other_sym != 0u32);
+    require_ok(classified_sym != 0u32 && ready_sym != 0u32 && secret_sym != 0u32 && u64_inner_sym != 0u32 && local_addr_sym != 0u32 && local_ready_sym != 0u32
+        && u64_sym != 0u32);
+
+    _ = |resolved_syntax_side_table|::domain_push(
+        @mutable resolved,
+        |resolved_syntax_side_table|::MembershipDomain {
+            symbol: classified_sym,
+            owner_name: addr_name,
+            owner_scope: prod_mod,
+            leaf_name: classified_leaf,
+            ..
+        }
+    );
+    _ = |resolved_syntax_side_table|::domain_push(
+        @mutable resolved,
+        |resolved_syntax_side_table|::MembershipDomain {
+            symbol: ready_sym,
+            owner_name: addr_name,
+            owner_scope: prod_mod,
+            leaf_name: ready_leaf,
+            ..
+        }
+    );
+    _ = |resolved_syntax_side_table|::domain_push(
+        @mutable resolved,
+        |resolved_syntax_side_table|::MembershipDomain {
+            symbol: secret_sym,
+            owner_name: addr_name,
+            owner_scope: prod_mod,
+            leaf_name: secret_leaf,
+            ..
+        }
+    );
+    _ = |resolved_syntax_side_table|::domain_push(
+        @mutable resolved,
+        |resolved_syntax_side_table|::MembershipDomain {
+            symbol: u64_inner_sym,
+            owner_name: u64_name,
+            owner_scope: prod_mod,
+            leaf_name: inner_leaf,
+            ..
+        }
+    );
+    _ = |resolved_syntax_side_table|::domain_push(
+        @mutable resolved,
+        |resolved_syntax_side_table|::MembershipDomain {
+            symbol: local_ready_sym,
+            owner_name: local_addr_name,
+            owner_scope: root,
+            leaf_name: ready_leaf,
+            ..
+        }
+    );
+
+    // Register cross-package alias `renamed -> prod_mod` (same_instance = false).
+    |resolved_syntax_side_table|::file_aliases_set(
+        @mutable resolved,
+        0u64,
+        |resolved_syntax_side_table|::FileAlias {
+            importer: 0u64,
+            name: renamed_alias_name,
+            scope: prod_mod,
+            same_instance: false,
+            ..
+        }
+    );
+    resolved.file_alias_count = 1u64;
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+
+    let id_renamed: |identifiers|::Identifier = make_ident(0u64, 7u64);
+    let id_addr: |identifiers|::Identifier = make_ident(8u64, 23u64);
+    let id_classified: |identifiers|::Identifier = make_ident(24u64, 34u64);
+    let id_ready: |identifiers|::Identifier = make_ident(35u64, 40u64);
+    let id_wrong: |identifiers|::Identifier = make_ident(41u64, 46u64);
+    let id_secret: |identifiers|::Identifier = make_ident(47u64, 53u64);
+    let id_alias: |identifiers|::Identifier = make_ident(54u64, 63u64);
+    let id_other: |identifiers|::Identifier = make_ident(64u64, 69u64);
+    let id_local_addr: |identifiers|::Identifier = make_ident(70u64, 79u64);
+    let id_stage: |identifiers|::Identifier = make_ident(80u64, 85u64);
+    let id_u64: |identifiers|::Identifier = make_ident(86u64, 89u64);
+    let id_outer: |identifiers|::Identifier = make_ident(90u64, 95u64);
+    let id_inner: |identifiers|::Identifier = make_ident(96u64, 101u64);
+
+    // [0..3]: InternetAddress::Classified::Ready
+    |types|::tref_names_set(@mutable tables.type_references, 0u64, id_addr);
+    |types|::tref_names_set(@mutable tables.type_references, 1u64, id_classified);
+    |types|::tref_names_set(@mutable tables.type_references, 2u64, id_ready);
+    // [3..6]: AddrAlias::Classified::Ready
+    |types|::tref_names_set(@mutable tables.type_references, 3u64, id_alias);
+    |types|::tref_names_set(@mutable tables.type_references, 4u64, id_classified);
+    |types|::tref_names_set(@mutable tables.type_references, 5u64, id_ready);
+    // [6..9]: InternetAddress::Wrong::Ready
+    |types|::tref_names_set(@mutable tables.type_references, 6u64, id_addr);
+    |types|::tref_names_set(@mutable tables.type_references, 7u64, id_wrong);
+    |types|::tref_names_set(@mutable tables.type_references, 8u64, id_ready);
+    // [9..12]: Other::Classified::Ready
+    |types|::tref_names_set(@mutable tables.type_references, 9u64, id_other);
+    |types|::tref_names_set(@mutable tables.type_references, 10u64, id_classified);
+    |types|::tref_names_set(@mutable tables.type_references, 11u64, id_ready);
+    // [12..15]: InternetAddress::Classified::Secret
+    |types|::tref_names_set(@mutable tables.type_references, 12u64, id_addr);
+    |types|::tref_names_set(@mutable tables.type_references, 13u64, id_classified);
+    |types|::tref_names_set(@mutable tables.type_references, 14u64, id_secret);
+    // [15..18]: LocalAddr::Stage::Ready
+    |types|::tref_names_set(@mutable tables.type_references, 15u64, id_local_addr);
+    |types|::tref_names_set(@mutable tables.type_references, 16u64, id_stage);
+    |types|::tref_names_set(@mutable tables.type_references, 17u64, id_ready);
+    // [18..21]: u64::Outer::Inner
+    |types|::tref_names_set(@mutable tables.type_references, 18u64, id_u64);
+    |types|::tref_names_set(@mutable tables.type_references, 19u64, id_outer);
+    |types|::tref_names_set(@mutable tables.type_references, 20u64, id_inner);
+    tables.type_references.used = 21u64;
+
+    let q_ready: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(0u64, 3u64), .. };
+    let q_classified: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(0u64, 2u64), .. };
+    let q_alias_ready: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(3u64, 3u64), .. };
+    let q_wrong_parent: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(6u64, 3u64), .. };
+    let q_wrong_carrier: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(9u64, 3u64), .. };
+    let q_secret: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(12u64, 3u64), .. };
+    let q_u64_inner: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(18u64, 3u64), .. };
+    let unq_local_full: |types|::StaticName = |types|::StaticName { path: make_span(15u64, 3u64), .. };
+    let unq_local_rel: |types|::StaticName = |types|::StaticName { path: make_span(16u64, 2u64), .. };
+
+    // Positive 1-3: imported 3-segment & 2-segment nested domains in domain_constraint and imported_domain (including type alias & builtin carrier).
+    require_ok(|declarations|::domain_constraint(source, @tables, q_ready, addr_sym, root, @mutable resolved) == ready_sym);
+    require_ok(|declarations|::domain_constraint(source, @tables, q_alias_ready, addr_alias_sym, root, @mutable resolved) == ready_sym);
+    require_ok(|declarations|::domain_constraint(source, @tables, q_u64_inner, u64_sym, root, @mutable resolved) == u64_inner_sym);
+    require_ok(|declarations|::imported_domain(source, @tables, q_ready, @mutable resolved) == ready_sym);
+    require_ok(|declarations|::imported_domain(source, @tables, q_classified, @mutable resolved) == classified_sym);
+    require_ok(|declarations|::imported_domain(source, @tables, q_alias_ready, @mutable resolved) == ready_sym);
+    require_ok(|declarations|::imported_domain(source, @tables, q_u64_inner, @mutable resolved) == u64_inner_sym);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Positive 4-5: unqualified explicit carrier (`LocalAddr::Stage::Ready`) and relative (`Stage::Ready`) in attached_scoped_domain and resolve_static_name.
+    require_ok(|declarations|::attached_scoped_domain(source, @tables, unq_local_full, local_addr_sym, @resolved) == local_ready_sym);
+    require_ok(|declarations|::attached_scoped_domain(source, @tables, unq_local_rel, local_addr_sym, @resolved) == local_ready_sym);
+    require_ok(|declarations|::resolve_static_name(source, @tables, unq_local_full, root, |resolved_syntax_side_table|::NS_DOMAIN, @mutable resolved) == local_ready_sym);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Negative 1: wrong intermediate parent (`|renamed|::InternetAddress::Wrong::Ready`) fails closed.
+    require_ok(|declarations|::imported_domain(source, @tables, q_wrong_parent, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(|declarations|::domain_constraint(source, @tables, q_wrong_parent, addr_sym, root, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_UNDECLARED_TYPE);
+
+    // Negative 2: wrong carrier (`|renamed|::Other::Classified::Ready`) fails closed.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    require_ok(|declarations|::imported_domain(source, @tables, q_wrong_carrier, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(|declarations|::domain_constraint(source, @tables, q_wrong_carrier, addr_sym, root, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_UNDECLARED_TYPE);
+
+    // Negative 3: private nested domain (`|renamed|::InternetAddress::Classified::Secret`) across packages fails closed.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    require_ok(|declarations|::imported_domain(source, @tables, q_secret, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(|declarations|::domain_constraint(source, @tables, q_secret, addr_sym, root, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_UNDECLARED_TYPE);
+
+    // Negative 4: out-of-bounds 3-segment path span refuses REFUSAL_INVALID_HANDLE fail-closed.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let q_oob: |types|::StaticName = |types|::StaticName { qualifier: id_renamed, path: make_span(20u64, 3u64), .. };
+    require_ok(|declarations|::domain_constraint(source, @tables, q_oob, addr_sym, root, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE);
+
+    release_resolve_tables(move tables, move resolved);
+}
