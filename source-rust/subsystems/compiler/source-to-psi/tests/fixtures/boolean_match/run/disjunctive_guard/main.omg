@@ -1,0 +1,35 @@
+public data Span [copy] {
+    first: u64;
+    start: u64;
+    stop: u64;
+}
+
+public data Position [copy] {
+    index: u64;
+}
+
+machine read(
+    bytes: @[u8],
+    end: u64
+) -> u64
+    requires end <= bytes.length
+    reaches none
+{
+    end
+}
+
+public machine probe(
+    spans: @[Span],
+    position: Position,
+    bytes: @[u8]
+) -> u64
+    requires position.index < spans.length
+    reaches none
+{
+    let span: Span = spans[position.index];
+    let size: u64 = match {
+        span.first >= span.start || span.start >= span.stop || span.stop > bytes.length -> 0,
+        _ -> read(bytes, span.stop)
+    };
+    size
+}

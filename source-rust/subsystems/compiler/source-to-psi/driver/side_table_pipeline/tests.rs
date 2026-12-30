@@ -2456,6 +2456,24 @@ fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
 }
 
 #[test]
+fn disjunctive_guard_preserves_indexed_record_bounds_on_fallthrough() {
+    let source = include_str!("../../tests/fixtures/boolean_match/run/disjunctive_guard/main.omg");
+    let transition = source
+        .replace("let size: u64 = match", "transition")
+        .replace("};\n    size", "}");
+    for program in [source, transition.as_str()] {
+        assert_pipeline_accepts(program);
+        let unchecked = program.replace(" || span.stop > bytes.length", "");
+        assert_pipeline_refuses(&unchecked, "requires contract for call read from probe");
+        let wrong_edge = program.replace(
+            "-> 0,\n        _ -> read(bytes, span.stop)",
+            "-> read(bytes, span.stop),\n        _ -> 0",
+        );
+        assert_pipeline_refuses(&wrong_edge, "requires contract for call read from probe");
+    }
+}
+
+#[test]
 fn boolean_value_match_requires_complementary_unguarded_patterns() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/wrapping_subject/main.omg");
     let pair = "true -> true,\n        false -> false,";

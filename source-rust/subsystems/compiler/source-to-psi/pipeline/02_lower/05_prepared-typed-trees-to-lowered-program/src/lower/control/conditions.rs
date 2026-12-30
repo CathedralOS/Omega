@@ -84,15 +84,24 @@ impl Lowering<'_> {
         Ok(Reached::Value(ConditionMatch::Dispatched))
     }
 
-    /// Run the selected continuation when every operand has the required
-    /// truth value. Leave the first opposite result open for the caller.
+    /// Branch on each operand. A conjunction reaches true only after every
+    /// test succeeds. A disjunction reaches false only after every test
+    /// fails. The opposite outcome joins all short-circuit arrivals.
     pub(super) fn branch_condition_chain(
         &mut self,
         guard: &Expression,
-        required: bool,
+        selected_value: bool,
         source: SourceOrigin,
         selected: impl FnOnce(&mut Self, ValueId) -> Checked<()>,
     ) -> Evaluation<RemainingCondition> {
+        let required = match guard.kind {
+            ExpressionKind::ShortCircuit { conjunction, .. } => conjunction,
+            _ => selected_value,
+        };
+        // Boolean subjects select the all-operands edge. An ordered guard
+        // always selects true, which for OR is the short-circuit join.
+        let select_join = selected_value != required;
+        let continuation = SourceOrigin::Unpositioned(Unpositioned::DispatchContinuation);
         let mut tests = logical_operands(guard, required);
         let mut test = tests.next().expect("a guard has at least one operand");
         let first = continuing!(self.scalar(test));
@@ -106,14 +115,14 @@ impl Lowering<'_> {
         let destination_source = |more| {
             if more {
                 SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight)
+            } else if select_join {
+                continuation
             } else {
                 source
             }
         };
         let mut destination = self.block(destination_source(next.is_some()));
-        let rest = self.block(SourceOrigin::Unpositioned(
-            Unpositioned::DispatchContinuation,
-        ));
+        let rest = self.block(if select_join { source } else { continuation });
         let joined = if next.is_some() {
             let value = self.value(
                 ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
@@ -134,14 +143,8 @@ impl Lowering<'_> {
         let remaining = joined.unwrap_or(condition);
         let not_taken = self.decision(remaining, !required)?;
         let path_len = self.path.len();
-        let fallthrough = crate::Branch {
-            block: rest,
-            decided_in,
-            arm: source.into(),
-            condition: guard.source.into(),
-        };
         let mut arrivals = ShortCircuitArrivals::new(self, rest, required);
-        loop {
+        let ended = loop {
             arrivals.branch(
                 self,
                 condition,
@@ -149,19 +152,15 @@ impl Lowering<'_> {
                 joined.map(|_| condition),
                 test.source,
             )?;
-            self.enter(destination);
             self.path.push(self.decision(condition, required)?);
             let Some(next_test) = next else {
-                self.authored_arm(destination, decided_in, source, guard.source);
-                let bound = self.slots.clone();
-                let result = selected(self, condition);
-                self.slots = bound;
-                result?;
-                break;
+                break None;
             };
+            self.enter(destination);
             test = next_test;
-            let Reached::Value(value) = self.scalar(test)? else {
-                break;
+            let value = match self.scalar(test)? {
+                Reached::Value(value) => value,
+                Reached::Ended(origin) => break Some(origin),
             };
             condition = self.logical_result(
                 value,
@@ -170,13 +169,46 @@ impl Lowering<'_> {
             )?;
             next = tests.next();
             destination = self.block(destination_source(next.is_some()));
-        }
-        self.path.truncate(path_len);
-        self.finish_short_circuit(arrivals, None, guard.source)?;
-        self.path.push(not_taken);
+        };
+        let finish = |this: &mut Self, block, value| {
+            this.authored_arm(block, decided_in, source, guard.source);
+            let bound = this.slots.clone();
+            let result = selected(this, value);
+            this.slots = bound;
+            result
+        };
+        let (block, value) = if select_join {
+            // Only the fallthrough knows every operand was false. Keep its
+            // facts out of the selected arm, including when the RHS diverges.
+            let fallthrough = self.path.split_off(path_len);
+            self.finish_short_circuit(arrivals, None, guard.source)?;
+            self.path.push(not_taken);
+            finish(self, rest, remaining)?;
+            self.path.truncate(path_len);
+            if let Some(origin) = ended {
+                return Ok(Reached::Ended(origin));
+            }
+            self.enter(destination);
+            self.path.extend(fallthrough);
+            (destination, condition)
+        } else {
+            if ended.is_none() {
+                self.enter(destination);
+                finish(self, destination, condition)?;
+            }
+            self.path.truncate(path_len);
+            self.finish_short_circuit(arrivals, None, guard.source)?;
+            self.path.push(not_taken);
+            (rest, remaining)
+        };
         Ok(Reached::Value(RemainingCondition {
-            value: remaining,
-            branch: fallthrough,
+            value,
+            branch: crate::Branch {
+                block,
+                decided_in,
+                arm: source.into(),
+                condition: guard.source.into(),
+            },
         }))
     }
 }
