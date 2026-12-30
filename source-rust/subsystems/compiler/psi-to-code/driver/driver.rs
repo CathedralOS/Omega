@@ -589,6 +589,9 @@ fn produce_inner(
                     drop(exports);
                     drop(authorization);
                     archive.compact_psi_artifact()?;
+                    // Reclaim ~437 MiB of unpacked TerminalModule segments once before
+                    // 16 workers stream Native 04..09 to avoid ~190 MiB extra peakWS on mimalloc.
+                    worker_budget::purge_phase_memory();
                     register::finish_hosted(
                         planned,
                         archive,

@@ -4,7 +4,8 @@ use operation_evidence::provenance::PsiProvenance;
 use operation_evidence::provenance::WorkSettlement;
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId, ValueId};
 
-use std::sync::Arc;
+use std::num::NonZeroU16;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SelectedInstructionProvenanceData {
@@ -123,6 +124,30 @@ impl PartialEq for ProvenanceStorage {
 
 impl Eq for ProvenanceStorage {}
 
+// The semantic ID constructors are not const. Initialize each table once in
+// static storage so packed evidence can borrow a typed slice without allocating.
+const ID_COUNT: usize = 4096;
+static STATIC_OPERATION_IDS: LazyLock<[OperationId; ID_COUNT]> = LazyLock::new(|| {
+    std::array::from_fn(|index| OperationId::new(index as u64 + 1).expect("one-based ID"))
+});
+static STATIC_VALUE_IDS: LazyLock<[ValueId; ID_COUNT]> = LazyLock::new(|| {
+    std::array::from_fn(|index| ValueId::new(index as u64 + 1).expect("one-based ID"))
+});
+static STATIC_EDGE_IDS: LazyLock<[EdgeId; ID_COUNT]> = LazyLock::new(|| {
+    std::array::from_fn(|index| EdgeId::new(index as u64 + 1).expect("one-based ID"))
+});
+static STATIC_OBLIGATION_IDS: LazyLock<[ObligationId; ID_COUNT]> = LazyLock::new(|| {
+    std::array::from_fn(|index| ObligationId::new(index as u64 + 1).expect("one-based ID"))
+});
+
+#[inline]
+fn pack(raw: u64) -> Option<NonZeroU16> {
+    if raw > ID_COUNT as u64 {
+        return None;
+    }
+    NonZeroU16::new(raw as u16)
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 enum Evidence {
     #[default]
@@ -130,18 +155,125 @@ enum Evidence {
     SingleOperation(OperationId),
     SingleValue(ValueId),
     SingleEdge(EdgeId),
-    OperationAndValue(OperationId, ValueId),
-    OperationAndEdge(OperationId, EdgeId),
-    OperationAndObligation(OperationId, ObligationId),
-    ValueAndEdge(ValueId, EdgeId),
+    SingleObligation(ObligationId),
+    OpVal16(NonZeroU16, NonZeroU16),
+    OpEdge16(NonZeroU16, NonZeroU16),
+    ValEdge16(NonZeroU16, NonZeroU16),
+    OpObl16(NonZeroU16, NonZeroU16),
+    ValObl16(NonZeroU16, NonZeroU16),
+    EdgeObl16(NonZeroU16, NonZeroU16),
+    OpValEdge16(NonZeroU16, NonZeroU16, NonZeroU16),
+    OpValObl16(NonZeroU16, NonZeroU16, NonZeroU16),
+    OpEdgeObl16(NonZeroU16, NonZeroU16, NonZeroU16),
+    ValEdgeObl16(NonZeroU16, NonZeroU16, NonZeroU16),
+    OpValEdgeObl16(NonZeroU16, NonZeroU16, NonZeroU16, NonZeroU16),
     Heap(Arc<ProvenanceStorage>),
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, Eq)]
 pub struct SelectedInstructionProvenance {
     inner: Evidence,
 }
-const _: () = assert!(std::mem::size_of::<SelectedInstructionProvenance>() == 24);
+const _: () = assert!(std::mem::size_of::<SelectedInstructionProvenance>() == 16);
+
+impl PartialEq for SelectedInstructionProvenance {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.storage(), other.storage()) {
+            (Some(_), None) => Self::matches_inline(self, other),
+            (None, Some(_)) => Self::matches_inline(other, self),
+            (None, None) | (Some(_), Some(_)) => self.inner == other.inner,
+        }
+    }
+}
+
+struct Columns<'a> {
+    operations: &'a [OperationId],
+    values: &'a [ValueId],
+    edges: &'a [EdgeId],
+    obligations: &'a [ObligationId],
+}
+
+impl Columns<'_> {
+    #[inline]
+    fn inline(self) -> Option<Evidence> {
+        Some(
+            match (self.operations, self.values, self.edges, self.obligations) {
+                ([], [], [], []) => Evidence::Empty,
+                ([operation], [], [], []) => Evidence::SingleOperation(*operation),
+                ([], [value], [], []) => Evidence::SingleValue(*value),
+                ([], [], [edge], []) => Evidence::SingleEdge(*edge),
+                ([], [], [], [obligation]) => Evidence::SingleObligation(*obligation),
+                ([operation], [value], [], []) => {
+                    Evidence::OpVal16(pack(operation.get())?, pack(value.get())?)
+                }
+                ([operation], [], [edge], []) => {
+                    Evidence::OpEdge16(pack(operation.get())?, pack(edge.get())?)
+                }
+                ([], [value], [edge], []) => {
+                    Evidence::ValEdge16(pack(value.get())?, pack(edge.get())?)
+                }
+                ([operation], [], [], [obligation]) => {
+                    Evidence::OpObl16(pack(operation.get())?, pack(obligation.get())?)
+                }
+                ([], [value], [], [obligation]) => {
+                    Evidence::ValObl16(pack(value.get())?, pack(obligation.get())?)
+                }
+                ([], [], [edge], [obligation]) => {
+                    Evidence::EdgeObl16(pack(edge.get())?, pack(obligation.get())?)
+                }
+                ([operation], [value], [edge], []) => Evidence::OpValEdge16(
+                    pack(operation.get())?,
+                    pack(value.get())?,
+                    pack(edge.get())?,
+                ),
+                ([operation], [value], [], [obligation]) => Evidence::OpValObl16(
+                    pack(operation.get())?,
+                    pack(value.get())?,
+                    pack(obligation.get())?,
+                ),
+                ([operation], [], [edge], [obligation]) => Evidence::OpEdgeObl16(
+                    pack(operation.get())?,
+                    pack(edge.get())?,
+                    pack(obligation.get())?,
+                ),
+                ([], [value], [edge], [obligation]) => Evidence::ValEdgeObl16(
+                    pack(value.get())?,
+                    pack(edge.get())?,
+                    pack(obligation.get())?,
+                ),
+                ([operation], [value], [edge], [obligation]) => Evidence::OpValEdgeObl16(
+                    pack(operation.get())?,
+                    pack(value.get())?,
+                    pack(edge.get())?,
+                    pack(obligation.get())?,
+                ),
+                _ => return None,
+            },
+        )
+    }
+}
+
+macro_rules! push_id {
+    ($push:ident, $id:ty, $column:ident, $slice:ident) => {
+        #[inline]
+        pub fn $push(&mut self, entry: $id) {
+            if self.$slice().is_empty() && self.storage().is_none() {
+                let mut columns = self.columns();
+                columns.$column = std::slice::from_ref(&entry);
+                if let Some(inner) = columns.inline() {
+                    self.inner = inner;
+                    return;
+                }
+            } else if self.$slice().contains(&entry) {
+                return;
+            }
+            let entries = &mut self.storage_mut().data_mut().$column;
+            entries.push(entry);
+            entries.sort_unstable();
+            entries.dedup();
+        }
+    };
+}
 
 // Ordered builders preserve positional operands and duplicate claims for validation.
 // A second item in one column always requires shared storage.
@@ -184,30 +316,36 @@ impl SelectedInstructionProvenance {
             .unwrap_or_else(|| Evidence::Heap(Arc::new(ProvenanceStorage::Plain(data))));
         Self { inner }
     }
+    fn matches_inline(&self, inline: &Self) -> bool {
+        self.inlined_machine().is_none()
+            && self.inlined_call_chain().is_empty()
+            && self.inlined_obligations().is_empty()
+            && !self.has_work()
+            && self.operations_slice() == inline.operations_slice()
+            && self.values_slice() == inline.values_slice()
+            && self.edges_slice() == inline.edges_slice()
+            && self.obligations_slice() == inline.obligations_slice()
+    }
     fn inline(data: &SelectedInstructionProvenanceData) -> Option<Evidence> {
-        Some(
-            match (
-                data.operations.as_slice(),
-                data.values.as_slice(),
-                data.edges.as_slice(),
-                data.obligations.as_slice(),
-                data.work.as_slice(),
-            ) {
-                ([], [], [], [], []) => Evidence::Empty,
-                ([operation], [], [], [], []) => Evidence::SingleOperation(*operation),
-                ([], [value], [], [], []) => Evidence::SingleValue(*value),
-                ([], [], [edge], [], []) => Evidence::SingleEdge(*edge),
-                ([operation], [value], [], [], []) => {
-                    Evidence::OperationAndValue(*operation, *value)
-                }
-                ([operation], [], [edge], [], []) => Evidence::OperationAndEdge(*operation, *edge),
-                ([operation], [], [], [obligation], []) => {
-                    Evidence::OperationAndObligation(*operation, *obligation)
-                }
-                ([], [value], [edge], [], []) => Evidence::ValueAndEdge(*value, *edge),
-                _ => return None,
-            },
-        )
+        if !data.work.is_empty() {
+            return None;
+        }
+        Columns {
+            operations: &data.operations,
+            values: &data.values,
+            edges: &data.edges,
+            obligations: &data.obligations,
+        }
+        .inline()
+    }
+    #[inline]
+    fn columns(&self) -> Columns<'_> {
+        Columns {
+            operations: self.operations_slice(),
+            values: self.values_slice(),
+            edges: self.edges_slice(),
+            obligations: self.obligations_slice(),
+        }
     }
     #[inline]
     pub fn from_operation(operation: OperationId) -> Self {
@@ -229,97 +367,155 @@ impl SelectedInstructionProvenance {
     }
     #[inline]
     pub fn from_operation_value(operation: OperationId, value: ValueId) -> Self {
-        Self {
-            inner: Evidence::OperationAndValue(operation, value),
+        if let (Some(first), Some(second)) = (pack(operation.get()), pack(value.get())) {
+            return Self {
+                inner: Evidence::OpVal16(first, second),
+            };
         }
+        Self::from_data(SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            values: vec![value],
+            ..Default::default()
+        })
     }
     #[inline]
     pub fn from_operation_edge(operation: OperationId, edge: EdgeId) -> Self {
-        Self {
-            inner: Evidence::OperationAndEdge(operation, edge),
+        if let (Some(first), Some(second)) = (pack(operation.get()), pack(edge.get())) {
+            return Self {
+                inner: Evidence::OpEdge16(first, second),
+            };
         }
-    }
-    #[inline]
-    pub fn from_operation_obligation(operation: OperationId, obligation: ObligationId) -> Self {
-        Self {
-            inner: Evidence::OperationAndObligation(operation, obligation),
-        }
+        Self::from_data(SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            edges: vec![edge],
+            ..Default::default()
+        })
     }
     #[inline]
     pub fn from_value_edge(value: ValueId, edge: EdgeId) -> Self {
-        Self {
-            inner: Evidence::ValueAndEdge(value, edge),
+        if let (Some(first), Some(second)) = (pack(value.get()), pack(edge.get())) {
+            return Self {
+                inner: Evidence::ValEdge16(first, second),
+            };
         }
+        Self::from_data(SelectedInstructionProvenanceData {
+            values: vec![value],
+            edges: vec![edge],
+            ..Default::default()
+        })
+    }
+    #[inline]
+    pub fn from_operation_obligation(operation: OperationId, obligation: ObligationId) -> Self {
+        if let (Some(first), Some(second)) = (pack(operation.get()), pack(obligation.get())) {
+            return Self {
+                inner: Evidence::OpObl16(first, second),
+            };
+        }
+        Self::from_data(SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            obligations: vec![obligation],
+            ..Default::default()
+        })
     }
     #[inline]
     pub fn operations_slice(&self) -> &[OperationId] {
         match &self.inner {
-            Evidence::SingleOperation(operation)
-            | Evidence::OperationAndValue(operation, _)
-            | Evidence::OperationAndEdge(operation, _)
-            | Evidence::OperationAndObligation(operation, _) => std::slice::from_ref(operation),
+            Evidence::SingleOperation(entry) => std::slice::from_ref(entry),
+            Evidence::OpVal16(id, _)
+            | Evidence::OpEdge16(id, _)
+            | Evidence::OpObl16(id, _)
+            | Evidence::OpValEdge16(id, _, _)
+            | Evidence::OpValObl16(id, _, _)
+            | Evidence::OpEdgeObl16(id, _, _)
+            | Evidence::OpValEdgeObl16(id, _, _, _) => {
+                std::slice::from_ref(&STATIC_OPERATION_IDS[usize::from(id.get() - 1)])
+            }
             Evidence::Heap(storage) => &storage.data().operations,
             Evidence::Empty
-            | Evidence::SingleValue(_)
-            | Evidence::SingleEdge(_)
-            | Evidence::ValueAndEdge(_, _) => &[],
+            | Evidence::SingleValue(..)
+            | Evidence::SingleEdge(..)
+            | Evidence::SingleObligation(..)
+            | Evidence::ValEdge16(..)
+            | Evidence::ValObl16(..)
+            | Evidence::EdgeObl16(..)
+            | Evidence::ValEdgeObl16(..) => &[],
         }
     }
     #[inline]
     pub fn values_slice(&self) -> &[ValueId] {
         match &self.inner {
-            Evidence::SingleValue(value)
-            | Evidence::OperationAndValue(_, value)
-            | Evidence::ValueAndEdge(value, _) => std::slice::from_ref(value),
+            Evidence::SingleValue(entry) => std::slice::from_ref(entry),
+            Evidence::OpVal16(_, id)
+            | Evidence::ValEdge16(id, _)
+            | Evidence::ValObl16(id, _)
+            | Evidence::OpValEdge16(_, id, _)
+            | Evidence::OpValObl16(_, id, _)
+            | Evidence::ValEdgeObl16(id, _, _)
+            | Evidence::OpValEdgeObl16(_, id, _, _) => {
+                std::slice::from_ref(&STATIC_VALUE_IDS[usize::from(id.get() - 1)])
+            }
             Evidence::Heap(storage) => &storage.data().values,
             Evidence::Empty
-            | Evidence::SingleOperation(_)
-            | Evidence::SingleEdge(_)
-            | Evidence::OperationAndEdge(_, _)
-            | Evidence::OperationAndObligation(_, _) => &[],
+            | Evidence::SingleOperation(..)
+            | Evidence::SingleEdge(..)
+            | Evidence::SingleObligation(..)
+            | Evidence::OpEdge16(..)
+            | Evidence::OpObl16(..)
+            | Evidence::EdgeObl16(..)
+            | Evidence::OpEdgeObl16(..) => &[],
         }
     }
     #[inline]
     pub fn edges_slice(&self) -> &[EdgeId] {
         match &self.inner {
-            Evidence::SingleEdge(edge)
-            | Evidence::OperationAndEdge(_, edge)
-            | Evidence::ValueAndEdge(_, edge) => std::slice::from_ref(edge),
+            Evidence::SingleEdge(entry) => std::slice::from_ref(entry),
+            Evidence::OpEdge16(_, id)
+            | Evidence::ValEdge16(_, id)
+            | Evidence::EdgeObl16(id, _)
+            | Evidence::OpValEdge16(_, _, id)
+            | Evidence::OpEdgeObl16(_, id, _)
+            | Evidence::ValEdgeObl16(_, id, _)
+            | Evidence::OpValEdgeObl16(_, _, id, _) => {
+                std::slice::from_ref(&STATIC_EDGE_IDS[usize::from(id.get() - 1)])
+            }
             Evidence::Heap(storage) => &storage.data().edges,
             Evidence::Empty
-            | Evidence::SingleOperation(_)
-            | Evidence::SingleValue(_)
-            | Evidence::OperationAndValue(_, _)
-            | Evidence::OperationAndObligation(_, _) => &[],
+            | Evidence::SingleOperation(..)
+            | Evidence::SingleValue(..)
+            | Evidence::SingleObligation(..)
+            | Evidence::OpVal16(..)
+            | Evidence::OpObl16(..)
+            | Evidence::ValObl16(..)
+            | Evidence::OpValObl16(..) => &[],
         }
     }
     #[inline]
     pub fn obligations_slice(&self) -> &[ObligationId] {
         match &self.inner {
-            Evidence::OperationAndObligation(_, obligation) => std::slice::from_ref(obligation),
+            Evidence::SingleObligation(entry) => std::slice::from_ref(entry),
+            Evidence::OpObl16(_, id)
+            | Evidence::ValObl16(_, id)
+            | Evidence::EdgeObl16(_, id)
+            | Evidence::OpValObl16(_, _, id)
+            | Evidence::OpEdgeObl16(_, _, id)
+            | Evidence::ValEdgeObl16(_, _, id)
+            | Evidence::OpValEdgeObl16(_, _, _, id) => {
+                std::slice::from_ref(&STATIC_OBLIGATION_IDS[usize::from(id.get() - 1)])
+            }
             Evidence::Heap(storage) => &storage.data().obligations,
             Evidence::Empty
-            | Evidence::SingleOperation(_)
-            | Evidence::SingleValue(_)
-            | Evidence::SingleEdge(_)
-            | Evidence::OperationAndValue(_, _)
-            | Evidence::OperationAndEdge(_, _)
-            | Evidence::ValueAndEdge(_, _) => &[],
+            | Evidence::SingleOperation(..)
+            | Evidence::SingleValue(..)
+            | Evidence::SingleEdge(..)
+            | Evidence::OpVal16(..)
+            | Evidence::OpEdge16(..)
+            | Evidence::ValEdge16(..)
+            | Evidence::OpValEdge16(..) => &[],
         }
     }
     #[inline]
     pub fn work_slice(&self) -> &[WorkSettlement] {
-        match &self.inner {
-            Evidence::Heap(storage) => &storage.data().work,
-            Evidence::Empty
-            | Evidence::SingleOperation(_)
-            | Evidence::SingleValue(_)
-            | Evidence::SingleEdge(_)
-            | Evidence::OperationAndValue(_, _)
-            | Evidence::OperationAndEdge(_, _)
-            | Evidence::OperationAndObligation(_, _)
-            | Evidence::ValueAndEdge(_, _) => &[],
-        }
+        self.storage().map_or(&[], |storage| &storage.data().work)
     }
     pub fn has_work(&self) -> bool {
         !self.work_slice().is_empty()
@@ -363,92 +559,15 @@ impl SelectedInstructionProvenance {
             }
         }
     }
-    pub fn push_operation(&mut self, operation: OperationId) {
-        if self.operations_slice().contains(&operation) {
-            return;
-        }
-        if let Some(ProvenanceStorage::Plain(data)) = self.storage()
-            && let [obligation] = data.obligations.as_slice()
-            && data.values.is_empty()
-            && data.edges.is_empty()
-            && data.work.is_empty()
-            && data.operations.is_empty()
-        {
-            *self = Self::from_operation_obligation(operation, *obligation);
-            return;
-        }
-        if let Evidence::Empty = self.inner {
-            self.inner = Evidence::SingleOperation(operation);
-            return;
-        }
-        if let Evidence::SingleValue(value) = self.inner {
-            self.inner = Evidence::OperationAndValue(operation, value);
-            return;
-        }
-        if let Evidence::SingleEdge(edge) = self.inner {
-            self.inner = Evidence::OperationAndEdge(operation, edge);
-            return;
-        }
-        let entries = &mut self.storage_mut().data_mut().operations;
-        entries.push(operation);
-        entries.sort_unstable();
-        entries.dedup();
-    }
-    pub fn push_value(&mut self, value: ValueId) {
-        if self.values_slice().contains(&value) {
-            return;
-        }
-        if let Evidence::Empty = self.inner {
-            self.inner = Evidence::SingleValue(value);
-            return;
-        }
-        if let Evidence::SingleOperation(operation) = self.inner {
-            self.inner = Evidence::OperationAndValue(operation, value);
-            return;
-        }
-        if let Evidence::SingleEdge(edge) = self.inner {
-            self.inner = Evidence::ValueAndEdge(value, edge);
-            return;
-        }
-        let entries = &mut self.storage_mut().data_mut().values;
-        entries.push(value);
-        entries.sort_unstable();
-        entries.dedup();
-    }
-    pub fn push_edge(&mut self, edge: EdgeId) {
-        if self.edges_slice().contains(&edge) {
-            return;
-        }
-        if let Evidence::Empty = self.inner {
-            self.inner = Evidence::SingleEdge(edge);
-            return;
-        }
-        if let Evidence::SingleOperation(operation) = self.inner {
-            self.inner = Evidence::OperationAndEdge(operation, edge);
-            return;
-        }
-        if let Evidence::SingleValue(value) = self.inner {
-            self.inner = Evidence::ValueAndEdge(value, edge);
-            return;
-        }
-        let entries = &mut self.storage_mut().data_mut().edges;
-        entries.push(edge);
-        entries.sort_unstable();
-        entries.dedup();
-    }
-    pub fn push_obligation(&mut self, obligation: ObligationId) {
-        if self.obligations_slice().contains(&obligation) {
-            return;
-        }
-        if let Evidence::SingleOperation(operation) = self.inner {
-            self.inner = Evidence::OperationAndObligation(operation, obligation);
-            return;
-        }
-        let entries = &mut self.storage_mut().data_mut().obligations;
-        entries.push(obligation);
-        entries.sort_unstable();
-        entries.dedup();
-    }
+    push_id!(push_operation, OperationId, operations, operations_slice);
+    push_id!(push_value, ValueId, values, values_slice);
+    push_id!(push_edge, EdgeId, edges, edges_slice);
+    push_id!(
+        push_obligation,
+        ObligationId,
+        obligations,
+        obligations_slice
+    );
     pub fn push_work(&mut self, work: WorkSettlement) {
         self.storage_mut().data_mut().work.push(work);
     }
@@ -769,3 +888,104 @@ impl std::fmt::Debug for SelectedInstructionProvenance {
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod packing_tests {
+    use super::{
+        EdgeId, ObligationId, OperationId, SelectedInstructionProvenance as Provenance,
+        SelectedInstructionProvenanceData, ValueId,
+    };
+
+    #[test]
+    fn every_small_shape_stays_inline_and_matches_shared_storage() {
+        assert_eq!(std::mem::size_of::<Provenance>(), 16);
+        assert_eq!(std::mem::align_of::<Provenance>(), 8);
+        let operation = OperationId::new(1).unwrap();
+        let value = ValueId::new(27).unwrap();
+        let obligation = ObligationId::new(4096).unwrap();
+        let edge = EdgeId::new(3000).unwrap();
+        for mask in 0..16 {
+            let mut actual = Provenance::default();
+            let mut expected = SelectedInstructionProvenanceData::default();
+            if mask & 1 != 0 {
+                actual.push_operation(operation);
+                expected.operations.push(operation);
+            }
+            if mask & 2 != 0 {
+                actual.push_value(value);
+                expected.values.push(value);
+            }
+            if mask & 4 != 0 {
+                actual.push_obligation(obligation);
+                expected.obligations.push(obligation);
+            }
+            if mask & 8 != 0 {
+                actual.push_edge(edge);
+                expected.edges.push(edge);
+            }
+            assert!(actual.storage().is_none());
+            assert_eq!(actual.operations_slice(), expected.operations);
+            assert_eq!(actual.values_slice(), expected.values);
+            assert_eq!(actual.obligations_slice(), expected.obligations);
+            assert_eq!(actual.edges_slice(), expected.edges);
+            let mut shared = Provenance::from_data(expected);
+            assert!(shared.storage().is_none());
+            assert_eq!(shared, actual);
+            shared.storage_mut();
+            assert_eq!(actual, shared);
+            assert_eq!(shared, actual);
+            shared.compact();
+            assert!(shared.storage().is_none());
+            assert_eq!(actual, shared);
+        }
+    }
+
+    #[test]
+    fn wide_ids_stay_inline_alone_and_survive_shared_edits() {
+        let operation = OperationId::new(4096).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+        for raw in [4097, u64::MAX] {
+            let value = ValueId::new(raw).unwrap();
+            let obligation = ObligationId::new(raw).unwrap();
+            let mut actual = Provenance::from_value(value);
+            assert!(actual.storage().is_none());
+            actual.push_operation(operation);
+            assert!(actual.storage().is_some());
+            assert_eq!(actual, Provenance::from_operation_value(operation, value));
+            actual.extend_edges([edge]);
+            actual.set_obligations(vec![obligation]);
+            actual.compact();
+            assert_eq!(actual.operations_slice(), [operation]);
+            assert_eq!(actual.values_slice(), [value]);
+            assert_eq!(actual.edges_slice(), [edge]);
+            assert_eq!(actual.obligations_slice(), [obligation]);
+            let mut reverse = Provenance::default();
+            reverse.push_obligation(obligation);
+            assert!(reverse.storage().is_none());
+            reverse.push_edge(edge);
+            reverse.extend_values([value]);
+            reverse.set_operations(vec![operation]);
+            assert_eq!(actual, reverse);
+            actual.clear_values();
+            actual.set_edges(vec![]);
+            assert_eq!(
+                actual,
+                Provenance::from_operation_obligation(operation, obligation)
+            );
+            actual.clear_obligations();
+            assert!(actual.storage().is_none());
+            assert_eq!(actual, Provenance::from_operation(operation));
+
+            let wide_edge = EdgeId::new(raw).unwrap();
+            let wide_operation = OperationId::new(raw).unwrap();
+            let pair = Provenance::from_operation_edge(wide_operation, wide_edge);
+            assert!(pair.storage().is_some());
+            assert_eq!(pair.edges_slice(), [wide_edge]);
+            assert_eq!(pair.operations_slice(), [wide_operation]);
+            let pair = Provenance::from_value_edge(value, wide_edge);
+            assert!(pair.storage().is_some());
+            assert_eq!(pair.values_slice(), [value]);
+            assert_eq!(pair.edges_slice(), [wide_edge]);
+        }
+    }
+}

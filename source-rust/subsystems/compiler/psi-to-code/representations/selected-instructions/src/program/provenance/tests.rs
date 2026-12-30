@@ -106,7 +106,7 @@ fn plain_and_inlined_storage_preserve_equality_and_size() {
     let machine = MachineId::new(7).expect("machine id");
     let obligation = ObligationId::new(9).expect("obligation id");
 
-    assert_eq!(std::mem::size_of::<SelectedInstructionProvenance>(), 24);
+    assert_eq!(std::mem::size_of::<SelectedInstructionProvenance>(), 16);
     assert!(
         std::mem::size_of::<super::ProvenanceStorage>()
             < std::mem::size_of::<super::InlinedProvenanceStorage>()
