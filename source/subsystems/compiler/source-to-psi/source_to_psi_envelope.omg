@@ -1255,7 +1255,7 @@ public machine stage_product_waves(
     reaches |vmem|::OsPageMemory
 {
     // Product policy applies to every wave, including an empty package.
-    scratch.checker.workspace.floor_only = workspace.floor_only;
+    |stage06_check|::set_floor_only(@mutable scratch.checker, workspace.floor_only);
     workspace.product_ready = false;
     workspace.product_diagnostic = PublicationDiagnostic { .. };
     |cverdict|::init_checked_verdict(@mutable workspace.verdict);
@@ -1350,7 +1350,7 @@ public machine stage_product_waves(
         true -> {
             workspace.product_ready = total != 0;
             |lowered_program|::clear_wave(@mutable workspace.lowered);
-            |cverdict|::advance_value_wave(@mutable workspace.verdict, scratch.checker.next_instruction, 0);
+            |cverdict|::advance_value_wave(@mutable workspace.verdict, |stage06_check|::checked_instruction_count(@scratch.checker), 0);
         }
     };
     ready && |stage06_check|::is_admitted(@workspace.verdict)
@@ -1367,7 +1367,7 @@ public machine check_workspace_lowered(
         },
         Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
             mutable scratch: Stage06Scratch = move created;
-            scratch.checker.workspace.floor_only = workspace.floor_only;
+            |stage06_check|::set_floor_only(@mutable scratch.checker, workspace.floor_only);
             |stage06_check|::check_lowered_program_in_with_policy(
                 @workspace.lowered,
                 @mutable scratch.checker,

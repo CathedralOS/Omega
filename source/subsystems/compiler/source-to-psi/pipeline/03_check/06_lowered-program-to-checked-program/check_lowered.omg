@@ -11,18 +11,15 @@
 
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
-use {omega_arena}/csr_table.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {stage06_discharge_knowledge_index}/ledger.omg as proof_ledger;
 use {stage06_discharge_knowledge_index}/goals.omg as proof_goals;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as proof_knowledge;
-use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {stage06_discharge_knowledge_index}/verification.omg as proof_verification;
 use {stage06_proof_search}/fact_tables.omg as proof_tables;
 use {stage06_proof_search}/translation.omg as proof_graph;
 use engine/check_workspace.omg;
-use proof_read_deps.omg;
 use borrows/waiting_guarantees.omg;
 use engine/machine_checks.omg;
 
@@ -102,6 +99,19 @@ public machine machine_check_scratch_release(
     |waiting_guarantees|::waiting_release(move waits);
     |check_workspace|::workspace_release(move workspace);
     |check_workspace|::local_state_table_release(move states);
+}
+
+public machine set_floor_only(
+    scratch: @mutable MachineCheckScratch,
+    floor_only: bool8
+) {
+    scratch.workspace.floor_only = floor_only;
+}
+
+public machine checked_instruction_count(
+    scratch: @MachineCheckScratch
+) -> u64 {
+    scratch.next_instruction
 }
 
 public machine is_admitted(
@@ -206,7 +216,7 @@ public machine finish_waves(
     scratch.active = false;
 }
 
-public machine valid_tables(
+machine valid_tables(
     program: @|lowered_program|::LoweredProgram
 ) -> bool8 {
     |lowered_program|::is_ok(program) && program.types.symbol_count == (program.types.publication.symbol_count as u64) && program.types.symbol_count <= program.types.sym_types.length
@@ -274,254 +284,6 @@ public machine check_lowered_program_in(
     reaches |virtual_memory|::OsPageMemory
 {
     check_lowered_program_in_with_policy(program, scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict);
-}
-
-// Selects the target whose CPU feature policies govern every later check made
-// with this scratch. Without a selection, packed operations are checked as
-// portable code.
-public machine machine_check_scratch_set_cpu_policies(
-    scratch: @mutable MachineCheckScratch,
-    policies: |cpu_features|::TargetCpuFeaturePolicies
-) {
-    scratch.workspace.has_cpu_policies = true;
-    scratch.workspace.cpu_policies = policies;
-}
-
-public machine check_lowered_program_in_with_cpu_policies(
-    program: @|lowered_program|::LoweredProgram,
-    scratch: @mutable MachineCheckScratch,
-    policies: |cpu_features|::TargetCpuFeaturePolicies,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    machine_check_scratch_set_cpu_policies(scratch, policies);
-    check_lowered_program_in(program, scratch, verdict);
-}
-
-public machine finalize_proof_read_deps(
-    workspace: @|check_workspace|::MachineCheckWorkspace,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> |proof_read_deps|::ProofReadFinalizeResult {
-    let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
-    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match workspace.proof_read_status != |proof_read_deps|::READ_DEP_OK {
-        true -> |proof_read_deps|::ProofReadFinalizeResult { status: workspace.proof_read_status, rev_csr: empty_hdr },
-        false ->
-            |proof_read_deps|::proof_read_finalize_reverse_csr(
-                workspace.proof_read_recorder.machine_count,
-                |check_workspace|::proof_read_edges_slice(workspace),
-                workspace.proof_read_recorder.edge_count,
-                rev_offsets,
-                rev_cursors,
-                rev_items
-            )
-    };
-    outcome
-}
-
-public machine check_lowered_program_in_with_prior_deps_and_policy(
-    program: @|lowered_program|::LoweredProgram,
-    scratch: @mutable MachineCheckScratch,
-    index_expansion_terms: u64,
-    prior_reused_mask: @[u8],
-    prior_abi_rev_hdr: @|csr_table|::CsrHeader,
-    prior_abi_rev_offsets: @[u32],
-    prior_abi_rev_items: @[u32],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> |proof_read_deps|::ProofReadFinalizeResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
-    let machine_count: u64 = program.machine_count as u64;
-    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match index_expansion_terms == 0u64 {
-        true -> {
-            |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
-            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32);
-            |proof_read_deps|::ProofReadFinalizeResult {
-                status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                rev_csr: empty_hdr
-            }
-        },
-        false -> {
-            match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
-                false -> |proof_read_deps|::ProofReadFinalizeResult {
-                        status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                        rev_csr: empty_hdr
-                    },
-                true -> {
-                    match scratch.used {
-                        true -> {
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
-                            |proof_read_deps|::ProofReadFinalizeResult {
-                                status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                                rev_csr: empty_hdr
-                            }
-                        },
-                        false -> {
-                            scratch.used = true;
-                            scratch.workspace.proof_index_expansion_terms = index_expansion_terms;
-                            |machine_checks|::check_machines_with_prior(
-                                program,
-                                @program.types,
-                                machine_count,
-                                prior_reused_mask,
-                                prior_abi_rev_hdr,
-                                prior_abi_rev_offsets,
-                                prior_abi_rev_items,
-                                @mutable scratch.states,
-                                @mutable scratch.workspace,
-                                @mutable scratch.waits,
-                                verdict
-                            );
-                            match |cverdict|::is_ok(verdict) {
-                                false ->
-                                    |proof_read_deps|::ProofReadFinalizeResult {
-                                        status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                                        rev_csr: empty_hdr
-                                    },
-                                true -> finalize_proof_read_deps(@scratch.workspace, rev_offsets, rev_cursors, rev_items)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-public data PriorDepCheckResult [copy] {
-    status: u8;
-    row_count: u32;
-    item_count: u32;
-}
-
-public machine check_lowered_program_in_with_prior_and_deps_raw_with_policy(
-    program: @|lowered_program|::LoweredProgram,
-    scratch: @mutable MachineCheckScratch,
-    index_expansion_terms: u64,
-    prior_reused_mask: @[u8],
-    prior_abi_rev_row_count: u32,
-    prior_abi_rev_item_count: u32,
-    prior_abi_rev_offsets: @[u32],
-    prior_abi_rev_items: @[u32],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> PriorDepCheckResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    let prior_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader {
-        row_count: prior_abi_rev_row_count,
-        item_count: prior_abi_rev_item_count
-    };
-    let proof_read_finalize_result: |proof_read_deps|::ProofReadFinalizeResult = check_lowered_program_in_with_prior_deps_and_policy(
-        program,
-        scratch,
-        index_expansion_terms,
-        prior_reused_mask,
-        @prior_hdr,
-        prior_abi_rev_offsets,
-        prior_abi_rev_items,
-        verdict,
-        rev_offsets,
-        rev_cursors,
-        rev_items
-    );
-    PriorDepCheckResult {
-        status: proof_read_finalize_result.status,
-        row_count: proof_read_finalize_result.rev_csr.row_count,
-        item_count: proof_read_finalize_result.rev_csr.item_count
-    }
-}
-
-public machine check_lowered_program_in_with_prior_and_deps_raw(
-    program: @|lowered_program|::LoweredProgram,
-    scratch: @mutable MachineCheckScratch,
-    prior_reused_mask: @[u8],
-    prior_abi_rev_row_count: u32,
-    prior_abi_rev_item_count: u32,
-    prior_abi_rev_offsets: @[u32],
-    prior_abi_rev_items: @[u32],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> PriorDepCheckResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    check_lowered_program_in_with_prior_and_deps_raw_with_policy(
-        program,
-        scratch,
-        DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
-        prior_reused_mask,
-        prior_abi_rev_row_count,
-        prior_abi_rev_item_count,
-        prior_abi_rev_offsets,
-        prior_abi_rev_items,
-        verdict,
-        rev_offsets,
-        rev_cursors,
-        rev_items
-    )
-}
-
-public machine check_lowered_program_with_deps(
-    program: @|lowered_program|::LoweredProgram,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> |proof_read_deps|::ProofReadFinalizeResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
-    let machine_count: u64 = program.machine_count as u64;
-    let admitted_tables: bool8 = admit_tables(program, verdict);
-    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match admitted_tables && program.crash_route_count <= program.crash_routes.length {
-        false -> |proof_read_deps|::ProofReadFinalizeResult {
-                status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                rev_csr: empty_hdr
-            },
-        true -> {
-            match machine_check_scratch_create() {
-                MachineCheckScratchCreateOutcome::Failed -> {
-                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
-                    |proof_read_deps|::ProofReadFinalizeResult {
-                        status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                        rev_csr: empty_hdr
-                    }
-                },
-                MachineCheckScratchCreateOutcome::Ok { scratch as owned_scratch } -> {
-                    mutable scratch: MachineCheckScratch = move owned_scratch;
-                    |machine_checks|::check_machines_with(
-                        program,
-                        @program.types,
-                        machine_count,
-                        @mutable scratch.states,
-                        @mutable scratch.workspace,
-                        @mutable scratch.waits,
-                        verdict
-                    );
-                    let proof_read_finalize_result: |proof_read_deps|::ProofReadFinalizeResult = finalize_proof_read_deps(
-                        @scratch.workspace,
-                        rev_offsets,
-                        rev_cursors,
-                        rev_items
-                    );
-                    machine_check_scratch_release(move scratch);
-                    proof_read_finalize_result
-                }
-            }
-        }
-    };
-    outcome
 }
 
 // Starts a fresh verdict and records a capacity refusal for tables the

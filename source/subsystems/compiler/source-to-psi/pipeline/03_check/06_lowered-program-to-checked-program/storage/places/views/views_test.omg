@@ -637,3 +637,102 @@ public machine test_core_each_and_backed_range_backing_rules()
     ];
     |views_support_test|::assert_true(|views|::views_descriptor_prefix_len(@full_static_steps[..]) == 3u64);
 }
+
+machine clear_lineage_slots_loop(
+    slots: @mutable [|alignment_and_arrivals|::ArrivalLineageSlot],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        false -> {},
+        true -> {
+            slots[index] = |alignment_and_arrivals|::ArrivalLineageSlot {
+                occupied: false,
+                key_hash: 0u64,
+                key: |alignment_and_arrivals|::ArrivalLineageKey { root_place: 0u64, segment_count: 0u64, segment_digest: 0u64 }
+            };
+            clear_lineage_slots_loop(slots, index + 1u64)
+        }
+    };
+}
+
+machine insert_arrival_lineages_loop(
+    table: @mutable |alignment_and_arrivals|::SeenLineageTable,
+    overflow_slots: @mutable [|alignment_and_arrivals|::ArrivalLineageSlot],
+    segment_count: u64,
+    remaining: u64
+)
+    requires overflow_slots.length > 0u64 && segment_count <= 10u64 && remaining <= 64u64
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let key: |alignment_and_arrivals|::ArrivalLineageKey = |alignment_and_arrivals|::ArrivalLineageKey {
+                root_place: remaining,
+                segment_count: segment_count,
+                segment_digest: segment_count * 100u64 + remaining
+            };
+            |views_support_test|::assert_true(|alignment_and_arrivals|::arrival_lineage_key_equal(key, key));
+            |views_support_test|::assert_true(|alignment_and_arrivals|::arrival_lineage_hash(key) == |alignment_and_arrivals|::arrival_lineage_hash(key));
+            |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(table, overflow_slots, key) == |alignment_and_arrivals|::LINEAGE_INSERT_NEW);
+            |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(table, overflow_slots, key) == |alignment_and_arrivals|::LINEAGE_INSERT_DUPLICATE);
+            insert_arrival_lineages_loop(table, overflow_slots, segment_count, remaining - 1u64)
+        }
+    };
+}
+
+public machine test_arrivals_seen_lineage_inline_spill_and_fail_closed()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+{
+    mutable seen: |alignment_and_arrivals|::SeenLineageTable = |alignment_and_arrivals|::seen_lineage_table_new();
+    mutable overflow_slots: [|alignment_and_arrivals|::ArrivalLineageSlot; 64];
+    clear_lineage_slots_loop(@mutable overflow_slots[..], 0u64);
+
+    // First 16 root-only lineages stay inline.
+    insert_arrival_lineages_loop(@mutable seen, @mutable overflow_slots[..], 0u64, 16u64);
+    |views_support_test|::assert_true(!seen.spilled && seen.inline_count == 16u64 && seen.occupied_count == 16u64);
+
+    // 17th lineage triggers open-addressed spill while preserving earlier inline entries.
+    let spill_key: |alignment_and_arrivals|::ArrivalLineageKey = |alignment_and_arrivals|::ArrivalLineageKey {
+        root_place: 17u64,
+        segment_count: 0u64,
+        segment_digest: 17u64
+    };
+    |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) == |alignment_and_arrivals|::LINEAGE_INSERT_NEW);
+    |views_support_test|::assert_true(seen.spilled && seen.occupied_count == 17u64);
+    |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) == |alignment_and_arrivals|::LINEAGE_INSERT_DUPLICATE);
+
+    let earlier_key: |alignment_and_arrivals|::ArrivalLineageKey = |alignment_and_arrivals|::ArrivalLineageKey {
+        root_place: 5u64,
+        segment_count: 0u64,
+        segment_digest: 5u64
+    };
+    |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], earlier_key) == |alignment_and_arrivals|::LINEAGE_INSERT_DUPLICATE);
+
+    // Same root_place with non-empty segments is distinct.
+    let segmented_key: |alignment_and_arrivals|::ArrivalLineageKey = |alignment_and_arrivals|::ArrivalLineageKey {
+        root_place: 5u64,
+        segment_count: 1u64,
+        segment_digest: 105u64
+    };
+    |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], segmented_key) == |alignment_and_arrivals|::LINEAGE_INSERT_NEW);
+    |views_support_test|::assert_true(seen.occupied_count == 18u64);
+
+    // Negative twin: overflow_slots too small to spill must return LINEAGE_INSERT_FULL, not LINEAGE_INSERT_DUPLICATE.
+    mutable seen_small: |alignment_and_arrivals|::SeenLineageTable = |alignment_and_arrivals|::seen_lineage_table_new();
+    mutable tiny_overflow: [|alignment_and_arrivals|::ArrivalLineageSlot; 4];
+    clear_lineage_slots_loop(@mutable tiny_overflow[..], 0u64);
+    insert_arrival_lineages_loop(@mutable seen_small, @mutable tiny_overflow[..], 0u64, 16u64);
+    let overflow_key: |alignment_and_arrivals|::ArrivalLineageKey = |alignment_and_arrivals|::ArrivalLineageKey {
+        root_place: 99u64,
+        segment_count: 0u64,
+        segment_digest: 99u64
+    };
+    |views_support_test|::assert_true(|alignment_and_arrivals|::seen_lineage_table_insert(@mutable seen_small, @mutable tiny_overflow[..], overflow_key) == |alignment_and_arrivals|::LINEAGE_INSERT_FULL);
+    |views_support_test|::assert_true(!seen_small.spilled);
+}

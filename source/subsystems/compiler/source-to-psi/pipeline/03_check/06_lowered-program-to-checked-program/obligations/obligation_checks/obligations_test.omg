@@ -1,10 +1,7 @@
-// Verification suite for Stage 06 obligations (`batch_and_inputs` and
-// `formation_and_extents`).
+// Verification suite for Stage 06 obligations (`formation_and_extents`).
 
 use {omega_arena}/epoch_marks.omg;
-use batch_and_inputs.omg;
 use formation_and_extents.omg;
-use obligation_checks.omg;
 
 public trait Stage06ObligationsTests {
     machine run()
@@ -22,37 +19,6 @@ machine assert_true(
         false -> {
             crash Trap;
         }
-    }
-}
-
-machine make_batch_job(
-    machine_id: u64,
-    obligations_len: u64,
-    knowledge_len: u64,
-    join_obligations: u64,
-    block_count: u64
-) -> |batch_and_inputs|::BatchJobRow {
-    |batch_and_inputs|::BatchJobRow {
-        machine_id: machine_id,
-        obligations_len: obligations_len,
-        knowledge_len: knowledge_len,
-        join_obligations: join_obligations,
-        block_count: block_count,
-        priority: 0u64
-    }
-}
-
-machine make_job_outcome(
-    machine_id: u64,
-    will_refuse: bool8,
-    refusal_code: u64,
-    search_steps: u64
-) -> |batch_and_inputs|::JobOutcomeSpec {
-    |batch_and_inputs|::JobOutcomeSpec {
-        machine_id: machine_id,
-        will_refuse: will_refuse,
-        refusal_code: refusal_code,
-        search_steps: search_steps
     }
 }
 
@@ -113,96 +79,7 @@ machine run_classify_extent(
     )
 }
 
-// Test 1: LPT priority ordering, early cancellation of higher IDs, full search
-// merging, and deterministic lowest-ID refusal selection.
-public machine test_lpt_batch_scheduling_and_lowest_refusal()
-    satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
-    // Machine 1: low prio (2), OK; #3: med prio (10), REFUSED (Unsupported);
-    // #8: high prio (50), REFUSED (Violation) -> runs FIRST in LPT; #40: tiny prio (1) -> SKIPPED.
-    let raw_jobs: [|batch_and_inputs|::BatchJobRow; 4] = [
-        make_batch_job(1u64, 1u64, 0u64, 0u64, 1u64),
-        make_batch_job(3u64, 2u64, 0u64, 1u64, 4u64),
-        make_batch_job(8u64, 10u64, 5u64, 8u64, 8u64),
-        make_batch_job(40u64, 0u64, 0u64, 0u64, 1u64)
-    ];
-    mutable scheduled: [|batch_and_inputs|::BatchJobRow; 4];
-    let count: u64 = |batch_and_inputs|::schedule_lpt_jobs(@raw_jobs[..], @mutable scheduled[..]);
-    assert_true(count == 4u64);
-    assert_true(scheduled[0u64].machine_id == 8u64 && scheduled[0u64].priority == 50u64);
-    assert_true(scheduled[1u64].machine_id == 3u64 && scheduled[1u64].priority == 10u64);
-    assert_true(scheduled[2u64].machine_id == 1u64 && scheduled[2u64].priority == 2u64);
-    assert_true(scheduled[3u64].machine_id == 40u64 && scheduled[3u64].priority == 1u64);
-
-    let specs: [|batch_and_inputs|::JobOutcomeSpec; 4] = [
-        make_job_outcome(1u64, false, |batch_and_inputs|::REFUSAL_NONE, 4u64),
-        make_job_outcome(3u64, true, |batch_and_inputs|::REFUSAL_UNSUPPORTED, 7u64),
-        make_job_outcome(8u64, true, |batch_and_inputs|::REFUSAL_VIOLATION, 19u64),
-        make_job_outcome(40u64, true, |batch_and_inputs|::REFUSAL_VIOLATION, 99u64)
-    ];
-    mutable verdicts: [|batch_and_inputs|::BatchVerdictRow; 4];
-    let summary: |batch_and_inputs|::BatchSummary = |batch_and_inputs|::execute_lpt_batch(@scheduled[..], count, @specs[..], @mutable verdicts[..]);
-    // Even though #8 failed first in LPT order, #3 is the lowest failing machine ID!
-    assert_true(!summary.all_ok && summary.first_refusal_machine == 3u64 && summary.first_refusal_code == |batch_and_inputs|::REFUSAL_UNSUPPORTED);
-    // #40 was canceled cleanly; search steps sum = 19 + 7 + 4 = 30.
-    assert_true(summary.executed_jobs == 3u64 && summary.skipped_jobs == 1u64 && summary.total_search_steps == 30u64);
-    // Verdicts restored to ascending identity order: 1, 3, 8, 40.
-    assert_true(verdicts[0u64].machine_id == 1u64 && verdicts[1u64].machine_id == 3u64 && verdicts[2u64].machine_id == 8u64 && verdicts[3u64].machine_id == 40u64);
-    assert_true(verdicts[3u64].status == |batch_and_inputs|::STATUS_SKIPPED);
-
-    // Re-scheduling an already LPT-sorted input takes the sorted fast path and preserves exact order.
-    mutable rescheduled: [|batch_and_inputs|::BatchJobRow; 4];
-    let rescheduled_count: u64 = |batch_and_inputs|::schedule_lpt_jobs(@scheduled[..], @mutable rescheduled[..]);
-    assert_true(rescheduled_count == 4u64 && rescheduled[0u64].machine_id == 8u64 && rescheduled[3u64].machine_id == 40u64);
-}
-
-// Test 2: Linear O(N) machine input association with first-carried-offer semantics.
-public machine test_linear_machine_inputs_and_first_carried_offer()
-    satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
-    let sources: [|batch_and_inputs|::MachineSourceSlice; 3] = [
-        |batch_and_inputs|::MachineSourceSlice { machine_id: 1u64, branches_off: 0u64, branches_len: 2u64 },
-        |batch_and_inputs|::MachineSourceSlice { machine_id: 2u64, branches_off: 2u64, branches_len: 0u64 },
-        |batch_and_inputs|::MachineSourceSlice { machine_id: 3u64, branches_off: 2u64, branches_len: 1u64 }
-    ];
-    let requirements: [u64; 2] = [2u64, 99u64];
-    let carried: [|batch_and_inputs|::CarriedOfferRow; 4] = [
-        |batch_and_inputs|::CarriedOfferRow { specialization_machine_id: 3u64, offer_index: 0u64 },
-        |batch_and_inputs|::CarriedOfferRow { specialization_machine_id: 99u64, offer_index: 1u64 },
-        |batch_and_inputs|::CarriedOfferRow { specialization_machine_id: 1u64, offer_index: 2u64 },
-        |batch_and_inputs|::CarriedOfferRow { specialization_machine_id: 3u64, offer_index: 3u64 }
-    ];
-    mutable inputs: [|batch_and_inputs|::MachineInputRow; 3];
-    let prepared: |batch_and_inputs|::PreparedInputsSummary = |batch_and_inputs|::prepare_machine_inputs(
-        3u64,
-        @sources[..],
-        @requirements[..],
-        @carried[..],
-        @mutable inputs[..]
-    );
-    // Exact linear visits: 3 (init) + 3 (sources) + 2 (requirements) + 4 (carried) = 12.
-    assert_true(prepared.machines_len == 3u64 && prepared.association_visits == 12u64);
-
-    let first_lookup: |batch_and_inputs|::MachineInputLookup = |batch_and_inputs|::lookup_machine_input(@inputs[..], prepared.machines_len, 1u64);
-    assert_true(first_lookup.found && first_lookup.input.branches_len == 2u64 && first_lookup.input.has_carried && first_lookup.input.carried_index == 2u64
-        && !first_lookup.input.requirement);
-
-    let second_lookup: |batch_and_inputs|::MachineInputLookup = |batch_and_inputs|::lookup_machine_input(@inputs[..], prepared.machines_len, 2u64);
-    assert_true(second_lookup.found && second_lookup.input.branches_len == 0u64 && !second_lookup.input.has_carried && second_lookup.input.requirement);
-
-    // Duplicate carried offer #3 keeps the FIRST offer index (0), ignoring index 3.
-    let third_lookup: |batch_and_inputs|::MachineInputLookup = |batch_and_inputs|::lookup_machine_input(@inputs[..], prepared.machines_len, 3u64);
-    assert_true(third_lookup.found && third_lookup.input.branches_off == 2u64 && third_lookup.input.branches_len == 1u64 && third_lookup.input.has_carried
-        && third_lookup.input.carried_index == 0u64);
-
-    // Out-of-bounds machine fails closed with ForeignIdentity.
-    let missing_lookup: |batch_and_inputs|::MachineInputLookup = |batch_and_inputs|::lookup_machine_input(@inputs[..], prepared.machines_len, 99u64);
-    assert_true(!missing_lookup.found && missing_lookup.refusal_code == |batch_and_inputs|::REFUSAL_FOREIGN_IDENTITY);
-}
-
-// Test 3: Formation multi-push disjunction rollback, alignment legality, and version resolution.
+// Test 1: Formation multi-push disjunction rollback, alignment legality, and version resolution.
 public machine test_formation_disjunction_pop_alignment_and_versions()
     satisfies Stage06ObligationsTests::run
     crashes? Trap
@@ -382,18 +259,6 @@ public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
     satisfies Stage06ObligationsTests::run
     crashes? Trap
 {
-    // execute_lpt_batch must refuse when len exceeds scheduled or out_verdicts capacity.
-    let scheduled_one: [|batch_and_inputs|::BatchJobRow; 1] = [|batch_and_inputs|::empty_batch_job()];
-    let specs_one: [|batch_and_inputs|::JobOutcomeSpec; 1] = [make_job_outcome(1u64, false, |batch_and_inputs|::REFUSAL_NONE, 0u64)];
-    mutable verdicts_one: [|batch_and_inputs|::BatchVerdictRow; 1] = [|batch_and_inputs|::empty_batch_verdict()];
-    let overflow_summary: |batch_and_inputs|::BatchSummary = |batch_and_inputs|::execute_lpt_batch(
-        @scheduled_one[..],
-        2u64,
-        @specs_one[..],
-        @mutable verdicts_one[..]
-    );
-    assert_true(!overflow_summary.all_ok && overflow_summary.first_refusal_code == |batch_and_inputs|::REFUSAL_FOREIGN_IDENTITY);
-
     // Unrecognized binding error codes and alignment access tags must fail closed.
     assert_true(|formation_and_extents|::map_binding_error_to_refusal(|formation_and_extents|::ERR_OK) == |formation_and_extents|::REFUSAL_NONE);
     assert_true(|formation_and_extents|::map_binding_error_to_refusal(99u64) == |formation_and_extents|::REFUSAL_UNSUPPORTED);
@@ -425,71 +290,4 @@ public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
     fill_u64_loop(@mutable scratch.outcomes[..], 0u64, 0u64);
     scratch.visited_header = |epoch_marks|::epoch_marks_init(@mutable scratch.visited_marks[..], 1u64);
     assert_true(run_classify_extent(@bad_shape_nodes[..], @referents[..], @mutable scratch, 1u64).has_parameter_extent);
-}
-
-public machine test_wired_obligation_checks_entrypoints()
-    satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
-    let small_priority: u64 = |obligation_checks|::obligation_checks_compute_lpt_priority(1u64, 0u64, 1u64);
-    let large_priority: u64 = |obligation_checks|::obligation_checks_compute_lpt_priority(10u64, 5u64, 4u64);
-    assert_true(large_priority > small_priority);
-    assert_true(|obligation_checks|::obligation_checks_map_binding_error_to_refusal(0u64) != |obligation_checks|::obligation_checks_map_binding_error_to_refusal(1u64));
-}
-
-machine fill_reverse_batch_jobs_step(
-    raw_jobs: @mutable [|batch_and_inputs|::BatchJobRow],
-    specs: @mutable [|batch_and_inputs|::JobOutcomeSpec],
-    index: u64
-)
-    requires index <= 24u64 && raw_jobs.length == 24u64 && specs.length == 24u64
-    terminates by 24u64 - index
-{
-    match index < 24u64 {
-        false -> {},
-        true -> {
-            let entry_id: u64 = index + 1u64;
-            // Ascending priority (1..24) is strictly reverse of LPT descending priority order.
-            raw_jobs[index] = make_batch_job(entry_id, entry_id, 0u64, 0u64, 1u64);
-            specs[index] = make_job_outcome(entry_id, false, |batch_and_inputs|::REFUSAL_NONE, entry_id);
-            fill_reverse_batch_jobs_step(raw_jobs, specs, index + 1u64)
-        }
-    };
-}
-
-machine verify_lpt_and_verdicts_step(
-    scheduled: @[|batch_and_inputs|::BatchJobRow],
-    verdicts: @[|batch_and_inputs|::BatchVerdictRow],
-    index: u64
-) -> bool8
-    requires index <= 24u64 && scheduled.length == 24u64 && verdicts.length == 24u64
-    terminates by 24u64 - index
-{
-    let outcome: bool8 = match index < 24u64 {
-        false -> true,
-        true ->
-            match scheduled[index].machine_id == 24u64 - index && verdicts[index].machine_id == index + 1u64 {
-                false -> false,
-                true -> verify_lpt_and_verdicts_step(scheduled, verdicts, index + 1u64)
-            }
-    };
-    outcome
-}
-
-public machine test_lpt_batch_24_jobs_reverse_heapsort()
-    satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
-    mutable raw_jobs: [|batch_and_inputs|::BatchJobRow; 24];
-    mutable specs: [|batch_and_inputs|::JobOutcomeSpec; 24];
-    fill_reverse_batch_jobs_step(@mutable raw_jobs[..], @mutable specs[..], 0u64);
-    mutable scheduled: [|batch_and_inputs|::BatchJobRow; 24];
-    let count: u64 = |batch_and_inputs|::schedule_lpt_jobs(@raw_jobs[..], @mutable scheduled[..]);
-    assert_true(count == 24u64);
-
-    // Executing in descending machine_id order (24..1) yields strictly reverse verdicts before sort_verdicts_by_id_step.
-    mutable verdicts: [|batch_and_inputs|::BatchVerdictRow; 24];
-    let summary: |batch_and_inputs|::BatchSummary = |batch_and_inputs|::execute_lpt_batch(@scheduled[..], count, @specs[..], @mutable verdicts[..]);
-    assert_true(summary.all_ok && summary.executed_jobs == 24u64 && summary.skipped_jobs == 0u64 && summary.total_search_steps == 300u64);
-    assert_true(verify_lpt_and_verdicts_step(@scheduled[..], @verdicts[..], 0u64));
 }

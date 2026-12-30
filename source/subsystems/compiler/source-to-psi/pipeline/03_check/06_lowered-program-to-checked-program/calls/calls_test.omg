@@ -1,8 +1,7 @@
-// Tests for Stage 06 nominal call correspondence, generic symbolic storage, and machine input association.
+// Tests for Stage 06 nominal call correspondence and machine input association.
 
 use {system}/virtual_memory/virtual_memory.omg;
 use nominal_calls.omg;
-use generic_storage.omg;
 use machine_inputs.omg;
 use calls.omg;
 use {stage06_arrivals_and_captured_contracts}/captured.omg;
@@ -112,26 +111,6 @@ machine make_nominal_call_row(
         expected_app_valid: true,
         nominal_type_matches: true,
         same_family_transport: same_family_transport
-    }
-}
-
-machine make_structural_type_row(
-    type_id: u32,
-    shape: u8,
-    identity_hash: u64,
-    multiplicity: u8,
-    owns_linear_claim: bool8,
-    no_code_affine_cleanup: bool8
-) -> |generic_storage|::StructuralTypeRow {
-    |generic_storage|::StructuralTypeRow {
-        type_id: type_id,
-        shape: shape,
-        identity_hash: identity_hash,
-        declaration_identity_hash: identity_hash,
-        multiplicity: multiplicity,
-        owns_linear_claim: owns_linear_claim,
-        no_code_affine_cleanup: no_code_affine_cleanup,
-        ..
     }
 }
 
@@ -383,51 +362,6 @@ public machine test_nominal_calls_positive_and_refusals()
     expect(sparse_ok.status == |nominal_calls|::NOMINAL_OK && sparse_ok.observed_count == 1u64);
 }
 
-public machine test_generic_storage_binder_and_permission_checks()
-    satisfies Stage06CallsTests::run
-    crashes? Trap
-{
-    mutable types: [|generic_storage|::StructuralTypeRow; 3] = [
-        make_structural_type_row(1u32, |generic_storage|::SHAPE_CONCRETE, 11u64, 1u8, true, false),
-        make_structural_type_row(5u32, |generic_storage|::SHAPE_TYPE_PARAMETER, 500u64, 1u8, false, false),
-        make_structural_type_row(9u32, |generic_storage|::SHAPE_TYPE_PARAMETER, 900u64, 2u8, false, false)
-    ];
-    let binders: [u32; 2] = [42u32, 43u32];
-    let sources: [|generic_storage|::GenericStorageSource; 2] = [
-        |generic_storage|::GenericStorageSource {
-            storage_type_id: 5u32,
-            parameter_id: 42u32,
-            parameter_valid: true,
-            ordinal: 0u32,
-            identity_non_empty: true,
-            identity_hash: 500u64,
-            multiplicity: 1u8
-        },
-        |generic_storage|::GenericStorageSource {
-            storage_type_id: 9u32,
-            parameter_id: 43u32,
-            parameter_valid: true,
-            ordinal: 1u32,
-            identity_non_empty: true,
-            identity_hash: 900u64,
-            multiplicity: 2u8
-        }
-    ];
-    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_OK);
-
-    // Refusal 1: forged cleanup permission on generic type parameter.
-    types[1u64].no_code_affine_cleanup = true;
-    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_CHANGED_BOUND_OR_CONTENTS);
-    types[1u64].no_code_affine_cleanup = false;
-
-    // Refusal 2: unbacked TypeParameter row (only 1 of 2 sources provided).
-    expect(|generic_storage|::validate_generic_storage(3u64, 1u64, 2u64, @types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_UNBACKED_TYPE_PARAM);
-
-    // Refusal 3: duplicate carrier.
-    let duplicate_sources: [|generic_storage|::GenericStorageSource; 2] = [sources[0u64], sources[0u64]];
-    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @duplicate_sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_DUPLICATE_CARRIER);
-}
-
 public machine test_machine_inputs_linear_association()
     satisfies Stage06CallsTests::run
     crashes? Trap
@@ -511,11 +445,6 @@ public machine test_wired_arrivals_and_captured_contracts_entrypoints()
     satisfies Stage06CallsTests::run
     crashes? Trap
 {
-    // arrivals::block_exists positive + negative twins
-    expect(|calls|::arrival_block_exists_in_dense_table(3u64, 2u64));
-    expect(!|calls|::arrival_block_exists_in_dense_table(3u64, 0u64));
-    expect(!|calls|::arrival_block_exists_in_dense_table(3u64, 4u64));
-
     // callable_arrivals::check_witness positive + negative twins
     expect(|calls|::callable_witness_status(false, false) == 0u64);
     expect(|calls|::callable_witness_status(true, false) == 1u64);
@@ -531,18 +460,7 @@ public machine test_wired_local_calls_entrypoints()
     satisfies Stage06CallsTests::run
     crashes? Trap
 {
-    // 1. generic_storage: empty/valid positive + unordered types fail-closed twin
-    let types_ok: [|generic_storage|::StructuralTypeRow; 1] = [make_structural_type_row(1u32, |generic_storage|::SHAPE_CONCRETE, 10u64, 0u8, false, false)];
-    let types_unordered: [|generic_storage|::StructuralTypeRow; 2] = [
-        make_structural_type_row(2u32, |generic_storage|::SHAPE_CONCRETE, 10u64, 0u8, false, false),
-        types_ok[0u64]
-    ];
-    let no_sources: [|generic_storage|::GenericStorageSource; 0] = [];
-    let no_binders: [u32; 0] = [];
-    expect(|calls|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |generic_storage|::GENERIC_OK);
-    expect(|calls|::calls_validate_generic_storage(2u64, 0u64, 0u64, @types_unordered[..], @no_sources[..], @no_binders[..]) == |generic_storage|::GENERIC_ERR_UNORDERED_TYPES);
-
-    // 2. machine_inputs: prepare + lookup hit and past-end fail-closed twin
+    // 1. machine_inputs: prepare + lookup hit and past-end fail-closed twin
     let source_ranges: [|machine_inputs|::SourceBranchRange; 2] = [
         |machine_inputs|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 },
         |machine_inputs|::SourceBranchRange { branches_start: 2u64, branches_count: 3u64 }

@@ -1,5 +1,7 @@
 use proof_read_deps.omg;
 use check_lowered.omg as checker;
+use engine/check_workspace.omg;
+use engine/machine_checks.omg;
 use fixture_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -311,13 +313,32 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
     mutable rev_offsets: [u32; 4] = zero_value::<[u32; 4]>();
     mutable rev_cursors: [u32; 3] = zero_value::<[u32; 3]>();
     mutable rev_items: [u32; 4] = zero_value::<[u32; 4]>();
-    let proof_read_finalize_result: |proof_read_deps|::ProofReadFinalizeResult = |checker|::check_lowered_program_with_deps(
+    mutable scratch: |checker|::MachineCheckScratch = match |checker|::machine_check_scratch_create() {
+        |checker|::MachineCheckScratchCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checker|::MachineCheckScratchCreateOutcome::Ok { scratch } -> move scratch
+    };
+    |checks|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+    require_true(program.crash_route_count <= program.crash_routes.length);
+    |machine_checks|::check_machines_with(
         @program,
-        @mutable verdict,
+        @program.types,
+        program.machine_count as u64,
+        @mutable scratch.states,
+        @mutable scratch.workspace,
+        @mutable scratch.waits,
+        @mutable verdict
+    );
+    let proof_read_finalize_result: |proof_read_deps|::ProofReadFinalizeResult = |proof_read_deps|::proof_read_finalize_reverse_csr(
+        scratch.workspace.proof_read_recorder.machine_count,
+        |check_workspace|::proof_read_edges_slice(@scratch.workspace),
+        scratch.workspace.proof_read_recorder.edge_count,
         @mutable rev_offsets[..],
         @mutable rev_cursors[..],
         @mutable rev_items[..]
     );
+    |checker|::machine_check_scratch_release(move scratch);
     require_true(verdict.admitted);
     require_true(proof_read_finalize_result.status == |proof_read_deps|::READ_DEP_OK && proof_read_finalize_result.rev_csr.row_count == 3u32 && proof_read_finalize_result.rev_csr.item_count == 1u32);
     let r_callee: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(@proof_read_finalize_result.rev_csr, @rev_offsets[..], rev_items.length, 0u32);

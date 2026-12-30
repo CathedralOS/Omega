@@ -9,7 +9,6 @@
 
 use {stage06_formation}/clause_applications.omg as f_clauses;
 use {stage06_formation}/content_projections.omg as f_proj;
-use {stage06_obligation_checks}/batch_and_inputs.omg as c_batch;
 use {stage06_obligation_checks}/formation_and_extents.omg as c_extents;
 use machine_batch.omg;
 use machine_inputs.omg;
@@ -74,7 +73,7 @@ public machine obligation_compute_lpt_priority(
     join_obligation_count: u64,
     block_count: u64
 ) -> u64 {
-    |c_batch|::compute_lpt_priority(obligation_count, join_obligation_count, block_count)
+    |machine_batch|::compute_priority(obligation_count, join_obligation_count, block_count)
 }
 
 public machine obligation_check_alignment_access(
