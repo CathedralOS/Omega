@@ -67,7 +67,7 @@ common definitions, then follow the operation or target you need.
 `core/` groups its files into `snake_case` domain folders (one level deep, no single-file `foo/foo.omg` wrappers):
 
 - `authority/` — host capability tokens (`filesystem_authority`, `native_execution_authority`, `network_authority`, `presentation_authority`, `process_authority`, `time_authority`)
-- `collections/` — contiguous views, indexing, iteration, vectors, dense tables, byte-key interning, and byte observations
+- `collections/` — contiguous views, indexing, vectors, dense tables, byte-key interning, and byte observations
 - `concurrency/` — atomics, fences, wait/wake, tasks, scheduler, activations, replies, and generators
 - `cryptography/` — BLAKE3, SHA-256, SHA-512, SHA-3/SHAKE (FIPS 202), ML-KEM-768 (FIPS 203), ML-DSA-65 (FIPS 204), and legacy Ed25519 signing/field arithmetic
 - `defaults/build.omg` — fixed fallback Build entry; `main.omg` — validation-subject root
@@ -252,43 +252,6 @@ against those catalog declarations and lower directly to Terminal Psi primitives
 The checked `core/collections/slice.omg` helpers (`slice_index` and `slice_range`) are
 ordinary library functions that call the same checked bracket operations and
 preserve backing loans and consumer contracts.
-
-## Core slice iteration
-
-Import the traversal from the core iteration file and supply a callback for the
-element type.
-
-```omega
-use {omega}/language/core/collections/iteration.omg;
-
-machine clear_one(command: @mutable Command)
-satisfies |iteration|::ElementStep<Command>::apply {
-    command.direction = -1;
-    command.attack = false;
-}
-
-machine clear_commands(commands: @mutable [Command]) terminates {
-    |iteration|::for_each::<Command, clear_one>(commands);
-}
-```
-
-`Command` is the consumer's record. `for_each<Element, Step>` visits elements
-front to back and lends each exclusively to the statically selected callback.
-An empty view calls nothing. `Element` need not be copyable. The callback must
-satisfy the helper's termination, blocking, suspension and crash requirements.
-The helper provides no captured context, early stop or runtime dispatch.
-
-The callback's omitted reach is a
-[deferred requirement row](../../wiki/spec/language/effects.md#deferred-requirement-reach),
-instantiated from the supplied implementation. A service-free requirement writes
-`reaches none`, not a bare `reaches` clause. Broader callback behavior follows
-[published operational dependencies](../../wiki/spec/language/effects.md#static-callback-operational-dependencies).
-
-Hollow's [input routing](../../samples/programs/gui/dungeon_crawler/engine/control/routing/routing.omg)
-is a consumer, not proof that every callback combination runs. Existing callback
-and iteration tasks own remaining coverage. Wrappers may use the
-[forwarded callback rule](../../wiki/spec/language/generics.md#forwarded-callback-requirements)
-rather than repeating the selected helper's complete contract.
 
 ## Hosted service reach
 

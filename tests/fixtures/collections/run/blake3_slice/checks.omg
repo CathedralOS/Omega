@@ -9,7 +9,8 @@ public trait Checks {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -24,20 +25,25 @@ machine pattern(
 )
     requires index <= bytes.length
     reaches none
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     transition index < bytes.length {
         true -> pattern_advance(bytes, index),
         false -> {}
     }
 
-    machine pattern_advance(bytes: @mutable [u8], index: u64)
-    requires index <= bytes.length
-    reaches none
-    terminates by bytes.length - index
-        requires index < bytes.length {
-            bytes[index] = (index % 251u64) as u8;
-            pattern(bytes, index + 1u64)
-        }
+    machine pattern_advance(
+        bytes: @mutable [u8],
+        index: u64
+    )
+        requires index <= bytes.length
+        reaches none
+        terminates by bytes.length - index
+        requires index < bytes.length
+    {
+        bytes[index] = (index % 251u64) as u8;
+        pattern(bytes, index + 1u64)
+    }
 }
 
 // Exercise singleton batch padding separately from the streaming tree.
@@ -45,7 +51,8 @@ machine check_digest(
     bytes: @[u8],
     expected: @[u8; 32]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let direct: [u8; 32] = |blake3|::hash_slice(bytes);
     check(|slices|::bytes_equal(@direct[..], @expected[..]));
     let starts: [u64; 1] = [0u64];
@@ -57,7 +64,8 @@ machine check_digest(
 
 machine blake3_boundaries()
     satisfies Checks::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 8193];
     pattern(@mutable bytes[..], 0u64);
     // BLAKE3 unkeyed test pattern. Compare all 32 bytes for every length.
@@ -131,7 +139,8 @@ machine blake3_boundaries()
 
 machine copy_boundaries()
     satisfies Checks::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 260];
     pattern(@mutable bytes[..], 0u64);
     sweep(@bytes, 0u64);
@@ -150,7 +159,8 @@ machine copy_boundaries()
     )
         requires count <= 257u64
         crashes? Trap
-        terminates by 257u64 - count {
+        terminates by 257u64 - count
+    {
         mutable target: [u8; 261];
         |slices|::fill_bytes(@mutable target [..], 255u8);
         check(|slices|::copy_bytes_range(@bytes[..], @mutable target [..], 1u64, 3u64, count));
@@ -167,4 +177,22 @@ machine copy_boundaries()
             false -> {}
         }
     }
+}
+
+machine find_last_byte_boundaries()
+    satisfies Checks::run
+    crashes? Trap
+{
+    let empty: @[u8] = "";
+    check(|slices|::find_last_byte(empty, 97u8) == 0u64);
+
+    let single: @[u8] = "x";
+    check(|slices|::find_last_byte(single, 120u8) == 0u64);
+    check(|slices|::find_last_byte(single, 121u8) == 1u64);
+
+    let repeated: @[u8] = "ab/cd/ef";
+    check(|slices|::find_last_byte(repeated, 47u8) == 5u64);
+    check(|slices|::find_last_byte(repeated, 97u8) == 0u64);
+    check(|slices|::find_last_byte(repeated, 102u8) == 7u64);
+    check(|slices|::find_last_byte(repeated, 122u8) == 8u64);
 }
