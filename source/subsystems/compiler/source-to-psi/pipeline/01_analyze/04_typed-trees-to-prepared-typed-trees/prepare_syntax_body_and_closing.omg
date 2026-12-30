@@ -2,6 +2,7 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -524,12 +525,75 @@ public machine defer_open_call(
 // Finish after all source pages have contributed their open applications.
 // Registration interns equal keys, so the growing specialization table
 // itself is the worklist, including recursive and transitive calls.
+public const REFL_KIND_NONE: u8 = 0u8;
+public const REFL_KIND_INSPECT_RECORD: u8 = 1u8;
+public const REFL_KIND_VISIT_RUNTIME: u8 = 2u8;
+public const REFL_KIND_VISIT_RUNTIME_MUT: u8 = 3u8;
+public const REFL_KIND_VISIT_ACTIVE: u8 = 4u8;
+public const REFL_KIND_VISIT_ACTIVE_MUT: u8 = 5u8;
+
+public const NOMINAL_TYPE_BIT: u16 = 8192u16;
+public const TYPE_MASK_ALL: u16 = 16383u16;
+
+public machine reflection_visitation_kind(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let outcome: u8 = match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= resolved.core_vocabulary.length {
+        true -> REFL_KIND_NONE,
+        false -> {
+            let entry: |vocabulary|::CoreVocabularyResult = |resolved_syntax_side_table|::core_vocabulary_get(resolved, slot);
+            match entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION {
+                false -> REFL_KIND_NONE,
+                true ->
+                    match entry.vocab.sub {
+                        |vocabulary|::REFL_INSPECT_RECORD_FIELDS -> REFL_KIND_INSPECT_RECORD,
+                        |vocabulary|::REFL_VISIT_RUNTIME_FIELDS -> REFL_KIND_VISIT_RUNTIME,
+                        |vocabulary|::REFL_VISIT_RUNTIME_FIELDS_MUT -> REFL_KIND_VISIT_RUNTIME_MUT,
+                        |vocabulary|::REFL_VISIT_ACTIVE_FIELDS -> REFL_KIND_VISIT_ACTIVE,
+                        |vocabulary|::REFL_VISIT_ACTIVE_FIELDS_MUT -> REFL_KIND_VISIT_ACTIVE_MUT,
+                        _ -> REFL_KIND_NONE
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine type_bit_from_type_id(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    type_id: u32
+) -> u16 {
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
+    let data_a: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, type_id);
+    let data_b: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, type_id);
+    let outcome: u16 = match {
+        type_id == |typed_syntax_side_table|::TYPE_NONE -> 0u16,
+        kind == |typed_syntax_side_table|::TY_KIND_BOOL && data_a == 0u32 && (data_b == 0u32 || data_b == 8u32) -> 1u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 8u32 -> 2u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 16u32 -> 4u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 32u32 -> 8u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 64u32 -> 16u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 128u32 -> 32u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 8u32 -> 64u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 16u32 -> 128u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 32u32 -> 256u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 64u32 -> 512u16,
+        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 128u32 -> 1024u16,
+        kind == |typed_syntax_side_table|::TY_KIND_FLOAT && data_a == 32u32 -> 2048u16,
+        kind == |typed_syntax_side_table|::TY_KIND_FLOAT && data_a == 64u32 -> 4096u16,
+        _ -> NOMINAL_TYPE_BIT
+    };
+    outcome
+}
+
 public machine close_applications(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    match prepared.open_count == 0 {
+    match prepared.specs.count == 0u32 {
         true -> {},
         false -> drain(resolved, typed, prepared, 0)
     };
@@ -553,9 +617,17 @@ public machine close_applications(
                 |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             _ -> {
                 let caller_symbol: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, cursor);
-                let should_drain: bool8 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, cursor) > 0u32 || !|prepared_syntax_side_table|::open_call_index_ready(prepared)
-                    || |prepared_syntax_side_table|::first_open_call_for_caller(prepared, caller_symbol) != 0u32;
-                match should_drain {
+                let refl_kind: u8 = reflection_visitation_kind(resolved, caller_symbol);
+                match refl_kind != REFL_KIND_NONE {
+                    true -> seed_reflection_visitor_spec(resolved, typed, cursor, caller_symbol, refl_kind, prepared),
+                    false -> {}
+                };
+                let should_drain: bool8 = prepared.open_count > 0u32 && (|prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, cursor) > 0u32
+                    || !|prepared_syntax_side_table|::open_call_index_ready(prepared) || |prepared_syntax_side_table|::first_open_call_for_caller(
+                    prepared,
+                    caller_symbol
+                ) != 0u32);
+                match |prepared_syntax_side_table|::is_ok(prepared) && should_drain {
                     true -> sites(resolved, typed, cursor, 0, prepared),
                     false -> {}
                 };
@@ -3928,6 +4000,762 @@ public machine close_specialized_types(
                             }
                         };
                         close_data_fields(resolved, typed, slot + 1u64, open_buffer, any_open || is_open)
+                    }
+                }
+            }
+        };
+    }
+}
+
+// Seed reflection visitor specializations and pre-intern every synthetic type
+// Stage 05 requires (FieldInfo/@FieldInfo/CaseInfo/@CaseInfo/@[u8]/@(mutable) FieldTy)
+// while `typed` is mutable during Stage 04 application closure.
+machine seed_reflection_visitor_spec(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    cursor: u64,
+    caller_symbol: u32,
+    refl_kind: u8,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+{
+    let is_active: bool8 = refl_kind == REFL_KIND_VISIT_ACTIVE || refl_kind == REFL_KIND_VISIT_ACTIVE_MUT;
+    let min_args: u32 = match is_active {
+        true -> 3u32,
+        false -> 2u32
+    };
+    let arg_start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, cursor) as u64;
+    let arg_count: u32 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, cursor);
+    match {
+        !|prepared_syntax_side_table|::is_ok(prepared) -> {},
+        arg_count < min_args || arg_start +| (arg_count as u64) >(prepared.specs.type_args_count as u64) ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT, 0u64, 0u64, caller_symbol),
+        _ -> {
+            let subject_ty: u32 = |prepared_syntax_side_table|::argument_type(@prepared.specs, arg_start, |typed_syntax_side_table|::sym_types_slice(typed));
+            let subject_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject_ty);
+            let owner_sym: u32 = match subject_kind == |typed_syntax_side_table|::TY_KIND_DATA || subject_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                true -> |typed_syntax_side_table|::type_data_a(@typed.pool, subject_ty),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let owner_slot: u64 = (owner_sym as u64) -| 1u64;
+            let owner_is_data: bool8 = owner_sym != |resolved_syntax_side_table|::SYMBOL_NONE && owner_slot < resolved.symbol_kind.length && owner_slot < (resolved.symbol_count as u64)
+                && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner_slot) == |resolved_syntax_side_table|::KIND_DATA;
+            match !owner_is_data {
+                true ->
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
+                        0u64,
+                        0u64,
+                        caller_symbol
+                    ),
+                false -> {
+                    let first_child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner_sym, |resolved_syntax_side_table|::SYMBOL_NONE);
+                    let subject_has_variants: bool8 = owner_has_variant_child(resolved, owner_sym, first_child, resolved.symbol_count as u64);
+                    match subject_has_variants != is_active {
+                        true ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
+                                0u64,
+                                0u64,
+                                owner_sym
+                            ),
+                        false ->
+                            seed_validated_subject(
+                                resolved,
+                                typed,
+                                caller_symbol,
+                                refl_kind,
+                                is_active,
+                                arg_start,
+                                subject_ty,
+                                owner_sym,
+                                first_child,
+                                prepared
+                            )
+                    }
+                }
+            }
+        }
+    };
+
+    machine owner_has_variant_child(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        child: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: bool8 = match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length {
+            true -> false,
+            false ->
+                match |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT {
+                    true -> true,
+                    false -> owner_has_variant_child(resolved, owner, |resolved_syntax_side_table|::next_child_symbol(resolved, owner, child), remaining - 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine find_reflection_symbol(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        target_sub: u8,
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires index <= limit
+        terminates by limit - index
+    {
+        let outcome: u32 = match index >= limit || index >= resolved.core_vocabulary.length || index >= 4294967294u64 {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            false -> {
+                let entry: |vocabulary|::CoreVocabularyResult = |resolved_syntax_side_table|::core_vocabulary_get(resolved, index);
+                match entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION && entry.vocab.sub == target_sub {
+                    true -> (index + 1u64) as u32,
+                    false -> find_reflection_symbol(resolved, target_sub, index + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_empty_data_type(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        type_id: u32
+    ) -> bool8 {
+        let outcome: bool8 = match type_id == |typed_syntax_side_table|::TYPE_NEVER {
+            true -> true,
+            false -> scan_empty_data(|typed_syntax_side_table|::empty_data_slice(typed), typed.empty_data_count, type_id, 0u64)
+        };
+        outcome
+
+        machine scan_empty_data(
+            rows: @[u32],
+            limit: u64,
+            target: u32,
+            index: u64
+        ) -> bool8
+            terminates by limit -| index
+        {
+            let matched: bool8 = match index >= limit || index >= rows.length {
+                true -> false,
+                false ->
+                    match rows[index] == target {
+                        true -> true,
+                        false -> scan_empty_data(rows, limit, target, index + 1u64)
+                    }
+            };
+            matched
+        }
+    }
+
+    machine variant_is_explicitly_empty(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject_ty: u32,
+        variant_sym: u32,
+        child: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: bool8 = match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length {
+            true -> false,
+            false -> {
+                let is_erased: bool8 = (child_id - 1u64) < resolved.erased_field.length && |resolved_syntax_side_table|::erased_field_get(
+                    resolved,
+                    child_id - 1u64
+                );
+                let empty_here: bool8 = match |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_FIELD
+                        && !is_erased {
+                    false -> false,
+                    true -> {
+                        let declared_ty: u32 = match child_id <= typed.sym_types.length {
+                            true -> |typed_syntax_side_table|::sym_types_get(typed, child_id - 1u64),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        };
+                        let concrete_ty: u32 = |substitution|::instantiate(resolved, subject_ty, declared_ty, typed);
+                        concrete_ty != |typed_syntax_side_table|::TYPE_NONE && is_empty_data_type(typed, concrete_ty)
+                    }
+                };
+                match empty_here {
+                    true -> true,
+                    false ->
+                        variant_is_explicitly_empty(
+                            resolved,
+                            typed,
+                            subject_ty,
+                            variant_sym,
+                            |resolved_syntax_side_table|::next_child_symbol(resolved, variant_sym, child),
+                            remaining - 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine ensure_monomorphic_visitor(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        visitor_sym: u32,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) {
+        match |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, visitor_sym) != |prepared_syntax_side_table|::SPEC_NONE {
+            true -> {},
+            false -> {
+                let slot: u64 = (visitor_sym as u64) -| 1u64;
+                let decl_idx: u32 = match slot < (resolved.symbol_count as u64) && slot < resolved.symbol_decl_index.length {
+                    true -> |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot),
+                    false -> 0u32
+                };
+                let empty_u32: [u32; 0] = [];
+                let empty_bool: [bool8; 0] = [];
+                let empty_u64: [u64; 0] = [];
+                let key_hash: u64 = |prepare_syntax_templates_and_layouts|::application_hash_with_consts(
+                    visitor_sym,
+                    @empty_u32[..],
+                    @empty_u32[..],
+                    @empty_bool[..],
+                    @empty_u64[..]
+                );
+                let spec_id: u32 = |prepared_syntax_side_table|::register_specialization(
+                    prepared,
+                    |prepared_syntax_side_table|::MachineTemplate { symbol: visitor_sym, provider: 0u32 },
+                    decl_idx,
+                    false,
+                    key_hash,
+                    @empty_u32[..],
+                    @empty_u32[..],
+                    @empty_bool[..],
+                    @empty_u64[..]
+                );
+                match spec_id == |prepared_syntax_side_table|::SPEC_NONE && |prepared_syntax_side_table|::is_ok(prepared) {
+                    true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, visitor_sym),
+                    false -> {}
+                };
+            }
+        };
+    }
+
+    machine find_builtin_type_symbol(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        type_id: u32
+    ) -> u32 {
+        let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
+        let sym_types: @[u32] = |typed_syntax_side_table|::sym_types_slice(typed);
+        let next_siblings: @[u32] = |resolved_syntax_side_table|::parent_child_next_slice(resolved);
+        let sym_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
+            true -> resolved.symbol_count as u64,
+            false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        };
+        let cap_k: u64 = match sym_count <= kinds.length {
+            true -> sym_count,
+            false -> kinds.length
+        };
+        let scan_limit: u64 = match cap_k <= sym_types.length {
+            true -> cap_k,
+            false -> sym_types.length
+        };
+        let outcome: u32 = match type_id == |typed_syntax_side_table|::TYPE_NONE {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            false ->
+                match |resolved_syntax_side_table|::child_list_ready(resolved) {
+                    true ->
+                        walk_root(
+                            kinds,
+                            sym_types,
+                            next_siblings,
+                            type_id,
+                            |resolved_syntax_side_table|::first_child_symbol(resolved, |resolved_syntax_side_table|::ROOT_SYMBOL),
+                            scan_limit,
+                            |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                        ),
+                    false -> scan_all(kinds, sym_types, type_id, 0u64, scan_limit)
+                }
+        };
+        outcome
+
+        machine walk_root(
+            kinds: @[u8],
+            sym_types: @[u32],
+            next_siblings: @[u32],
+            type_id: u32,
+            symbol: u32,
+            limit: u64,
+            remaining: u64
+        ) -> u32
+            requires limit <= kinds.length && limit <= sym_types.length
+            terminates by remaining
+        {
+            let outcome: u32 = match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u64 {
+                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                false -> {
+                    let slot: u64 = (symbol - 1u32) as u64;
+                    let matched: bool8 = slot < limit && kinds[slot] == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && sym_types[slot] == type_id;
+                    let next_sym: u32 = match slot < next_siblings.length {
+                        true -> next_siblings[slot],
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    };
+                    match matched {
+                        true -> symbol,
+                        false -> walk_root(kinds, sym_types, next_siblings, type_id, next_sym, limit, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_all(
+            kinds: @[u8],
+            sym_types: @[u32],
+            type_id: u32,
+            index: u64,
+            limit: u64
+        ) -> u32
+            requires index <= limit && limit <= kinds.length && limit <= sym_types.length
+            terminates by limit - index
+        {
+            let outcome: u32 = match index >= limit || index >= 4294967294u64 {
+                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                false ->
+                    match kinds[index] == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && sym_types[index] == type_id {
+                        true -> (index + 1u64) as u32,
+                        false -> scan_all(kinds, sym_types, type_id, index + 1u64, limit)
+                    }
+            };
+            outcome
+        }
+    }
+
+    machine register_field_visitor_instance(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        visitor_sym: u32,
+        visitor_generics: u32,
+        field_ty: u32,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) {
+        match visitor_generics == 0u32 {
+            true -> ensure_monomorphic_visitor(resolved, visitor_sym, prepared),
+            false -> {
+                // Match Stage 04 canonical (symbol, structure) encoding so Stage 05 `closed_instance` accepts every builtin, data, and compound field type.
+                let arg_struct: u32 = |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, field_ty);
+                let arg_sym: u32 = match {
+                    arg_struct != |typed_syntax_side_table|::TYPE_NONE -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                    |typed_syntax_side_table|::type_kind(@typed.pool, field_ty) == |typed_syntax_side_table|::TY_KIND_DATA ->
+                        |typed_syntax_side_table|::type_data_a(@typed.pool, field_ty),
+                    _ -> find_builtin_type_symbol(resolved, typed, field_ty)
+                };
+                match arg_struct == |typed_syntax_side_table|::TYPE_NONE && arg_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
+                    true ->
+                        |prepared_syntax_side_table|::record_refusal(
+                            prepared,
+                            |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
+                            0u64,
+                            0u64,
+                            visitor_sym
+                        ),
+                    false -> {
+                        let syms: [u32; 1] = [arg_sym];
+                        let structs: [u32; 1] = [arg_struct];
+                        let has_consts: [bool8; 1] = [false];
+                        let const_vals: [u64; 1] = [0u64];
+                        let key_hash: u64 = |prepare_syntax_templates_and_layouts|::application_hash_with_consts(
+                            visitor_sym,
+                            @syms[..],
+                            @structs[..],
+                            @has_consts[..],
+                            @const_vals[..]
+                        );
+                        let slot: u64 = (visitor_sym as u64) -| 1u64;
+                        let decl_idx: u32 = match slot < (resolved.symbol_count as u64) && slot < resolved.symbol_decl_index.length {
+                            true -> |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot),
+                            false -> 0u32
+                        };
+                        let spec_id: u32 = |prepared_syntax_side_table|::register_specialization(
+                            prepared,
+                            |prepared_syntax_side_table|::MachineTemplate { symbol: visitor_sym, provider: 0u32 },
+                            decl_idx,
+                            false,
+                            key_hash,
+                            @syms[..],
+                            @structs[..],
+                            @has_consts[..],
+                            @const_vals[..]
+                        );
+                        match spec_id == |prepared_syntax_side_table|::SPEC_NONE && |prepared_syntax_side_table|::is_ok(prepared) {
+                            true ->
+                                |prepared_syntax_side_table|::record_refusal(
+                                    prepared,
+                                    |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
+                                    0u64,
+                                    0u64,
+                                    visitor_sym
+                                ),
+                            false -> {}
+                        };
+                    }
+                }
+            }
+        };
+    }
+
+    machine seed_field_children(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject_ty: u32,
+        owner: u32,
+        child: u32,
+        include_erased: bool8,
+        borrow_fields: bool8,
+        borrow_access: u32,
+        field_visitor_sym: u32,
+        field_visitor_generics: u32,
+        policy: |prepared_syntax_side_table|::VisitorTypePolicy,
+        remaining: u64,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || !|prepared_syntax_side_table|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                let is_erased: bool8 = (child_id - 1u64) < resolved.erased_field.length && |resolved_syntax_side_table|::erased_field_get(
+                    resolved,
+                    child_id - 1u64
+                );
+                match kind == |resolved_syntax_side_table|::KIND_FIELD && (include_erased || !is_erased) {
+                    false -> {},
+                    true -> {
+                        let declared_ty: u32 = match child_id <= typed.sym_types.length {
+                            true -> |typed_syntax_side_table|::sym_types_get(typed, child_id - 1u64),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        };
+                        let field_ty: u32 = |substitution|::instantiate(resolved, subject_ty, declared_ty, typed);
+                        match {
+                            field_ty == |typed_syntax_side_table|::TYPE_NONE ->
+                                |prepared_syntax_side_table|::record_refusal(
+                                    prepared,
+                                    |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
+                                    0u64,
+                                    0u64,
+                                    child
+                                ),
+                            policy.machine_sym == field_visitor_sym && policy.has_type_req && (policy.scalar_mask & type_bit_from_type_id(typed, field_ty)) == 0u16 ->
+                                |prepared_syntax_side_table|::record_refusal(
+                                    prepared,
+                                    |prepared_syntax_side_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+                                    0u64,
+                                    0u64,
+                                    field_visitor_sym
+                                ),
+                            _ -> {
+                                match |typed_syntax_side_table|::type_kind(@typed.pool, subject_ty) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                                        && |typed_syntax_side_table|::applied_field_type(typed, subject_ty, child) == |typed_syntax_side_table|::TYPE_NONE {
+                                    true -> {
+                                        _ = |typed_syntax_side_table|::append_field_application(typed, subject_ty, child, field_ty);
+                                    },
+                                    false -> {}
+                                };
+                                let ref_ok: bool8 = match borrow_fields {
+                                    false -> true,
+                                    true ->
+                                        |typed_syntax_side_table|::intern_type(
+                                            @mutable typed.pool,
+                                            |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                                            field_ty,
+                                            borrow_access,
+                                            0u32
+                                        ) != |typed_syntax_side_table|::TYPE_NONE
+                                };
+                                match ref_ok {
+                                    false ->
+                                        |prepared_syntax_side_table|::record_refusal(
+                                            prepared,
+                                            |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
+                                            0u64,
+                                            0u64,
+                                            child
+                                        ),
+                                    true -> register_field_visitor_instance(resolved, typed, field_visitor_sym, field_visitor_generics, field_ty, prepared)
+                                };
+                            }
+                        };
+                    }
+                };
+                let next_child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner, child);
+                seed_field_children(
+                    resolved,
+                    typed,
+                    subject_ty,
+                    owner,
+                    next_child,
+                    include_erased,
+                    borrow_fields,
+                    borrow_access,
+                    field_visitor_sym,
+                    field_visitor_generics,
+                    policy,
+                    remaining - 1u64,
+                    prepared
+                )
+            }
+        };
+    }
+
+    machine seed_variant_children(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject_ty: u32,
+        owner: u32,
+        child: u32,
+        borrow_access: u32,
+        field_visitor_sym: u32,
+        field_visitor_generics: u32,
+        policy: |prepared_syntax_side_table|::VisitorTypePolicy,
+        remaining: u64,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || !|prepared_syntax_side_table|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                match |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT {
+                    true -> {
+                        let first_payload: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, child, |resolved_syntax_side_table|::SYMBOL_NONE);
+                        let is_empty: bool8 = variant_is_explicitly_empty(resolved, typed, subject_ty, child, first_payload, resolved.symbol_count as u64);
+                        match is_empty {
+                            true -> {},
+                            false ->
+                                seed_field_children(
+                                    resolved,
+                                    typed,
+                                    subject_ty,
+                                    child,
+                                    first_payload,
+                                    false,
+                                    true,
+                                    borrow_access,
+                                    field_visitor_sym,
+                                    field_visitor_generics,
+                                    policy,
+                                    resolved.symbol_count as u64,
+                                    prepared
+                                )
+                        };
+                    },
+                    false -> {}
+                };
+                let next_child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner, child);
+                seed_variant_children(
+                    resolved,
+                    typed,
+                    subject_ty,
+                    owner,
+                    next_child,
+                    borrow_access,
+                    field_visitor_sym,
+                    field_visitor_generics,
+                    policy,
+                    remaining - 1u64,
+                    prepared
+                )
+            }
+        };
+    }
+
+    machine seed_validated_subject(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        caller_symbol: u32,
+        refl_kind: u8,
+        is_active: bool8,
+        arg_start: u64,
+        subject_ty: u32,
+        owner_sym: u32,
+        first_child: u32,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    )
+        requires arg_start <= 4294967295u64
+    {
+        let field_pos: u64 = match is_active {
+            true -> 2u64,
+            false -> 1u64
+        };
+        let case_visitor_sym: u32 = match is_active {
+            true -> |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, arg_start + 1u64),
+            false -> |resolved_syntax_side_table|::SYMBOL_NONE
+        };
+        let field_visitor_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, arg_start + field_pos);
+        let case_slot: u64 = (case_visitor_sym as u64) -| 1u64;
+        let field_slot: u64 = (field_visitor_sym as u64) -| 1u64;
+        let case_ok: bool8 = !is_active || (case_visitor_sym != |resolved_syntax_side_table|::SYMBOL_NONE && case_slot < (resolved.symbol_count as u64)
+            && case_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, case_slot) == |resolved_syntax_side_table|::KIND_MACHINE
+            && |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, case_visitor_sym) == 0u32 && |prepared_syntax_side_table|::get_sym_enclosing_generic_param_count(
+            prepared,
+            case_visitor_sym
+        ) == 0u32);
+        let field_generics: u32 = match field_visitor_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+            true -> |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, field_visitor_sym),
+            false -> 2u32
+        };
+        let field_ok: bool8 = field_visitor_sym != |resolved_syntax_side_table|::SYMBOL_NONE && field_slot < (resolved.symbol_count as u64) && field_slot < resolved.symbol_kind.length
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, field_slot) == |resolved_syntax_side_table|::KIND_MACHINE && field_generics <= 1u32
+            && |prepared_syntax_side_table|::get_sym_enclosing_generic_param_count(prepared, field_visitor_sym) == 0u32;
+        let case_policy: |prepared_syntax_side_table|::VisitorTypePolicy = match is_active {
+            true -> |prepared_syntax_side_table|::find_visitor_type_policy(prepared, case_visitor_sym),
+            false -> |prepared_syntax_side_table|::VisitorTypePolicy { .. }
+        };
+        let field_policy: |prepared_syntax_side_table|::VisitorTypePolicy = |prepared_syntax_side_table|::find_visitor_type_policy(prepared, field_visitor_sym);
+        match {
+            !case_ok || !field_ok ->
+                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT, 0u64, 0u64, caller_symbol),
+            is_active && case_policy.machine_sym == case_visitor_sym && case_policy.has_other_req ->
+                |prepared_syntax_side_table|::record_refusal(
+                    prepared,
+                    |prepared_syntax_side_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+                    0u64,
+                    0u64,
+                    case_visitor_sym
+                ),
+            field_policy.machine_sym == field_visitor_sym && field_policy.has_other_req ->
+                |prepared_syntax_side_table|::record_refusal(
+                    prepared,
+                    |prepared_syntax_side_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+                    0u64,
+                    0u64,
+                    field_visitor_sym
+                ),
+            _ -> {
+                let sym_limit: u64 = resolved.symbol_count as u64;
+                let field_info_sym: u32 = find_reflection_symbol(resolved, |vocabulary|::REFL_FIELD_INFO, 0u64, sym_limit);
+                let case_info_sym: u32 = match is_active {
+                    true -> find_reflection_symbol(resolved, |vocabulary|::REFL_CASE_INFO, 0u64, sym_limit),
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                };
+                let slice_u8: u32 = |typed_syntax_side_table|::intern_type(
+                    @mutable typed.pool,
+                    |typed_syntax_side_table|::TY_KIND_SLICE,
+                    |typed_syntax_side_table|::TYPE_U8,
+                    0u32,
+                    0u32
+                );
+                let str_ref: u32 = match slice_u8 != |typed_syntax_side_table|::TYPE_NONE {
+                    true ->
+                        |typed_syntax_side_table|::intern_type(
+                            @mutable typed.pool,
+                            |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                            slice_u8,
+                            |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                            0u32
+                        ),
+                    false -> |typed_syntax_side_table|::TYPE_NONE
+                };
+                let bool8_ty: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 8u64);
+                let field_info_kind: u8 = match field_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE && ((field_info_sym - 1u32) as u64) < resolved.data_lifetime_count.length
+                        && |resolved_syntax_side_table|::data_lifetime_count_get(resolved, (field_info_sym - 1u32) as u64) > 0u32 {
+                    true -> |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                    false -> |typed_syntax_side_table|::TY_KIND_DATA
+                };
+                let field_info_ty: u32 = match field_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                    true -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, field_info_kind, field_info_sym, 0u32, 0u32),
+                    false -> |typed_syntax_side_table|::TYPE_NONE
+                };
+                let field_info_ref: u32 = match field_info_ty != |typed_syntax_side_table|::TYPE_NONE {
+                    true ->
+                        |typed_syntax_side_table|::intern_type(
+                            @mutable typed.pool,
+                            |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                            field_info_ty,
+                            |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                            0u32
+                        ),
+                    false -> |typed_syntax_side_table|::TYPE_NONE
+                };
+                let case_info_ref: u32 = match is_active {
+                    false -> 1u32,
+                    true -> {
+                        let case_info_kind: u8 = match case_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE && ((case_info_sym - 1u32) as u64) < resolved.data_lifetime_count.length
+                                && |resolved_syntax_side_table|::data_lifetime_count_get(resolved, (case_info_sym - 1u32) as u64) > 0u32 {
+                            true -> |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                            false -> |typed_syntax_side_table|::TY_KIND_DATA
+                        };
+                        let case_info_ty: u32 = match case_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                            true -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, case_info_kind, case_info_sym, 0u32, 0u32),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        };
+                        match case_info_ty != |typed_syntax_side_table|::TYPE_NONE {
+                            true ->
+                                |typed_syntax_side_table|::intern_type(
+                                    @mutable typed.pool,
+                                    |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                                    case_info_ty,
+                                    |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                                    0u32
+                                ),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        }
+                    }
+                };
+                match str_ref == |typed_syntax_side_table|::TYPE_NONE || bool8_ty == |typed_syntax_side_table|::TYPE_NONE || field_info_ref == |typed_syntax_side_table|::TYPE_NONE
+                        || case_info_ref == |typed_syntax_side_table|::TYPE_NONE {
+                    true ->
+                        |prepared_syntax_side_table|::record_refusal(
+                            prepared,
+                            |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
+                            0u64,
+                            0u64,
+                            caller_symbol
+                        ),
+                    false -> {
+                        let borrow_access: u32 = match refl_kind == REFL_KIND_VISIT_RUNTIME_MUT || refl_kind == REFL_KIND_VISIT_ACTIVE_MUT {
+                            true -> |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+                            false -> |typed_syntax_side_table|::REF_ACCESS_SHARED
+                        };
+                        match is_active {
+                            true -> {
+                                ensure_monomorphic_visitor(resolved, case_visitor_sym, prepared);
+                                seed_variant_children(
+                                    resolved,
+                                    typed,
+                                    subject_ty,
+                                    owner_sym,
+                                    first_child,
+                                    borrow_access,
+                                    field_visitor_sym,
+                                    field_generics,
+                                    field_policy,
+                                    sym_limit,
+                                    prepared
+                                );
+                            },
+                            false ->
+                                seed_field_children(
+                                    resolved,
+                                    typed,
+                                    subject_ty,
+                                    owner_sym,
+                                    first_child,
+                                    refl_kind == REFL_KIND_INSPECT_RECORD,
+                                    refl_kind != REFL_KIND_INSPECT_RECORD,
+                                    borrow_access,
+                                    field_visitor_sym,
+                                    field_generics,
+                                    field_policy,
+                                    sym_limit,
+                                    prepared
+                                )
+                        }
                     }
                 }
             }

@@ -10037,3 +10037,444 @@ public machine test_const_u64_generic_binder_not_treated_as_conformance_trait_tw
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }
+
+data ReflectionPrepFixture [copy] {
+    sym_count: u64;
+    field_info_sym: u32;
+    case_info_sym: u32;
+    visit_rt_mut_sym: u32;
+    inspect_rec_sym: u32;
+    visit_act_mut_sym: u32;
+    subject_sym: u32;
+    box_item_sym: u32;
+    box_u32_ty: u32;
+    inner_ty: u32;
+    sum_sym: u32;
+    inc_sym: u32;
+    desc_sym: u32;
+    on_case_sym: u32;
+    on_field_sym: u32;
+    bad_case_sym: u32;
+    bad_field_sym: u32;
+}
+
+public machine test_reflection_visitation_specialization_seeding_and_policy_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let fx: ReflectionPrepFixture = build_fixture(@mutable resolved, @mutable typed);
+    verify_positive_twins(@resolved, @mutable typed, @mutable prepared, fx);
+    verify_negative_twins(@resolved, @mutable typed, @mutable prepared, fx);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine build_fixture(
+        resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable
+    ) -> ReflectionPrepFixture
+        crashes? Trap
+    {
+        let field_info_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_DATA, "FieldInfo", true, 1u32, 0u64, 9u64);
+        let case_info_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_DATA, "CaseInfo", true, 2u32, 0u64, 8u64);
+        let visit_rt_mut_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "visit_runtime_fields_mut", true, 3u32, 0u64, 24u64);
+        let inspect_rec_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "inspect_record_fields", true, 4u32, 0u64, 21u64);
+        let visit_act_mut_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "visit_active_fields_mut", true, 5u32, 0u64, 23u64);
+
+        let subject_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_DATA, "Subject", true, 6u32, 0u64, 7u64);
+        let first_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, subject_sym, "first", true, 0u32, 0u64, 5u64);
+        let second_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, subject_sym, "second", true, 1u32, 0u64, 6u64);
+        let proof_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, subject_sym, "proof", true, 2u32, 0u64, 5u64);
+
+        let box_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_DATA, "Box", true, 7u32, 0u64, 3u64);
+        let box_t_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_GENERIC_PARAM, box_sym, "T", false, 0u32, 0u64, 1u64);
+        let box_item_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, box_sym, "item", true, 0u32, 0u64, 4u64);
+        let box_tag_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, box_sym, "tag", true, 1u32, 0u64, 3u64);
+
+        let inner_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_DATA, "InnerData", true, 8u32, 0u64, 9u64);
+        let sum_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_DATA, "Sum", true, 9u32, 0u64, 3u64);
+        let _unit_case_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_VARIANT, sum_sym, "UnitCase", true, 0u32, 0u64, 8u64);
+        let data_case_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_VARIANT, sum_sym, "DataCase", true, 1u32, 0u64, 8u64);
+        let px_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, data_case_sym, "px", true, 0u32, 0u64, 2u64);
+        let pinner_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, data_case_sym, "pinner", true, 1u32, 0u64, 6u64);
+        let dead_case_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_VARIANT, sum_sym, "DeadCase", true, 2u32, 0u64, 8u64);
+        let pnever_sym: u32 = add_symbol(resolved, |resolved_table|::KIND_FIELD, dead_case_sym, "pnever", true, 0u32, 0u64, 6u64);
+
+        let inc_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "increment", true, 10u32, 0u64, 9u64);
+        let desc_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "describe", true, 11u32, 0u64, 8u64);
+        let on_case_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "on_case", true, 12u32, 0u64, 7u64);
+        let on_field_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "on_field", true, 13u32, 0u64, 8u64);
+        let bad_case_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "bad_case", true, 14u32, 0u64, 8u64);
+        let bad_field_sym: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "bad_field", true, 15u32, 0u64, 9u64);
+        let u64_builtin: u32 = add_root_symbol(resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u64", true, 16u32, 0u64, 3u64);
+        let u32_builtin: u32 = add_root_symbol(resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u32", true, 17u32, 0u64, 3u64);
+        let bool_builtin: u32 = add_root_symbol(resolved, |resolved_table|::KIND_BUILTIN_TYPE, "bool8", true, 18u32, 0u64, 5u64);
+
+        let sym_count: u64 = resolved.symbol_count as u64;
+        require_ok(|resolved_table|::ensure_symbol_len(resolved, sym_count));
+        |resolved_table|::core_vocabulary_set(
+            resolved,
+            symbol_slot(field_info_sym),
+            |vocabulary|::CoreVocabularyResult {
+                found: true,
+                vocab: |vocabulary|::CoreVocabulary {
+                    tag: |vocabulary|::CV_REFLECTION,
+                    sub: |vocabulary|::REFL_FIELD_INFO
+                }
+            }
+        );
+        |resolved_table|::core_vocabulary_set(
+            resolved,
+            symbol_slot(case_info_sym),
+            |vocabulary|::CoreVocabularyResult {
+                found: true,
+                vocab: |vocabulary|::CoreVocabulary {
+                    tag: |vocabulary|::CV_REFLECTION,
+                    sub: |vocabulary|::REFL_CASE_INFO
+                }
+            }
+        );
+        |resolved_table|::core_vocabulary_set(
+            resolved,
+            symbol_slot(visit_rt_mut_sym),
+            |vocabulary|::CoreVocabularyResult {
+                found: true,
+                vocab: |vocabulary|::CoreVocabulary {
+                    tag: |vocabulary|::CV_REFLECTION,
+                    sub: |vocabulary|::REFL_VISIT_RUNTIME_FIELDS_MUT
+                }
+            }
+        );
+        |resolved_table|::core_vocabulary_set(
+            resolved,
+            symbol_slot(inspect_rec_sym),
+            |vocabulary|::CoreVocabularyResult {
+                found: true,
+                vocab: |vocabulary|::CoreVocabulary {
+                    tag: |vocabulary|::CV_REFLECTION,
+                    sub: |vocabulary|::REFL_INSPECT_RECORD_FIELDS
+                }
+            }
+        );
+        |resolved_table|::core_vocabulary_set(
+            resolved,
+            symbol_slot(visit_act_mut_sym),
+            |vocabulary|::CoreVocabularyResult {
+                found: true,
+                vocab: |vocabulary|::CoreVocabulary {
+                    tag: |vocabulary|::CV_REFLECTION,
+                    sub: |vocabulary|::REFL_VISIT_ACTIVE_FIELDS_MUT
+                }
+            }
+        );
+        |resolved_table|::data_lifetime_count_set(resolved, symbol_slot(field_info_sym), 1u32);
+        |resolved_table|::data_lifetime_count_set(resolved, symbol_slot(case_info_sym), 1u32);
+        |resolved_table|::erased_field_set(resolved, symbol_slot(proof_sym), true);
+        |resolved_table|::erased_field_set(resolved, symbol_slot(box_tag_sym), true);
+        |resolved_table|::type_parameters_set(resolved, symbol_slot(box_sym), make_span(0u64, 1u64));
+
+        require_ok(u64_builtin > 0u32 && u32_builtin > 0u32 && bool_builtin > 0u32);
+        require_ok(|typed_table|::ensure_symbol_len(typed, sym_count));
+        |typed_table|::sym_types_set(typed, symbol_slot(u64_builtin), |typed_table|::TYPE_U64);
+        |typed_table|::sym_types_set(typed, symbol_slot(u32_builtin), |typed_table|::TYPE_U32);
+        |typed_table|::sym_types_set(typed, symbol_slot(bool_builtin), |typed_table|::TYPE_BOOL);
+        |typed_table|::data_parameters_set(typed, symbol_slot(box_sym), |typed_table|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+        |typed_table|::mark_symbol_dirty(typed, |typed_table|::COLD_DATA_PARAMETERS, symbol_slot(box_sym));
+        let subject_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, subject_sym, 0u32, 0u32);
+        let inner_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+        let sum_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, sum_sym, 0u32, 0u32);
+        let box_t_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, box_t_sym, 0u32, 0u32);
+        let box_arg_start: u32 = typed.pool.args_count;
+        require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U32));
+        let box_u32_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, box_sym, box_arg_start, 1u32);
+        |typed_table|::sym_types_set(typed, symbol_slot(subject_sym), subject_ty);
+        |typed_table|::sym_types_set(typed, symbol_slot(first_sym), |typed_table|::TYPE_U64);
+        |typed_table|::sym_types_set(typed, symbol_slot(second_sym), |typed_table|::TYPE_U64);
+        |typed_table|::sym_types_set(typed, symbol_slot(proof_sym), |typed_table|::TYPE_BOOL);
+        |typed_table|::sym_types_set(typed, symbol_slot(box_t_sym), box_t_ty);
+        |typed_table|::sym_types_set(typed, symbol_slot(box_item_sym), box_t_ty);
+        |typed_table|::sym_types_set(typed, symbol_slot(box_tag_sym), |typed_table|::TYPE_BOOL);
+        |typed_table|::sym_types_set(typed, symbol_slot(inner_sym), inner_ty);
+        |typed_table|::sym_types_set(typed, symbol_slot(sum_sym), sum_ty);
+        |typed_table|::sym_types_set(typed, symbol_slot(px_sym), |typed_table|::TYPE_U32);
+        |typed_table|::sym_types_set(typed, symbol_slot(pinner_sym), inner_ty);
+        |typed_table|::sym_types_set(typed, symbol_slot(pnever_sym), |typed_table|::TYPE_NEVER);
+
+        require_ok(|ps_body|::reflection_visitation_kind(resolved, visit_rt_mut_sym) == |ps_body|::REFL_KIND_VISIT_RUNTIME_MUT);
+        require_ok(|ps_body|::reflection_visitation_kind(resolved, inspect_rec_sym) == |ps_body|::REFL_KIND_INSPECT_RECORD);
+        require_ok(|ps_body|::reflection_visitation_kind(resolved, visit_act_mut_sym) == |ps_body|::REFL_KIND_VISIT_ACTIVE_MUT);
+        require_ok(|ps_body|::reflection_visitation_kind(resolved, field_info_sym) == |ps_body|::REFL_KIND_NONE);
+        require_ok(|ps_body|::reflection_visitation_kind(resolved, inc_sym) == |ps_body|::REFL_KIND_NONE);
+
+        ReflectionPrepFixture {
+            sym_count: sym_count,
+            field_info_sym: field_info_sym,
+            case_info_sym: case_info_sym,
+            visit_rt_mut_sym: visit_rt_mut_sym,
+            inspect_rec_sym: inspect_rec_sym,
+            visit_act_mut_sym: visit_act_mut_sym,
+            subject_sym: subject_sym,
+            box_item_sym: box_item_sym,
+            box_u32_ty: box_u32_ty,
+            inner_ty: inner_ty,
+            sum_sym: sum_sym,
+            inc_sym: inc_sym,
+            desc_sym: desc_sym,
+            on_case_sym: on_case_sym,
+            on_field_sym: on_field_sym,
+            bad_case_sym: bad_case_sym,
+            bad_field_sym: bad_field_sym
+        }
+    }
+
+    machine run_2arg_case(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        sym_count: u64,
+        refl_sym: u32,
+        subject_sym: u32,
+        subject_struct: u32,
+        visitor_sym: u32,
+        visitor_generics: u32,
+        has_policy: bool8,
+        policy_mask: u16,
+        hash_seed: u64
+    )
+        crashes? Trap
+    {
+        |prepare_syntax|::init_prepared_side_table_for_symbols(prepared, sym_count);
+        require_ok(|prepared_table|::ensure_sym_len(prepared, sym_count));
+        |prepared_table|::set_sym_generic_param_count(prepared, visitor_sym, visitor_generics);
+        match has_policy {
+            true ->
+                |prepared_table|::record_visitor_type_policy(
+                    prepared,
+                    |prepared_table|::VisitorTypePolicy {
+                        machine_sym: visitor_sym,
+                        scalar_mask: policy_mask,
+                        has_type_req: true,
+                        has_other_req: false
+                    }
+                ),
+            false -> {}
+        };
+        let args: [u32; 2] = [subject_sym, visitor_sym];
+        let structs: [u32; 2] = [subject_struct, 0u32];
+        let hc: [bool8; 2] = [false, false];
+        let cv: [u64; 2] = [0u64, 0u64];
+        let spec: u32 = |prepared_table|::register_specialization(
+            prepared,
+            |prepared_table|::MachineTemplate { symbol: refl_sym, provider: 0u32 },
+            3u32,
+            false,
+            hash_seed,
+            @args[..],
+            @structs[..],
+            @hc[..],
+            @cv[..]
+        );
+        require_ok(spec == 1u32 && prepared.open_count == 0u32);
+        |prepare_syntax|::close_applications(resolved, typed, prepared);
+    }
+
+    machine run_3arg_case(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        sym_count: u64,
+        refl_sym: u32,
+        subject_sym: u32,
+        case_visitor_sym: u32,
+        case_generics: u32,
+        field_visitor_sym: u32,
+        field_generics: u32,
+        has_policy: bool8,
+        policy_mask: u16,
+        hash_seed: u64
+    )
+        crashes? Trap
+    {
+        |prepare_syntax|::init_prepared_side_table_for_symbols(prepared, sym_count);
+        require_ok(|prepared_table|::ensure_sym_len(prepared, sym_count));
+        |prepared_table|::set_sym_generic_param_count(prepared, case_visitor_sym, case_generics);
+        |prepared_table|::set_sym_generic_param_count(prepared, field_visitor_sym, field_generics);
+        match has_policy {
+            true ->
+                |prepared_table|::record_visitor_type_policy(
+                    prepared,
+                    |prepared_table|::VisitorTypePolicy {
+                        machine_sym: field_visitor_sym,
+                        scalar_mask: policy_mask,
+                        has_type_req: true,
+                        has_other_req: false
+                    }
+                ),
+            false -> {}
+        };
+        let args: [u32; 3] = [subject_sym, case_visitor_sym, field_visitor_sym];
+        let structs: [u32; 3] = [0u32, 0u32, 0u32];
+        let hc: [bool8; 3] = [false, false, false];
+        let cv: [u64; 3] = [0u64, 0u64, 0u64];
+        let spec: u32 = |prepared_table|::register_specialization(
+            prepared,
+            |prepared_table|::MachineTemplate { symbol: refl_sym, provider: 0u32 },
+            5u32,
+            false,
+            hash_seed,
+            @args[..],
+            @structs[..],
+            @hc[..],
+            @cv[..]
+        );
+        require_ok(spec == 1u32 && prepared.open_count == 0u32);
+        |prepare_syntax|::close_applications(resolved, typed, prepared);
+    }
+
+    machine verify_positive_twins(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        fx: ReflectionPrepFixture
+    )
+        crashes? Trap
+    {
+        // Positive 1: `visit_runtime_fields_mut::<Subject, increment>` (with open_count == 0!)
+        run_2arg_case(resolved, typed, prepared, fx.sym_count, fx.visit_rt_mut_sym, fx.subject_sym, 0u32, fx.inc_sym, 1u32, true, 16u16, 9001u64);
+        require_ok(|prepare_syntax|::is_ok(prepared) && prepared.specs.count == 2u32);
+        require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, 1u64) == fx.inc_sym);
+        let inc_arg_start: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, 1u64) as u64;
+        // Builtin scalar specialization uses canonical (KIND_BUILTIN_TYPE symbol, structure = TYPE_NONE) so Stage 05 `closed_instance` admits it.
+        require_ok(|prepared_table|::spec_type_args_get(@prepared.specs, inc_arg_start) != |resolved_table|::SYMBOL_NONE && |prepared_table|::spec_structured_types_get(
+            @prepared.specs,
+            inc_arg_start
+        ) == |typed_table|::TYPE_NONE);
+        require_ok(|prepared_table|::argument_type(@prepared.specs, inc_arg_start, |typed_table|::sym_types_slice(typed)) == |typed_table|::TYPE_U64);
+        let slice_u8_ty: u32 = |typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32, 0u32);
+        require_ok(slice_u8_ty != |typed_table|::TYPE_NONE);
+        require_ok(|typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_REFERENCE, slice_u8_ty, |typed_table|::REF_ACCESS_SHARED, 0u32) != |typed_table|::TYPE_NONE);
+        require_ok(|typed_table|::find_boolean(@typed.pool, 8u64) != |typed_table|::TYPE_NONE);
+        let fi_ty: u32 = |typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, fx.field_info_sym, 0u32, 0u32);
+        require_ok(fi_ty != |typed_table|::TYPE_NONE);
+        require_ok(|typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_REFERENCE, fi_ty, |typed_table|::REF_ACCESS_SHARED, 0u32) != |typed_table|::TYPE_NONE);
+        require_ok(|typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_MUTABLE, 0u32) != |typed_table|::TYPE_NONE);
+
+        // Positive 2: `inspect_record_fields::<Box<u32>, describe>` (generic subject + erased field included)
+        run_2arg_case(resolved, typed, prepared, fx.sym_count, fx.inspect_rec_sym, 0u32, fx.box_u32_ty, fx.desc_sym, 1u32, true, 8u16 | 1u16, 9002u64);
+        require_ok(|prepare_syntax|::is_ok(prepared) && prepared.specs.count == 3u32);
+        require_ok(|typed_table|::applied_field_type(typed, fx.box_u32_ty, fx.box_item_sym) == |typed_table|::TYPE_U32);
+        require_ok(|prepared_table|::argument_type(
+            @prepared.specs,
+            |prepared_table|::spec_arg_start_get(@prepared.specs, 1u64) as u64,
+            |typed_table|::sym_types_slice(typed)
+        ) == |typed_table|::TYPE_U32);
+        require_ok(|prepared_table|::argument_type(
+            @prepared.specs,
+            |prepared_table|::spec_arg_start_get(@prepared.specs, 2u64) as u64,
+            |typed_table|::sym_types_slice(typed)
+        ) == |typed_table|::TYPE_BOOL);
+
+        // Positive 3: `visit_active_fields_mut::<Sum, on_case, on_field>` (skips NEVER case + allows nominal policy)
+        run_3arg_case(
+            resolved,
+            typed,
+            prepared,
+            fx.sym_count,
+            fx.visit_act_mut_sym,
+            fx.sum_sym,
+            fx.on_case_sym,
+            0u32,
+            fx.on_field_sym,
+            1u32,
+            true,
+            8u16 | |ps_body|::NOMINAL_TYPE_BIT,
+            9003u64
+        );
+        require_ok(|prepare_syntax|::is_ok(prepared) && prepared.specs.count == 4u32);
+        require_ok(|prepared_table|::find_monomorphic_spec(@prepared.specs, fx.on_case_sym) != |prepared_table|::SPEC_NONE);
+        let ci_ty: u32 = |typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, fx.case_info_sym, 0u32, 0u32);
+        require_ok(ci_ty != |typed_table|::TYPE_NONE);
+        require_ok(|typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_REFERENCE, ci_ty, |typed_table|::REF_ACCESS_SHARED, 0u32) != |typed_table|::TYPE_NONE);
+        require_ok(|typed_table|::find_type(@typed.pool, |typed_table|::TY_KIND_REFERENCE, fx.inner_ty, |typed_table|::REF_ACCESS_MUTABLE, 0u32) != |typed_table|::TYPE_NONE);
+    }
+
+    machine verify_negative_twins(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        fx: ReflectionPrepFixture
+    )
+        crashes? Trap
+    {
+        // Negative 1: `invalid_local` scalar mismatch (`requires Kind == u32` on `u64` field)
+        run_2arg_case(resolved, typed, prepared, fx.sym_count, fx.visit_rt_mut_sym, fx.subject_sym, 0u32, fx.inc_sym, 1u32, true, 8u16, 9004u64);
+        require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+        // Negative 2: scalar-only `requires Kind == u32` rejects nominal `InnerData` field
+        run_3arg_case(
+            resolved,
+            typed,
+            prepared,
+            fx.sym_count,
+            fx.visit_act_mut_sym,
+            fx.sum_sym,
+            fx.on_case_sym,
+            0u32,
+            fx.on_field_sym,
+            1u32,
+            true,
+            8u16,
+            9005u64
+        );
+        require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+        // Negative 3: record visit on sum type refuses PREP_REFUSAL_BINDER_CONTRACT
+        run_2arg_case(resolved, typed, prepared, fx.sym_count, fx.visit_rt_mut_sym, fx.sum_sym, 0u32, fx.inc_sym, 1u32, false, 0u16, 9006u64);
+        require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+        // Negative 4: active sum visit on plain record refuses PREP_REFUSAL_BINDER_CONTRACT
+        run_3arg_case(
+            resolved,
+            typed,
+            prepared,
+            fx.sym_count,
+            fx.visit_act_mut_sym,
+            fx.subject_sym,
+            fx.on_case_sym,
+            0u32,
+            fx.on_field_sym,
+            1u32,
+            false,
+            0u16,
+            9007u64
+        );
+        require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+        // Negative 5: non-zero generic param `case_visitor` refuses PREP_REFUSAL_BINDER_CONTRACT
+        run_3arg_case(
+            resolved,
+            typed,
+            prepared,
+            fx.sym_count,
+            fx.visit_act_mut_sym,
+            fx.sum_sym,
+            fx.bad_case_sym,
+            1u32,
+            fx.on_field_sym,
+            1u32,
+            false,
+            0u16,
+            9008u64
+        );
+        require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+        // Negative 6: 2-param `field_visitor` refuses PREP_REFUSAL_BINDER_CONTRACT
+        run_2arg_case(resolved, typed, prepared, fx.sym_count, fx.visit_rt_mut_sym, fx.subject_sym, 0u32, fx.bad_field_sym, 2u32, false, 0u16, 9009u64);
+        require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+    }
+}

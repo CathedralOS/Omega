@@ -15,6 +15,7 @@ use read/proofs/numeric_policy.omg as policies;
 use service_ceilings.omg;
 use service_parents.omg;
 use lower/build_prelude_lower.omg as prelude_lower;
+use lower/reflection_visitation.omg;
 use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
 use read/bodies/casts.omg;
@@ -5363,6 +5364,108 @@ machine symbol_is_erased_binding(
     outcome
 }
 
+machine reflection_borrow_target(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle
+) -> |relocation|::PageHandle {
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: |relocation|::PageHandle = match handle.arena_index > 0u32 && slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+        false -> handle,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Borrow { expression } -> expression.target,
+                _ -> handle
+            }
+    };
+    outcome
+}
+
+machine push_reflection_call_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |relocation|::PageHandleSpan,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let base: u64 = (arguments.start.arena_index as u64) -| 1u64;
+    match arguments.count == 2u32 && base +| 1u64 < tables.expressions.expression_handles.length {
+        true ->
+            push_work(
+                stack,
+                WORK_EXPR_EXPAND,
+                reflection_borrow_target(tables, |exprs|::expr_expression_handles_get(@tables.expressions, base +| 1u64)),
+                0u32,
+                program
+            ),
+        false -> {}
+    };
+    match arguments.count >= 1u32 && base < tables.expressions.expression_handles.length {
+        true ->
+            push_work(stack, WORK_EXPR_EXPAND, reflection_borrow_target(tables, |exprs|::expr_expression_handles_get(@tables.expressions, base)), 0u32, program),
+        false -> {}
+    };
+}
+
+machine reflection_arg_from_handle(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    handle: |relocation|::PageHandle,
+    val_map: @mutable ExprValueMap
+) -> |reflection_visitation|::ReflectionArg {
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: |reflection_visitation|::ReflectionArg = match handle.arena_index > 0u32 && slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+        false -> |reflection_visitation|::ReflectionArg { .. },
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Borrow { expression } -> {
+                    let declared_ty: u32 = match slot < typed.expr_types.length {
+                        true -> |typed_syntax_side_table|::expr_types_get(typed, slot),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    };
+                    let resolved_ty: u32 = |instance_types|::resolve(resolved, typed, prepared, @mutable val_map.substitutions, declared_ty);
+                    let borrow_ty: u32 = |policies|::lower_type(typed, resolved_ty).carrier;
+                    |reflection_visitation|::ReflectionArg {
+                        value: get_expr_val(val_map, expression.target),
+                        from_borrow: true,
+                        borrow_type: borrow_ty,
+                        borrow_access: expression.access as u32
+                    }
+                },
+                _ ->
+                    |reflection_visitation|::ReflectionArg {
+                        value: get_expr_val(val_map, handle),
+                        from_borrow: false,
+                        borrow_type: |typed_syntax_side_table|::TYPE_NONE,
+                        borrow_access: 0u32
+                    }
+            }
+    };
+    outcome
+}
+
+machine is_reflection_call_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_spec: u32,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match handle.arena_index > 0u32 && slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+        false -> false,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { .. } -> {
+                    let target: |prepared_syntax_side_table|::CallTarget = selected_target(prepared, owner_spec, slot);
+                    |reflection_visitation|::reflection_target_kind(resolved, prepared, target) != |reflection_visitation|::REFL_KIND_NONE
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
 machine finish_lower_expr(
     initializer: u32,
     suspension_position: bool8,
@@ -5379,7 +5482,8 @@ machine finish_lower_expr(
     handle: |relocation|::PageHandle,
     val_map: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
-) {
+) -> u32 {
+    mutable next_block_id: u32 = block_id;
     match handle.arena_index == 0u32 {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
@@ -6330,7 +6434,55 @@ machine finish_lower_expr(
                                     let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                                     let target: |prepared_syntax_side_table|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
                                     let installed: |sealed|::SealedIntrinsicResult = installed_target(resolved, prepared, target);
+                                    let refl_kind: u8 = |reflection_visitation|::reflection_target_kind(resolved, prepared, target);
                                     match target {
+                                        |prepared_syntax_side_table|::CallTarget::Machine { spec } if refl_kind != |reflection_visitation|::REFL_KIND_NONE -> {
+                                            let arg_base: u64 = (value.arguments.start.arena_index as u64) -| 1u64;
+                                            let arg0_h: |relocation|::PageHandle = match value.arguments.count >= 1u32 && value.arguments.start.arena_index > 0u32
+                                                    && arg_base < tables.expressions.expression_handles.length {
+                                                true -> |exprs|::expr_expression_handles_get(@tables.expressions, arg_base),
+                                                false -> |relocation|::PageHandle { .. }
+                                            };
+                                            let arg1_h: |relocation|::PageHandle = match value.arguments.count >= 2u32 && value.arguments.start.arena_index > 0u32
+                                                    && arg_base +| 1u64 < tables.expressions.expression_handles.length {
+                                                true -> |exprs|::expr_expression_handles_get(@tables.expressions, arg_base +| 1u64),
+                                                false -> |relocation|::PageHandle { .. }
+                                            };
+                                            let refl_arg0: |reflection_visitation|::ReflectionArg = reflection_arg_from_handle(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                arg0_h,
+                                                val_map
+                                            );
+                                            let refl_arg1: |reflection_visitation|::ReflectionArg = reflection_arg_from_handle(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                arg1_h,
+                                                val_map
+                                            );
+                                            let refl_out: |reflection_visitation|::ReflectionEmitResult = |reflection_visitation|::emit_reflection_visitation(
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                spec,
+                                                refl_kind,
+                                                value.arguments.count,
+                                                refl_arg0,
+                                                refl_arg1,
+                                                block_id,
+                                                |exprs|::expr_spans_get(@tables.expressions, slot),
+                                                val_map.spec_index_ready,
+                                                |dynamic_buffer|::as_slice::<u32>(@val_map.spec_head_by_sym),
+                                                |dynamic_buffer|::as_slice::<u32>(@val_map.spec_next_by_slot),
+                                                program
+                                            );
+                                            next_block_id = refl_out.block_id;
+                                            refl_out.value
+                                        },
                                         |prepared_syntax_side_table|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_WORD_ACCESS ->
                                             emit_byte_word(
                                                 tables,
@@ -6787,6 +6939,7 @@ machine finish_lower_expr(
             }
         }
     };
+    next_block_id
 }
 
 // Forwarding expressions must leave the original producer's location
@@ -9166,17 +9319,27 @@ machine drain_lower_worklist(
                                                                         val_map.owner_spec,
                                                                         slot
                                                                     );
-                                                                    push_call_arguments_with_erased_context(
-                                                                        tables,
+                                                                    let expand_refl_kind: u8 = |reflection_visitation|::reflection_target_kind(
                                                                         resolved,
                                                                         prepared,
-                                                                        closed_t,
-                                                                        slot,
-                                                                        callee,
-                                                                        arguments,
-                                                                        stack,
-                                                                        program
+                                                                        closed_t
                                                                     );
+                                                                    match expand_refl_kind != |reflection_visitation|::REFL_KIND_NONE && (arguments.count == 1u32
+                                                                            || arguments.count == 2u32) && arguments.start.arena_index > 0u32 {
+                                                                        true -> push_reflection_call_arguments(tables, arguments, stack, program),
+                                                                        false ->
+                                                                            push_call_arguments_with_erased_context(
+                                                                                tables,
+                                                                                resolved,
+                                                                                prepared,
+                                                                                closed_t,
+                                                                                slot,
+                                                                                callee,
+                                                                                arguments,
+                                                                                stack,
+                                                                                program
+                                                                            )
+                                                                    };
                                                                     match closed_t {
                                                                         // Reverse work order evaluates the callee before its operands.
                                                                         |prepared_syntax_side_table|::CallTarget::Value { .. } ->
@@ -9351,7 +9514,7 @@ machine drain_lower_worklist(
                     lower_aggregate(resolved, typed, prepared, program, stack, val_map, block_id, work);
                     block_id
                 },
-                work.kind == WORK_EXPR_FINISH || work.kind == WORK_SUSPENSION_FINISH -> {
+                work.kind == WORK_EXPR_FINISH || work.kind == WORK_SUSPENSION_FINISH ->
                     finish_lower_expr(
                         work.initializer,
                         work.kind == WORK_SUSPENSION_FINISH,
@@ -9368,9 +9531,7 @@ machine drain_lower_worklist(
                         work.handle,
                         val_map,
                         program
-                    );
-                    block_id
-                },
+                    ),
                 work.kind == WORK_STMT || work.kind == WORK_NESTED_DISPATCH -> {
                     match work.handle.arena_index > 0u32 {
                         false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
@@ -9403,7 +9564,8 @@ machine drain_lower_worklist(
                                             expand_assign_target(tables, value.target, stack, program);
                                         },
                                         |flow|::StatementNode::Call { value } -> {
-                                            match !value.discards_result {
+                                            let skip_discard: bool8 = is_reflection_call_expr(tables, resolved, prepared, val_map.owner_spec, value.expression);
+                                            match !value.discards_result && !skip_discard {
                                                 true -> push_work(stack, WORK_IMPLICIT_DISCARD, value.expression, 0, program),
                                                 false -> {}
                                             };
@@ -10467,6 +10629,7 @@ machine lower_single_machine(
         |resolved_syntax_side_table|::body_deferred(resolved, machine_sym) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
         is_proof_only_inductive_machine(tables, resolved, typed, machine_sym) -> {},
+        |reflection_visitation|::is_reflection_visitation_primitive(resolved, machine_sym) -> {},
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
         // never supplies an empty implementation for OP_CALL.

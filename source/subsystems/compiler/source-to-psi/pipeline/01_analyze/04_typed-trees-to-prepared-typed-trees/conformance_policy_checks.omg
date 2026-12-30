@@ -2586,8 +2586,6 @@ public machine record_domain_access_issuers(
 // (`inspect_record_fields`, `visit_runtime_fields*`, `visit_active_fields*`)
 // =========================================================================
 
-const SCALAR_MASK_ALL: u16 = 8191u16;
-
 data TypeReqEval [copy] {
     is_type_req: bool8;
     mask: u16;
@@ -2622,32 +2620,6 @@ machine scalar_bit_from_ident(
     outcome
 }
 
-machine scalar_bit_from_type_id(
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    type_id: u32
-) -> u16 {
-    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
-    let data_a: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, type_id);
-    let data_b: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, type_id);
-    let outcome: u16 = match {
-        kind == |typed_syntax_side_table|::TY_KIND_BOOL && data_a == 0u32 && (data_b == 0u32 || data_b == 8u32) -> 1u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 8u32 -> 2u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 16u32 -> 4u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 32u32 -> 8u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 64u32 -> 16u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 0u32 && data_b == 128u32 -> 32u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 8u32 -> 64u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 16u32 -> 128u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 32u32 -> 256u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 64u32 -> 512u16,
-        kind == |typed_syntax_side_table|::TY_KIND_INT && data_a == 1u32 && data_b == 128u32 -> 1024u16,
-        kind == |typed_syntax_side_table|::TY_KIND_FLOAT && data_a == 32u32 -> 2048u16,
-        kind == |typed_syntax_side_table|::TY_KIND_FLOAT && data_a == 64u32 -> 4096u16,
-        _ -> 0u16
-    };
-    outcome
-}
-
 machine simple_name_ident(
     tables: @|trees|::SyntaxTreeTables,
     handle: |relocation|::PageHandle
@@ -2664,8 +2636,31 @@ machine simple_name_ident(
     outcome
 }
 
+machine expr_is_nominal_type(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match handle.arena_index > 0u32 && slot < resolved.expr_syms.length {
+        false -> false,
+        true -> {
+            let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+            let sym_slot: u64 = (sym as u64) -| 1u64;
+            match sym != |resolved_syntax_side_table|::SYMBOL_NONE && sym_slot < resolved.symbol_kind.length && sym_slot < (resolved.symbol_count as u64) {
+                false -> false,
+                true -> {
+                    let k: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot);
+                    k == |resolved_syntax_side_table|::KIND_DATA || k == |resolved_syntax_side_table|::KIND_TYPE_ALIAS
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine eval_type_cmp(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     left: |relocation|::PageHandle,
     right: |relocation|::PageHandle,
     param_ident: |identifiers|::Identifier,
@@ -2676,12 +2671,12 @@ machine eval_type_cmp(
     let left_is_param: bool8 = identifier_same_spelling(tables, left_id, param_ident);
     let right_is_param: bool8 = identifier_same_spelling(tables, right_id, param_ident);
     let outcome: TypeReqEval = match {
-        !left_is_param && !right_is_param -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+        !left_is_param && !right_is_param -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
         left_is_param && right_is_param ->
             TypeReqEval {
                 is_type_req: true,
                 mask: match is_eq {
-                    true -> SCALAR_MASK_ALL,
+                    true -> |ps_body|::TYPE_MASK_ALL,
                     false -> 0u16
                 }
             },
@@ -2690,17 +2685,29 @@ machine eval_type_cmp(
                 true -> right_id,
                 false -> left_id
             };
+            let other_handle: |relocation|::PageHandle = match left_is_param {
+                true -> right,
+                false -> left
+            };
             let bit: u16 = scalar_bit_from_ident(tables, other_id);
-            match bit != 0u16 {
-                false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
-                true ->
+            match {
+                bit != 0u16 ->
                     TypeReqEval {
                         is_type_req: true,
                         mask: match is_eq {
                             true -> bit,
-                            false -> SCALAR_MASK_ALL ^ bit
+                            false -> |ps_body|::TYPE_MASK_ALL ^ bit
                         }
-                    }
+                    },
+                expr_is_nominal_type(resolved, other_handle) ->
+                    TypeReqEval {
+                        is_type_req: true,
+                        mask: match is_eq {
+                            true -> |ps_body|::NOMINAL_TYPE_BIT,
+                            false -> |ps_body|::TYPE_MASK_ALL
+                        }
+                    },
+                _ -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL }
             }
         }
     };
@@ -2714,6 +2721,7 @@ const TREQ_OP_NOT: u8 = 3u8;
 
 machine eval_type_req_expr(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     handle: |relocation|::PageHandle,
     param_ident: |identifiers|::Identifier,
     fuel: u64
@@ -2723,10 +2731,11 @@ machine eval_type_req_expr(
     mutable vals: [u16; 32];
     ops[0u64] = TREQ_OP_EVAL;
     nodes[0u64] = handle;
-    step(tables, param_ident, @mutable ops[..], @mutable nodes[..], 1u64, @mutable vals[..], 0u64, fuel)
+    step(tables, resolved, param_ident, @mutable ops[..], @mutable nodes[..], 1u64, @mutable vals[..], 0u64, fuel)
 
     machine step(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         param_ident: |identifiers|::Identifier,
         ops: @mutable [u8],
         nodes: @mutable [|relocation|::PageHandle],
@@ -2742,9 +2751,9 @@ machine eval_type_req_expr(
             op_top == 0u64 ->
                 match val_top == 1u64 && vals.length > 0u64 {
                     true -> TypeReqEval { is_type_req: true, mask: vals[0u64] },
-                    false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL }
+                    false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL }
                 },
-            remaining == 0u64 -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+            remaining == 0u64 -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
             _ -> {
                 let top_idx: u64 = op_top - 1u64;
                 let op: u8 = ops[top_idx];
@@ -2752,29 +2761,29 @@ machine eval_type_req_expr(
                 match {
                     op == TREQ_OP_AND ->
                         match val_top >= 2u64 {
-                            false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                            false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                             true -> {
                                 let combined: u16 = vals[val_top - 2u64] & vals[val_top - 1u64];
                                 vals[val_top - 2u64] = combined;
-                                step(tables, param_ident, ops, nodes, top_idx, vals, val_top - 1u64, remaining - 1u64)
+                                step(tables, resolved, param_ident, ops, nodes, top_idx, vals, val_top - 1u64, remaining - 1u64)
                             }
                         },
                     op == TREQ_OP_OR ->
                         match val_top >= 2u64 {
-                            false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                            false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                             true -> {
                                 let combined: u16 = vals[val_top - 2u64] | vals[val_top - 1u64];
                                 vals[val_top - 2u64] = combined;
-                                step(tables, param_ident, ops, nodes, top_idx, vals, val_top - 1u64, remaining - 1u64)
+                                step(tables, resolved, param_ident, ops, nodes, top_idx, vals, val_top - 1u64, remaining - 1u64)
                             }
                         },
                     op == TREQ_OP_NOT ->
                         match val_top >= 1u64 {
-                            false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                            false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                             true -> {
-                                let inverted: u16 = SCALAR_MASK_ALL ^ vals[val_top - 1u64];
+                                let inverted: u16 = |ps_body|::TYPE_MASK_ALL ^ vals[val_top - 1u64];
                                 vals[val_top - 1u64] = inverted;
-                                step(tables, param_ident, ops, nodes, top_idx, vals, val_top, remaining - 1u64)
+                                step(tables, resolved, param_ident, ops, nodes, top_idx, vals, val_top, remaining - 1u64)
                             }
                         },
                     _ -> {
@@ -2782,68 +2791,68 @@ machine eval_type_req_expr(
                         let slot: u64 = (node_handle.arena_index as u64) -| 1u64;
                         match node_handle.arena_index == 0u32 || node_handle.generation != generation || slot >= (tables.expressions.count as u64)
                                 || slot >= tables.expressions.nodes.length {
-                            true -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                            true -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                             false ->
                                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                                     |exprs|::ExpressionNode::Binary { expression } ->
                                         match expression.operator {
                                             |exprs|::BinaryOperator::And ->
                                                 match ops.length >= 3u64 && top_idx < ops.length - 2u64 {
-                                                    false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                                                    false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                                                     true -> {
                                                         ops[top_idx] = TREQ_OP_AND;
                                                         ops[top_idx + 1u64] = TREQ_OP_EVAL;
                                                         nodes[top_idx + 1u64] = expression.right;
                                                         ops[top_idx + 2u64] = TREQ_OP_EVAL;
                                                         nodes[top_idx + 2u64] = expression.left;
-                                                        step(tables, param_ident, ops, nodes, top_idx + 3u64, vals, val_top, remaining - 1u64)
+                                                        step(tables, resolved, param_ident, ops, nodes, top_idx + 3u64, vals, val_top, remaining - 1u64)
                                                     }
                                                 },
                                             |exprs|::BinaryOperator::Or ->
                                                 match ops.length >= 3u64 && top_idx < ops.length - 2u64 {
-                                                    false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                                                    false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                                                     true -> {
                                                         ops[top_idx] = TREQ_OP_OR;
                                                         ops[top_idx + 1u64] = TREQ_OP_EVAL;
                                                         nodes[top_idx + 1u64] = expression.right;
                                                         ops[top_idx + 2u64] = TREQ_OP_EVAL;
                                                         nodes[top_idx + 2u64] = expression.left;
-                                                        step(tables, param_ident, ops, nodes, top_idx + 3u64, vals, val_top, remaining - 1u64)
+                                                        step(tables, resolved, param_ident, ops, nodes, top_idx + 3u64, vals, val_top, remaining - 1u64)
                                                     }
                                                 },
                                             |exprs|::BinaryOperator::Equal -> {
-                                                let ev: TypeReqEval = eval_type_cmp(tables, expression.left, expression.right, param_ident, true);
+                                                let ev: TypeReqEval = eval_type_cmp(tables, resolved, expression.left, expression.right, param_ident, true);
                                                 match ev.is_type_req && val_top < vals.length {
-                                                    false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                                                    false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                                                     true -> {
                                                         vals[val_top] = ev.mask;
-                                                        step(tables, param_ident, ops, nodes, top_idx, vals, val_top + 1u64, remaining - 1u64)
+                                                        step(tables, resolved, param_ident, ops, nodes, top_idx, vals, val_top + 1u64, remaining - 1u64)
                                                     }
                                                 }
                                             },
                                             |exprs|::BinaryOperator::NotEqual -> {
-                                                let ev: TypeReqEval = eval_type_cmp(tables, expression.left, expression.right, param_ident, false);
+                                                let ev: TypeReqEval = eval_type_cmp(tables, resolved, expression.left, expression.right, param_ident, false);
                                                 match ev.is_type_req && val_top < vals.length {
-                                                    false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                                                    false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                                                     true -> {
                                                         vals[val_top] = ev.mask;
-                                                        step(tables, param_ident, ops, nodes, top_idx, vals, val_top + 1u64, remaining - 1u64)
+                                                        step(tables, resolved, param_ident, ops, nodes, top_idx, vals, val_top + 1u64, remaining - 1u64)
                                                     }
                                                 }
                                             },
-                                            _ -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL }
+                                            _ -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL }
                                         },
                                     |exprs|::ExpressionNode::Unary { expression } if expression.operator in |exprs|::UnaryOperator::LogicalNot ->
                                         match ops.length >= 2u64 && top_idx < ops.length - 1u64 {
-                                            false -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
+                                            false -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL },
                                             true -> {
                                                 ops[top_idx] = TREQ_OP_NOT;
                                                 ops[top_idx + 1u64] = TREQ_OP_EVAL;
                                                 nodes[top_idx + 1u64] = expression.operand;
-                                                step(tables, param_ident, ops, nodes, top_idx + 2u64, vals, val_top, remaining - 1u64)
+                                                step(tables, resolved, param_ident, ops, nodes, top_idx + 2u64, vals, val_top, remaining - 1u64)
                                             }
                                         },
-                                    _ -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL }
+                                    _ -> TypeReqEval { is_type_req: false, mask: |ps_body|::TYPE_MASK_ALL }
                                 }
                         }
                     }
@@ -2878,12 +2887,13 @@ public machine record_visitor_type_policy(
         true -> {
             let initial: |prepared_syntax_side_table|::VisitorTypePolicy = |prepared_syntax_side_table|::VisitorTypePolicy {
                 machine_sym: machine_sym,
-                scalar_mask: SCALAR_MASK_ALL,
+                scalar_mask: |ps_body|::TYPE_MASK_ALL,
                 has_type_req: false,
                 has_other_req: false
             };
             let collected: |prepared_syntax_side_table|::VisitorTypePolicy = scan_clauses(
                 tables,
+                resolved,
                 clauses,
                 declaration.clauses,
                 0u32,
@@ -2899,6 +2909,7 @@ public machine record_visitor_type_policy(
 
     machine scan_facts(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         clauses: @|machines|::ClausePage,
         facts: |relocation|::PageHandleSpan,
         offset: u32,
@@ -2924,7 +2935,7 @@ public machine record_visitor_type_policy(
                                 match is_true_lit || !expr_loaded {
                                     true -> policy,
                                     false -> {
-                                        let ev: TypeReqEval = eval_type_req_expr(tables, value, param_ident, 64u64);
+                                        let ev: TypeReqEval = eval_type_req_expr(tables, resolved, value, param_ident, 64u64);
                                         match ev.is_type_req {
                                             true ->
                                                 |prepared_syntax_side_table|::VisitorTypePolicy {
@@ -2953,7 +2964,7 @@ public machine record_visitor_type_policy(
                                 }
                         }
                 };
-                scan_facts(tables, clauses, facts, offset + 1u32, param_ident, next)
+                scan_facts(tables, resolved, clauses, facts, offset + 1u32, param_ident, next)
             }
         };
         outcome
@@ -2961,6 +2972,7 @@ public machine record_visitor_type_policy(
 
     machine scan_clauses(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         clauses: @|machines|::ClausePage,
         span: |relocation|::PageHandleSpan,
         offset: u32,
@@ -2979,13 +2991,13 @@ public machine record_visitor_type_policy(
                         tables.text.sources[0].generation,
                         offset
                     ) {
-                    |machines|::Precondition::Requires { facts } -> scan_facts(tables, clauses, facts, 0u32, param_ident, policy),
+                    |machines|::Precondition::Requires { facts } -> scan_facts(tables, resolved, clauses, facts, 0u32, param_ident, policy),
                     |machines|::Precondition::Ensures { .. } -> policy,
                     |machines|::Precondition::CallbackDelegation { .. } -> policy,
                     |machines|::Precondition::Other -> policy,
                     |machines|::Precondition::Invalid -> policy
                 };
-                scan_clauses(tables, clauses, span, offset + 1u32, param_ident, next)
+                scan_clauses(tables, resolved, clauses, span, offset + 1u32, param_ident, next)
             }
         };
         outcome
@@ -3018,13 +3030,14 @@ public machine check_reflection_visitor_call(
                 false -> |resolved_syntax_side_table|::SYMBOL_NONE
             }
     };
-    let refl_kind: u8 = match symbol_has_name(resolved, callee_sym, "inspect_record_fields") {
+    let vocab_kind: u8 = |ps_body|::reflection_visitation_kind(resolved, callee_sym);
+    let refl_kind: u8 = match vocab_kind == |ps_body|::REFL_KIND_INSPECT_RECORD {
         true -> 1u8,
         false ->
-            match symbol_has_name(resolved, callee_sym, "visit_runtime_fields") || symbol_has_name(resolved, callee_sym, "visit_runtime_fields_mut") {
+            match vocab_kind == |ps_body|::REFL_KIND_VISIT_RUNTIME || vocab_kind == |ps_body|::REFL_KIND_VISIT_RUNTIME_MUT {
                 true -> 2u8,
                 false ->
-                    match symbol_has_name(resolved, callee_sym, "visit_active_fields") || symbol_has_name(resolved, callee_sym, "visit_active_fields_mut") {
+                    match vocab_kind == |ps_body|::REFL_KIND_VISIT_ACTIVE || vocab_kind == |ps_body|::REFL_KIND_VISIT_ACTIVE_MUT {
                         true -> 3u8,
                         false -> 0u8
                     }
@@ -3105,8 +3118,8 @@ public machine check_reflection_visitor_call(
                             true -> |typed_syntax_side_table|::sym_types_get(typed, child_id - 1u64),
                             false -> |typed_syntax_side_table|::TYPE_NONE
                         };
-                        let bit: u16 = scalar_bit_from_type_id(typed, fty);
-                        match bit != 0u16 && (scalar_mask & bit) == 0u16 {
+                        let bit: u16 = |ps_body|::type_bit_from_type_id(typed, fty);
+                        match (scalar_mask & bit) == 0u16 {
                             true ->
                                 |prepared_syntax_side_table|::record_refusal(
                                     prepared,
