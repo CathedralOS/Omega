@@ -153,3 +153,144 @@ fn named_argument_refusals_preserve_the_call_site_and_dependent_types() {
         }
     }
 }
+
+#[test]
+fn polymorphic_mathematical_match_checks_fields_recursion_and_higher_order_step() {
+    let fold_template = |cons_body: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+
+public data Items<I> {{
+    case Nil;
+    case Cons(head: I, tail: Items<I>);
+}}
+
+public let fold<u: |proof|::Level, I: |proof|::Type<u>>(
+    seed: I, xs: Items<I>
+): I =
+    match xs {{
+        Items::Nil -> seed,
+        Items::Cons {{ head, tail }} -> {cons_body}
+    }};
+"#
+        )
+    };
+
+    for arguments in [&["--check"][..], &["--check", "--verify"]] {
+        // Structural recursion on the recursive field `tail` succeeds.
+        let (output, report) = invoke(&fold_template("fold::<u, I>(seed, tail)"), arguments);
+        assert!(output.status.success(), "{report}");
+
+        // Nonrecursive constructor field `head` matches `seed: I` without `Type<u>` mismatch.
+        let (output, report) = invoke(&fold_template("head"), arguments);
+        assert!(output.status.success(), "{report}");
+
+        // Invalid cycle on the original parameter `xs` is rejected at the recursion rule.
+        let (output, report) = invoke(&fold_template("fold::<u, I>(seed, xs)"), arguments);
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        assert!(
+            report.contains(
+                "recursive mathematical call must use a recursive field and its original parameters"
+            ),
+            "{report}"
+        );
+
+        // List-valued branch `tail` is rejected at the match type obligation.
+        let (output, report) = invoke(&fold_template("tail"), arguments);
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        assert!(
+            report.contains("expects `I`") && report.contains("`Items<I>`"),
+            "{report}"
+        );
+    }
+
+    // Higher-order `step: I -> I -> I` with structural recursion checks and emits
+    // a distinct saved kernel term when the well-typed body changes.
+    let higher_order = |cons_body: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+
+public data Items<I> {{
+    case Nil;
+    case Cons(head: I, tail: Items<I>);
+}}
+
+public let fold<u: |proof|::Level, I: |proof|::Type<u>>(
+    seed: I, step: I -> I -> I, xs: Items<I>
+): I =
+    match xs {{
+        Items::Nil -> seed,
+        Items::Cons {{ head, tail }} -> {cons_body}
+    }};
+
+public data Envelope {{
+    case Zero;
+    case Succ(pred: Envelope);
+}}
+
+public machine envelope_refl(value: Envelope)
+ensures |proof|::Identity::<Envelope>(value, value)
+{{
+}}
+
+public machine main() {{
+}}
+"#
+        )
+    };
+
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "polymorphic-math-match-saved",
+        false,
+    )
+    .unwrap();
+    let emit_and_decode = |name: &str, body: &str| {
+        let psi_path = scratch.path().join(format!("{name}.psi"));
+        let psi_arg = psi_path.to_str().unwrap();
+        let (output, report) = invoke(&higher_order(body), &["--emit-psi", psi_arg]);
+        assert!(output.status.success(), "{report}");
+        let bytes = std::fs::read(&psi_path).expect("emit-psi writes artifact");
+        let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+            .expect("saved artifact decodes");
+        let module = saved.semantic_module();
+        let carrier = module
+            .types
+            .mathematical_carriers
+            .iter()
+            .find(|carrier| {
+                module
+                    .identities
+                    .text(carrier.type_identity)
+                    .is_some_and(|text| text.contains("Envelope"))
+            })
+            .expect("envelope mathematical carrier retained");
+        let decoded = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key)
+            .expect("saved mathematical evidence decodes");
+        (carrier.carrier_key.clone(), decoded)
+    };
+
+    let (key_forward, decoded_forward) =
+        emit_and_decode("forward", "step(head, fold::<u, I>(seed, step, tail))");
+    let (key_swapped, decoded_swapped) =
+        emit_and_decode("swapped", "step(fold::<u, I>(seed, step, tail), head)");
+    let forward_def = decoded_forward
+        .proof_evidence
+        .signature
+        .iter()
+        .find(|decl| decl.level_arity == 1 && decl.body.is_some())
+        .expect("saved signature contains polymorphic fold definition");
+    let swapped_def = decoded_swapped
+        .proof_evidence
+        .signature
+        .iter()
+        .find(|decl| decl.level_arity == 1 && decl.body.is_some())
+        .expect("saved signature contains swapped polymorphic fold definition");
+    assert_eq!(forward_def.level_arity, 1);
+    assert_eq!(swapped_def.level_arity, 1);
+    assert_ne!(
+        key_forward, key_swapped,
+        "well-typed body replacement must change the saved mathematical definition bytes"
+    );
+}

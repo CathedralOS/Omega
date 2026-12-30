@@ -307,26 +307,24 @@ impl<'input> SideTableTyper<'input> {
             let saved_generics = self.push_existing_owner_generic_params(symbol.raw());
             let saved_locals = self.local_bindings.len();
             let saved_in_contract = self.in_contract;
+            let saved_in_math_def = self.in_mathematical_definition;
             self.in_contract = true;
+            self.in_mathematical_definition = true;
             for &param_handle in self
                 .ast
                 .items
                 .mathematical_parameters(definition.parameters)
             {
                 let parameter = self.ast.items.mathematical_parameter(param_handle);
-                let parameter_type = if parameter.ty.is_valid()
-                    && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-                        self.ast.items.mathematical_type(parameter.ty)
-                    && type_ref.is_valid()
-                {
-                    self.lower_type_reference(*type_ref, parameter.name.source_span())
+                let parameter_type = if parameter.ty.is_valid() {
+                    self.lower_mathematical_field_type(parameter.ty, parameter.name.source_span())
                         .unwrap_or(TypeId::UNIT)
                 } else {
                     TypeId::UNIT
                 };
                 self.local_bindings.push(LocalBindingEntry {
                     type_reference: TypeReferenceHandle::invalid(),
-                    symbol_id: None,
+                    symbol_id: self.resolved.parameter_symbol(parameter.name.source_span()),
                     name_text: parameter.name.as_str(self.ast),
                     type_id: parameter_type,
                     domain: None,
@@ -345,6 +343,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(body_expression) = body_expression {
                 let _ = self.type_expression(body_expression, None);
             }
+            self.in_mathematical_definition = saved_in_math_def;
             self.in_contract = saved_in_contract;
             self.local_bindings.truncate(saved_locals);
             self.active_generic_params.truncate(saved_generics);

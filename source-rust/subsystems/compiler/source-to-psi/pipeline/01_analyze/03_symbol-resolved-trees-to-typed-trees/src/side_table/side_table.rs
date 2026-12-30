@@ -585,6 +585,7 @@ fn empty_typer<'input>(
         operator_machines: DeclarationTable::default(),
         callback_generic_owners: DeclarationTable::default(),
         in_contract: false,
+        in_mathematical_definition: false,
         in_cast_run: false,
     }
 }
@@ -1182,6 +1183,7 @@ struct SideTableTyper<'input> {
     // (declaring owner, parameter index) -> generic signature of the callback.
     callback_generic_owners: DeclarationTable<'input, FlatFnvMap<(u32, u32), u32>>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
+    in_mathematical_definition: bool, // True while typing `let` mathematical definition bodies where curried arrow calls are direct.
     in_cast_run: bool, // True while typing inner entries of a simultaneous domain-cast run.
 }
 

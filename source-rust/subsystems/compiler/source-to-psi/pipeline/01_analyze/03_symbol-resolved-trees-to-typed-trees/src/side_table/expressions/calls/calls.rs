@@ -1027,6 +1027,34 @@ impl<'input> SideTableTyper<'input> {
                         .kind(self.typed.type_pool.peel_references(local_entry.type_id))
                         == Some(TypeKind::Machine)
                 {
+                    if self.in_mathematical_definition {
+                        let local_type_id = local_entry.type_id;
+                        for &arg in argument_handles {
+                            let _ = self.type_expression(arg, None);
+                        }
+                        let arrow_ty = self.typed.type_pool.peel_references(local_type_id);
+                        let Some(arrow_row) = self.typed.type_pool.row(arrow_ty) else {
+                            return Some(TypeId::UNIT);
+                        };
+                        let params: Vec<TypeId> = self
+                            .typed
+                            .type_pool
+                            .arguments_slice(arrow_row.data_first, arrow_row.data_second)
+                            .iter()
+                            .copied()
+                            .filter_map(TypeId::new)
+                            .collect();
+                        let ret_ty = TypeId::new(arrow_row.data_third).unwrap_or(TypeId::UNIT);
+                        return if argument_handles.len() < params.len() {
+                            Some(
+                                self.typed
+                                    .type_pool
+                                    .intern_machine(&params[argument_handles.len()..], ret_ty),
+                            )
+                        } else {
+                            Some(ret_ty)
+                        };
+                    }
                     self.record_diagnostic(
                         TypeRefusalKind::NotCallable,
                         span,
@@ -1037,8 +1065,9 @@ impl<'input> SideTableTyper<'input> {
                         ),
                     );
                     return None;
+                } else {
+                    static_signature
                 }
-                static_signature
             }
         } else if call.target_is_static
             && let Some(owner) = owner_symbol
@@ -1239,30 +1268,69 @@ impl<'input> SideTableTyper<'input> {
                     {
                         let math_def = self.ast.root_mathematical_definition(math_handle);
                         let math_owner = target.raw();
+                        let explicit_math_arguments = self.lower_explicit_call_type_arguments(
+                            handle,
+                            call,
+                            Some(math_owner),
+                            span,
+                        );
+                        let owner_params: Vec<_> =
+                            self.generic_params.for_owner(math_owner).cloned().collect();
+                        let mut math_bindings = Vec::new();
+                        if !explicit_math_arguments.is_empty() && !owner_params.is_empty() {
+                            let omitted = owner_params
+                                .len()
+                                .saturating_sub(explicit_math_arguments.len());
+                            for (param, &raw_arg) in owner_params
+                                .iter()
+                                .skip(omitted)
+                                .zip(explicit_math_arguments.iter())
+                            {
+                                if let Some(arg_ty) = TypeId::new(raw_arg) {
+                                    math_bindings.push((param.param_index, arg_ty));
+                                    if let Some(param_sym) = param.param_symbol {
+                                        math_bindings.push((param_sym.raw(), arg_ty));
+                                    }
+                                }
+                            }
+                        }
                         let saved_generics =
                             self.push_generic_parameters(math_owner, math_def.type_parameters);
-                        let result_ty = if math_def.result.is_valid()
-                            && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-                                self.ast.items.mathematical_type(math_def.result)
-                            && type_ref.is_valid()
-                        {
-                            let is_prop_sort = matches!(
-                                self.resolved
-                                    .type_symbol(self.dense_index, *type_ref)
-                                    .and_then(|symbol| self.resolved.intrinsic(symbol.raw())),
-                                Some(
-                                    IntrinsicDeclaration::Strict
-                                        | IntrinsicDeclaration::Proposition
-                                        | IntrinsicDeclaration::UniverseLevel
-                                        | IntrinsicDeclaration::Identity
-                                        | IntrinsicDeclaration::TypeWitness
-                                )
-                            );
-                            if is_prop_sort {
-                                TypeId::BOOL
-                            } else {
-                                self.lower_type_reference(*type_ref, span)
-                                    .unwrap_or(TypeId::BOOL)
+                        let result_ty = if math_def.result.is_valid() {
+                            match self.ast.items.mathematical_type(math_def.result) {
+                                syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref)
+                                    if type_ref.is_valid() =>
+                                {
+                                    let is_prop_sort = matches!(
+                                        self.resolved
+                                            .type_symbol(self.dense_index, *type_ref)
+                                            .and_then(|symbol| self
+                                                .resolved
+                                                .intrinsic(symbol.raw())),
+                                        Some(
+                                            IntrinsicDeclaration::Strict
+                                                | IntrinsicDeclaration::Proposition
+                                                | IntrinsicDeclaration::UniverseLevel
+                                                | IntrinsicDeclaration::Identity
+                                                | IntrinsicDeclaration::TypeWitness
+                                        )
+                                    );
+                                    if is_prop_sort {
+                                        TypeId::BOOL
+                                    } else {
+                                        self.lower_type_reference(*type_ref, span)
+                                            .unwrap_or(TypeId::BOOL)
+                                    }
+                                }
+                                syntax_trees::item::MathematicalTypeNode::Arrow { .. } => self
+                                    .lower_mathematical_field_type(math_def.result, span)
+                                    .unwrap_or(TypeId::UNIT),
+                                syntax_trees::item::MathematicalTypeNode::Application {
+                                    ..
+                                } => TypeId::UNIT,
+                                syntax_trees::item::MathematicalTypeNode::Ordinary(_) => {
+                                    TypeId::BOOL
+                                }
                             }
                         } else {
                             TypeId::BOOL
@@ -1274,13 +1342,8 @@ impl<'input> SideTableTyper<'input> {
                                 Vec::with_capacity(math_parameters.len() - argument_handles.len());
                             for &param_handle in &math_parameters[argument_handles.len()..] {
                                 let param = self.ast.items.mathematical_parameter(param_handle);
-                                let parameter_type = if param.ty.is_valid()
-                                    && let syntax_trees::item::MathematicalTypeNode::Ordinary(
-                                        type_ref,
-                                    ) = self.ast.items.mathematical_type(param.ty)
-                                    && type_ref.is_valid()
-                                {
-                                    self.lower_type_reference(*type_ref, span)
+                                let parameter_type = if param.ty.is_valid() {
+                                    self.lower_mathematical_field_type(param.ty, span)
                                         .unwrap_or(TypeId::UNIT)
                                 } else {
                                     TypeId::UNIT
@@ -1294,7 +1357,12 @@ impl<'input> SideTableTyper<'input> {
                             result_ty
                         };
                         self.active_generic_params.truncate(saved_generics);
-                        Some(final_type)
+                        let substituted = if math_bindings.is_empty() {
+                            final_type
+                        } else {
+                            substitute_type(&mut self.typed.type_pool, final_type, &math_bindings)
+                        };
+                        Some(substituted)
                     }
                     _ => Some(TypeId::UNIT),
                 };
@@ -1781,7 +1849,10 @@ impl<'input> SideTableTyper<'input> {
             .arguments_slice(signature_row.data_first, signature_row.data_second)
             .len();
         let total_supplied = argument_handles.len() + usize::from(receiver.is_some());
-        if total_supplied != parameter_count {
+        let partial_mathematical_arrow = self.in_mathematical_definition
+            && receiver.is_none()
+            && total_supplied < parameter_count;
+        if total_supplied != parameter_count && !partial_mathematical_arrow {
             self.record_refusal(
                 TypeRefusalKind::ArityMismatch,
                 span,
@@ -1944,6 +2015,19 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         let raw_return = TypeId::new(signature_row.data_third)?;
-        Some(self.substitute_and_expand_aliases(raw_return, bindings, span))
+        let substituted_return = self.substitute_and_expand_aliases(raw_return, bindings, span);
+        if partial_mathematical_arrow {
+            let mut remaining = Vec::with_capacity(parameter_count - total_supplied);
+            for position in total_supplied..parameter_count {
+                let raw_param = parameter_type(&self.typed.type_pool, position)?;
+                remaining.push(self.substitute_and_expand_aliases(raw_param, bindings, span));
+            }
+            return Some(
+                self.typed
+                    .type_pool
+                    .intern_machine(&remaining, substituted_return),
+            );
+        }
+        Some(substituted_return)
     }
 }

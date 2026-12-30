@@ -5,6 +5,14 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
+    pub(super) fn is_type_witness_type(&self, type_id: TypeId) -> bool {
+        self.typed.type_pool.row(type_id).is_some_and(|row| {
+            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                && self.resolved.intrinsic(row.data_first)
+                    == Some(IntrinsicDeclaration::TypeWitness)
+        })
+    }
+
     pub(super) fn lower_type_reference(
         &mut self,
         handle: TypeReferenceHandle,
@@ -77,7 +85,11 @@ impl<'input> SideTableTyper<'input> {
                         || self.data_names.contains_key(symbol.raw())
                         || self.active_generic_params.iter().any(|param| {
                             if param.is_const {
-                                self.type_argument_depth > 0 && param.param_symbol == Some(symbol)
+                                (self.type_argument_depth > 0
+                                    || param
+                                        .const_type
+                                        .is_some_and(|ty| self.is_type_witness_type(ty)))
+                                    && param.param_symbol == Some(symbol)
                             } else {
                                 param.param_name.as_ref() == spelling
                             }
@@ -124,10 +136,15 @@ impl<'input> SideTableTyper<'input> {
                             active_gp.param_index,
                             symbol,
                         );
-                        // Alias expansion and type-argument positions must preserve the
-                        // generic parameter for substitution; ordinary value parameters
-                        // keep their runtime carrier.
+                        // Alias expansion, type-argument positions, and mathematical
+                        // carrier binders (`I: Type<u>`) must preserve the generic
+                        // parameter for substitution; ordinary value parameters keep
+                        // their runtime carrier.
+                        let is_type_witness_carrier = active_gp
+                            .const_type
+                            .is_some_and(|ty| self.is_type_witness_type(ty));
                         let gp_type = if active_gp.is_const
+                            && !is_type_witness_carrier
                             && self.type_argument_depth == 0
                             && !alias_argument
                         {
@@ -140,7 +157,14 @@ impl<'input> SideTableTyper<'input> {
                                 0,
                             )
                         };
-                        self.bind_symbol_type(symbol, active_gp.const_type.unwrap_or(gp_type));
+                        self.bind_symbol_type(
+                            symbol,
+                            if is_type_witness_carrier {
+                                gp_type
+                            } else {
+                                active_gp.const_type.unwrap_or(gp_type)
+                            },
+                        );
                         // A const parameter reads as its carrier in expressions, but
                         // an implementation selection needs its binder until Stage 05
                         // substitutes the selected index. Other applications retain

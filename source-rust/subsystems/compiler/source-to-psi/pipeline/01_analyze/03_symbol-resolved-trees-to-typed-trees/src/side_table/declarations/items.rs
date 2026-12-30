@@ -3,7 +3,7 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
-    fn lower_mathematical_field_type(
+    pub(super) fn lower_mathematical_field_type(
         &mut self,
         handle: syntax_trees::item::MathematicalTypeHandle,
         span: SourceSpan,
@@ -22,8 +22,10 @@ impl<'input> SideTableTyper<'input> {
                         MathematicalTypeNode::Ordinary(type_ref) => self
                             .lower_type_reference(*type_ref, span)
                             .unwrap_or(TypeId::UNIT),
-                        MathematicalTypeNode::Arrow { .. }
-                        | MathematicalTypeNode::Application { .. } => TypeId::UNIT,
+                        MathematicalTypeNode::Arrow { .. } => self
+                            .lower_mathematical_field_type(*domain, span)
+                            .unwrap_or(TypeId::UNIT),
+                        MathematicalTypeNode::Application { .. } => TypeId::UNIT,
                     };
                     parameters.push(parameter_type);
                     current = *codomain;
