@@ -223,6 +223,58 @@ public machine main() crashes? Trap {
 }
 
 #[test]
+fn field_type_guards_select_the_typed_value_after_earlier_runtime_arms() {
+    let build = include_str!("../../fixtures/reflection/run/inspect_record_fields/build.omg");
+    let source = r"
+use {omega}/language/core/types/reflect.omg;
+data Observation {
+    # 20 high: u64;
+    # 35 online: bool8;
+    # 48 other: bool8;
+}
+data Sample = Observation;
+
+machine boolean(value: bool8) -> u64 {
+    transition value {
+        true -> 1,
+        false -> 0
+    }
+}
+
+machine visit<Kind>(seen: @mutable u64, info: @|reflect|::FieldInfo, value: @Kind)
+    requires Kind == u64 || Kind == bool8
+{
+    let decoded: u64 = match {
+        info.stable_number == 48 -> 5,
+        Kind == bool8 -> boolean($value),
+        _ -> $value as u64
+    };
+    $seen = $seen +| decoded;
+}
+
+public machine main() crashes? Trap {
+    mutable found: u64;
+    let input: Observation = Observation { high: 12, online: true, other: false };
+    |reflect|::visit_runtime_fields::<Sample, visit>(@input, @mutable found);
+    transition found == 18 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+";
+    let project = project::stage(
+        "reflection-type-guard",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+    for command in ["run", "build"] {
+        let (status, report) = run_project(&[command], project.path());
+        assert_eq!(status, Some(0), "{command}: {report}");
+    }
+}
+
+#[test]
 fn a_callback_with_a_precondition_the_binder_does_not_publish_is_refused() {
     let name = "source-rust/application/tests/fixtures/reflection/fail/inspect_record_fields_input_precondition";
     let expected = std::fs::read_to_string(fixture(name).join("expected.txt")).unwrap();
